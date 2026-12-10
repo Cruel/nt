@@ -2887,6 +2887,192 @@ decode_stage_transform_delta_request_text(std::string_view request_text,
 
 namespace {
 
+// Decode the same resource declarations used by the compiled feature graph.
+std::optional<TypedFocusedControllerResources> decode_focused_controller_resources(
+    compiled::wire::detail::Decoder& decoder, const nlohmann::json& value,
+    const TypedEditorStagePreviewDocument& document, const FocusedEditorDocumentLimits& limits)
+{
+    namespace wire = compiled::wire::detail;
+    const std::string path = "/controllerResources";
+    if (!decoder.object(value, path,
+                        {"assets", "scripts", "layouts", "materialInterfaces", "variables",
+                         "definitions", "namedCursors"}))
+        return std::nullopt;
+    TypedFocusedControllerResources result;
+    auto& catalog = result.catalog;
+    catalog.definitions = document.definitions;
+    catalog.animations = document.animations;
+    if (!document.localization) {
+        decoder.error(wire::k_code_missing, "Controller preview requires pinned localization.",
+                      "/localization");
+        return std::nullopt;
+    }
+    catalog.localization = *document.localization;
+    catalog.typography = document.typography.value_or(compiled::Typography{});
+    const auto read = [&]<class T>(std::string_view field, std::vector<T>& target, auto decode,
+                                   std::size_t maximum) {
+        const auto* entries = decoder.member(value, field, path);
+        const auto p = wire::pointer_child(path, field);
+        if (!entries || !entries->is_array() || entries->size() > maximum) {
+            decoder.error(wire::k_code_type, "Expected bounded Controller resource array.", p);
+            return;
+        }
+        if (auto items =
+                decoder.array<T>(*entries, p, [&](const auto& item, const auto& item_path) {
+                    return decode(decoder, item, item_path);
+                })) {
+            decoder.duplicate_ids(*items, p, [](const auto& item) { return item.id; });
+            target = std::move(*items);
+        }
+    };
+    read("assets", catalog.assets, wire::decode_asset, limits.max_resources);
+    read("scripts", catalog.scripts, wire::decode_script, limits.max_resources);
+    read("layouts", catalog.layouts, wire::decode_layout, limits.max_layouts);
+    read("materialInterfaces", catalog.materials, wire::decode_material_interface,
+         limits.max_resources);
+    for (const auto& script : catalog.scripts)
+        if (const auto* source = std::get_if<compiled::InlineLuaSource>(&script.source);
+            source && source->source.size() > limits.max_source_bytes)
+            decoder.error(wire::k_code_type, "Controller script exceeds source limit.",
+                          path + "/scripts");
+    if (const auto* names = decoder.member(value, "namedCursors", path);
+        names && names->is_array() && names->size() <= limits.max_items_per_array) {
+        for (std::size_t i = 0; i < names->size(); ++i) {
+            auto name = decoder.string((*names)[i], wire::pointer_index(path + "/namedCursors", i));
+            if (name && !name->empty() && name->size() <= limits.max_string_bytes) {
+                if (!catalog.named_cursors.insert(std::move(*name)).second)
+                    decoder.error(wire::k_code_duplicate, "Duplicate named cursor.",
+                                  path + "/namedCursors");
+            } else
+                decoder.error(wire::k_code_type, "Invalid named cursor.", path + "/namedCursors");
+        }
+    } else
+        decoder.error(wire::k_code_type, "Expected named cursor array.", path + "/namedCursors");
+    if (const auto* entries = decoder.member(value, "variables", path);
+        entries && entries->is_array() && entries->size() <= limits.max_items_per_array) {
+        std::set<PropertyId> ids;
+        for (std::size_t i = 0; i < entries->size(); ++i) {
+            const auto p = wire::pointer_index(path + "/variables", i);
+            const auto& item = (*entries)[i];
+            if (!decoder.object(item, p, {"id", "type", "value"}))
+                continue;
+            const auto* id_value = decoder.member(item, "id", p);
+            const auto* type_value = decoder.member(item, "type", p);
+            const auto* raw = decoder.member(item, "value", p);
+            auto id = id_value ? decoder.id<PropertyId>(*id_value, p + "/id") : std::nullopt;
+            auto type = type_value ? decoder.string(*type_value, p + "/type") : std::nullopt;
+            auto scalar =
+                raw ? wire::decode_runtime_value(decoder, *raw, p + "/value") : std::nullopt;
+            if (!id || !type || !scalar)
+                continue;
+            const bool compatible =
+                (std::holds_alternative<std::monostate>(*scalar) &&
+                 (*type == "boolean" || *type == "integer" || *type == "number" ||
+                  *type == "string" || *type == "enum")) ||
+                (*type == "boolean" && std::holds_alternative<bool>(*scalar)) ||
+                (*type == "integer" && std::holds_alternative<std::int64_t>(*scalar)) ||
+                (*type == "number" && (std::holds_alternative<double>(*scalar) ||
+                                       std::holds_alternative<std::int64_t>(*scalar))) ||
+                ((*type == "string" || *type == "enum") &&
+                 std::holds_alternative<std::string>(*scalar));
+            if (!compatible || !ids.insert(*id).second) {
+                decoder.error(wire::k_code_type, "Invalid or duplicate preview Global Property.",
+                              p);
+                continue;
+            }
+            auto typed = std::visit(
+                [](const auto& v) -> TypedFocusedScalar {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, MessageRef>)
+                        return std::monostate{};
+                    else
+                        return v;
+                },
+                *scalar);
+            result.queries.variables.push_back({id->text(), std::move(*type), std::move(typed)});
+        }
+    } else
+        decoder.error(wire::k_code_type, "Expected Global Property array.", path + "/variables");
+    if (const auto* entries = decoder.member(value, "definitions", path);
+        entries && entries->is_array() && entries->size() <= limits.max_items_per_array) {
+        std::set<std::pair<std::string, std::string>> identities;
+        for (std::size_t i = 0; i < entries->size(); ++i) {
+            const auto p = wire::pointer_index(path + "/definitions", i);
+            const auto& item = (*entries)[i];
+            if (!decoder.object(item, p, {"collection", "id", "displayName"}))
+                continue;
+            const auto* collection_value = decoder.member(item, "collection", p);
+            const auto* id_value = decoder.member(item, "id", p);
+            const auto* name_value = decoder.member(item, "displayName", p);
+            auto collection = collection_value
+                                  ? decoder.string(*collection_value, p + "/collection")
+                                  : std::nullopt;
+            auto id = id_value ? decoder.string(*id_value, p + "/id") : std::nullopt;
+            auto name = name_value && !name_value->is_null()
+                            ? decoder.string(*name_value, p + "/displayName")
+                            : std::nullopt;
+            static constexpr std::array<std::string_view, 8> collections{
+                "rooms",         "scenes", "dialogues",    "characters",
+                "interactables", "verbs",  "interactions", "maps"};
+            if (!collection || std::ranges::find(collections, *collection) == collections.end() ||
+                !id || id->empty() || !name_value || (!name_value->is_null() && !name) ||
+                !identities.emplace(*collection, *id).second) {
+                decoder.error(wire::k_code_type, "Invalid or duplicate preview definition.", p);
+                continue;
+            }
+            result.queries.definitions.push_back(
+                {std::move(*collection), std::move(*id), std::move(name)});
+        }
+    } else
+        decoder.error(wire::k_code_type, "Expected preview definition array.",
+                      path + "/definitions");
+    if (!catalog.definitions) {
+        decoder.error(wire::k_code_missing, "Controller preview requires spatial definitions.",
+                      path);
+        return std::nullopt;
+    }
+    // The graph remains the authority for dependency validation and runtime
+    // allowlists; a preview cannot enlarge permissions by supplying its own
+    // precomputed closure.
+    CompositionAssetKinds asset_kinds;
+    for (const auto& asset : catalog.assets)
+        asset_kinds.emplace(asset.id, asset.kind);
+    std::vector<CompositionOverrideRoot> overrides;
+    if (document.composition_context)
+        for (const auto& [name, input] : document.composition_context->inputs)
+            overrides.push_back({document.composition_context->composition, name, input});
+    auto graph = FeatureContractGraph::compile(
+        *catalog.definitions,
+        compiled_feature_resources(catalog.assets, catalog.animations, catalog.layouts,
+                                   catalog.materials, catalog.typography),
+        {}, overrides, &asset_kinds);
+    if (!graph) {
+        for (const auto& diagnostic : graph.error())
+            decoder.error(diagnostic.code, diagnostic.message, path);
+        return std::nullopt;
+    }
+    catalog.graph = std::move(graph.value());
+    const auto validate_scripts = [&](const auto& self, const auto& nodes) -> void {
+        for (const auto& node : nodes) {
+            for (const auto& attachment : node.attachments)
+                if (const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                    controller && std::ranges::none_of(catalog.scripts, [&](const auto& script) {
+                        return script.id == controller->script;
+                    }))
+                    decoder.error(wire::k_code_missing,
+                                  "Controller script is absent from the admitted catalog: " +
+                                      controller->script.text(),
+                                  path + "/scripts");
+            self(self, node.children);
+        }
+    };
+    for (const auto& [_, stage] : catalog.definitions->stages)
+        validate_scripts(validate_scripts, stage.nodes);
+    for (const auto& [_, composition] : catalog.definitions->compositions)
+        validate_scripts(validate_scripts, composition.nodes);
+    return result;
+}
+
 Result<TypedEditorStagePreviewDocument, Diagnostics>
 decode_editor_stage_preview_document_json(const nlohmann::json& document,
                                           const FocusedEditorDocumentLimits& limits,
@@ -2898,14 +3084,14 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         exact_fields(document,
                      {"schema", "environment", "compositionContext", "compositions", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography"},
+                      "typography", "controllerResources", "stages"},
                      diagnostics, "/");
     else
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
                       "typography", "textStylePlayback", "hotspotFocus", "inlineStageRoom",
-                      "roomStageMounts"},
+                      "roomStageMounts", "controllerResources"},
                      diagnostics, "/");
     if (!room_stack && document.contains("roomStageMounts"))
         diagnostics.push_back(error("editor_preview.invalid_room_stack",
@@ -3127,6 +3313,17 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         result.localization = wire::decode_localization(decoder, *localization, "/localization");
     if (json_access::member(document, "typography"))
         result.typography = wire::decode_typography(decoder, document);
+    if (const auto* controllers = json_access::member(document, "controllerResources")) {
+        if (room_stack || result.text_style_playback || result.hotspot_focus)
+            decoder.error(wire::k_code_type,
+                          "Controller resources require a standalone interactive spatial preview.",
+                          "/controllerResources");
+        else
+            result.controllers =
+                decode_focused_controller_resources(decoder, *controllers, result, limits);
+    } else if (composition_preview && document.contains("stages"))
+        decoder.error(wire::k_code_type,
+                      "Composition Stage dependencies require Controller resources.", "/stages");
     auto spatial_diagnostics = decoder.take_diagnostics();
     diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
                        std::make_move_iterator(spatial_diagnostics.end()));

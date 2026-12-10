@@ -1,3 +1,4 @@
+#include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/session_random.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
@@ -2837,6 +2838,15 @@ std::optional<MountedCompositionSignal> resolve_stage_region_signal(const StageS
 
 Result<void, Diagnostics>
 validate_mounted_composition_signal(const CompiledProject& project, const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal)
+{
+    return validate_mounted_composition_signal(StageControllerResourceView(&project), snapshot,
+                                               signal);
+}
+
+Result<void, Diagnostics>
+validate_mounted_composition_signal(const StageControllerResourceView& project,
+                                    const StageSnapshot& snapshot,
                                     const MountedCompositionSignal& signal)
 {
     const auto* node = mounted_stage_node(snapshot, signal.instance);

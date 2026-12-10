@@ -675,6 +675,11 @@ resolve_mounted_composition_signal(const StageSnapshot& snapshot, const StageNod
                                    const CompositionSignalEmission& emission, bool source_is_mount);
 [[nodiscard]] std::optional<MountedCompositionSignal>
 resolve_stage_region_signal(const StageSnapshot& snapshot, const SpatialHitResult& hit);
+class StageControllerResourceView;
+[[nodiscard]] Result<void, Diagnostics>
+validate_mounted_composition_signal(const StageControllerResourceView& resources,
+                                    const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal);
 [[nodiscard]] Result<void, Diagnostics>
 validate_mounted_composition_signal(const CompiledProject& project, const StageSnapshot& snapshot,
                                     const MountedCompositionSignal& signal);

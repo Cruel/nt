@@ -22,6 +22,7 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
 [[nodiscard]] nlohmann::json effective_focused_authoring_record(const nlohmann::json& project,
                                                                 const std::string& collection,
                                                                 const std::string& id);
+[[nodiscard]] nlohmann::json lower_focused_material_interfaces(const nlohmann::json& project);
 [[nodiscard]] nlohmann::json lower_focused_material_application(const nlohmann::json& application);
 [[nodiscard]] nlohmann::json focused_room_property_value(const nlohmann::json& project,
                                                          const std::string& collection,

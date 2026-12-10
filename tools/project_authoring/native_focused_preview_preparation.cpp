@@ -912,6 +912,53 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             !options.hotspot_focus.at("selectedRegion").is_null())
             data["hotspotFocus"] = {{"nodePath", options.hotspot_focus.at("nodePath")},
                                     {"regionId", options.hotspot_focus.at("selectedRegion")}};
+        // Live execution resources are only projected for interactive Stage or
+        // Composition documents which can actually mount Controllers. The
+        // static CLI wire and neutral no-controller previews remain unchanged.
+        const auto contains_controller = [](const auto& self, const Json& value) -> bool {
+            if (value.is_object() && value.contains("controller"))
+                return true;
+            if (value.is_structured())
+                for (const auto& child : value)
+                    if (self(self, child))
+                        return true;
+            return false;
+        };
+        const bool controller_preview = interactive && !room && !standalone_layout && !animation &&
+                                        !text_style && options.hotspot_focus.is_null() &&
+                                        contains_controller(contains_controller, spatial);
+        if (controller_preview) {
+            Json variables = Json::array();
+            const auto variable_records = project.value("variables", Json::object());
+            for (const auto& [id, record] : variable_records.items()) {
+                const auto& variable = record.at("data");
+                if (variable.at("type") != "message")
+                    variables.push_back({{"id", id},
+                                         {"type", variable.at("type")},
+                                         {"value", variable.at("value")}});
+            }
+            Json definitions = Json::array();
+            for (const auto* collection : {"rooms", "scenes", "dialogues", "characters",
+                                           "interactables", "verbs", "interactions", "maps"}) {
+                const auto records = project.value(collection, Json::object());
+                for (const auto& [id, record] : records.items())
+                    definitions.push_back(
+                        {{"collection", collection},
+                         {"id", id},
+                         {"displayName", record.at("data").value("displayName", Json(nullptr))}});
+            }
+            Json cursor_names = Json::array();
+            for (const auto& cursor : settings.at("cursors").at("named"))
+                cursor_names.push_back(cursor.at("id"));
+            data["controllerResources"] = {
+                {"assets", resources.at("assets")},
+                {"scripts", resources.at("scripts")},
+                {"layouts", layouts},
+                {"materialInterfaces", lower_focused_material_interfaces(presentation_project)},
+                {"variables", std::move(variables)},
+                {"definitions", std::move(definitions)},
+                {"namedCursors", std::move(cursor_names)}};
+        }
         if (interactive) {
             // Non-text spatial previews keep their existing compact payload.
             const auto contains_text = [](const auto& self, const Json& value) -> bool {
@@ -924,7 +971,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                             return true;
                 return false;
             };
-            if (!contains_text(contains_text, spatial)) {
+            if (!controller_preview && !contains_text(contains_text, spatial)) {
                 data.erase("localization");
                 data.erase("typography");
             }
@@ -934,7 +981,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         }
         if (composition) {
             data["schema"] = "noveltea.composition-preview";
-            data.erase("stages");
+            if (!controller_preview)
+                data.erase("stages");
             data.erase("mounts");
             auto inputs = Json::object();
             for (const auto& [name, value] : options.inputs.items())
@@ -1012,7 +1060,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         }
         auto catalog = core::compiled_feature_resources(
             typed_catalog.value().assets, typed.value().animations, typed_catalog.value().layouts,
-            {}, typed.value().typography.value_or(core::compiled::Typography{}));
+            typed.value().controllers
+                ? std::span<const core::compiled::MaterialInterfaceResource>{typed.value()
+                                                                                 .controllers
+                                                                                 ->catalog
+                                                                                 .materials}
+                : std::span<const core::compiled::MaterialInterfaceResource>{},
+            typed.value().typography.value_or(core::compiled::Typography{}));
         // Preserve the authored Asset identity and logical path (including
         // RML/CSS literal references), but read the selected locale's pinned
         // physical bytes and image sampling policy.

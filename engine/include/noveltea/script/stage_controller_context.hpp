@@ -1,7 +1,7 @@
 #pragma once
 
 #include "noveltea/core/spatial_stage.hpp"
-#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_messages.hpp"
@@ -58,10 +58,26 @@ public:
         std::function<bool(const core::AssetId&)> cursor_image_ready = {},
         std::shared_ptr<StageControllerTransientForest> transients = {}, ControllerSfx sfx = {},
         ControllerSfxRetire retire_sfx = {})
+        : StageControllerContext(owner, core::StageControllerResourceView(project),
+                                 std::move(cursor_image_ready), std::move(transients),
+                                 std::move(sfx), std::move(retire_sfx))
+    {
+    }
+
+    StageControllerContext(core::StageOccurrenceId owner, core::StageControllerResourceView project,
+                           std::function<bool(const core::AssetId&)> cursor_image_ready = {},
+                           std::shared_ptr<StageControllerTransientForest> transients = {},
+                           ControllerSfx sfx = {}, ControllerSfxRetire retire_sfx = {},
+                           bool preview = false)
         : m_owner(owner), m_project(project), m_cursor_image_ready(std::move(cursor_image_ready)),
           m_transients(std::move(transients)), m_sfx(std::move(sfx)),
-          m_retire_sfx(std::move(retire_sfx))
+          m_retire_sfx(std::move(retire_sfx)), m_preview(preview)
     {
+    }
+
+    [[nodiscard]] std::vector<core::MountedCompositionSignal> take_preview_signals()
+    {
+        return std::exchange(m_preview_signals, {});
     }
 
     void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
@@ -163,7 +179,7 @@ private:
     }
     core::StageOccurrenceId m_owner;
     bool m_retired = false;
-    const core::CompiledProject* m_project;
+    core::StageControllerResourceView m_project;
     const core::StageSnapshot* m_snapshot = nullptr;
     const core::StageEvaluationSamples* m_base_samples = nullptr;
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;
@@ -180,6 +196,8 @@ private:
     ControllerSfx m_sfx;
     ControllerSfxRetire m_retire_sfx;
     core::Diagnostics m_diagnostics;
+    bool m_preview = false;
+    std::vector<core::MountedCompositionSignal> m_preview_signals;
 };
 
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);

@@ -935,19 +935,24 @@ void ScriptRuntime::clear_project_modules() noexcept
 }
 
 core::Result<void, runtime::ScriptInvocationError>
-ScriptRuntime::prepare_project_modules(const core::CompiledProject& project)
+ScriptRuntime::prepare_controller_modules(std::span<const core::compiled::ScriptResource> scripts,
+                                          std::span<const core::compiled::AssetResource> assets,
+                                          const core::compiled::Localization& localization)
 {
     using Result = core::Result<void, runtime::ScriptInvocationError>;
     if (!is_initialized())
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", "project-modules"));
-
     clear_project_modules();
     m_impl->runtime_binding.capabilities.reset();
-    m_impl->localization = project.localization();
-    m_impl->runtime_locale = project.localization().default_locale;
-    synchronize_project_data_assets(project);
-    for (const auto& resource : project.scripts()) {
+    m_impl->localization = localization;
+    m_impl->runtime_locale = localization.default_locale;
+    m_impl->data_assets.clear();
+    for (const auto& asset : assets)
+        if (asset.kind == core::compiled::AssetKind::Data &&
+            core::is_json_data_asset_path(asset.path))
+            m_impl->data_assets.emplace(asset.id.text(), "project:/" + asset.path);
+    for (const auto& resource : scripts) {
         Impl::ProjectModule module;
         if (const auto* inline_source =
                 std::get_if<core::compiled::InlineLuaSource>(&resource.source)) {
@@ -958,6 +963,17 @@ ScriptRuntime::prepare_project_modules(const core::CompiledProject& project)
         }
         m_impl->project_modules.emplace(resource.id.text(), std::move(module));
     }
+    return Result::success();
+}
+
+core::Result<void, runtime::ScriptInvocationError>
+ScriptRuntime::prepare_project_modules(const core::CompiledProject& project)
+{
+    using Result = core::Result<void, runtime::ScriptInvocationError>;
+    auto prepared =
+        prepare_controller_modules(project.scripts(), project.assets(), project.localization());
+    if (!prepared)
+        return prepared;
     m_impl->bootstrap_module = project.bootstrap_module().text();
     for (std::size_t room_index = 0; room_index < project.rooms().size(); ++room_index) {
         const auto& room = project.rooms()[room_index];

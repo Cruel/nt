@@ -12,6 +12,7 @@ struct StageControllerFrameResult {
     std::vector<core::ControllerCommandBatchInput> batches;
     std::optional<core::CompleteStageActivityInput> activity_completion;
     core::Diagnostics diagnostics;
+    std::vector<core::MountedCompositionSignal> preview_signals;
     bool consumed = false;
 };
 
@@ -26,6 +27,13 @@ public:
                std::function<bool(const core::AssetId&)> cursor_image_ready = {},
                script::StageControllerTransientForest::Admission transient_admission = {},
                script::ControllerSfx sfx = {}, script::ControllerSfxRetire retire_sfx = {});
+    [[nodiscard]] core::Result<void, script::ScriptError>
+    initialize_preview(const core::StageControllerResourceCatalog& resources,
+                       const runtime::ScriptSourcePort& sources,
+                       std::function<void(const script::ScriptDebugMessage&)> sink = {},
+                       std::function<bool(const core::AssetId&)> cursor_image_ready = {},
+                       script::StageControllerTransientForest::Admission transient_admission = {},
+                       script::ControllerSfx sfx = {}, script::ControllerSfxRetire retire_sfx = {});
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     void reset() noexcept;
@@ -60,6 +68,12 @@ public:
     }
 
 private:
+    [[nodiscard]] core::Result<void, script::ScriptError> initialize_resources(
+        core::StageControllerResourceView resources, const runtime::ScriptSourcePort& sources,
+        std::function<void(const script::ScriptDebugMessage&)> sink,
+        std::function<bool(const core::AssetId&)> cursor_image_ready,
+        script::StageControllerTransientForest::Admission transient_admission,
+        script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx, bool preview);
     struct Occurrence {
         core::StageControllerAttachment attachment;
         script::ScriptEnvironmentHandle environment;
@@ -88,7 +102,8 @@ private:
     std::optional<PointerCapture> m_capture;
     std::optional<core::StageMountKey> m_activity_mount;
     script::ScriptRuntime m_scripts;
-    const core::CompiledProject* m_project = nullptr;
+    core::StageControllerResourceView m_project;
+    bool m_preview = false;
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;

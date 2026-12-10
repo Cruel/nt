@@ -315,6 +315,8 @@ std::optional<AnimationResource> decode_animation(Decoder&, const nlohmann::json
                                                   std::string_view);
 std::optional<Visual> decode_visual(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<LayoutResource> decode_layout(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<MaterialInterfaceResource> decode_material_interface(Decoder&, const nlohmann::json&,
+                                                                   const std::string&);
 std::optional<ScriptResource> decode_script(Decoder&, const nlohmann::json&, std::string_view);
 
 std::optional<Condition> decode_optional_condition(Decoder&, const nlohmann::json&,

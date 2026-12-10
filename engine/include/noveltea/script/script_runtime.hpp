@@ -134,6 +134,12 @@ public:
     certify_asset_source(std::string_view logical_path) override;
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
     prepare_project_modules(const core::CompiledProject& project) override;
+    // Standalone presentation VM: admit only the module and data catalogs,
+    // without registering any gameplay bootstrap or Room hook authority.
+    [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
+    prepare_controller_modules(std::span<const core::compiled::ScriptResource> scripts,
+                               std::span<const core::compiled::AssetResource> assets,
+                               const core::compiled::Localization& localization);
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
     run_project_bootstrap() override;
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>

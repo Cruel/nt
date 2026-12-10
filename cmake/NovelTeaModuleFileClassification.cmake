@@ -24,6 +24,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/execution_primitives.hpp
     engine/include/noveltea/core/feature_state.hpp
     engine/include/noveltea/core/feature_contract_graph.hpp
+    engine/include/noveltea/core/stage_controller_resources.hpp
     engine/include/noveltea/core/feature_view.hpp
     engine/include/noveltea/core/flow.hpp
     engine/include/noveltea/core/gameplay_pause.hpp

@@ -3,6 +3,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/render/material.hpp"
 
 #include <cstdint>
@@ -569,6 +570,12 @@ struct TypedEditorShaderPreviewDocument {
     EditorPreviewShaderVariant active_shader_variant = EditorPreviewShaderVariant::Glsl330;
 };
 
+// The projection contains no flow programs, mutable runtime state, or bootstrap.
+struct TypedFocusedControllerResources {
+    StageControllerResourceCatalog catalog;
+    TypedFocusedRoomQueryState queries;
+};
+
 struct TypedEditorStagePreviewDocument {
     TypedEditorAuthoredPreviewEnvironment environment;
     std::shared_ptr<const SpatialDefinitions> definitions;
@@ -588,6 +595,7 @@ struct TypedEditorStagePreviewDocument {
     // Non-text interactive documents may omit both fields.
     std::optional<compiled::Localization> localization;
     std::optional<compiled::Typography> typography;
+    std::optional<TypedFocusedControllerResources> controllers;
     struct CompositionContext {
         CompositionId composition;
         StageSpace space;

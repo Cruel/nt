@@ -1366,7 +1366,7 @@ StageControllerContext::spawn(core::StageNode root,
                               std::optional<core::StageOccurrenceId> parent)
 {
     const auto* controller = attachment<core::StageControllerAttachment>(resolve(m_owner));
-    if (!controller || !m_snapshot || !m_project || !m_project->spatial() || !m_transients)
+    if (!controller || !m_snapshot || !m_project || !m_project.spatial() || !m_transients)
         return transient_failure<core::StageOccurrenceId>("spatial.transient_unavailable",
                                                           "No live transient controller context");
     const auto target = parent.value_or(m_owner);
@@ -1374,7 +1374,7 @@ StageControllerContext::spawn(core::StageNode root,
         return transient_failure<core::StageOccurrenceId>("spatial.stale_node",
                                                           "Invalid transient parent");
     if (!resources.empty()) {
-        const auto* graph = m_project->feature_contract();
+        const auto* graph = m_project.feature_contract();
         if (!graph)
             return transient_failure<core::StageOccurrenceId>(
                 "spatial.resource_not_admitted", "Controller has no resource allowlist");
@@ -1391,7 +1391,7 @@ StageControllerContext::spawn(core::StageNode root,
             // Asset IDs in direct spawn options are image inputs; an admitted
             // Audio Asset cannot be reinterpreted as a sprite or mesh texture.
             if (const auto* asset = std::get_if<core::AssetId>(&resource)) {
-                const auto* record = m_project->find_asset(*asset);
+                const auto* record = m_project.find_asset(*asset);
                 if (!record || record->kind != core::compiled::AssetKind::Image)
                     return transient_failure<core::StageOccurrenceId>(
                         "spatial.resource_kind",
@@ -1399,7 +1399,7 @@ StageControllerContext::spawn(core::StageNode root,
             }
         }
     }
-    return m_transients->spawn(*m_project->spatial(), *m_snapshot, m_owner, target, std::move(root),
+    return m_transients->spawn(*m_project.spatial(), *m_snapshot, m_owner, target, std::move(root),
                                controller->max_transient_nodes);
 }
 
@@ -1430,15 +1430,15 @@ StageControllerContext::play_sfx(const core::AssetId& asset,
 {
     using Result = core::Result<void, core::Diagnostics>;
     const auto* controller = attachment<core::StageControllerAttachment>(resolve(m_owner));
-    if (!controller || !m_project || !m_sfx || !m_project->feature_contract())
+    if (!controller || !m_project || !m_sfx || !m_project.feature_contract())
         return transient_failure<void>("stage.sfx_unavailable", "No live SFX controller context");
-    const auto allowed = m_project->feature_contract()->controller_allowlist(*m_snapshot, m_owner);
+    const auto allowed = m_project.feature_contract()->controller_allowlist(*m_snapshot, m_owner);
     if (!allowed)
         return Result::failure(allowed.error());
     if (!allowed.value().admitted.contains(core::FeatureDependency{asset}))
         return transient_failure<void>("spatial.resource_not_admitted",
                                        "Controller SFX Asset is not admitted: " + asset.text());
-    const auto* resource = m_project->find_asset(asset);
+    const auto* resource = m_project.find_asset(asset);
     if (!resource || resource->kind != core::compiled::AssetKind::Audio)
         return transient_failure<void>("stage.sfx_asset_kind", "SFX requires an Audio Asset");
     auto result = m_sfx(m_owner, asset, clock.value_or(controller->clock), gain, pan);
@@ -1454,6 +1454,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     if (m_retired)
         return;
     m_activity_completion.reset();
+    m_preview_signals.clear();
     m_snapshot = &snapshot;
     m_base_samples = &samples;
     m_batch = std::move(batch);
@@ -1476,6 +1477,7 @@ void StageControllerContext::retire() noexcept
         return;
     m_retired = true;
     m_activity_completion.reset();
+    m_preview_signals.clear();
     end();
     if (m_retire_sfx)
         m_retire_sfx(m_owner);
@@ -1484,7 +1486,7 @@ void StageControllerContext::retire() noexcept
     m_writes.clear();
     m_cursor.reset();
     clear_input();
-    m_project = nullptr;
+    m_project = {};
     m_cursor_image_ready = {};
     m_sfx = {};
     m_retire_sfx = {};
@@ -1755,7 +1757,7 @@ std::optional<std::string> StageControllerContext::text_content(core::StageOccur
         return literal->value;
     if (m_project)
         if (const auto* message = std::get_if<core::MessageRef>(&text->content.source)) {
-            const auto& localization = m_project->localization();
+            const auto& localization = m_project.localization();
             const auto locale =
                 m_locale.empty() ? std::string_view(localization.default_locale) : m_locale;
             const auto realized = core::MessageRealizer(localization)
@@ -1828,7 +1830,7 @@ std::optional<MaterialType> StageControllerContext::material_type(core::StageOcc
 {
     const auto* application = material_application(resolve(id));
     const auto* interface = application && m_project
-                                ? m_project->find_material_interface(application->material)
+                                ? m_project.find_material_interface(application->material)
                                 : nullptr;
     if (!interface)
         return std::nullopt;
@@ -1968,6 +1970,13 @@ bool StageControllerContext::set_region_admission(core::StageOccurrenceId id,
 bool StageControllerContext::commit_transform(core::StageOccurrenceId id)
 {
     const auto* target = resolve(id);
+    if (m_preview) {
+        report_rejection(
+            {core::Diagnostic{.code = "editor_preview.controller_mutation_rejected",
+                              .message = "Preview Controllers cannot commit transforms.",
+                              .severity = core::ErrorSeverity::Warning}});
+        return false;
+    }
     if (!m_batch || !target || target->transient ||
         !target->key.address.composition_instances.empty())
         return false;
@@ -1983,7 +1992,7 @@ bool StageControllerContext::commit_transform(core::StageOccurrenceId id)
 const core::CompositionSignal* StageControllerContext::signal_contract(std::string_view name) const
 {
     const auto* owner = resolve(m_owner);
-    if (!owner || !m_project || !m_project->spatial())
+    if (!owner || !m_project || !m_project.spatial())
         return nullptr;
     auto key = owner->key;
     if (!owner->composition) {
@@ -1995,7 +2004,7 @@ const core::CompositionSignal* StageControllerContext::signal_contract(std::stri
     const auto* mount = core::mounted_stage_node(*m_snapshot, key);
     if (!mount || !mount->composition)
         return nullptr;
-    const auto& definitions = m_project->spatial()->compositions;
+    const auto& definitions = m_project.spatial()->compositions;
     const auto composition = definitions.find(*mount->composition);
     if (composition == definitions.end())
         return nullptr;
@@ -2011,10 +2020,8 @@ bool StageControllerContext::set_cursor(std::string name)
     constexpr std::array<std::string_view, 13> names{
         "default",     "pointer",   "text",      "wait",        "progress",    "crosshair", "move",
         "not-allowed", "ns-resize", "ew-resize", "nesw-resize", "nwse-resize", "none"};
-    if (name == "auto" || (std::ranges::find(names, name) == names.end() &&
-                           std::ranges::find(m_project->settings().cursors.named, name,
-                                             &core::compiled::NamedCursorDefinition::id) ==
-                               m_project->settings().cursors.named.end()))
+    if (name == "auto" ||
+        (std::ranges::find(names, name) == names.end() && !m_project.has_named_cursor(name)))
         return false;
     m_cursor = std::move(name);
     return true;
@@ -2023,9 +2030,9 @@ bool StageControllerContext::set_cursor(std::string name)
 bool StageControllerContext::set_cursor_image(core::AssetId asset, std::optional<std::uint32_t> x,
                                               std::optional<std::uint32_t> y)
 {
-    if (!resolve(m_owner) || !m_project || !m_project->feature_contract())
+    if (!resolve(m_owner) || !m_project || !m_project.feature_contract())
         return false;
-    const auto* image = m_project->find_asset(asset);
+    const auto* image = m_project.find_asset(asset);
     if (!image || image->kind != core::compiled::AssetKind::Image || !image->width ||
         !image->height || *image->width == 0 || *image->height == 0 ||
         x.has_value() != y.has_value())
@@ -2034,7 +2041,7 @@ bool StageControllerContext::set_cursor_image(core::AssetId asset, std::optional
     const auto hotspot_y = y.value_or(*image->height / 2);
     if (hotspot_x >= *image->width || hotspot_y >= *image->height)
         return false;
-    const auto allowed = m_project->feature_contract()->controller_allowlist(*m_snapshot, m_owner);
+    const auto allowed = m_project.feature_contract()->controller_allowlist(*m_snapshot, m_owner);
     if (!allowed || !allowed.value().admitted.contains(core::FeatureDependency{asset}))
         return false;
     if (m_cursor_image_ready && !m_cursor_image_ready(asset))
@@ -2054,15 +2061,19 @@ bool StageControllerContext::clear_cursor() noexcept
 bool StageControllerContext::emit_signal(std::string name, core::CompositionInputs payload)
 {
     const auto* owner = resolve(m_owner);
-    if (!owner || !m_batch || !m_project)
+    if (!owner || (!m_batch && !m_preview) || !m_project)
         return false;
     core::CompositionSignalEmission emission{std::move(name), {}};
     for (auto& [key, value] : payload)
         emission.payload.emplace(key, std::move(value));
     auto mounted = core::resolve_mounted_composition_signal(*m_snapshot, owner->key, emission,
                                                             owner->composition.has_value());
-    if (!mounted || !core::validate_mounted_composition_signal(*m_project, *m_snapshot, *mounted))
+    if (!mounted || !core::validate_mounted_composition_signal(m_project, *m_snapshot, *mounted))
         return false;
+    if (m_preview) {
+        m_preview_signals.push_back(std::move(*mounted));
+        return true;
+    }
     return static_cast<bool>(m_batch->append(std::move(*mounted)));
 }
 

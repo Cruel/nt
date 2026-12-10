@@ -560,6 +560,68 @@ data:
                     "Working Typography deletion was rejected.");
         }
         {
+            Fixture controller_fixture(argv[1]);
+            const auto controller_root = controller_fixture.directory / "project";
+            const auto controller_session =
+                authoring::ProjectSession::open_editor(controller_root, error);
+            require(controller_session != nullptr, error);
+            const auto edit = controller_session->patch(
+                controller_session->working_revision(),
+                {{authoring::RoomPatch::Operation::Add, "/stages/layered/data/nodes/0/controller",
+                  R"({"script":{"$ref":{"collection":"scripts","id":"bootstrap"}},"fixedStepMs":10})"}});
+            require(edit.accepted && edit.snapshot.valid,
+                    "Working Stage Controller attachment was rejected: " + edit.error);
+            const auto admitted = controller_session->prepare_focused_working(
+                controller_session->working_revision(), "stage", "layered", "", {}, true);
+            require(admitted.accepted, admitted.error);
+            cli::FocusedStageOptions live{.id = "layered", .request_id = "controller-live"};
+            live.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto candidate = cli::prepare_focused_stage(
+                admitted, controller_root, controller_fixture.directory / "private", live);
+            require(candidate.prepared.has_value(), candidate.diagnostics.empty()
+                                                        ? "Controller preview preparation failed."
+                                                        : candidate.diagnostics.front().message);
+            const auto& data = candidate.prepared->request_wire.at("data");
+            require(data.contains("controllerResources") && data.contains("localization"),
+                    "Interactive Controller preview omitted its execution catalog.");
+            auto decoded = core::editor::decode_editor_stage_preview_document_text(data.dump());
+            require(decoded && decoded.value().controllers &&
+                        decoded.value().controllers->catalog.graph.has_value(),
+                    "Controller catalog did not decode into a validated dependency graph.");
+            const auto& catalog = decoded.value().controllers->catalog;
+            const auto script = std::ranges::find_if(catalog.scripts, [](const auto& script) {
+                return script.id.text() == "bootstrap";
+            });
+            require(script != catalog.scripts.end(), "Controller Script Module was not retained.");
+            require(std::ranges::any_of(candidate.prepared->request.resources,
+                                        [](const auto& resource) {
+                                            return resource.logical_path ==
+                                                       "project:/scripts/bootstrap.lua" &&
+                                                   resource.kind == "lua";
+                                        }),
+                    "Controller Script source was not pinned.");
+            auto malformed = data;
+            malformed["controllerResources"]["scripts"] = nlohmann::json::array();
+            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+                    "Controller preview admitted a missing Script Module.");
+            malformed = data;
+            malformed["controllerResources"]["variables"].push_back(
+                {{"id", "invalid"}, {"type", "unknown"}, {"value", nullptr}});
+            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+                    "Controller preview admitted an unknown Global Property type.");
+            malformed = data;
+            malformed["controllerResources"]["bootstrap"] = "bootstrap";
+            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+                    "Controller preview admitted bootstrap execution authority.");
+            const auto static_dir = controller_fixture.directory / "static";
+            fs::create_directory(static_dir);
+            const auto neutral =
+                cli::prepare_focused_stage(admitted, controller_root, static_dir, options);
+            require(neutral.prepared &&
+                        !neutral.prepared->request_wire.at("data").contains("controllerResources"),
+                    "Static rendering received live Controller execution authority.");
+        }
+        {
             const auto interactive_dir = fixture.directory / "interactive";
             fs::create_directory(interactive_dir);
             cli::FocusedStageOptions live{.id = "layered", .request_id = "live"};

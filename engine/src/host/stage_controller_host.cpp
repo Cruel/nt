@@ -104,16 +104,44 @@ core::Result<void, script::ScriptError> StageControllerHost::initialize(
     script::StageControllerTransientForest::Admission transient_admission,
     script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx)
 {
+    return initialize_resources(core::StageControllerResourceView(&project), sources,
+                                std::move(sink), std::move(cursor_image_ready),
+                                std::move(transient_admission), std::move(sfx),
+                                std::move(retire_sfx), false);
+}
+
+core::Result<void, script::ScriptError> StageControllerHost::initialize_preview(
+    const core::StageControllerResourceCatalog& resources, const runtime::ScriptSourcePort& sources,
+    std::function<void(const script::ScriptDebugMessage&)> sink,
+    std::function<bool(const core::AssetId&)> cursor_image_ready,
+    script::StageControllerTransientForest::Admission transient_admission,
+    script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx)
+{
+    return initialize_resources(core::StageControllerResourceView(&resources), sources,
+                                std::move(sink), std::move(cursor_image_ready),
+                                std::move(transient_admission), std::move(sfx),
+                                std::move(retire_sfx), true);
+}
+
+core::Result<void, script::ScriptError> StageControllerHost::initialize_resources(
+    core::StageControllerResourceView resources, const runtime::ScriptSourcePort& sources,
+    std::function<void(const script::ScriptDebugMessage&)> sink,
+    std::function<bool(const core::AssetId&)> cursor_image_ready,
+    script::StageControllerTransientForest::Admission transient_admission,
+    script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx, bool preview)
+{
     reset();
     m_scripts.set_debug_sink(std::move(sink));
     auto initialized = m_scripts.initialize({&sources});
     if (!initialized)
         return initialized;
-    auto prepared = m_scripts.prepare_project_modules(project);
+    auto prepared = m_scripts.prepare_controller_modules(resources.scripts(), resources.assets(),
+                                                         resources.localization());
     if (!prepared)
         reset();
     else {
-        m_project = &project;
+        m_project = resources;
+        m_preview = preview;
         m_cursor_image_ready = std::move(cursor_image_ready);
         m_transient_admission = std::move(transient_admission);
         m_transients =
@@ -132,7 +160,8 @@ void StageControllerHost::reset() noexcept
         occurrence.context->retire();
     m_occurrences.clear();
     m_samples.clear();
-    m_project = nullptr;
+    m_project = {};
+    m_preview = false;
     m_cursor_image_ready = {};
     m_transients.reset();
     m_transient_admission = {};
@@ -212,7 +241,7 @@ std::optional<bool> StageControllerHost::invoke(
          .result_kind = runtime::ScriptInvocationResultKind::Boolean,
          .asset_path = std::nullopt},
         issuer,
-        (read_only || snapshot.activity)
+        (m_preview || read_only || snapshot.activity)
             ? std::nullopt
             : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
         occurrence.context, &snapshot, &samples);
@@ -248,6 +277,10 @@ std::optional<bool> StageControllerHost::invoke(
             node, attachment, "stage.controller_fault", invoked.error().message));
         return std::nullopt;
     }
+    auto signals = occurrence.context->take_preview_signals();
+    result.preview_signals.insert(result.preview_signals.end(),
+                                  std::make_move_iterator(signals.begin()),
+                                  std::make_move_iterator(signals.end()));
     auto& value = invoked.value();
     if (auto terminal = occurrence.context->take_activity_completion()) {
         if (primary) {
@@ -328,7 +361,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                                         : script::ScriptEnvironmentHandle{},
                                             std::make_shared<script::StageControllerContext>(
                                                 node.occurrence, m_project, m_cursor_image_ready,
-                                                m_transients, m_sfx, m_retire_sfx),
+                                                m_transients, m_sfx, m_retire_sfx, m_preview),
                                             {},
                                             !environment})
                         .first;

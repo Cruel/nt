@@ -1729,3 +1729,19 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 These are for the local development editor preview. The engine preview still
 uses the normal Emscripten/bgfx canvas path.
+
+### Detached Controller resource catalog
+
+Interactive Stage and Composition documents containing Controllers may include a
+`controllerResources` projection. It is prepared from the admitted working
+snapshot, and travels inside the existing opaque focused-document `data`
+envelope. It includes compiled Asset, Script Module, Layout and Material
+interface declarations, scalar Global Property query values and definition
+summaries present in the admitted focused dependency closure, and named cursor IDs.
+Message-valued Properties and the full initial-world query projection are not
+provided by this catalog. Localization and spatial definitions are shared
+with the document's render data. The native decoder rebuilds the canonical
+feature-contract graph and rejects missing Controller Script Modules; the catalog
+does not grant gameplay mutations or bootstrap execution authority. Static CLI
+render documents never receive this execution catalog. Its presence alone does
+not mount or tick a Controller.

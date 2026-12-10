@@ -991,7 +991,9 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                         param.contains("value") && param.at("value").is_number() ? param.at("value")
                                                                                  : Json(0.0);
             }
-        Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
+        Json interface {
+            {"id", id}, {"role", preset->at("role")}, { "parameters", parameters }
+        };
         if (preset->at("role") == "transition") {
             Json textures = Json::object();
             for (auto it = chain.rbegin(); it != chain.rend(); ++it)
@@ -1576,6 +1578,8 @@ Json effective_focused_authoring_record(const Json& project, const std::string& 
     return effective_record(project, collection.substr(0, collection.size() - 1),
                             project.at(collection).at(id));
 }
+
+Json lower_focused_material_interfaces(const Json& project) { return material_interfaces(project); }
 
 Json lower_focused_material_application(const Json& application)
 {
