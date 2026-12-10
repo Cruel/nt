@@ -257,4 +257,5 @@ been verified, including an Asset referenced only by an Unlock. Adding
 profile declarations preserves the recomputed Save Contract hash.
 Automatic advancement and Skip control integration belong to #764;
 cross-feature Feature Lab and browser reload certification belong to #767.
-The complete graphical player smoke remains unverified.
+The focused graphical player smoke also verifies that a packaged first
+launch initializes the V1 registry, settings and progression documents.
