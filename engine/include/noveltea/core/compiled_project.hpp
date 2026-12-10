@@ -1990,6 +1990,28 @@ struct UnmountStageInstruction {
     ScenePresentationOwner owner;
     StageMountSlotId slot;
 };
+struct StageActivityGlobalInput {
+    PropertyId property;
+};
+struct StageActivitySceneInput {
+    SceneInputId input;
+};
+using StageActivityInputSource =
+    std::variant<CompositionValue, StageActivityGlobalInput, StageActivitySceneInput>;
+struct StageActivityOutcomeBranch {
+    SceneStepId target;
+    std::optional<PropertyId> payload_property;
+};
+struct RunStageActivityInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    StageId stage;
+    std::optional<NormalizedRect> bounds;
+    std::map<std::string, StageActivityInputSource> inputs;
+    std::map<std::string, StageActivityOutcomeBranch> outcomes;
+    std::optional<SceneStepId> on_cancel;
+    std::optional<SceneStepId> on_fault;
+};
 using SceneInstruction =
     std::variant<SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
                  StartDetachedSceneInstruction, CallDialogueSceneInstruction,
@@ -2002,7 +2024,7 @@ using SceneInstruction =
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
-                 MountStageInstruction, UnmountStageInstruction>;
+                 MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

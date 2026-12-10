@@ -1323,7 +1323,8 @@ void GameHost::finalize_runtime_dispatch(
         if (std::holds_alternative<core::ReplayPlaybackInput>(input)) {
             std::erase_if(m_pending_runtime_inputs, [](const PendingGameHostInput& pending) {
                 const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&pending.input);
-                return batch && !batch->replay_ordinal;
+                return (batch && !batch->replay_ordinal) ||
+                       std::holds_alternative<core::CompleteStageActivityInput>(pending.input);
             });
             clear_stage_controller_input();
         }
@@ -1409,10 +1410,24 @@ bool GameHost::advance(GameHostAdvanceInput input)
                 m_dependencies.script_debug_sink, [this](const core::AssetId& asset) {
                     return m_dependencies.runtime_ui.controller_cursor_image_ready(asset);
                 });
-            if (!initialized)
+            if (!initialized) {
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                            one({.code = "stage.controller_vm_initialization",
                                                 .message = initialized.error().message}));
+                m_stage_controllers.reset();
+                if (snapshot->activity && !m_running_game->session().controller_replay_active()) {
+                    const auto& activity = *snapshot->activity;
+                    enqueue_runtime_input(
+                        core::CompleteStageActivityInput{activity.session,
+                                                         activity.owner,
+                                                         activity.handle,
+                                                         core::StageActivitySettlement::Faulted,
+                                                         {},
+                                                         {},
+                                                         {}});
+                    (void)dispatch_pending_runtime_inputs();
+                }
+            }
         }
         if (m_stage_controllers) {
             if (m_runtime_layouts.evaluate_input_policy().gameplay ==
@@ -1430,6 +1445,8 @@ bool GameHost::advance(GameHostAdvanceInput input)
             if (!m_running_game->session().controller_replay_active())
                 for (auto& batch : frame.batches)
                     enqueue_runtime_input(std::move(batch));
+            if (frame.activity_completion && !m_running_game->session().controller_replay_active())
+                enqueue_runtime_input(std::move(*frame.activity_completion));
             (void)dispatch_pending_runtime_inputs();
         }
     } else if (m_stage_controllers)
@@ -1492,6 +1509,8 @@ bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool dow
     if (!m_running_game->session().controller_replay_active())
         for (auto& batch : result.batches)
             enqueue_runtime_input(std::move(batch));
+    if (result.activity_completion && !m_running_game->session().controller_replay_active())
+        enqueue_runtime_input(std::move(*result.activity_completion));
     return result.consumed;
 }
 
@@ -1527,6 +1546,8 @@ bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,
     if (!m_running_game->session().controller_replay_active())
         for (auto& batch : result.batches)
             enqueue_runtime_input(std::move(batch));
+    if (result.activity_completion && !m_running_game->session().controller_replay_active())
+        enqueue_runtime_input(std::move(*result.activity_completion));
     return result.consumed;
 }
 
@@ -1553,6 +1574,9 @@ bool GameHost::dispatch_pending_runtime_inputs()
                 std::get_if<core::ControllerCommandBatchInput>(&pending_input.input);
             batch && !batch->replay_ordinal && m_running_game->session().controller_replay_active())
             continue;
+        if (std::holds_alternative<core::CompleteStageActivityInput>(pending_input.input) &&
+            m_running_game->session().controller_replay_active())
+            continue;
         // Unscaled finite operations can cross markers while a Composition
         // cut awaits mandatory resources. Preserve their FIFO order and
         // delivery token until the candidate has settled.
@@ -1560,7 +1584,8 @@ bool GameHost::dispatch_pending_runtime_inputs()
             ((m_runtime_presentation.mandatory_assets_pending() ||
               !m_running_game->session().controller_snapshot_settled()) &&
              (std::holds_alternative<core::CompositionSignalInput>(pending_input.input) ||
-              std::holds_alternative<core::ControllerCommandBatchInput>(pending_input.input)))) {
+              std::holds_alternative<core::ControllerCommandBatchInput>(pending_input.input) ||
+              std::holds_alternative<core::CompleteStageActivityInput>(pending_input.input)))) {
             defer_remaining = true;
             deferred.push_back(std::move(pending_input));
             continue;

@@ -74,6 +74,7 @@ export const sceneStepTypeValues = [
   'set-layout',
   'mount-stage',
   'unmount-stage',
+  'run-stage-activity',
   'material-parameter',
   'postprocess-effect',
   'stage-motion',
@@ -474,6 +475,29 @@ const unmountStageStepSchema = strict({
   owner: z.enum(scenePresentationOwnerValues),
   slotId: entityIdSchema,
 });
+const runStageActivityStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('run-stage-activity'),
+  stage: stageRefSchema,
+  bounds: stageMountOptionsShape.bounds,
+  inputs: z.record(
+    z.string().min(1),
+    z.union([
+      strict({ literal: compositionSchemas.values.valueType }),
+      strict({ globalProperty: variableRefSchema }),
+      strict({ sceneInput: entityIdSchema }),
+    ]),
+  ),
+  outcomes: z.record(
+    z.string().min(1),
+    strict({
+      targetStepId: entityIdSchema,
+      payloadProperty: variableRefSchema.optional(),
+    }),
+  ),
+  onCancel: entityIdSchema.optional(),
+  onFault: entityIdSchema.optional(),
+});
 const materialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('background') }),
   strict({
@@ -648,6 +672,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setLayoutStepSchema,
   mountStageStepSchema,
   unmountStageStepSchema,
+  runStageActivityStepSchema,
   materialParameterStepSchema,
   postprocessEffectStepSchema,
   stageMotionStepSchema,
@@ -902,6 +927,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
       };
     case 'unmount-stage':
       return { ...common, type, owner: 'invocation', slotId: 'overlay' };
+    case 'run-stage-activity':
+      return {
+        ...common,
+        type,
+        stage: { $ref: { collection: 'stages', id: 'stage' } },
+        inputs: {},
+        outcomes: {},
+      };
     case 'material-parameter':
       return {
         ...common,

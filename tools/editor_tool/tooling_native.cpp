@@ -884,6 +884,20 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         editor::TypedPlaybackStepReport report;
         report.index = step.index;
         const auto& input = std::get<RuntimeInputMessage>(step.input);
+        // The modal entry cursor is a real outer transaction boundary. A mock
+        // must not settle the blocker in the same transaction that enters it.
+        if (std::holds_alternative<MockStageActivityOutcomeInput>(input)) {
+            auto entered = session().dispatch(RuntimeInputMessage{AdvanceTimeInput{}});
+            settle_headless_presentation(entered);
+            if (entered.publication)
+                final_publication = std::move(entered.publication);
+            if (entered.disposition == noveltea::runtime::RuntimeInputDisposition::Failed ||
+                diagnostics_have_errors(entered.diagnostics))
+                passed = false;
+            all_events.insert(all_events.end(), entered.events.begin(), entered.events.end());
+            all_diagnostics.insert(all_diagnostics.end(), entered.diagnostics.begin(),
+                                   entered.diagnostics.end());
+        }
         if (step.verify_clickable || json_access::value_or(request, "verifySpatial", false))
             report.pre_action_spatial = editor::verify_playback_action(input, session());
         const bool unreachable =

@@ -444,6 +444,99 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (!kind || !id || !condition_ok)
         return std::nullopt;
 #define SCENE_FIELDS(...) decoder.object(value, pointer, {"condition", "id", "kind", __VA_ARGS__})
+    if (*kind == "run-stage-activity") {
+        if (!SCENE_FIELDS("stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"))
+            return std::nullopt;
+        const auto* stage_value = decoder.member(value, "stage", pointer);
+        auto stage = stage_value
+                         ? decode_reference<StageId>(decoder, *stage_value,
+                                                     pointer_child(pointer, "stage"), "stage")
+                         : std::nullopt;
+        if (!stage)
+            return std::nullopt;
+        RunStageActivityInstruction result{*id, std::move(condition), *stage, {}, {}, {}, {}, {}};
+        if (const auto* bounds = json_access::member(value, "bounds")) {
+            const auto path = pointer_child(pointer, "bounds");
+            if (!decoder.object(*bounds, path, {"x", "y", "width", "height"}))
+                return std::nullopt;
+            const auto coordinate = [&](const char* name) -> std::optional<double> {
+                const auto* item = decoder.member(*bounds, name, path);
+                return item ? decoder.finite_number(*item, pointer_child(path, name))
+                            : std::nullopt;
+            };
+            auto x = coordinate("x"), y = coordinate("y"), width = coordinate("width"),
+                 height = coordinate("height");
+            if (!x || !y || !width || !height)
+                return std::nullopt;
+            result.bounds = NormalizedRect{*x, *y, *width, *height};
+        }
+        const auto* inputs = decoder.member(value, "inputs", pointer);
+        const auto* outcomes = decoder.member(value, "outcomes", pointer);
+        if (!inputs || !inputs->is_object() || !outcomes || !outcomes->is_object()) {
+            decoder.error(k_code_type, "Activity inputs and outcomes must be objects.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        for (const auto& [name, source] : inputs->items()) {
+            const auto path = pointer_child(pointer_child(pointer, "inputs"), name);
+            if (!source.is_object() || source.size() != 1) {
+                decoder.error(k_code_type, "Expected one Activity input source.", path);
+                return std::nullopt;
+            }
+            if (const auto* literal = json_access::member(source, "literal")) {
+                auto decoded =
+                    decode_composition_value(decoder, *literal, pointer_child(path, "literal"));
+                if (!decoded)
+                    return std::nullopt;
+                result.inputs.emplace(name, std::move(*decoded));
+            } else if (const auto* property = json_access::member(source, "globalProperty")) {
+                auto decoded = decode_reference<PropertyId>(
+                    decoder, *property, pointer_child(path, "globalProperty"), "property");
+                if (!decoded)
+                    return std::nullopt;
+                result.inputs.emplace(name, StageActivityGlobalInput{*decoded});
+            } else if (const auto* input = json_access::member(source, "sceneInput")) {
+                auto decoded = decoder.id<SceneInputId>(*input, pointer_child(path, "sceneInput"));
+                if (!decoded)
+                    return std::nullopt;
+                result.inputs.emplace(name, StageActivitySceneInput{*decoded});
+            } else {
+                decoder.error(k_code_variant, "Unknown Activity input source.", path);
+                return std::nullopt;
+            }
+        }
+        for (const auto& [name, branch] : outcomes->items()) {
+            const auto path = pointer_child(pointer_child(pointer, "outcomes"), name);
+            if (!decoder.object(branch, path, {"targetInstructionId", "payloadProperty"}))
+                return std::nullopt;
+            const auto* target = decoder.member(branch, "targetInstructionId", path);
+            auto decoded =
+                target
+                    ? decoder.id<SceneStepId>(*target, pointer_child(path, "targetInstructionId"))
+                    : std::nullopt;
+            if (!decoded)
+                return std::nullopt;
+            StageActivityOutcomeBranch output{*decoded, {}};
+            if (const auto* property = json_access::member(branch, "payloadProperty")) {
+                auto binding = decode_reference<PropertyId>(
+                    decoder, *property, pointer_child(path, "payloadProperty"), "property");
+                if (!binding)
+                    return std::nullopt;
+                output.payload_property = *binding;
+            }
+            result.outcomes.emplace(name, std::move(output));
+        }
+        for (const auto& [name, target] :
+             {std::pair{"onCancel", &result.on_cancel}, {"onFault", &result.on_fault}}) {
+            if (const auto* field = json_access::member(value, name)) {
+                auto decoded = decoder.id<SceneStepId>(*field, pointer_child(pointer, name));
+                if (!decoded)
+                    return std::nullopt;
+                *target = *decoded;
+            }
+        }
+        return result;
+    }
     if (*kind == "mount-stage" || *kind == "unmount-stage") {
         if (*kind == "mount-stage")
             SCENE_FIELDS("owner", "slotId", "stage", "order", "bounds", "visible", "admitsInput",

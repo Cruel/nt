@@ -6,6 +6,7 @@ export const testSourceStepPayloads: Partial<
 > = {
   'dialogue-choice': { key: 'dialogueChoice', fields: ['edgeId'] },
   'scene-choice': { key: 'sceneChoice', fields: ['optionId'] },
+  'stage-activity-outcome': { key: 'stageActivityOutcome', fields: ['outcome'] },
   navigate: { key: 'navigate', fields: ['exitId'] },
   'ui-click': { key: 'uiClick', fields: ['selector'] },
   save: { key: 'saveSlot', fields: ['slotId'] },

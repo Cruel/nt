@@ -243,6 +243,9 @@ public:
         m_scene_event_audio_operation_checker = std::move(audio);
     }
     [[nodiscard]] core::Result<bool, core::Diagnostics> resume_scene_semantic_wait_if_ready();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    complete_stage_activity(const core::CompleteStageActivityInput& input);
+    [[nodiscard]] core::Result<void, core::Diagnostics> fail_stage_activity_entry();
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     consume_layout_signal_wait(const core::LayoutSignalInput& input);
     [[nodiscard]] core::Result<bool, core::Diagnostics>

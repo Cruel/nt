@@ -141,7 +141,7 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
             return;
         const auto kind = core::flow_blocker_kind(*blocker);
         if (kind == core::FlowBlockerKind::Presentation || kind == core::FlowBlockerKind::Audio ||
-            kind == core::FlowBlockerKind::Script) {
+            kind == core::FlowBlockerKind::Script || kind == core::FlowBlockerKind::StageActivity) {
             const auto owner = core::flow_blocker_owner(*blocker);
             add_barrier_issue(
                 issues, core::CheckpointReadinessReason::FlowStateNotSerializable,
@@ -337,6 +337,18 @@ void RuntimeCheckpointService::fulfill_deferred_autosave()
         m_pending_deferred_autosave.reset();
         m_deferred_autosave_target.reset();
     }
+}
+
+void RuntimeCheckpointService::fail_deferred_activity_save()
+{
+    if (!m_pending_deferred_autosave)
+        return;
+    m_completed_save_outcomes.emplace_back(core::CheckpointSaveFailed{
+        core::TypedSaveSlotId::autosave(), core::CheckpointSaveFailureStage::Capture,
+        checkpoint_error("checkpoint.activity_fault",
+                         "Deferred Save cannot capture an unhandled Stage Activity fault.")});
+    m_pending_deferred_autosave.reset();
+    m_deferred_autosave_target.reset();
 }
 
 core::Diagnostics

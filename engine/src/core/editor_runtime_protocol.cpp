@@ -1411,6 +1411,43 @@ decode_input_object(const nlohmann::json& document, const EditorRuntimeProtocolL
         auto id = id_field<SceneChoiceOptionId>(*input, "option", diagnostics, path, limits);
         if (id)
             return success(SelectSceneChoiceInput{std::move(*id)});
+    } else if (*type == "stage-activity-outcome" && !require_envelope) {
+        exact_fields(*input, {"type", "outcome", "payload", "expectInputs"}, diagnostics, path);
+        auto outcome = string_field(*input, "outcome", diagnostics, path, limits);
+        std::optional<CompositionValue> payload;
+        std::optional<CompositionInputs> expected;
+        compiled::wire::detail::Decoder decoder("stage-activity-outcome");
+        if (const auto field = input->find("payload"); field != input->end()) {
+            if (!field->is_boolean() && !field->is_number() && !field->is_string())
+                diagnostics.push_back(error("editor_protocol.invalid_value",
+                                            "Activity outcome payload must be a scalar.",
+                                            std::string(path) + "/payload"));
+            else
+                payload = compiled::wire::detail::decode_composition_value(
+                    decoder, *field, std::string(path) + "/payload");
+        }
+        if (const auto field = input->find("expectInputs"); field != input->end()) {
+            if (!field->is_object())
+                diagnostics.push_back(error("editor_protocol.invalid_value",
+                                            "Activity expected inputs must be an object.",
+                                            std::string(path) + "/expectInputs"));
+            else {
+                expected.emplace();
+                for (const auto& [name, value] : field->items())
+                    if (auto decoded = compiled::wire::detail::decode_composition_value(
+                            decoder, value, std::string(path) + "/expectInputs/" + name))
+                        expected->emplace(name, std::move(*decoded));
+            }
+        }
+        auto errors = decoder.take_diagnostics();
+        diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+        if (outcome && outcome->empty())
+            diagnostics.push_back(error("editor_protocol.invalid_value",
+                                        "Activity outcome must not be empty.",
+                                        std::string(path) + "/outcome"));
+        if (outcome && diagnostics.empty())
+            return success(MockStageActivityOutcomeInput{std::move(*outcome), std::move(payload),
+                                                         std::move(expected)});
     } else if (*type == "navigate") {
         exact_fields(*input, {"type", "exit"}, diagnostics, path);
         auto id = id_field<RoomExitId>(*input, "exit", diagnostics, path, limits);

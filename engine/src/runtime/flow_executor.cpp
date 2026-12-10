@@ -433,6 +433,13 @@ Result<void, Diagnostics> FlowExecutor::validate_position(const FlowFrame& frame
                            (!pending->next_step || has_scene_step(*scene, *pending->next_step));
                 if (!candidate->next_step)
                     return false;
+                if (std::holds_alternative<SceneActivityPreEntryPosition>(candidate->substate))
+                    return std::ranges::any_of(
+                        scene->program.instructions, [&](const auto& instruction) {
+                            const auto* activity =
+                                std::get_if<compiled::RunStageActivityInstruction>(&instruction);
+                            return activity && activity->id == *candidate->next_step;
+                        });
                 const auto* instruction =
                     find_scene_choice_instruction(*scene, *candidate->next_step);
                 if (instruction == nullptr)

@@ -4580,6 +4580,7 @@ private:
                                           std::is_same_v<T, WaitInputInstruction> ||
                                           std::is_same_v<T, WaitOperationInstruction> ||
                                           std::is_same_v<T, WaitAudioInstruction> ||
+                                          std::is_same_v<T, RunStageActivityInstruction> ||
                                           std::is_same_v<T, WaitLayoutSignalInstruction> ||
                                           std::is_same_v<T, WaitCompositionSignalInstruction>)
                                 return false;
@@ -5055,6 +5056,152 @@ private:
                             }
                             if (instruction.prompt)
                                 validate_text(*instruction.prompt, instruction_path + "/prompt");
+                        } else if constexpr (std::is_same_v<T, RunStageActivityInstruction>) {
+                            const auto* spatial = m_input.spatial.get();
+                            const Stage* stage = nullptr;
+                            if (spatial) {
+                                const auto found = spatial->stages.find(instruction.stage);
+                                if (found != spatial->stages.end())
+                                    stage = &found->second;
+                            }
+                            const auto* primary =
+                                stage ? find_stage_activity_controller(*stage) : nullptr;
+                            if (!stage || !valid_dynamic_stage_target(*stage) || !primary ||
+                                stage->outputs.empty() ||
+                                !std::ranges::all_of(stage->outputs, [](const auto& output) {
+                                    return std::holds_alternative<ViewportOutput>(output.target);
+                                })) {
+                                error("stage.invalid_activity_target",
+                                      "Activity requires a standalone viewport Stage with exactly "
+                                      "one primary controller.",
+                                      instruction_path + "/stage");
+                                return;
+                            }
+                            const auto& contract = *primary->activity_contract;
+                            const auto property_type = [](const PropertyDefinition& definition)
+                                -> std::optional<CompositionInputType> {
+                                using K = CompositionInputKind;
+                                return std::visit(
+                                    [](const auto& type) -> std::optional<CompositionInputType> {
+                                        using P = std::decay_t<decltype(type)>;
+                                        if constexpr (std::is_same_v<P, BooleanPropertyType>)
+                                            return CompositionInputType{K::Boolean};
+                                        else if constexpr (std::is_same_v<P, IntegerPropertyType>)
+                                            return CompositionInputType{K::Integer};
+                                        else if constexpr (std::is_same_v<P, NumberPropertyType>)
+                                            return CompositionInputType{K::Number};
+                                        else if constexpr (std::is_same_v<P, StringPropertyType>)
+                                            return CompositionInputType{K::String};
+                                        else if constexpr (std::is_same_v<P, EnumPropertyType>)
+                                            return CompositionInputType{K::Enum, type.values};
+                                        else
+                                            return std::nullopt;
+                                    },
+                                    definition.value_type());
+                            };
+                            CompositionAssetKinds asset_kinds;
+                            for (const auto& asset : m_input.assets)
+                                asset_kinds.emplace(asset.id, asset.kind);
+                            const auto check_target = [&](const SceneStepId& target,
+                                                          const std::string& field) {
+                                if (!steps.contains(target))
+                                    error("compiled_project.unresolved_nested_reference",
+                                          "Activity branch target is missing.",
+                                          instruction_path + field);
+                            };
+                            if (contract.inputs.size() != instruction.inputs.size())
+                                error("stage.activity_input_mismatch",
+                                      "Activity inputs must match its contract.",
+                                      instruction_path + "/inputs");
+                            for (const auto& [name, source] : instruction.inputs) {
+                                const auto declaration = contract.inputs.find(name);
+                                const auto path = instruction_path + "/inputs/" + name;
+                                if (declaration == contract.inputs.end()) {
+                                    error("stage.activity_input_mismatch",
+                                          "Unknown Activity input.", path);
+                                    continue;
+                                }
+                                if (const auto* literal = std::get_if<CompositionValue>(&source)) {
+                                    if (!validate_composition_value(declaration->second, *literal,
+                                                                    path, &asset_kinds))
+                                        error("stage.activity_input_mismatch",
+                                              "Activity input has the wrong type.", path);
+                                } else if (const auto* global =
+                                               std::get_if<StageActivityGlobalInput>(&source)) {
+                                    const auto* definition = property(global->property);
+                                    const auto source_type =
+                                        definition ? property_type(*definition) : std::nullopt;
+                                    if (!definition || !definition->is_global() || !source_type ||
+                                        !composition_type_assignable(*source_type,
+                                                                     declaration->second))
+                                        error(
+                                            "stage.activity_input_mismatch",
+                                            "Activity input requires a compatible Global Property.",
+                                            path);
+                                } else {
+                                    const auto& input = std::get<StageActivitySceneInput>(source);
+                                    const auto found = std::ranges::find(scene.inputs, input.input,
+                                                                         &SceneInputDefinition::id);
+                                    const auto source_type =
+                                        [&]() -> std::optional<CompositionInputType> {
+                                        if (found == scene.inputs.end())
+                                            return std::nullopt;
+                                        using K = CompositionInputKind;
+                                        switch (found->type) {
+                                        case SceneInputType::Boolean:
+                                            return CompositionInputType{K::Boolean};
+                                        case SceneInputType::Integer:
+                                            return CompositionInputType{K::Integer};
+                                        case SceneInputType::Number:
+                                            return CompositionInputType{K::Number};
+                                        case SceneInputType::String:
+                                            return CompositionInputType{K::String};
+                                        }
+                                        return std::nullopt;
+                                    }();
+                                    if (!source_type || !composition_type_assignable(
+                                                            *source_type, declaration->second))
+                                        error("stage.activity_input_mismatch",
+                                              "Unknown or incompatible Scene input.", path);
+                                }
+                            }
+                            if (contract.outcomes.size() != instruction.outcomes.size())
+                                error("stage.activity_outcome_mismatch",
+                                      "Every declared Activity outcome needs a branch.",
+                                      instruction_path + "/outcomes");
+                            for (const auto& [name, branch] : instruction.outcomes) {
+                                const auto path = "/outcomes/" + name;
+                                check_target(branch.target, path + "/targetInstructionId");
+                                const auto outcome = contract.outcomes.find(name);
+                                if (outcome == contract.outcomes.end()) {
+                                    error("stage.activity_outcome_mismatch",
+                                          "Unknown Activity outcome.", instruction_path + path);
+                                    continue;
+                                }
+                                if (branch.payload_property) {
+                                    const auto* definition = property(*branch.payload_property);
+                                    const auto target_type =
+                                        definition ? property_type(*definition) : std::nullopt;
+                                    if (!outcome->second || !definition ||
+                                        !definition->is_global() || !target_type ||
+                                        !composition_type_assignable(*outcome->second,
+                                                                     *target_type))
+                                        error("stage.activity_payload_binding",
+                                              "Payload binding requires a compatible declared "
+                                              "payload and "
+                                              "Global Property.",
+                                              instruction_path + path + "/payloadProperty");
+                                }
+                            }
+                            if (contract.allow_cancel != instruction.on_cancel.has_value())
+                                error("stage.activity_cancel_branch",
+                                      "Cancellable Activity requires an onCancel branch; other "
+                                      "Activities cannot declare one.",
+                                      instruction_path + "/onCancel");
+                            if (instruction.on_cancel)
+                                check_target(*instruction.on_cancel, "/onCancel");
+                            if (instruction.on_fault)
+                                check_target(*instruction.on_fault, "/onFault");
                         } else if constexpr (std::is_same_v<T, MountStageInstruction>) {
                             const auto* spatial = m_input.spatial.get();
                             if (!spatial ||

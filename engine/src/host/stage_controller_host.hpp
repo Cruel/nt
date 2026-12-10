@@ -10,6 +10,7 @@ namespace noveltea::host {
 
 struct StageControllerFrameResult {
     std::vector<core::ControllerCommandBatchInput> batches;
+    std::optional<core::CompleteStageActivityInput> activity_completion;
     core::Diagnostics diagnostics;
     bool consumed = false;
 };
@@ -62,6 +63,7 @@ private:
         bool mounted = false;
         bool mutated_last_frame = false;
         bool mutation_warning = false;
+        bool activity_settled = false;
     };
     [[nodiscard]] std::optional<bool>
     invoke(Occurrence& occurrence, const core::MountedStageNode& node,
@@ -78,6 +80,7 @@ private:
         bool primary;
     };
     std::optional<PointerCapture> m_capture;
+    std::optional<core::StageMountKey> m_activity_mount;
     script::ScriptRuntime m_scripts;
     const core::CompiledProject* m_project = nullptr;
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;

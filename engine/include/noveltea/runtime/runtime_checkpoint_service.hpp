@@ -93,6 +93,7 @@ public:
     [[nodiscard]] core::CheckpointSaveOutcome
     request(const core::ImmediateRetainedCheckpointWriteRequest& request);
     [[nodiscard]] std::vector<core::CheckpointSaveOutcome> take_completed_save_outcomes();
+    void fail_deferred_activity_save();
     [[nodiscard]] core::Result<core::LatestSaveCheckpoint, core::Diagnostics>
     prepare_loaded_checkpoint(
         std::string encoded_save, const core::SaveState& decoded,

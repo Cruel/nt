@@ -37,7 +37,7 @@ Result<FlowBlocker, Diagnostics> FlowExecutor::block_top(FlowBlockerKind kind)
     auto ready = ensure_flow_ready();
     if (!ready)
         return Result<FlowBlocker, Diagnostics>::failure(ready.error());
-    if (kind > FlowBlockerKind::Script ||
+    if (kind > FlowBlockerKind::StageActivity ||
         m_state.m_next_blocker_handle == std::numeric_limits<std::uint64_t>::max())
         return Result<FlowBlocker, Diagnostics>::failure(
             execution_error("execution.invalid_blocker", "Flow blocker cannot be allocated"));
@@ -55,6 +55,8 @@ Result<FlowBlocker, Diagnostics> FlowExecutor::block_top(FlowBlockerKind kind)
             return AudioFlowBlocker{owner, AudioFlowBlockerHandle{handle}};
         case FlowBlockerKind::Script:
             return ScriptFlowBlocker{owner, ScriptInvocationHandle{handle}};
+        case FlowBlockerKind::StageActivity:
+            return StageActivityFlowBlocker{owner, StageActivityFlowBlockerHandle{handle}, {}};
         }
         return InputFlowBlocker{owner, InputFlowBlockerHandle{handle}};
     }();
@@ -77,6 +79,17 @@ Result<FlowBlocker, Diagnostics> FlowExecutor::block_duration(DurationWait durat
     }
     typed->remaining = duration.duration();
     m_state.m_blocker = *typed;
+    return blocker;
+}
+
+Result<FlowBlocker, Diagnostics> FlowExecutor::block_stage_activity(CompositionInputs inputs)
+{
+    auto blocker = block_top(FlowBlockerKind::StageActivity);
+    if (auto* value = blocker.value_if()) {
+        auto& activity = std::get<StageActivityFlowBlocker>(*value);
+        activity.inputs = std::move(inputs);
+        m_state.m_blocker = activity;
+    }
     return blocker;
 }
 
