@@ -7,8 +7,10 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -31,12 +33,59 @@ struct RuntimeCheckpointFacts {
     std::vector<std::optional<core::FlowBlocker>> detached_flow_blockers;
     core::PresentationCheckpointStatus presentation_status;
     std::optional<core::PresentationSnapshotRevision> presentation_revision;
+    // Gameplay has started and the consumer permits in-memory history capture.
+    bool rollback_capture_enabled = false;
 };
 
 struct RuntimeTransactionMutations {
     bool structural = false;
     bool time = false;
     std::chrono::milliseconds elapsed{0};
+};
+
+struct RollbackHistoryLimits {
+    std::size_t max_steps = 100;
+    std::size_t memory_budget_bytes = 32u * 1024u * 1024u;
+};
+
+// Entries own structured snapshots, never encoded save strings. The cursor
+// partitions a single ordered timeline into backward and forward history.
+class RuntimeRollbackHistory final {
+public:
+    struct Entry {
+        std::uint64_t id;
+        std::shared_ptr<const core::SaveState> state;
+        std::size_t accounted_bytes;
+    };
+
+    explicit RuntimeRollbackHistory(RollbackHistoryLimits limits = {}) noexcept : m_limits(limits)
+    {
+    }
+    [[nodiscard]] bool capture(core::SaveState state, std::size_t accounted_bytes);
+    [[nodiscard]] std::size_t backward_depth() const noexcept;
+    [[nodiscard]] std::size_t forward_depth() const noexcept;
+    [[nodiscard]] std::size_t retained_bytes() const noexcept { return m_retained_bytes; }
+    [[nodiscard]] const Entry* backward_target(std::size_t steps) const noexcept;
+    [[nodiscard]] const Entry* forward_target(std::size_t steps) const noexcept;
+    [[nodiscard]] const Entry* find(std::uint64_t id) const noexcept;
+    // Prepare a candidate-local timeline. The source remains unchanged until
+    // the caller admits the entire restored session.
+    [[nodiscard]] std::optional<RuntimeRollbackHistory> fork_at(std::uint64_t id) const;
+    void diverge() noexcept;
+    void depart() noexcept
+    {
+        diverge();
+        m_at_entry = false;
+    }
+    void clear() noexcept;
+
+private:
+    RollbackHistoryLimits m_limits;
+    std::deque<Entry> m_entries;
+    std::size_t m_cursor = 0;
+    std::size_t m_retained_bytes = 0;
+    std::uint64_t m_next_id = 1;
+    bool m_at_entry = false;
 };
 
 // Owns checkpoint readiness, candidate publication, retained checkpoints, and save requests for one
@@ -59,6 +108,10 @@ public:
     latest_checkpoint() const noexcept
     {
         return m_latest_checkpoint;
+    }
+    [[nodiscard]] const RuntimeRollbackHistory& rollback_history() const noexcept
+    {
+        return m_rollback_history;
     }
     [[nodiscard]] const std::optional<core::DeferredAutosaveRequest>&
     pending_deferred_autosave() const noexcept
@@ -106,8 +159,29 @@ public:
     // into the active profile's save directory before host admission.
     void defer_candidate_writes() noexcept { m_candidate_writes_deferred = true; }
     void settle_candidate_writes(bool admitted);
+    void adopt_rollback_history(RuntimeRollbackHistory history, const core::SessionState& session);
+    void diverge_rollback() noexcept { m_rollback_history.depart(); }
+    [[nodiscard]] core::Diagnostics take_rollback_diagnostics()
+    {
+        return std::exchange(m_rollback_diagnostics, {});
+    }
 
 private:
+    struct RollbackBoundary {
+        enum class Kind : std::uint8_t {
+            Room,
+            Input,
+            ActivityPreEntry
+        };
+        Kind kind;
+        std::uint64_t owner;
+        std::uint64_t occurrence;
+        std::optional<core::SceneStepId> step;
+        bool operator==(const RollbackBoundary&) const = default;
+    };
+    [[nodiscard]] std::optional<RollbackBoundary>
+    rollback_boundary(const core::SessionState& session) const;
+    void capture_rollback(const core::SessionState& session);
     [[nodiscard]] core::Diagnostics
     validate_reconstructibility(const RuntimeCheckpointFacts& facts) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -143,6 +217,9 @@ private:
     std::chrono::milliseconds m_next_time_only_refresh{0};
     std::chrono::milliseconds m_elapsed_runtime{0};
     bool m_candidate_writes_deferred = false;
+    RuntimeRollbackHistory m_rollback_history;
+    std::optional<RollbackBoundary> m_last_rollback_boundary;
+    core::Diagnostics m_rollback_diagnostics;
 };
 
 } // namespace noveltea::runtime

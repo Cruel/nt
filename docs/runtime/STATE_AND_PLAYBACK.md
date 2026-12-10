@@ -163,6 +163,24 @@ completed operation or replaying an acknowledged one-shot.
 implementation supports preview/tests; the filesystem implementation supports players and keeps
 slots below its configured root.
 
+The runtime checkpoint service also owns a separate in-memory rollback timeline.
+It retains structured `SaveState` snapshots, not encoded save strings or thumbnails.
+A cursor partitions the retained entries into backward and forward history; selecting
+a target clamps the requested distance to the available depth. Candidate hydration
+forks the timeline without changing the source session, so rejection cannot consume
+history. Admitting a new branch drops the forward entries. The timeline uses an
+entry-count limit and a combined accounted-byte limit, with oldest-first eviction.
+The initial accounting uses four times the encoded checkpoint size plus fixed
+snapshot overhead as a deterministic proxy, not a measurement of heap residency.
+It skips an individually oversized entry and reports a warning.
+
+Rollback capture reuses checkpoint readiness and admits settled dialogue/scene
+text and choice waits, Room Exploration idle, and Scene Activity pre-entry; repeated
+transactions at the same wait do not add entries. The ordinary retained save
+baseline still has its independent time-refresh policy. A rollback candidate at
+Activity pre-entry stays there until an explicit Continue, unlike an ordinary
+disk Load, which retains its existing automatic entry behavior.
+
 The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
 is distinct from autosave and every numbered manual slot. Typed save/load inputs
 can target it directly. Like manual saves, quicksave writes the latest retained

@@ -142,6 +142,69 @@ RuntimeCheckpointFacts ready_facts()
 
 } // namespace
 
+TEST_CASE("structured rollback history clamps movement and forks without mutating the source",
+          "[rollback]")
+{
+    const auto project = load_fixture("minimal.json");
+    const auto state = make_state(project);
+    auto save = core::make_save_state(project, state);
+    REQUIRE(save);
+    runtime::RuntimeRollbackHistory history({.max_steps = 3, .memory_budget_bytes = 300});
+    for (const auto value : {1u, 2u, 3u, 4u}) {
+        auto entry = save.value();
+        entry.random_state = value;
+        REQUIRE(history.capture(std::move(entry), 100));
+    }
+    CHECK(history.retained_bytes() == 300);
+    CHECK(history.backward_depth() == 2);
+    CHECK(history.forward_depth() == 0);
+    CHECK_FALSE(history.find(1));
+    REQUIRE(history.backward_target(99));
+    CHECK(history.backward_target(99)->state->random_state == 2);
+    CHECK_FALSE(history.backward_target(0));
+    auto candidate = history.fork_at(history.backward_target(1)->id);
+    REQUIRE(candidate);
+    CHECK(candidate->backward_depth() == 1);
+    CHECK(candidate->forward_depth() == 1);
+    REQUIRE(candidate->forward_target(99));
+    CHECK(candidate->forward_target(99)->state->random_state == 4);
+    CHECK(history.backward_depth() == 2);
+    CHECK(history.forward_depth() == 0);
+    CHECK(candidate->retained_bytes() == 300);
+    candidate->diverge();
+    CHECK(candidate->retained_bytes() == 200);
+    CHECK_FALSE(candidate->forward_target(1));
+    CHECK(history.find(4));
+    CHECK_FALSE(candidate->find(4));
+    REQUIRE(candidate->capture(save.value(), 100));
+    CHECK(candidate->backward_depth() == 2);
+    CHECK(candidate->find(5));
+}
+
+TEST_CASE("structured rollback history evicts by bytes and skips oversized states", "[rollback]")
+{
+    const auto project = load_fixture("minimal.json");
+    auto save = core::make_save_state(project, make_state(project));
+    REQUIRE(save);
+    runtime::RuntimeRollbackHistory history({.max_steps = 100, .memory_budget_bytes = 250});
+    REQUIRE(history.capture(save.value(), 100));
+    REQUIRE(history.capture(save.value(), 100));
+    REQUIRE(history.capture(save.value(), 125));
+    CHECK(history.retained_bytes() == 225);
+    CHECK_FALSE(history.find(1));
+    CHECK_FALSE(history.capture(save.value(), 251));
+    CHECK(history.retained_bytes() == 225);
+    CHECK(history.backward_depth() == 2);
+    REQUIRE(history.backward_target(1));
+    CHECK(history.backward_target(1)->id == 3);
+    history.clear();
+    CHECK(history.backward_depth() == 0);
+    CHECK(history.forward_depth() == 0);
+    CHECK(history.retained_bytes() == 0);
+    REQUIRE(history.capture(save.value(), 100));
+    CHECK(history.find(4));
+}
+
 TEST_CASE(
     "checkpoint service publishes immutable candidates and preserves them on projection failure")
 {

@@ -73,11 +73,172 @@ void add_barrier_issue(std::vector<core::CheckpointReadinessIssue>& issues,
 
 } // namespace
 
+bool RuntimeRollbackHistory::capture(core::SaveState state, std::size_t accounted_bytes)
+{
+    diverge();
+    m_at_entry = false;
+    if (m_limits.max_steps == 0 || accounted_bytes > m_limits.memory_budget_bytes ||
+        m_next_id == std::numeric_limits<std::uint64_t>::max())
+        return false;
+    while (!m_entries.empty() &&
+           (m_entries.size() >= m_limits.max_steps ||
+            m_retained_bytes > m_limits.memory_budget_bytes - accounted_bytes)) {
+        m_retained_bytes -= m_entries.front().accounted_bytes;
+        m_entries.pop_front();
+    }
+    m_entries.push_back(
+        {m_next_id++, std::make_shared<const core::SaveState>(std::move(state)), accounted_bytes});
+    m_retained_bytes += accounted_bytes;
+    m_cursor = m_entries.size() - 1;
+    m_at_entry = true;
+    return true;
+}
+
+std::size_t RuntimeRollbackHistory::backward_depth() const noexcept
+{
+    return m_at_entry ? m_cursor : m_entries.size();
+}
+
+std::size_t RuntimeRollbackHistory::forward_depth() const noexcept
+{
+    return m_at_entry ? m_entries.size() - m_cursor - 1 : 0;
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeRollbackHistory::backward_target(std::size_t steps) const noexcept
+{
+    const auto depth = backward_depth();
+    if (steps == 0 || depth == 0)
+        return nullptr;
+    return &m_entries[depth - std::min(steps, depth)];
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeRollbackHistory::forward_target(std::size_t steps) const noexcept
+{
+    const auto depth = forward_depth();
+    if (steps == 0 || depth == 0)
+        return nullptr;
+    return &m_entries[m_cursor + std::min(steps, depth)];
+}
+
+const RuntimeRollbackHistory::Entry* RuntimeRollbackHistory::find(std::uint64_t id) const noexcept
+{
+    const auto found = std::find_if(m_entries.begin(), m_entries.end(),
+                                    [id](const Entry& entry) { return entry.id == id; });
+    return found == m_entries.end() ? nullptr : &*found;
+}
+
+std::optional<RuntimeRollbackHistory> RuntimeRollbackHistory::fork_at(std::uint64_t id) const
+{
+    for (std::size_t index = 0; index < m_entries.size(); ++index) {
+        if (m_entries[index].id != id)
+            continue;
+        auto candidate = *this;
+        candidate.m_cursor = index;
+        candidate.m_at_entry = true;
+        return candidate;
+    }
+    return std::nullopt;
+}
+
+void RuntimeRollbackHistory::diverge() noexcept
+{
+    while (forward_depth() != 0) {
+        m_retained_bytes -= m_entries.back().accounted_bytes;
+        m_entries.pop_back();
+    }
+}
+
+void RuntimeRollbackHistory::clear() noexcept
+{
+    m_entries.clear();
+    m_cursor = 0;
+    m_retained_bytes = 0;
+    m_at_entry = false;
+}
+
 RuntimeCheckpointService::RuntimeCheckpointService(const core::CompiledProject& project,
                                                    core::TypedSaveSlotStore& saves) noexcept
     : m_project(project), m_saves(saves),
       m_readiness{core::CheckpointReadinessRevision::from_number(1), {}}
 {
+}
+
+std::optional<RuntimeCheckpointService::RollbackBoundary>
+RuntimeCheckpointService::rollback_boundary(const core::SessionState& session) const
+{
+    using Kind = RollbackBoundary::Kind;
+    const auto& stack = session.flow_stack();
+    if (std::holds_alternative<core::RoomMode>(session.mode()) && stack.empty() &&
+        !session.blocker())
+        return RollbackBoundary{Kind::Room, 0, session.room_entry_sequence(), std::nullopt};
+    if (stack.empty() || std::ranges::any_of(stack, [](const auto& frame) {
+            return std::holds_alternative<core::RoomTransitionFrame>(frame);
+        }))
+        return std::nullopt;
+    const auto* scene = std::get_if<core::SceneFrame>(&stack.back());
+    if (scene && !session.blocker() &&
+        std::holds_alternative<core::SceneActivityPreEntryPosition>(scene->position.substate))
+        return RollbackBoundary{Kind::ActivityPreEntry, scene->frame_id.number(), 0,
+                                scene->position.next_step};
+    const auto* blocker =
+        session.blocker() ? std::get_if<core::InputFlowBlocker>(&*session.blocker()) : nullptr;
+    if (!blocker || blocker->owner != core::flow_frame_id(stack.back()))
+        return std::nullopt;
+    bool interactive = session.active_choice().has_value();
+    if (const auto* dialogue = std::get_if<core::DialogueFrame>(&stack.back()))
+        interactive = interactive || (dialogue->position.segment &&
+                                      dialogue->position.stage ==
+                                          core::DialogueFramePosition::Stage::ApplySegmentEffects);
+    if (scene && scene->position.next_step) {
+        const auto* definition = m_project.find_scene(scene->scene);
+        if (definition && std::holds_alternative<core::SceneInstructionCompletionPosition>(
+                              scene->position.substate)) {
+            interactive =
+                interactive ||
+                std::ranges::any_of(definition->program.instructions, [&](const auto& instruction) {
+                    const auto* text =
+                        std::get_if<core::compiled::ShowTextInstruction>(&instruction);
+                    return text && text->id == *scene->position.next_step;
+                });
+        }
+    }
+    if (!interactive)
+        return std::nullopt;
+    return RollbackBoundary{Kind::Input, blocker->owner.number(), blocker->handle.number(),
+                            std::nullopt};
+}
+
+void RuntimeCheckpointService::capture_rollback(const core::SessionState& session)
+{
+    const auto boundary = rollback_boundary(session);
+    if (!boundary || boundary == m_last_rollback_boundary)
+        return;
+    m_last_rollback_boundary = boundary;
+    auto projected = core::make_save_state(m_project, session);
+    if (!projected)
+        return;
+    // The encoded baseline is already retained by the ordinary save service.
+    // Charge a deterministic conservative proxy for structured allocations;
+    // the timeline itself never retains the encoded bytes.
+    constexpr auto overhead = sizeof(core::SaveState) + sizeof(RuntimeRollbackHistory::Entry);
+    const auto bytes = m_latest_checkpoint->encoded_save.size();
+    const auto accounted = bytes > (std::numeric_limits<std::size_t>::max() - overhead) / 4
+                               ? std::numeric_limits<std::size_t>::max()
+                               : overhead + bytes * 4;
+    if (!m_rollback_history.capture(std::move(projected).value(), accounted))
+        m_rollback_diagnostics.push_back(
+            {.code = "rollback.checkpoint_budget_exceeded",
+             .message = "Rollback checkpoint exceeds the configured history budget.",
+             .severity = core::ErrorSeverity::Warning});
+}
+
+void RuntimeCheckpointService::adopt_rollback_history(RuntimeRollbackHistory history,
+                                                      const core::SessionState& session)
+{
+    m_rollback_history = std::move(history);
+    m_last_rollback_boundary = rollback_boundary(session);
 }
 
 core::Result<void, core::Diagnostics> RuntimeCheckpointService::record_structural_mutation()
@@ -189,6 +350,11 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
     const auto reconstructibility = validate_reconstructibility(facts);
     add_issue(issues, core::CheckpointReadinessReason::ReconstructibleStateInvalid,
               reconstructibility);
+    if (facts.rollback_capture_enabled && !rollback_boundary(session)) {
+        if (mutations.structural)
+            m_rollback_history.depart();
+        m_last_rollback_boundary.reset();
+    }
     if (!issues.empty()) {
         auto published = publish_readiness(std::move(issues));
         fulfill_deferred_autosave();
@@ -210,6 +376,9 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
     fulfill_deferred_autosave();
     if (!captured)
         return captured;
+    if (facts.rollback_capture_enabled && m_latest_checkpoint &&
+        (structural_newer || !m_last_rollback_boundary))
+        capture_rollback(session);
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -299,6 +468,9 @@ RuntimeCheckpointService::prepare_loaded_checkpoint(
 void RuntimeCheckpointService::commit_loaded_checkpoint(
     core::LatestSaveCheckpoint checkpoint) noexcept
 {
+    m_rollback_history.clear();
+    m_last_rollback_boundary.reset();
+    m_rollback_diagnostics.clear();
     m_generations = {};
     m_latest_checkpoint = std::move(checkpoint);
     m_pending_deferred_autosave.reset();
@@ -311,6 +483,9 @@ void RuntimeCheckpointService::commit_loaded_checkpoint(
 
 void RuntimeCheckpointService::reset() noexcept
 {
+    m_rollback_history.clear();
+    m_last_rollback_boundary.reset();
+    m_rollback_diagnostics.clear();
     m_generations = {};
     m_readiness = {core::CheckpointReadinessRevision::from_number(1), {}};
     m_latest_checkpoint.reset();

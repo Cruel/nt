@@ -3606,6 +3606,62 @@ TEST_CASE("On Game Ready observes the requested runtime locale before candidate 
     CHECK(fixture.script_port.ready_locales.back() == "en");
 }
 
+TEST_CASE("rollback captures dialogue waits once and hydrates a private timeline", "[rollback]")
+{
+    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
+        for (auto& dialogue : document["definitions"]["dialogues"]) {
+            if (dialogue["id"] == "intro") {
+                auto& second = dialogue["program"]["blocks"][0]["segments"][1];
+                second["condition"] = {{"kind", "always"}};
+                second["effects"] = nlohmann::json::array();
+            }
+        }
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    const auto& history = fixture.session->checkpoint_service().rollback_history();
+    REQUIRE(history.find(1));
+    CHECK(history.backward_depth() == 0);
+    const auto bytes = history.retained_bytes();
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::seconds{2}})
+                .diagnostics.empty());
+    CHECK(history.retained_bytes() == bytes);
+    CHECK_FALSE(history.find(2));
+    REQUIRE(dispatch_settled(*fixture.session, core::ContinueInput{}).diagnostics.empty());
+    REQUIRE(history.find(2));
+    REQUIRE(history.backward_target(1));
+    CHECK(history.backward_target(1)->id == 1);
+
+    ScriptRuntime candidate_runtime;
+    REQUIRE(candidate_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(candidate_runtime, fixture.project);
+    RecordingScriptPort candidate_scripts{candidate_runtime};
+    FakePresentationRuntime candidate_presentation;
+    candidate_scripts.fail_next_ready = true;
+    auto rejected = fixture.session->prepare_rollback_candidate(
+        1, candidate_scripts, candidate_presentation, fixture.saves);
+    REQUIRE_FALSE(rejected);
+    CHECK(history.backward_depth() == 1);
+    CHECK(history.forward_depth() == 0);
+
+    ScriptRuntime admitted_runtime;
+    REQUIRE(admitted_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(admitted_runtime, fixture.project);
+    RecordingScriptPort admitted_scripts{admitted_runtime};
+    auto restored = fixture.session->prepare_rollback_candidate(
+        1, admitted_scripts, candidate_presentation, fixture.saves);
+    REQUIRE(restored);
+    REQUIRE(restored.value()->publish_initial_state().diagnostics.empty());
+    const auto& candidate_history = restored.value()->checkpoint_service().rollback_history();
+    CHECK(candidate_history.backward_depth() == 0);
+    REQUIRE(candidate_history.forward_target(1));
+    CHECK(candidate_history.forward_target(1)->id == 2);
+    REQUIRE(dispatch_settled(*restored.value(), core::ContinueInput{}).diagnostics.empty());
+    CHECK(candidate_history.forward_depth() == 0);
+    CHECK_FALSE(candidate_history.find(2));
+    CHECK(candidate_history.find(3));
+    CHECK(history.find(2));
+}
+
 TEST_CASE("quicksave writes a retained checkpoint and loads it independently", "[rollback]")
 {
     Fixture fixture;
@@ -8348,6 +8404,7 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
     REQUIRE_FALSE(decoded.value().flow_stack.empty());
     const auto& frame = std::get<core::SavedSceneFrame>(decoded.value().flow_stack.back());
     CHECK(std::holds_alternative<core::SceneActivityPreEntryPosition>(frame.position.substate));
+    REQUIRE(fixture.session->checkpoint_service().rollback_history().find(1));
     const auto entered = fixture.session->dispatch(core::AdvanceTimeInput{});
     REQUIRE(entered.diagnostics.empty());
     REQUIRE(entered.publication);
@@ -8358,6 +8415,9 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
     REQUIRE(state.blocker());
     const auto* activity = std::get_if<core::StageActivityFlowBlocker>(&*state.blocker());
     REQUIRE(activity);
+    CHECK_FALSE(fixture.session->checkpoint_service().rollback_history().find(2));
+    CHECK_FALSE(fixture.session->prepare_rollback_candidate(1, fixture.script_port,
+                                                            fixture.presentation, fixture.saves));
     const auto owner = activity->owner;
     const auto handle = activity->handle;
     const auto activity_session = state.presentation_session_id();
@@ -8447,6 +8507,30 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
     CHECK(fixture.session->gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
     const auto post_exit = fixture.session->checkpoint_service().latest_checkpoint()->encoded_save;
+    {
+        ScriptRuntime candidate_runtime;
+        REQUIRE(candidate_runtime.initialize({&fixture.sources}));
+        prepare_project_scripts(candidate_runtime, fixture.project);
+        RecordingScriptPort candidate_scripts{candidate_runtime};
+        FakePresentationRuntime candidate_presentation;
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        REQUIRE(history.backward_target(1));
+        CHECK(history.backward_target(1)->id == 1);
+        auto candidate = fixture.session->prepare_rollback_candidate(
+            1, candidate_scripts, candidate_presentation, fixture.saves);
+        REQUIRE(candidate);
+        REQUIRE(candidate.value()->publish_initial_state().diagnostics.empty());
+        REQUIRE(candidate.value()->dispatch(core::AdvanceTimeInput{}).diagnostics.empty());
+        CHECK_FALSE(candidate.value()->presentation_state().blocker());
+        CHECK(candidate.value()->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        REQUIRE(candidate.value()->dispatch(core::ContinueInput{}).diagnostics.empty());
+        REQUIRE(candidate.value()->presentation_state().blocker());
+        CHECK(std::holds_alternative<core::StageActivityFlowBlocker>(
+            *candidate.value()->presentation_state().blocker()));
+        CHECK(fixture.session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{9}});
+    }
     auto stale = fixture.session->dispatch(
         core::CompleteStageActivityInput{activity_session,
                                          owner,

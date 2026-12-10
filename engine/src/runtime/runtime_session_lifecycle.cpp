@@ -226,4 +226,34 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         std::move(session));
 }
 
+core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
+                                           PresentationRuntimePort& presentation,
+                                           core::TypedSaveSlotStore& saves) const
+{
+    assert_owner_thread();
+    const auto& history = m_checkpoint_service.rollback_history();
+    const auto* entry = history.find(entry_id);
+    auto timeline = history.fork_at(entry_id);
+    if (!entry || !timeline || !m_running || !m_checkpoint_service.readiness().can_capture())
+        return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
+            {{.code = "rollback.target_unavailable",
+              .message = "Rollback target is unavailable at the current runtime boundary."}});
+    auto restored = restore_structured(m_project, scripts, m_presentation_model, presentation,
+                                       saves, *entry->state, m_runtime_locale, m_runtime_budget,
+                                       m_motion_duration_lookup, replacement_profile_context());
+    if (!restored)
+        return restored;
+    auto& candidate = *restored.value();
+    const auto& state = candidate.presentation_state();
+    if (!state.flow_stack().empty()) {
+        const auto* frame = std::get_if<core::SceneFrame>(&state.flow_stack().back());
+        candidate.m_rollback_activity_hold =
+            frame &&
+            std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate);
+    }
+    candidate.m_checkpoint_service.adopt_rollback_history(std::move(*timeline), state);
+    return restored;
+}
+
 } // namespace noveltea::runtime

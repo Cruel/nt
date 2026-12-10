@@ -52,6 +52,10 @@ public:
                        MotionDurationLookup motion_duration_lookup = {},
                        RuntimeProfileContext profile = {});
     ~RuntimeSession() override;
+    [[nodiscard]] core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+    prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
+                               PresentationRuntimePort& presentation,
+                               core::TypedSaveSlotStore& saves) const;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
     [[nodiscard]] const core::PlayerProfileState& profile_state() const noexcept
@@ -291,7 +295,7 @@ private:
 
     [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input,
                                          bool scripted = false);
-    [[nodiscard]] core::Diagnostics settle_transaction();
+    [[nodiscard]] core::Diagnostics settle_transaction(bool capture_rollback = true);
     [[nodiscard]] std::optional<core::SeenContentId> advancing_text_identity(bool skipping) const;
     void project_publication(WorkResult& work, RuntimeDispatchResult& result);
     [[nodiscard]] FlowPredictionContext
@@ -402,6 +406,7 @@ private:
     RuntimeBudgetOutcome m_transaction_budget_outcome;
     bool m_dispatch_active = false;
     bool m_activity_preentry_boundary = false;
+    bool m_rollback_activity_hold = false;
     bool m_force_publication = false;
     std::optional<RuntimePublication> m_current_publication;
     core::LogicalStageMotionClock m_logical_clock;

@@ -590,7 +590,7 @@ std::uint64_t RuntimeSession::presentation_rollback_serial() const noexcept
     return m_kernel->presentation_rollback_serial();
 }
 
-core::Diagnostics RuntimeSession::settle_transaction()
+core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
 {
     // The execution fault is already reported. Re-projecting the same unsaveable state every frame
     // only repeats save.execution_fault and cannot produce a usable checkpoint.
@@ -618,6 +618,7 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .presentation_revision = m_current_publication
                                      ? std::optional{m_current_publication->presentation.revision}
                                      : std::nullopt,
+        .rollback_capture_enabled = m_running && capture_rollback,
     };
     const RuntimeTransactionMutations mutations{
         .structural =
@@ -625,7 +626,10 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .time = m_transaction_impacts.contains(runtime::MutationImpact::TimeStateChanged),
         .elapsed = m_transaction_elapsed};
     auto settled = m_checkpoint_service.settle(m_kernel->state(), facts, mutations);
-    return settled ? core::Diagnostics{} : std::move(settled).error();
+    auto diagnostics = m_checkpoint_service.take_rollback_diagnostics();
+    if (!settled)
+        core::append_diagnostics(diagnostics, std::move(settled).error());
+    return diagnostics;
 }
 
 void RuntimeSession::queue_input(core::RuntimeInputMessage input)
@@ -805,7 +809,7 @@ RuntimeSession::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
                                 bool fast_forward)
 {
     core::Diagnostics diagnostics;
-    if (m_activity_preentry_boundary)
+    if (m_activity_preentry_boundary || m_rollback_activity_hold)
         return diagnostics;
     if (activity_preentry(m_kernel->state()) &&
         (!m_checkpoint_service.readiness().can_capture() ||
@@ -2820,7 +2824,13 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         has_blocking_diagnostic(result.diagnostics) && m_pending_controller_recording &&
         !m_pending_operation_publication && m_kernel->pending_presentation_operation())
         m_kernel->rollback_pending_presentation();
-    core::append_diagnostics(result.diagnostics, settle_transaction());
+    const bool accepted = result.disposition == RuntimeInputDisposition::Handled &&
+                          !has_blocking_diagnostic(result.diagnostics);
+    if (accepted && m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) &&
+        is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input) &&
+        !std::holds_alternative<core::AdvanceDialogueRevealInput>(input))
+        m_checkpoint_service.diverge_rollback();
+    core::append_diagnostics(result.diagnostics, settle_transaction(accepted));
     if (m_pending_controller_recording && !m_pending_operation_publication &&
         !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
         finish_controller_recording(result.disposition ==
@@ -2904,7 +2914,7 @@ RuntimeDispatchResult RuntimeSession::publish_initial_state()
             runtime::ObservationEvent{core::RuntimeObservation{checkpoint_observation}});
         m_last_checkpoint_observation = checkpoint_observation;
     }
-    if (!result.diagnostics.empty())
+    if (has_blocking_diagnostic(result.diagnostics))
         result.disposition = runtime::RuntimeInputDisposition::Failed;
     result.budget = m_transaction_budget_outcome;
     m_transaction_impacts.clear();
@@ -3017,6 +3027,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                result.diagnostics, elapsed);
                     }
                 } else if constexpr (std::is_same_v<T, core::ContinueInput>) {
+                    if (m_rollback_activity_hold && activity_preentry(m_kernel->state())) {
+                        m_rollback_activity_hold = false;
+                        result.diagnostics = run_kernel(result.events, result.observations);
+                        return;
+                    }
                     if (m_kernel->state().active_choice()) {
                         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                         return;
