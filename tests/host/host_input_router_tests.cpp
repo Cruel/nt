@@ -358,24 +358,20 @@ TEST_CASE("HostInputRouter offers admitted primary presses to skippable presenta
     // A keyboard focus is not a pointer capture. Conversely a mouse hover
     // must not suppress a Controller key that RuntimeUI did not consume.
     const auto keyboard_focus =
-        router.route(primary_press, {.presentation = &presentation}, {.runtime_ui = [] {
-                         return RuntimeUiInputResult{.wants_keyboard = true};
-                     }});
+        router.route(primary_press, {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_keyboard = true}; }});
     CHECK(keyboard_focus.route_diagnostics.controller_input_admitted);
     const auto pointer_hover =
-        router.route(gameplay_key(), {.presentation = &presentation}, {.runtime_ui = [] {
-                         return RuntimeUiInputResult{.wants_pointer = true};
-                     }});
+        router.route(gameplay_key(), {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_pointer = true}; }});
     CHECK(pointer_hover.route_diagnostics.controller_input_admitted);
     const auto pointer_capture =
-        router.route(primary_press, {.presentation = &presentation}, {.runtime_ui = [] {
-                         return RuntimeUiInputResult{.wants_pointer = true};
-                     }});
+        router.route(primary_press, {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_pointer = true}; }});
     CHECK_FALSE(pointer_capture.route_diagnostics.controller_input_admitted);
     const auto keyboard_capture =
-        router.route(gameplay_key(), {.presentation = &presentation}, {.runtime_ui = [] {
-                         return RuntimeUiInputResult{.wants_keyboard = true};
-                     }});
+        router.route(gameplay_key(), {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_keyboard = true}; }});
     CHECK_FALSE(keyboard_capture.route_diagnostics.controller_input_admitted);
 }
 

@@ -385,6 +385,7 @@ target_compile_definitions(noveltea_daemon_test_support PRIVATE
 target_link_libraries(noveltea_daemon_test_support PRIVATE
     nlohmann_json::nlohmann_json
     miniz::miniz
+    noveltea_xxhash
 )
 if(WIN32)
     target_compile_definitions(noveltea_daemon_test_support PRIVATE

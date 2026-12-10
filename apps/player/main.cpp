@@ -88,15 +88,15 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
         if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
-            action.action != "skip" && action.action != "skip-blocked" && action.action != "observe" &&
-            action.action != "observe-stages" && action.action != "observe-resources" &&
-            action.action != "capture-signal" && action.action != "replay-signal" &&
-            action.action != "capture-dialogue-advance" &&
+            action.action != "skip" && action.action != "skip-blocked" &&
+            action.action != "observe" && action.action != "observe-stages" &&
+            action.action != "observe-resources" && action.action != "capture-signal" &&
+            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
             action.action != "record-begin" && action.action != "record-capture" &&
             action.action != "replay-begin" && action.action != "replay-batches" &&
             action.action != "replay-activity" && action.action != "rate-30" &&
-            action.action != "rate-120" &&
-            action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
+            action.action != "rate-120" && action.action != "replay-dialogue-advance" &&
+            !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
             !action.action.starts_with("key:"))
@@ -1040,7 +1040,8 @@ int main(int argc, char** argv)
                                      input.rmlui_focus ? input.rmlui_focus->id.c_str() : "-");
                     }
                 }
-                if (const auto console = noveltea::EngineTooling::devtools_console_delta(*engine, 0))
+                if (const auto console =
+                        noveltea::EngineTooling::devtools_console_delta(*engine, 0))
                     for (const auto& record : console.value().records)
                         if (record.category == "lua")
                             std::fprintf(stderr, "NOVELTEA_SMOKE_LUA frame=%llu message=%s\n",

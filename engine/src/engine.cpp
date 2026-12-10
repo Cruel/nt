@@ -460,17 +460,23 @@ Engine::Impl::Impl()
           },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),
-      m_preview_host(host::PreviewHost::Dependencies {
-          .game_host = m_game_host, .runtime_ui = m_runtime_ui, .scripts = m_scripts,
-          .renderer = m_renderer, .screenshots = &m_screenshot_service,
-          .shader_materials = m_shader_materials, .assets = m_assets,
-          .world_resources = &m_focused_stage_resources, .stage = &m_focused_stage,
+      m_preview_host(host::PreviewHost::Dependencies{
+          .game_host = m_game_host,
+          .runtime_ui = m_runtime_ui,
+          .scripts = m_scripts,
+          .renderer = m_renderer,
+          .screenshots = &m_screenshot_service,
+          .shader_materials = m_shader_materials,
+          .assets = m_assets,
+          .world_resources = &m_focused_stage_resources,
+          .stage = &m_focused_stage,
           .admit_stage =
               [this](StagePresentationBackend& prepared,
                      const core::editor::FocusedEditorDocumentRequest& request) {
                   return admit_focused_stage(*prepared.frame(), true, prepared, &request);
               },
-          .audio_backend = m_audio, .layout_realizer = m_layout_realizer,
+          .audio_backend = m_audio,
+          .layout_realizer = m_layout_realizer,
           .load_game =
               [this](host::GameHostLoadRequest request) {
                   return load_compiled_project(request.logical_path, request.load_title_screen,
@@ -3157,12 +3163,14 @@ void Engine::Impl::handle_events()
         auto routed = m_input_router.route(
             normalized,
             {
-                .presentation = &m_presentation, .layout_admission = layout_input,
+                .presentation = &m_presentation,
+                .layout_admission = layout_input,
                 .effective_pause = current_effective_gameplay_pause(),
                 .escape_dismissal = m_game_host.runtime_layouts().escape_dismissal_target(),
                 .mode =
                     m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
-                .preview_visible = m_preview_running, .devtools_enabled = m_debug_ui_enabled,
+                .preview_visible = m_preview_running,
+                .devtools_enabled = m_debug_ui_enabled,
 #if defined(SDL_PLATFORM_ANDROID)
                 .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
@@ -3282,9 +3290,9 @@ void Engine::Impl::handle_events()
         bool controller_consumed = false;
         const bool focused_controller_playing =
             focused_stage_preview && m_preview_host.focused_controller_playing();
-        const bool controller_ui_capture =
-            controller_key_event ? routed.runtime_ui_result.wants_keyboard
-                                 : routed.runtime_ui_result.wants_pointer;
+        const bool controller_ui_capture = controller_key_event
+                                               ? routed.runtime_ui_result.wants_keyboard
+                                               : routed.runtime_ui_result.wants_pointer;
         if (focused_preview_active || presentation_pointer_consumed ||
             routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
             controller_ui_capture ||
@@ -4463,13 +4471,14 @@ void Engine::Impl::settle_layout_surface_pointer()
     motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = m_panel_host_pointer->x;
     motion.motion.y = m_panel_host_pointer->y;
-    const auto context = host::HostInputRoutingContext
-    {
+    const auto context = host::HostInputRoutingContext{
         .presentation = &m_presentation,
         .layout_admission = m_game_host.runtime_layouts().evaluate_input_policy(),
-        .effective_pause = current_effective_gameplay_pause(), .escape_dismissal = std::nullopt,
+        .effective_pause = current_effective_gameplay_pause(),
+        .escape_dismissal = std::nullopt,
         .mode = m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
-        .preview_visible = m_preview_running, .devtools_enabled = m_debug_ui_enabled,
+        .preview_visible = m_preview_running,
+        .devtools_enabled = m_debug_ui_enabled,
 #if defined(SDL_PLATFORM_ANDROID)
         .devtools_touch_gestures = m_debug_ui_enabled,
 #endif

@@ -991,9 +991,7 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                         param.contains("value") && param.at("value").is_number() ? param.at("value")
                                                                                  : Json(0.0);
             }
-        Json interface {
-            {"id", id}, {"role", preset->at("role")}, { "parameters", parameters }
-        };
+        Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
         if (preset->at("role") == "transition") {
             Json textures = Json::object();
             for (auto it = chain.rbegin(); it != chain.rend(); ++it)
