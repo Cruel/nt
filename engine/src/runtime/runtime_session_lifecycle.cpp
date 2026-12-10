@@ -44,6 +44,10 @@ RuntimeSession::create(const core::CompiledProject& project, runtime::ScriptInvo
     if (!kernel)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(kernel).error());
+    // Ready hooks are read-only, including during hydration. Bind the candidate's
+    // profile before invoking them, then bind the session-owned progression.
+    RuntimeProfileProgression ready_profile(project.profile_declarations(), profile);
+    (*kernel.value_if())->bind_profile(ready_profile);
     auto ready_diagnostics = run_on_game_ready(scripts, **kernel.value_if());
     if (!ready_diagnostics.empty())
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -157,6 +161,8 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     if (!kernel)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(kernel).error());
+    RuntimeProfileProgression ready_profile(project.profile_declarations(), profile);
+    (*kernel.value_if())->bind_profile(ready_profile);
     auto ready_diagnostics = run_on_game_ready(scripts, **kernel.value_if());
     if (!ready_diagnostics.empty())
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(

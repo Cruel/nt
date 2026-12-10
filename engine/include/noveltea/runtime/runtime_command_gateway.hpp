@@ -21,6 +21,8 @@
 
 namespace noveltea::runtime {
 
+class RuntimeProfileProgression;
+
 class RuntimeCommandGatewayServices {
 public:
     virtual ~RuntimeCommandGatewayServices() = default;
@@ -59,6 +61,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
 
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
+    void bind_profile(RuntimeProfileProgression& profile) noexcept { m_profile = &profile; }
     void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }
     void invalidate() noexcept { m_active = false; }
     [[nodiscard]] bool active(CapabilityGeneration generation) const noexcept override
@@ -104,6 +107,18 @@ public:
     definition(core::ProjectDefinitionKind kind, std::string id) const override;
     [[nodiscard]] core::Result<core::RuntimeValue, core::Diagnostics>
     global_property(const core::PropertyId& id) const override;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    profile_unlocked(const core::UnlockId& id) const override;
+    [[nodiscard]] core::Result<core::PersistableValue, core::Diagnostics>
+    profile_property(const core::ProfilePropertyId& id) const override;
+    [[nodiscard]] core::Result<core::LayoutStateShape, core::Diagnostics>
+    profile_property_shape(const core::ProfilePropertyId& id) const override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    unlock_profile_entry(const core::UnlockId& id);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_profile_property(const core::ProfilePropertyId& id, core::PersistableValue value);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    clear_profile_property(const core::ProfilePropertyId& id);
     [[nodiscard]] core::Result<core::PropertyLookupResult, core::Diagnostics>
     global_property_lookup(const core::PropertyId& id) const override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -397,6 +412,7 @@ private:
     MutationImpactJournal m_mutations;
     CapabilityGeneration m_generation;
     bool m_active = true;
+    RuntimeProfileProgression* m_profile = nullptr;
     bool m_controller_precommit = false;
 };
 

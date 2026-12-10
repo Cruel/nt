@@ -3,6 +3,7 @@
 
 #include "noveltea/core/runtime_diagnostic_context.hpp"
 #include "noveltea/core/flow_executor.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -265,6 +266,74 @@ RuntimeCommandGateway::definition(core::ProjectDefinitionKind kind, std::string 
     }
     return Result::failure(
         gateway_error("runtime.invalid_definition_kind", "Definition kind is invalid"));
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeCommandGateway::profile_unlocked(const core::UnlockId& id) const
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    if (!m_profile)
+        return Result::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    if (!m_project.profile_declarations().unlocks.contains(id))
+        return Result::failure(gateway_error("player_profile.unknown_unlock", id.text()));
+    return Result::success(m_profile->state().unlocked().contains(id));
+}
+
+core::Result<core::PersistableValue, core::Diagnostics>
+RuntimeCommandGateway::profile_property(const core::ProfilePropertyId& id) const
+{
+    using Result = core::Result<core::PersistableValue, core::Diagnostics>;
+    if (!m_profile)
+        return Result::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    const auto& properties = m_profile->state().properties();
+    const auto value = properties.find(id);
+    if (value == properties.end())
+        return Result::failure(gateway_error("player_profile.unknown_property", id.text()));
+    return Result::success(value->second);
+}
+
+core::Result<core::LayoutStateShape, core::Diagnostics>
+RuntimeCommandGateway::profile_property_shape(const core::ProfilePropertyId& id) const
+{
+    using Result = core::Result<core::LayoutStateShape, core::Diagnostics>;
+    if (!m_profile)
+        return Result::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    const auto& properties = m_project.profile_declarations().properties;
+    const auto definition = properties.find(id);
+    if (definition == properties.end())
+        return Result::failure(gateway_error("player_profile.unknown_property", id.text()));
+    return Result::success(definition->second.shape);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::unlock_profile_entry(const core::UnlockId& id)
+{
+    if (!m_profile)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    return m_profile->unlock(id);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::set_profile_property(const core::ProfilePropertyId& id,
+                                            core::PersistableValue value)
+{
+    if (!m_profile)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    return m_profile->set_property(id, std::move(value));
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::clear_profile_property(const core::ProfilePropertyId& id)
+{
+    if (!m_profile)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    return m_profile->clear_property(id);
 }
 
 core::Result<core::RuntimeValue, core::Diagnostics>

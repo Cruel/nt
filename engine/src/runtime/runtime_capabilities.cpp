@@ -241,6 +241,57 @@ RuntimeCapabilitySet::definition(core::ProjectDefinitionKind kind, std::string i
                           });
 }
 
+core::Result<bool, core::Diagnostics>
+RuntimeCapabilitySet::profile_unlocked(const core::UnlockId& id) const
+{
+    return invoke_checked(
+        require_provider(RuntimeCapabilityGroup::Profile, "Profile Unlock read"),
+        [&](const RuntimeQueryProvider* provider) { return provider->profile_unlocked(id); });
+}
+
+core::Result<core::PersistableValue, core::Diagnostics>
+RuntimeCapabilitySet::profile_property(const core::ProfilePropertyId& id) const
+{
+    return invoke_checked(
+        require_provider(RuntimeCapabilityGroup::Profile, "Profile Property read"),
+        [&](const RuntimeQueryProvider* provider) { return provider->profile_property(id); });
+}
+
+core::Result<core::LayoutStateShape, core::Diagnostics>
+RuntimeCapabilitySet::profile_property_shape(const core::ProfilePropertyId& id) const
+{
+    return invoke_checked(
+        require_provider(RuntimeCapabilityGroup::Profile, "Profile Property declaration"),
+        [&](const RuntimeQueryProvider* provider) { return provider->profile_property_shape(id); });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::unlock_profile_entry(const core::UnlockId& id) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Profile, "Profile Unlock write"),
+        [&](RuntimeCommandGateway* gateway) { return gateway->unlock_profile_entry(id); });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::set_profile_property(const core::ProfilePropertyId& id,
+                                           core::PersistableValue value) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Profile, "Profile Property write"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->set_profile_property(id, std::move(value));
+        });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::clear_profile_property(const core::ProfilePropertyId& id) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Profile, "Profile Property clear"),
+        [&](RuntimeCommandGateway* gateway) { return gateway->clear_profile_property(id); });
+}
+
 core::Result<core::RuntimeValue, core::Diagnostics>
 RuntimeCapabilitySet::global_property(const core::PropertyId& id) const
 {

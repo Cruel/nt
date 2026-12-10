@@ -188,6 +188,7 @@ public:
     void bind_profile(RuntimeProfileProgression& profile) noexcept
     {
         m_primitives.bind_profile(profile);
+        m_gateway.bind_profile(profile);
     }
     [[nodiscard]] runtime::RuntimeCommandGateway& gateway() noexcept { return m_gateway; }
     [[nodiscard]] const runtime::RuntimeCommandGateway& gateway() const noexcept

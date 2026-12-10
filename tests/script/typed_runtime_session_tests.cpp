@@ -7361,6 +7361,130 @@ TEST_CASE("runtime Lua pause blocks gameplay and is reset by typed load")
                                 "typed-pause-resume"));
 }
 
+TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabilities", "[profile]")
+{
+    auto document = load_document("scene-program.json");
+    document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    document["profileProperties"] = nlohmann::json::parse(R"json({
+        "count":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0},
+        "data":{"type":"object","nullable":false,"hasDefault":true,
+            "defaultValue":{"items":[]},
+            "fields":[{"id":"items","required":true,"shape":
+                {"type":"array","nullable":false,"hasDefault":false,"defaultValue":null,
+                 "items":{"type":"string","nullable":true,"hasDefault":false,"defaultValue":null}}}]}
+    })json");
+    std::string source = R"lua(
+        assert(Game.profile == noveltea.profile)
+        assert(Game.profile.get('count') == 0)
+        assert(Game.profile.is_unlocked('ending') == false)
+        assert(Game.profile.set('count', 3))
+        assert(Game.profile.unlock('ending'))
+        assert(noveltea.profile.get('count') == 3)
+        assert(noveltea.profile.is_unlocked('ending'))
+        assert(Game.profile.set('data', {items={}}))
+        assert(Game.profile.set('data', {items={'x', Data.null}}))
+        local copy = Game.profile.get('data')
+        assert(copy.items[1] == 'x' and copy.items[2] == Data.null)
+        copy.items[1] = 'changed'
+        assert(Game.profile.get('data').items[1] == 'x')
+        local cyclic = {}; cyclic.items = cyclic
+        for _, bad in ipairs({cyclic, {items={[2]='gap'}}, {items={false}}, {items={}, extra=true}}) do
+            local ok, err = Game.profile.set('data', bad)
+            assert(not ok and type(err) == 'string')
+        end
+        local unknown = 'miss' .. 'ing'
+        local value, err = Game.profile.get(unknown)
+        assert(value == nil and type(err) == 'string')
+        local unlocked, unlock_err = Game.profile.is_unlocked(unknown)
+        assert(unlocked == nil and type(unlock_err) == 'string')
+        assert(not Game.profile.unlock(unknown))
+        assert(not Game.profile.set(unknown, 1))
+        assert(not Game.profile.clear(unknown))
+        assert(not Game.profile.set('count', 'bad'))
+        assert(not Game.profile.set('count', math.huge))
+        assert(Game.profile.clear('count'))
+        assert(Game.profile.get('count') == 0)
+        assert(Game.profile.set('count', 7))
+    )lua";
+    bool fail = false;
+    SECTION("Accepted script transaction persists") { fail = false; }
+    SECTION("A script fault discards every pending profile mutation")
+    {
+        fail = true;
+        source += "\nerror('reject profile transaction')";
+    }
+    document["definitions"]["scenes"][1]["program"]["events"] = scene_events(
+        nlohmann::json::array({{{"id", "profile-script"},
+                                {"kind", "run-lua"},
+                                {"autosaveSafePoint", false},
+                                {"mayYield", false},
+                                {"source", source}},
+                               {{"id", "wait"}, {"kind", "wait-input"}, {"skippable", false}}}));
+    auto project = decode_document(std::move(document), "lua-profile.json");
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&sources}));
+    prepare_project_scripts(runtime, project);
+    FakePresentationRuntime presentation;
+    core::MemoryPlayerProfileStorage storage;
+    core::Diagnostics recovery;
+    auto opened = core::PlayerProfileRepository::open(storage, project.profile_declarations(),
+                                                      project.settings().accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    auto created = runtime::RuntimeSession::create(
+        project, runtime, test_support::presentation_model(), presentation, repository.save_slots(),
+        "en", {}, {}, {.repository = &repository});
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    const auto count = core::ProfilePropertyId::create("count").value();
+    const auto ending = core::UnlockId::create("ending").value();
+    auto started = session->dispatch(core::StartRuntimeInput{});
+    INFO((started.diagnostics.empty() ? "" : started.diagnostics.front().message));
+    if (fail) {
+        CHECK(started.disposition == runtime::RuntimeInputDisposition::Failed);
+        CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{0}});
+        CHECK_FALSE(repository.state().unlocked().contains(ending));
+        return;
+    }
+    REQUIRE(started.accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    CHECK(repository.state().unlocked().contains(ending));
+
+    runtime::RuntimeCapabilityIssuer issuer(session->gateway(), session->gateway().generation());
+    for (const auto profile : {runtime::RuntimeCapabilityProfile::SynchronousExpression,
+                               runtime::RuntimeCapabilityProfile::StageControllerActivity,
+                               runtime::RuntimeCapabilityProfile::StaticLayoutInitialization,
+                               runtime::RuntimeCapabilityProfile::OnGameReady,
+                               runtime::RuntimeCapabilityProfile::GameplayLayoutEvent,
+                               runtime::RuntimeCapabilityProfile::ShellLayoutEvent,
+                               runtime::RuntimeCapabilityProfile::Tooling}) {
+        auto capabilities = issuer.issue(profile);
+        REQUIRE(capabilities);
+        CHECK(capabilities->can_query(runtime::RuntimeCapabilityGroup::Profile));
+        CHECK_FALSE(capabilities->can_command(runtime::RuntimeCapabilityGroup::Profile));
+        auto invoked = runtime.invoke({.source = R"lua(
+                assert(Game.profile.get('count') == 7)
+                assert(Game.profile.is_unlocked('ending'))
+                local ok, err = Game.profile.set('count', 99)
+                assert(not ok and type(err) == 'string')
+                assert(not Game.profile.clear('count'))
+                assert(not Game.profile.unlock('ending'))
+            )lua",
+                                       .chunk_name = "profile-read-only",
+                                       .result_kind = runtime::ScriptInvocationResultKind::None},
+                                      *capabilities);
+        INFO((invoked ? "" : invoked.error().message));
+        REQUIRE(invoked);
+    }
+    REQUIRE(runtime.execute(R"lua(
+        local value, err = Game.profile.get('count')
+        assert(value == nil and type(err) == 'string')
+        assert(not Game.profile.set('count', 99))
+    )lua"));
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+}
+
 TEST_CASE("runtime Lua pause takes effect before the next typed instruction")
 {
     auto document = load_document("scene-program.json");

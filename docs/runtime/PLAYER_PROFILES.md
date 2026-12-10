@@ -84,6 +84,33 @@ profile snapshot, including conditions that read earlier writes in that batch.
 Flow prediction treats profile conditions as unknown and invalidates cached
 condition facts at profile mutations rather than assuming a future value.
 
+## Lua access
+
+`Game.profile` and `noveltea.profile` expose the same typed API:
+
+```lua
+local unlocked, err = Game.profile.is_unlocked("ending")
+local count, err = Game.profile.get("count")
+local ok, err = Game.profile.unlock("ending")
+local ok, err = Game.profile.set("count", count + 1)
+local ok, err = Game.profile.clear("count")
+```
+
+Reads return a value and nil on success, or nil and an error message on
+failure. Mutations return true and nil, or false and an error message.
+Null values use `Data.null`; nested arrays and objects are returned as fresh
+tables. Assignment interprets empty tables using the declared State Shape.
+Unknown IDs, incompatible values, cyclic tables, sparse arrays, mixed table
+keys, and non-finite numbers fail closed without changing the profile.
+
+Gameplay Lua writes enter the same candidate-local draft as typed Gameplay
+Commands. On Game Ready (including restored sessions), Pure Script Contexts,
+Static Layout initialization, and Stage Controller callbacks have read-only
+profile access. Retained Lua functions do not retain a capability after the
+engine-selected invocation ends. Layout event writes remain denied until the
+host can explicitly admit or reject a complete callback transaction; UI
+event consumption alone is not evidence of a successful Lua invocation.
+
 ## Browser persistence
 
 Successful player save-slot writes mark the IDBFS mount dirty. The bridge
@@ -122,7 +149,8 @@ concern; Continue is the semantic advance emitted by the final-page UI.
 The repository and runtime transaction boundary are implemented; the
 production player has not yet been bound to a per-profile repository.
 Authored `seenTracking`/`seenKey` lowering, automatic and skip integration
-certification, Lua capabilities,
+certification, static validation of literal Lua profile calls and Layout Lua
+write admission,
 shell commands, RmlUi projection, host profile switching, and profile and
 settings IDBFS observers remain under #759. No change to the Save Contract
 hash is required by the repository.
