@@ -4,7 +4,10 @@ import {
   resolveGameplayInstanceRecord,
 } from './project-schema/authoring-archetypes';
 import { parseCharacterData } from './project-schema/authoring-characters';
-import { lowerLayoutContractForWire } from './layout-contract-lowering';
+import {
+  lowerLayoutContractForWire,
+  lowerLayoutStateShapeForWire,
+} from './layout-contract-lowering';
 import type {
   CompiledProjectWire,
   CompiledText,
@@ -113,6 +116,9 @@ export interface CompiledProjectSharedDraft {
   project: CompiledProjectWire['project'];
   settings: CompiledProjectWire['settings'];
   typography?: CompiledProjectWire['typography'];
+  profiles?: CompiledProjectWire['profiles'];
+  unlocks?: CompiledProjectWire['unlocks'];
+  profileProperties?: CompiledProjectWire['profileProperties'];
   bootstrapModule: CompiledProjectWire['bootstrapModule'];
   entrypoint: CompiledProjectWire['entrypoint'];
   properties: CompiledProjectWire['properties'];
@@ -2133,7 +2139,50 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
     saveContract: 'sc2:00000000000000000000000000000000',
     project: { ...project.project },
     ...(project.typography ? { typography: compileTypography(project) } : {}),
+    ...(project.profiles ? { profiles: { ...project.profiles } } : {}),
+    ...(project.unlocks
+      ? {
+          unlocks: Object.fromEntries(
+            sortedEntries(project.unlocks).map(([id, unlock]) => [
+              id,
+              {
+                kind: unlock.kind,
+                ...(unlock.title
+                  ? {
+                      title: compilePropertyValue(project, unlock.title) as {
+                        kind: 'message';
+                        id: number;
+                      },
+                    }
+                  : {}),
+                ...(unlock.description
+                  ? {
+                      description: compilePropertyValue(project, unlock.description) as {
+                        kind: 'message';
+                        id: number;
+                      },
+                    }
+                  : {}),
+                ...(unlock.asset ? { asset: assetRef(unlock.asset)! } : {}),
+              },
+            ]),
+          ),
+        }
+      : {}),
+    ...(project.profileProperties
+      ? {
+          profileProperties: Object.fromEntries(
+            sortedEntries(project.profileProperties).map(([id, shape]) => [
+              id,
+              lowerLayoutStateShapeForWire(shape),
+            ]),
+          ) as CompiledProjectWire['profileProperties'],
+        }
+      : {}),
     settings: {
+      ...(settings.dialogueLineMetaShape
+        ? { dialogueLineMetaShape: lowerLayoutStateShapeForWire(settings.dialogueLineMetaShape) }
+        : {}),
       display: {
         referenceResolution: { ...settings.display.referenceResolution },
         worldRasterPolicy: settings.display.worldRasterPolicy,

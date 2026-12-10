@@ -29,7 +29,7 @@ RuntimeSession::create(const core::CompiledProject& project, runtime::ScriptInvo
                        runtime::PresentationRuntimePort& presentation,
                        core::TypedSaveSlotStore& saves, std::string runtime_locale,
                        runtime::RuntimeBudgetConfiguration runtime_budget,
-                       MotionDurationLookup motion_duration_lookup)
+                       MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile)
 {
     if (runtime_budget.instruction_limit == 0 || runtime_budget.command_limit == 0) {
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -44,13 +44,18 @@ RuntimeSession::create(const core::CompiledProject& project, runtime::ScriptInvo
     if (!kernel)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(kernel).error());
+    // Ready hooks are read-only, including during hydration. Bind the candidate's
+    // profile before invoking them, then bind the session-owned progression.
+    RuntimeProfileProgression ready_profile(project.profile_declarations(), profile);
+    (*kernel.value_if())->bind_profile(ready_profile);
     auto ready_diagnostics = run_on_game_ready(scripts, **kernel.value_if());
     if (!ready_diagnostics.empty())
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(ready_diagnostics));
-    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(
-        project, scripts, presentation_model, presentation, saves, std::move(*kernel.value_if()),
-        std::move(runtime_locale), runtime_budget, std::move(motion_duration_lookup)));
+    auto session = std::unique_ptr<RuntimeSession>(
+        new RuntimeSession(project, scripts, presentation_model, presentation, saves,
+                           std::move(*kernel.value_if()), std::move(runtime_locale), runtime_budget,
+                           std::move(motion_duration_lookup), std::move(profile)));
     auto checkpoint = session->m_checkpoint_service.publish_candidate(session->m_kernel->state());
     if (!checkpoint)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -64,7 +69,8 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     runtime::PresentationModelPort& presentation_model,
     runtime::PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
     core::TypedSaveSlotId slot, std::string runtime_locale,
-    runtime::RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup)
+    runtime::RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup,
+    RuntimeProfileContext profile)
 {
     if (runtime_budget.instruction_limit == 0 || runtime_budget.command_limit == 0) {
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
@@ -155,14 +161,17 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     if (!kernel)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(kernel).error());
+    RuntimeProfileProgression ready_profile(project.profile_declarations(), profile);
+    (*kernel.value_if())->bind_profile(ready_profile);
     auto ready_diagnostics = run_on_game_ready(scripts, **kernel.value_if());
     if (!ready_diagnostics.empty())
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(ready_diagnostics));
 
-    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(
-        project, scripts, presentation_model, presentation, saves, std::move(*kernel.value_if()),
-        std::move(runtime_locale), runtime_budget, std::move(motion_duration_lookup)));
+    auto session = std::unique_ptr<RuntimeSession>(
+        new RuntimeSession(project, scripts, presentation_model, presentation, saves,
+                           std::move(*kernel.value_if()), std::move(runtime_locale), runtime_budget,
+                           std::move(motion_duration_lookup), std::move(profile)));
 
     auto checkpoint = session->m_checkpoint_service.prepare_loaded_checkpoint(
         std::move(stored.value_if()->encoded_save), *decoded.value_if(),

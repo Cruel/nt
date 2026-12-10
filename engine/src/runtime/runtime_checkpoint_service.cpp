@@ -7,6 +7,7 @@
 #include "noveltea/core/typed_save_slot_store.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -14,6 +15,22 @@
 
 namespace noveltea::runtime {
 namespace {
+
+// Requests are process-local, never serialized. A replacement checkpoint
+// service may reuse checkpoint and presentation revisions, but must never
+// reuse the capture token of a retired session or profile.
+std::uint64_t allocate_thumbnail_capture_token() noexcept
+{
+    static std::atomic<std::uint64_t> next{1};
+    auto current = next.load(std::memory_order_relaxed);
+    while (current != 0) {
+        const auto successor =
+            current == std::numeric_limits<std::uint64_t>::max() ? 0 : current + 1;
+        if (next.compare_exchange_weak(current, successor, std::memory_order_relaxed))
+            return current;
+    }
+    return 0;
+}
 
 core::Diagnostics checkpoint_error(std::string code, std::string message)
 {
@@ -314,6 +331,11 @@ RuntimeCheckpointService::write_checkpoint(core::TypedSaveSlotId slot,
                                            const core::LatestSaveCheckpoint& checkpoint,
                                            core::CheckpointWriteSource source)
 {
+    if (m_candidate_writes_deferred)
+        return core::CheckpointSaveFailed{
+            slot, core::CheckpointSaveFailureStage::InvalidRequest,
+            checkpoint_error("checkpoint.candidate_not_admitted",
+                             "A speculative runtime cannot write a profile save slot.")};
     auto written = m_saves.write_checkpoint(
         slot, core::TypedSaveSlotCheckpoint{checkpoint.encoded_save, checkpoint.metadata,
                                             checkpoint.thumbnail});
@@ -327,7 +349,7 @@ RuntimeCheckpointService::write_checkpoint(core::TypedSaveSlotId slot,
 
 void RuntimeCheckpointService::fulfill_deferred_autosave()
 {
-    if (!m_deferred_autosave_target)
+    if (m_candidate_writes_deferred || !m_deferred_autosave_target)
         return;
     auto outcome = write_checkpoint(core::TypedSaveSlotId::autosave(), *m_deferred_autosave_target,
                                     core::CheckpointWriteSource::RetainedCheckpoint);
@@ -336,6 +358,21 @@ void RuntimeCheckpointService::fulfill_deferred_autosave()
     if (succeeded) {
         m_pending_deferred_autosave.reset();
         m_deferred_autosave_target.reset();
+    }
+}
+
+void RuntimeCheckpointService::settle_candidate_writes(bool admitted)
+{
+    if (!m_candidate_writes_deferred)
+        return;
+    m_candidate_writes_deferred = false;
+    if (admitted) {
+        fulfill_deferred_autosave();
+    } else {
+        m_pending_deferred_autosave.reset();
+        m_deferred_autosave_target.reset();
+        m_pending_thumbnail_captures.clear();
+        m_written_slots.clear();
     }
 }
 
@@ -557,8 +594,7 @@ bool RuntimeCheckpointService::discard_thumbnail_capture(
 void RuntimeCheckpointService::queue_thumbnail_capture(
     const core::LatestSaveCheckpoint& checkpoint) noexcept
 {
-    if (checkpoint.thumbnail || !checkpoint.presentation_revision ||
-        m_next_thumbnail_capture_token == 0)
+    if (checkpoint.thumbnail || !checkpoint.presentation_revision)
         return;
     const auto already_queued =
         std::find_if(m_pending_thumbnail_captures.begin(), m_pending_thumbnail_captures.end(),
@@ -568,11 +604,9 @@ void RuntimeCheckpointService::queue_thumbnail_capture(
     if (already_queued != m_pending_thumbnail_captures.end())
         return;
 
-    const auto token = m_next_thumbnail_capture_token;
-    if (m_next_thumbnail_capture_token == std::numeric_limits<std::uint64_t>::max())
-        m_next_thumbnail_capture_token = 0;
-    else
-        ++m_next_thumbnail_capture_token;
+    const auto token = allocate_thumbnail_capture_token();
+    if (token == 0)
+        return;
     m_pending_thumbnail_captures.push_back(PendingThumbnailCapture{
         core::CheckpointThumbnailCaptureRequest{token, checkpoint.revision,
                                                 *checkpoint.presentation_revision},

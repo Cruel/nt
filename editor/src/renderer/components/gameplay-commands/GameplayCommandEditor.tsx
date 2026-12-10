@@ -7,6 +7,7 @@ import {
   InventoryOperandEditor,
   LocationSubjectOperandEditor,
   MatcherEditor,
+  PersistableValueInput,
   RecursiveConditionEditor,
   defaultIdentity,
   defaultLocationSubject,
@@ -31,6 +32,9 @@ export interface GameplayCommandEditorPolicy extends ConditionEditorScope {
 }
 
 const allKinds: readonly GameplayCommandKind[] = [
+  'unlock-profile-entry',
+  'set-profile-property',
+  'clear-profile-property',
   'set-global-property',
   'unset-global-property',
   'set-property',
@@ -224,6 +228,23 @@ function createCommand(
   const location = defaultLocation(project, policy);
   const interactable = defaultInteractableOperand(project, policy);
   switch (kind) {
+    case 'unlock-profile-entry':
+      return { id, kind, unlockId: Object.keys(project.unlocks ?? {})[0] ?? 'unlock' };
+    case 'set-profile-property': {
+      const propertyId = Object.keys(project.profileProperties ?? {})[0] ?? 'property';
+      return {
+        id,
+        kind,
+        propertyId,
+        value: project.profileProperties?.[propertyId]?.defaultValue ?? null,
+      };
+    }
+    case 'clear-profile-property':
+      return {
+        id,
+        kind,
+        propertyId: Object.keys(project.profileProperties ?? {})[0] ?? 'property',
+      };
     case 'set-global-property':
       return { id, kind, variable, value: null };
     case 'unset-global-property':
@@ -610,6 +631,51 @@ function CommandFields({
 }) {
   const variables = Object.keys(project.variables);
   const traits = Object.keys(project.traits);
+  if (command.kind === 'unlock-profile-entry')
+    return (
+      <Select
+        value={command.unlockId}
+        onValueChange={(unlockId) => onChange({ ...command, unlockId: String(unlockId) })}
+      >
+        {Object.keys(project.unlocks ?? {}).map((id) => (
+          <SelectItem key={id} value={id}>
+            {id}
+          </SelectItem>
+        ))}
+      </Select>
+    );
+  if (command.kind === 'set-profile-property' || command.kind === 'clear-profile-property')
+    return (
+      <div className="grid gap-2 @3xl:grid-cols-2">
+        <Select
+          value={command.propertyId}
+          onValueChange={(id) => {
+            const propertyId = String(id);
+            onChange(
+              command.kind === 'set-profile-property'
+                ? {
+                    ...command,
+                    propertyId,
+                    value: project.profileProperties?.[propertyId]?.defaultValue ?? null,
+                  }
+                : { ...command, propertyId },
+            );
+          }}
+        >
+          {Object.keys(project.profileProperties ?? {}).map((id) => (
+            <SelectItem key={id} value={id}>
+              {id}
+            </SelectItem>
+          ))}
+        </Select>
+        {command.kind === 'set-profile-property' ? (
+          <PersistableValueInput
+            value={command.value}
+            onChange={(value) => onChange({ ...command, value })}
+          />
+        ) : null}
+      </div>
+    );
   if (command.kind === 'set-global-property' || command.kind === 'unset-global-property')
     return (
       <div className="grid gap-2 @3xl:grid-cols-2">

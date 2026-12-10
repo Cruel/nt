@@ -542,6 +542,11 @@ void RmlUiHost::set_error_sink(std::function<void(std::string)> sink, bool inclu
         m_system_interface->set_error_sink(std::move(sink), include_warnings);
 }
 
+std::optional<std::uint64_t> RmlUiHost::layout_error_serial() const noexcept
+{
+    return m_system_interface ? std::optional{m_system_interface->error_serial()} : std::nullopt;
+}
+
 #if NOVELTEA_ENABLE_DEVTOOLS
 void RmlUiHost::set_devtools_log_sink(DevtoolsLogSink sink)
 {

@@ -136,6 +136,9 @@ function summarizeGameplayCommands(
         });
         break;
       case 'unset-property':
+      case 'unlock-profile-entry':
+      case 'set-profile-property':
+      case 'clear-profile-property':
       case 'set-enabled':
       case 'set-visible':
       case 'create-room':

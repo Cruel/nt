@@ -183,6 +183,8 @@ Json condition(const Json& source)
     const auto kind = string(source, "kind");
     if (kind == "always")
         return source;
+    if (kind == "profile-unlocked" || kind == "profile-property")
+        return source;
     if (kind == "lua-predicate")
         return {{"kind", "lua-predicate"}, {"source", source.at("source")}};
     if (kind == "not")
@@ -440,6 +442,8 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
 {
     const auto& source = project.at("settings");
     Json result;
+    if (source.contains("dialogueLineMetaShape"))
+        result["dialogueLineMetaShape"] = state_shape(source.at("dialogueLineMetaShape"));
     for (const auto* key : {"display", "accessibility", "audio"})
         result[key] = source.at(key);
     result["cursors"] = source.at("cursors");
@@ -466,7 +470,8 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
     const auto& system_layouts = object(source.at("ui"), "systemLayouts");
     for (const auto* role :
          {"title", "game-hud", "pause-menu", "save-menu", "load-menu", "settings-menu", "text-log",
-          "modal", "debug-overlay", "command-builder", "scene-text", "scene-choice", "licenses"})
+          "modal", "debug-overlay", "command-builder", "scene-text", "scene-choice", "dialogue",
+          "licenses"})
         system.push_back(
             {{"role", role}, {"layout", reference(optional(system_layouts, role), "layout")}});
     result["systemLayouts"] = std::move(system);
@@ -1543,19 +1548,42 @@ Json lower_shared_authoring_project(const Json& admitted_project,
     Json compiled_settings = settings(admitted_project, messages);
     if (player_operand)
         compiled_settings["inventory"]["playerInventory"] = "player";
-    return {{"project", project.at("project")},
-            {"settings", compiled_settings},
-            {"properties", compiled_properties},
-            {"traits", traits(admitted_project, messages)},
-            {"archetypes", compiled_archetypes},
-            {"inventories", project_inventory
-                                ? Json::array({{{"id", "player"}, {"label", "Player Inventory"}}})
-                                : Json::array()},
-            {"interactableInstances", instances},
-            {"definitions", definitions},
-            {"resources",
-             {{"layouts", layouts(admitted_project, messages)},
-              {"materialInterfaces", material_interfaces(project)}}}};
+    Json result{{"project", project.at("project")},
+                {"settings", compiled_settings},
+                {"properties", compiled_properties},
+                {"traits", traits(admitted_project, messages)},
+                {"archetypes", compiled_archetypes},
+                {"inventories", project_inventory ? Json::array({{{"id", "player"},
+                                                                  {"label", "Player Inventory"}}})
+                                                  : Json::array()},
+                {"interactableInstances", instances},
+                {"definitions", definitions},
+                {"resources",
+                 {{"layouts", layouts(admitted_project, messages)},
+                  {"materialInterfaces", material_interfaces(project)}}}};
+    if (project.contains("profiles"))
+        result["profiles"] = project.at("profiles");
+    if (project.contains("unlocks")) {
+        Json unlocks = Json::object();
+        for (const auto& [id, definition] : project.at("unlocks").items()) {
+            Json entry{{"kind", definition.at("kind")}};
+            for (const auto* field : {"title", "description"})
+                if (definition.contains(field))
+                    entry[field] = lower_authoring_message_value(admitted_project, messages,
+                                                                 definition.at(field));
+            if (definition.contains("asset"))
+                entry["asset"] = reference(definition.at("asset"), "asset");
+            unlocks[id] = std::move(entry);
+        }
+        result["unlocks"] = std::move(unlocks);
+    }
+    if (project.contains("profileProperties")) {
+        Json properties = Json::object();
+        for (const auto& [id, shape] : project.at("profileProperties").items())
+            properties[id] = state_shape(shape);
+        result["profileProperties"] = std::move(properties);
+    }
+    return result;
 }
 
 Json effective_room_authoring_data(const Json& project, const std::string& id, bool archetype)

@@ -615,7 +615,7 @@ resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> pack
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_certifier,
                   ScriptInvocationPort& scripts, PresentationRuntimePort& presentation,
-                  core::TypedSaveSlotStore& saves)
+                  core::TypedSaveSlotStore& saves, RuntimeProfileContext profile)
 {
     if (auto diagnostics = unsupported_features(input.package.project(), input.compiled_features);
         !diagnostics.empty())
@@ -624,14 +624,17 @@ load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_ce
     static presentation::RuntimePresentationModel presentation_model;
     return RunningGame::create(std::move(input.package), script_certifier, scripts,
                                presentation_model, presentation, saves,
-                               std::move(input.runtime_locale), std::move(input.startup_context));
+                               std::move(input.runtime_locale), std::move(input.startup_context),
+                               std::move(profile));
 }
 
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 load_running_game(RunningGameLoadInput input, ScriptRuntimePort& scripts,
-                  PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves)
+                  PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                  RuntimeProfileContext profile)
 {
-    return load_running_game(std::move(input), scripts, scripts, presentation, saves);
+    return load_running_game(std::move(input), scripts, scripts, presentation, saves,
+                             std::move(profile));
 }
 
 } // namespace noveltea::runtime

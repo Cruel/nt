@@ -601,38 +601,39 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
                         inspected = noveltea::tooling::inspect_working_drop_mask(
                             "project:/" + relative, overlays->at(relative), revision->second);
                     } else {
-                    auto path = fs::canonical(root);
-                    bool safe = true;
-                    for (const auto& part : from_utf8(relative)) {
-                        path /= part;
-                        if (fs::is_symlink(fs::symlink_status(path))) {
-                            safe = false;
-                            break;
+                        auto path = fs::canonical(root);
+                        bool safe = true;
+                        for (const auto& part : from_utf8(relative)) {
+                            path /= part;
+                            if (fs::is_symlink(fs::symlink_status(path))) {
+                                safe = false;
+                                break;
+                            }
                         }
-                    }
-                    if (!safe || !fs::is_regular_file(path) ||
-                        fs::file_size(path) > 256ull * 1024 * 1024) {
-                        inspected = {{"ok", false},
-                                     {"error", "Mask source is not a safe bounded file."}};
-                    } else {
-                        if (inspections)
-                            ++*inspections;
-                        const auto request = Json{
-                            {"sourcePath", utf8(path)},
-                            {"inspectDropMask", true},
-                            {"expectedSourceRevision",
-                             revision->second}}.dump();
-                        std::vector<std::uint8_t> buffer(8192);
-                        const auto size = noveltea_tooling_image_inspect_json(
-                            reinterpret_cast<const std::uint8_t*>(request.data()), request.size(),
-                            buffer.data(), buffer.size());
-                        if (size && size <= buffer.size())
-                            inspected = Json::parse(
-                                buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(size),
-                                nullptr, false);
-                        if (!inspected.is_object())
-                            inspected = {{"ok", false}, {"error", "Image inspection failed."}};
-                    }
+                        if (!safe || !fs::is_regular_file(path) ||
+                            fs::file_size(path) > 256ull * 1024 * 1024) {
+                            inspected = {{"ok", false},
+                                         {"error", "Mask source is not a safe bounded file."}};
+                        } else {
+                            if (inspections)
+                                ++*inspections;
+                            const auto request = Json{
+                                {"sourcePath", utf8(path)},
+                                {"inspectDropMask", true},
+                                {"expectedSourceRevision",
+                                 revision->second}}.dump();
+                            std::vector<std::uint8_t> buffer(8192);
+                            const auto size = noveltea_tooling_image_inspect_json(
+                                reinterpret_cast<const std::uint8_t*>(request.data()),
+                                request.size(), buffer.data(), buffer.size());
+                            if (size && size <= buffer.size())
+                                inspected =
+                                    Json::parse(buffer.begin(),
+                                                buffer.begin() + static_cast<std::ptrdiff_t>(size),
+                                                nullptr, false);
+                            if (!inspected.is_object())
+                                inspected = {{"ok", false}, {"error", "Image inspection failed."}};
+                        }
                     }
                     if (cache && (inspected.value("ok", false) ||
                                   inspected.value("deterministicFailure", false)))
@@ -735,6 +736,9 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
                                                          "bootstrapModule",
                                                          "undefinedInteractionProgram",
                                                          "sessionStages",
+                                                         "profiles",
+                                                         "unlocks",
+                                                         "profileProperties",
                                                          "entrypoint",
                                                          "inventories",
                                                          "interactableInstances"};

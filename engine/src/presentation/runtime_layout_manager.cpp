@@ -19,6 +19,7 @@ constexpr const char* kBuiltinModalLayoutId = "builtin-modal";
 constexpr const char* kBuiltinCommandBuilderLayoutId = "builtin-command-builder";
 constexpr const char* kBuiltinSceneTextLayoutId = "builtin-scene-text";
 constexpr const char* kBuiltinSceneChoiceLayoutId = "builtin-scene-choice";
+constexpr const char* kBuiltinDialogueLayoutId = "builtin-dialogue";
 constexpr const char* kBuiltinLicensesLayoutId = "builtin-licenses";
 constexpr const char* kBuiltinInventoryLayoutId = "builtin-inventory";
 constexpr const char* kBuiltinVerbMenuLayoutId = "builtin-verb-menu";
@@ -66,6 +67,8 @@ system_role_for_builtin(RuntimeLayoutBuiltinDocument document) noexcept
         return core::compiled::SystemLayoutRole::SceneText;
     case RuntimeLayoutBuiltinDocument::SceneChoice:
         return core::compiled::SystemLayoutRole::SceneChoice;
+    case RuntimeLayoutBuiltinDocument::Dialogue:
+        return core::compiled::SystemLayoutRole::Dialogue;
     case RuntimeLayoutBuiltinDocument::Licenses:
         return core::compiled::SystemLayoutRole::Licenses;
     case RuntimeLayoutBuiltinDocument::Inventory:
@@ -235,6 +238,19 @@ void apply_builtin_defaults(RuntimeLayoutMountRequest& request,
                           .entrance_operation = std::nullopt,
                           .exit_operation = std::nullopt};
         break;
+    case RuntimeLayoutBuiltinDocument::Dialogue:
+        request.layout_id = kBuiltinDialogueLayoutId;
+        request.owner = core::MountedLayoutOwner::Gameplay;
+        request.policy = {.plane = core::PresentationPlane::GameUi,
+                          .local_order = 25,
+                          .clock = core::LayoutClockDomain::Gameplay,
+                          .input = core::LayoutInputMode::Normal,
+                          .gameplay_pause = core::GameplayPausePolicy::Continue,
+                          .visibility = core::LayoutVisibility::Visible,
+                          .escape_dismissal = core::EscapeDismissalPolicy::Ignore,
+                          .entrance_operation = std::nullopt,
+                          .exit_operation = std::nullopt};
+        break;
     case RuntimeLayoutBuiltinDocument::Inventory:
         request.layout_id = kBuiltinInventoryLayoutId;
         request.owner = core::MountedLayoutOwner::Gameplay;
@@ -394,6 +410,23 @@ RuntimeLayoutManager::PublicationDraft::update(core::MountedLayoutInstanceId id,
     return UpdateResult::success();
 }
 
+void RuntimeLayoutManager::PublicationDraft::set_dialogue_document_state(bool visible,
+                                                                         bool foreground) noexcept
+{
+    foreground = visible && foreground;
+    m_changed |= m_dialogue_visible != visible || m_dialogue_foreground != foreground;
+    m_dialogue_visible = visible;
+    m_dialogue_foreground = foreground;
+}
+
+void RuntimeLayoutManager::PublicationDraft::clear() noexcept
+{
+    m_changed |= !m_candidate.empty() || m_dialogue_visible || m_dialogue_foreground;
+    m_candidate.clear();
+    m_dialogue_visible = false;
+    m_dialogue_foreground = false;
+}
+
 RuntimeLayoutManager::UpdateResult
 RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&)>& prepare,
                               const LayoutPublicationAdmission& admit)
@@ -408,11 +441,14 @@ RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&
         return prepared;
     if (!draft.m_changed)
         return admit ? admit() : UpdateResult::success();
-    auto reconciled = reconcile_candidate(draft.m_candidate, admit);
+    auto reconciled = reconcile_candidate(draft.m_candidate, admit, draft.m_dialogue_visible,
+                                          draft.m_dialogue_foreground);
     if (!reconciled)
         return reconciled;
     m_mounted_layouts = std::move(draft.m_candidate);
     m_next_instance_id = draft.m_next_instance_id;
+    m_dialogue_visible = draft.m_dialogue_visible;
+    m_dialogue_foreground = draft.m_dialogue_foreground;
     return UpdateResult::success();
 }
 
@@ -531,7 +567,7 @@ bool RuntimeLayoutManager::unmount(core::MountedLayoutInstanceId id)
     if (it == candidate.end())
         return false;
     candidate.erase(it);
-    if (!reconcile_candidate(candidate, {}))
+    if (!reconcile_candidate(candidate, {}, m_dialogue_visible, m_dialogue_foreground))
         return false;
     m_mounted_layouts = std::move(candidate);
     return true;
@@ -544,6 +580,8 @@ void RuntimeLayoutManager::reset()
         (void)m_host->reconcile_layouts(empty);
     }
     m_mounted_layouts.clear();
+    m_dialogue_visible = false;
+    m_dialogue_foreground = false;
 }
 
 const RuntimeMountedLayout* RuntimeLayoutManager::find(core::MountedLayoutInstanceId id) const
@@ -558,6 +596,9 @@ RuntimeLayoutInputPolicyEvaluation RuntimeLayoutManager::evaluate_input_policy()
     const RuntimeMountedLayout* governing = nullptr;
     for (const auto& layout : m_mounted_layouts) {
         const auto& policy = layout.mounted.policy;
+        if (layout.system_role == core::compiled::SystemLayoutRole::Dialogue &&
+            !layout.semantic_owner && !m_dialogue_foreground)
+            continue;
         if (layout.composition_group == core::PresentationCompositionGroup::LayoutSurface ||
             policy.visibility != core::LayoutVisibility::Visible ||
             policy.input == core::LayoutInputMode::None)
@@ -599,13 +640,24 @@ bool RuntimeLayoutManager::dismiss_escape_target(const RuntimeLayoutDismissal& d
 
 core::Result<void, core::Diagnostics>
 RuntimeLayoutManager::reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
-                                          const LayoutPublicationAdmission& admit)
+                                          const LayoutPublicationAdmission& admit,
+                                          bool dialogue_visible, bool dialogue_foreground)
 {
     if (!m_host)
         return core::Result<void, core::Diagnostics>::failure(
             failure("layout.host_unavailable", "Layout realization host is unavailable"));
     std::sort(candidate.begin(), candidate.end(), ordered_before);
-    return m_host->reconcile_layouts(candidate, admit);
+    auto effective = candidate;
+    for (auto& layout : effective) {
+        if (layout.system_role != core::compiled::SystemLayoutRole::Dialogue ||
+            layout.semantic_owner)
+            continue;
+        if (!dialogue_visible)
+            layout.mounted.policy.visibility = core::LayoutVisibility::Hidden;
+        if (!dialogue_foreground)
+            layout.mounted.policy.input = core::LayoutInputMode::None;
+    }
+    return m_host->reconcile_layouts(effective, admit);
 }
 
 } // namespace noveltea::presentation

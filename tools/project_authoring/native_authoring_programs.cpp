@@ -125,6 +125,8 @@ Json condition(const Json& source)
     const auto kind = str(source, "kind");
     if (kind == "always")
         return {{"kind", kind}};
+    if (kind == "profile-unlocked" || kind == "profile-property")
+        return source;
     if (kind == "lua-predicate")
         return fields(source, {"kind", "source"});
     if (kind == "not")
@@ -376,7 +378,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "resume-dialogue") {
         result.update(fields(step, {"autosaveSafePoint"}));
     } else if (type == "show-text") {
-        result.update(fields(step, {"speaker", "wait", "autosaveSafePoint"}));
+        result.update(
+            fields(step, {"speaker", "wait", "autosaveSafePoint", "seenTracking", "seenKey"}));
         result["text"] = compiled_text(project, messages, step.at("text"), path + "/text");
     } else if (type == "audio-cue") {
         result.update(
@@ -456,6 +459,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                         {"targetInstructionId", option.at("targetStepId")}};
             if (option.contains("condition"))
                 output["condition"] = condition(option.at("condition"));
+            output.update(fields(option, {"seenTracking", "seenKey"}));
             options.push_back(std::move(output));
         }
         result["options"] = std::move(options);
@@ -591,6 +595,10 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
                             const Json& command, const std::string& semantic_path)
 {
     const auto kind = str(command, "kind");
+    // Profile values are literal persistable data, not authoring references.
+    if (kind == "unlock-profile-entry" || kind == "set-profile-property" ||
+        kind == "clear-profile-property")
+        return command;
     static const std::set<std::string> supported = {"set-global-property",
                                                     "unset-global-property",
                                                     "set-property",

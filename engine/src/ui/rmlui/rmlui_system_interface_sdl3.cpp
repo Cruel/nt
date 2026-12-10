@@ -116,6 +116,7 @@ bool SdlSystemInterface::LogMessage(Rml::Log::Type type, const Rml::String& mess
     devtools::ConsoleSeverity severity = devtools::ConsoleSeverity::Info;
 #endif
     if (type == Rml::Log::LT_ERROR || type == Rml::Log::LT_ASSERT) {
+        ++m_error_serial;
         priority = SDL_LOG_PRIORITY_ERROR;
 #if NOVELTEA_ENABLE_DEVTOOLS
         severity = devtools::ConsoleSeverity::Error;

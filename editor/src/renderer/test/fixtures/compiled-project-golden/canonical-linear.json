@@ -537,6 +537,10 @@
       },
       {
         "layout": null,
+        "role": "dialogue"
+      },
+      {
+        "layout": null,
         "role": "licenses"
       }
     ],

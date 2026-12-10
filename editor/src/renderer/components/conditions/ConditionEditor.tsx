@@ -20,6 +20,10 @@ import type {
   LocationSubjectOperand,
   RuntimeScalar,
 } from '../../../shared/project-schema/authoring-flow';
+import {
+  layoutPersistableValueSchema,
+  type LayoutPersistableValue,
+} from '../../../shared/project-schema/authoring-layouts';
 
 export type CommandResultEditorKind = 'room' | 'character' | 'interactable';
 
@@ -184,6 +188,17 @@ function defaultCondition(
       return { kind, conditions: [{ kind: 'always' }] };
     case 'not':
       return { kind, condition: { kind: 'always' } };
+    case 'profile-unlocked':
+      return { kind, unlockId: Object.keys(project.unlocks ?? {})[0] ?? 'unlock', unlocked: true };
+    case 'profile-property': {
+      const propertyId = Object.keys(project.profileProperties ?? {})[0] ?? 'property';
+      return {
+        kind,
+        propertyId,
+        operator: 'equal',
+        value: project.profileProperties?.[propertyId]?.defaultValue ?? null,
+      };
+    }
     case 'variable-comparison':
       return { kind, variable: variableRef(variable), operator: 'truthy' };
     case 'property-comparison':
@@ -218,6 +233,41 @@ function defaultCondition(
     case 'lua-predicate':
       return { kind, source: 'return true', additionalDependencies: { targets: [] } };
   }
+}
+
+export function PersistableValueInput({
+  value,
+  onChange,
+}: {
+  value: LayoutPersistableValue;
+  onChange: (value: LayoutPersistableValue) => void;
+}) {
+  return (
+    <Input
+      key={JSON.stringify(value)}
+      aria-label="Profile value (JSON)"
+      placeholder="JSON value"
+      defaultValue={JSON.stringify(value)}
+      onChange={(event) => event.currentTarget.setCustomValidity('')}
+      onBlur={(event) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(event.currentTarget.value);
+        } catch {
+          event.currentTarget.setCustomValidity('Enter valid JSON.');
+          event.currentTarget.reportValidity();
+          return;
+        }
+        const result = layoutPersistableValueSchema.safeParse(parsed);
+        if (!result.success) {
+          event.currentTarget.setCustomValidity('Enter a persistable JSON value.');
+          event.currentTarget.reportValidity();
+          return;
+        }
+        onChange(result.data);
+      }}
+    />
+  );
 }
 
 function ScalarInput({
@@ -962,6 +1012,8 @@ export function RecursiveConditionEditor({
           { value: 'all', label: 'All' },
           { value: 'any', label: 'Any' },
           { value: 'not', label: 'Not' },
+          { value: 'profile-unlocked', label: 'Profile Unlock' },
+          { value: 'profile-property', label: 'Profile Property' },
           { value: 'variable-comparison', label: 'Variable / Global Property' },
           { value: 'property-comparison', label: 'Identity Property' },
           { value: 'trait-presence', label: 'Trait presence' },
@@ -982,6 +1034,18 @@ export function RecursiveConditionEditor({
           <SelectItem value="all">All</SelectItem>
           <SelectItem value="any">Any</SelectItem>
           <SelectItem value="not">Not</SelectItem>
+          <SelectItem
+            value="profile-unlocked"
+            disabled={!Object.keys(project.unlocks ?? {}).length}
+          >
+            Profile Unlock
+          </SelectItem>
+          <SelectItem
+            value="profile-property"
+            disabled={!Object.keys(project.profileProperties ?? {}).length}
+          >
+            Profile Property
+          </SelectItem>
           <SelectItem value="variable-comparison" disabled={!Object.keys(project.variables).length}>
             Variable / Global Property
           </SelectItem>
@@ -1053,6 +1117,63 @@ export function RecursiveConditionEditor({
         />
       ) : null}
 
+      {value.kind === 'profile-unlocked' ? (
+        <div className="grid gap-2 @3xl:grid-cols-2">
+          <Select
+            value={value.unlockId}
+            onValueChange={(unlockId) => onChange({ ...value, unlockId: String(unlockId) })}
+          >
+            {Object.keys(project.unlocks ?? {}).map((id) => (
+              <SelectItem key={id} value={id}>
+                {id}
+              </SelectItem>
+            ))}
+          </Select>
+          <Select
+            value={value.unlocked === false ? 'locked' : 'unlocked'}
+            onValueChange={(status) => onChange({ ...value, unlocked: status === 'unlocked' })}
+          >
+            <SelectItem value="unlocked">Unlocked</SelectItem>
+            <SelectItem value="locked">Locked</SelectItem>
+          </Select>
+        </div>
+      ) : null}
+      {value.kind === 'profile-property' ? (
+        <div className="grid gap-2 @3xl:grid-cols-3">
+          <Select
+            value={value.propertyId}
+            onValueChange={(id) =>
+              onChange({
+                ...value,
+                propertyId: String(id),
+                value: project.profileProperties?.[String(id)]?.defaultValue ?? null,
+              })
+            }
+          >
+            {Object.keys(project.profileProperties ?? {}).map((id) => (
+              <SelectItem key={id} value={id}>
+                {id}
+              </SelectItem>
+            ))}
+          </Select>
+          <Select
+            value={value.operator}
+            onValueChange={(operator) =>
+              onChange({ ...value, operator: operator as typeof value.operator })
+            }
+          >
+            {orderedComparisonOperators.map((operator) => (
+              <SelectItem key={operator} value={operator}>
+                {operator}
+              </SelectItem>
+            ))}
+          </Select>
+          <PersistableValueInput
+            value={value.value}
+            onChange={(next) => onChange({ ...value, value: next })}
+          />
+        </div>
+      ) : null}
       {value.kind === 'variable-comparison' ? (
         <div className="grid gap-2 @3xl:grid-cols-3">
           <Select

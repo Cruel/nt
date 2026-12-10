@@ -366,9 +366,9 @@ def package(output, cli, variant):
                 "d-portrait": "portrait", "d-textures": "textures",
                 "d-portrait-replay": "portrait"}[variant]
         if variant in ("d-portrait", "d-portrait-replay"):
-            hud = 'game-hud: {$ref: {collection: layouts, id: nvl}}'
+            hud = 'dialogue: {$ref: {collection: layouts, id: nvl}}'
             if manifest.count(hud) != 1:
-                raise RuntimeError("Fixture D HUD selection changed")
+                raise RuntimeError("Fixture D Dialogue Layout selection changed")
             manifest = manifest.replace(hud, hud.replace("id: nvl", "id: portrait"))
         manifest_path.write_text(manifest.replace(entrypoint, f"entrypoint:\n  kind: room\n  id: {room}\n"))
     if variant == "c-reactive-neutral":

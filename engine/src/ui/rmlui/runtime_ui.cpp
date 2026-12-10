@@ -591,6 +591,7 @@ mount_persistable_value(const sol::object& object, const core::LayoutStateShape&
                                                           : finish(std::nullopt);
 }
 using ui::rmlui::kRuntimeCommandBuilderDocumentId;
+using ui::rmlui::kRuntimeDialogueDocumentId;
 using ui::rmlui::kRuntimeGameDocumentId;
 using ui::rmlui::kRuntimeLoadMenuDocumentId;
 using ui::rmlui::kRuntimeModalDocumentId;
@@ -698,6 +699,8 @@ std::string_view builtin_document_id(core::compiled::SystemLayoutRole role) noex
         return kRuntimeSceneTextDocumentId;
     case core::compiled::SystemLayoutRole::SceneChoice:
         return kRuntimeSceneChoiceDocumentId;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return kRuntimeDialogueDocumentId;
     case core::compiled::SystemLayoutRole::Licenses:
         return ui::rmlui::kRuntimeLicensesDocumentId;
     case core::compiled::SystemLayoutRole::DebugOverlay:
@@ -810,6 +813,7 @@ struct RuntimeUI::State {
     system_document_id(core::compiled::SystemLayoutRole role) const;
     [[nodiscard]] Rml::ElementDocument*
     system_document(core::compiled::SystemLayoutRole role) const;
+    [[nodiscard]] Rml::ElementDocument* active_text_document() const;
     [[nodiscard]] std::optional<std::string> mount_document(ContextKey key) const;
     template<class Dispatch>
     bool with_active_layout_mount_document(const std::string& id, Dispatch&& dispatch)
@@ -867,6 +871,7 @@ struct RuntimeUI::State {
     std::unique_ptr<RuntimeInputListener> runtime_input_listener;
     std::function<void()> game_started_handler;
     std::optional<core::RuntimeShellViewState> runtime_shell_view;
+    std::optional<RuntimeUiProfileValues> profile_values;
     std::unordered_map<core::compiled::SystemLayoutRole, std::string> system_layout_documents;
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
     using CursorOwnerToken = host::CursorAuthority::OwnerToken;
@@ -1018,6 +1023,20 @@ Rml::ElementDocument* RuntimeUI::State::system_document(core::compiled::SystemLa
 {
     const auto id = system_document_id(role);
     return id && document_registry ? document_registry->document(*id) : nullptr;
+}
+
+Rml::ElementDocument* RuntimeUI::State::active_text_document() const
+{
+    const auto* view = action_gateway ? action_gateway->view() : nullptr;
+    if (!view)
+        return nullptr;
+    if (view->scene)
+        return view->scene->text ? system_document(core::compiled::SystemLayoutRole::SceneText)
+                                 : nullptr;
+    if (view->dialogue)
+        return view->dialogue->line ? system_document(core::compiled::SystemLayoutRole::Dialogue)
+                                    : nullptr;
+    return system_document(core::compiled::SystemLayoutRole::GameHud);
 }
 
 std::optional<std::string> RuntimeUI::State::mount_document(ContextKey key) const
@@ -1507,6 +1526,36 @@ void RuntimeUI::State::install_shell_lua_api()
     shell.set_function("cancel", [this]() {
         return dispatch_shell_command(core::RuntimeShellCommand{core::CancelShellCommand{}});
     });
+    shell.set_function("create_profile", [this](std::string id, std::string label,
+                                                sol::optional<std::string> copy_settings_from) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        std::optional<core::PlayerProfileId> copy;
+        if (copy_settings_from && !copy_settings_from->empty()) {
+            auto source = core::PlayerProfileId::create(*copy_settings_from);
+            if (!source)
+                return false;
+            copy = std::move(source).value();
+        }
+        return parsed &&
+               dispatch_shell_command(core::RuntimeShellCommand{core::CreateProfileShellCommand{
+                   std::move(parsed).value(), std::move(label), copy}});
+    });
+    shell.set_function("switch_profile", [this](std::string id) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed && dispatch_shell_command(core::RuntimeShellCommand{
+                             core::SwitchProfileShellCommand{std::move(parsed).value()}});
+    });
+    shell.set_function("rename_profile", [this](std::string id, std::string label) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed &&
+               dispatch_shell_command(core::RuntimeShellCommand{
+                   core::RenameProfileShellCommand{std::move(parsed).value(), std::move(label)}});
+    });
+    shell.set_function("delete_profile", [this](std::string id) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed && dispatch_shell_command(core::RuntimeShellCommand{
+                             core::DeleteProfileShellCommand{std::move(parsed).value()}});
+    });
     shell.set_function("state", [this, lua]() mutable {
         sol::table state = lua.create_table();
         if (!runtime_shell_view)
@@ -1516,6 +1565,19 @@ void RuntimeUI::State::install_shell_lua_api()
         state["ui_scale"] = runtime_shell_view->settings.ui_scale();
         state["text_scale"] = runtime_shell_view->settings.text_scale();
         state["status"] = runtime_shell_view->status;
+        state["profiles_allow_multiple"] = runtime_shell_view->profiles_allow_multiple;
+        sol::table profiles = lua.create_table();
+        if (runtime_shell_view->profiles_allow_multiple) {
+            std::size_t profile_index = 1;
+            for (const auto& profile : runtime_shell_view->profiles) {
+                sol::table item = lua.create_table();
+                item["id"] = profile.id.text();
+                item["label"] = profile.label;
+                item["active"] = profile.active;
+                profiles[profile_index++] = std::move(item);
+            }
+        }
+        state["profiles"] = std::move(profiles);
         sol::table accessibility = lua.create_table();
         const auto add_policy = [&](const char* name,
                                     const core::compiled::AccessibilityScalePolicy& policy) {
@@ -1654,7 +1716,7 @@ void RuntimeUI::State::refresh_active_text_layout()
 {
     if (!active_text_presenter)
         return;
-    auto* doc = system_document(core::compiled::SystemLayoutRole::GameHud);
+    auto* doc = active_text_document();
     const auto* view = action_gateway ? action_gateway->view() : nullptr;
     if (!view) {
         active_text_presenter->refresh_layout(nullptr, std::nullopt);
@@ -1677,7 +1739,8 @@ void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
         return;
 
     if (owner.action_gateway && owner.action_gateway->has_input_sink() &&
-        owner.active_text_presenter && find_ancestor_tag(target, "nt-active-text")) {
+        owner.active_text_presenter && find_ancestor_tag(target, "nt-active-text") &&
+        target->GetOwnerDocument() == owner.active_text_document()) {
         const auto* gameplay_view = owner.action_gateway->view();
         // RmlUi event coordinates are already in this document's context-logical space. ActiveText
         // hit testing deliberately remains in that same space.
@@ -1792,7 +1855,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
     m_state->action_gateway->bind_continue_handler([state = m_state]() -> std::optional<bool> {
         if (!state->active_text_presenter || !state->host)
             return std::nullopt;
-        auto* doc = state->system_document(core::compiled::SystemLayoutRole::GameHud);
+        auto* doc = state->active_text_document();
         if (!doc || !active_text_surface(*doc, *state->host))
             return std::nullopt;
         auto activation =
@@ -1834,6 +1897,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
             m_state->data_model->clear_gameplay();
         }
         m_state->refresh_data_model_shell();
+        m_state->data_model->set_profile(m_state->profile_values);
     }
     m_state->host->set_context_initializer(
         [model = m_state->data_model.get()](Rml::Context& context) {
@@ -3717,6 +3781,22 @@ void RuntimeUI::clear_gameplay_ui_values()
         m_state->data_model->clear_gameplay();
     m_state->refresh_game_hud_map();
     m_state->refresh_active_text_layout();
+}
+
+void RuntimeUI::apply_profile_values(std::optional<RuntimeUiProfileValues> values)
+{
+    if (!m_state)
+        m_state = new State;
+    if (m_state->profile_values == values)
+        return;
+    m_state->profile_values = std::move(values);
+    if (m_state->data_model)
+        m_state->data_model->set_profile(m_state->profile_values);
+}
+
+std::optional<std::uint64_t> RuntimeUI::layout_error_serial() const noexcept
+{
+    return m_state && m_state->host ? m_state->host->layout_error_serial() : std::nullopt;
 }
 
 core::Result<void, core::Diagnostics>

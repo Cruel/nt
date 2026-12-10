@@ -2,6 +2,7 @@
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/runtime_value.hpp"
 #include "noveltea/core/text_content.hpp"
 #include "noveltea/math/geometry.hpp"
@@ -47,6 +48,17 @@ struct Always {
 struct LuaPredicate {
     std::string source;
     bool operator==(const LuaPredicate&) const = default;
+};
+struct ProfileUnlockedCondition {
+    UnlockId unlock_id;
+    bool unlocked = true;
+    bool operator==(const ProfileUnlockedCondition&) const = default;
+};
+struct ProfilePropertyComparison {
+    ProfilePropertyId property_id;
+    ValueComparisonOperator operation;
+    PersistableValue value;
+    bool operator==(const ProfilePropertyComparison&) const = default;
 };
 
 struct InteractablePropertyMatch {
@@ -116,10 +128,11 @@ struct NotCondition {
 };
 
 struct Condition {
-    using Value = std::variant<Always, AllCondition, AnyCondition, NotCondition,
-                               GlobalPropertyComparison, IdentityPropertyComparison,
-                               TraitPresenceCondition, LocationComparisonCondition,
-                               InventoryQuantityComparisonCondition, LuaPredicate>;
+    using Value =
+        std::variant<Always, AllCondition, AnyCondition, NotCondition, GlobalPropertyComparison,
+                     IdentityPropertyComparison, TraitPresenceCondition,
+                     LocationComparisonCondition, InventoryQuantityComparisonCondition,
+                     LuaPredicate, ProfileUnlockedCondition, ProfilePropertyComparison>;
 
     Condition() : value(Always{}) {}
     template<class T> Condition(T item) : value(std::move(item)) {}
@@ -153,6 +166,16 @@ struct SetGlobalPropertyCommand {
 };
 struct UnsetGlobalPropertyCommand {
     PropertyId property;
+};
+struct UnlockProfileEntryCommand {
+    UnlockId unlock_id;
+};
+struct SetProfilePropertyCommand {
+    ProfilePropertyId property_id;
+    PersistableValue value;
+};
+struct ClearProfilePropertyCommand {
+    ProfilePropertyId property_id;
 };
 struct SetPropertyCommand {
     GameplayIdentityOperand owner;
@@ -293,7 +316,8 @@ struct GameplayCommand {
                      SplitQuantityCommand, MergeQuantityCommand, TransferQuantityCommand,
                      AddQuantityCommand, ConsumeQuantityCommand, PresentInventoryCommand,
                      NavigateExitCommand, ChangeRoomCommand, CallSceneCommand, CallDialogueCommand,
-                     NotifyCommand, RunLuaCommand, IfGameplayCommand>;
+                     NotifyCommand, RunLuaCommand, IfGameplayCommand, UnlockProfileEntryCommand,
+                     SetProfilePropertyCommand, ClearProfilePropertyCommand>;
 
     InteractionInstructionId id;
     Value value;

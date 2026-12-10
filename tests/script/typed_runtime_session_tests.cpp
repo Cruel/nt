@@ -499,7 +499,8 @@ core::CompiledProject make_localized_lua_scene_choice_project()
     return decode_document(std::move(document), "localized-lua-scene-choice.json");
 }
 
-core::CompiledProject make_localized_lua_dialogue_choice_project()
+core::CompiledProject
+make_localized_lua_dialogue_choice_project(std::optional<bool> retained_window = std::nullopt)
 {
     auto document = load_document("dialogue-program.json");
     for (auto& dialogue : document["definitions"]["dialogues"]) {
@@ -543,7 +544,47 @@ core::CompiledProject make_localized_lua_dialogue_choice_project()
             {"entryBlockId", "choice"},
         };
         dialogue["completion"] = {{"kind", "end"}};
+        if (retained_window) {
+            dialogue["windowPolicy"] = "append";
+            dialogue["presentationMode"] = "nvl";
+            dialogue["includeChoicesInWindow"] = true;
+            dialogue["layout"] = {{"kind", "layout"}, {"id", "hud-inline"}};
+            auto& program = dialogue["program"];
+            auto localized = program["blocks"][1]["segments"][0];
+            localized["id"] = "localized";
+            localized["logged"] = true;
+            localized["text"]["source"] = {
+                {"kind", "lua-expression"},
+                {"source", "window_localized_runs = (window_localized_runs or 0) + 1; "
+                           "return Text.__message(23, { name = 'Ada' })"}};
+            auto frozen = localized;
+            frozen["id"] = "frozen";
+            frozen["text"]["source"]["source"] =
+                "window_frozen_runs = (window_frozen_runs or 0) + 1; return 'Frozen Lua'";
+            const auto start =
+                nlohmann::json{{"id", "start"},
+                               {"kind", "sequence"},
+                               {"defaultSpeaker", nullptr},
+                               {"segments", nlohmann::json::array({localized, frozen})}};
+            program["blocks"][1]["segments"].insert(
+                program["blocks"][1]["segments"].begin(),
+                nlohmann::json{{"id", "child"},
+                               {"kind", "call-scene"},
+                               {"scene", {{"kind", "scene"}, {"id", "opening"}}},
+                               {"inputs", nlohmann::json::array()},
+                               {"uiPolicy", *retained_window ? "preserve" : "conceal"}});
+            program["blocks"].insert(program["blocks"].begin(), start);
+            program["entryBlockId"] = "start";
+            program["edges"].push_back({{"id", "start-choice"},
+                                        {"kind", "next"},
+                                        {"fromBlockId", "start"},
+                                        {"toBlockId", "choice"}});
+        }
     }
+    if (retained_window)
+        for (auto& scene : document["definitions"]["scenes"])
+            if (scene["id"] == "opening")
+                scene["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
     const auto arguments = nlohmann::json::array({{{"name", "name"}, {"type", "printable"}}});
     for (auto& catalog : document["localization"]["catalogs"]) {
         if (catalog["locale"] == "en") {
@@ -3016,6 +3057,10 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
     const auto english_json = nlohmann::json::parse(english_checkpoint.value_if()->encoded_save);
     REQUIRE(english_json["presentation"]["presentedText"]["localizedMessage"].is_object());
     CHECK(english_json["presentation"]["presentedText"]["text"] == "Hello Ada");
+    REQUIRE(english_json["flowStack"][0]["window"]["entries"].size() == 1);
+    CHECK(english_json["flowStack"][0]["window"]["entries"][0]["rawText"] == "Hello Ada");
+    REQUIRE(published_view(started).dialogue->window_entries.size() == 1);
+    CHECK(published_view(started).dialogue->window_entries.front().text == "Hello Ada");
 
     auto localized = session->commit_locale("es");
     REQUIRE(localized.diagnostics.empty());
@@ -3023,6 +3068,8 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
     REQUIRE(localized.publication->gameplay_ui.dialogue);
     REQUIRE(localized.publication->gameplay_ui.dialogue->line);
     CHECK(localized.publication->gameplay_ui.dialogue->line->text == "Hola Ada");
+    REQUIRE(localized.publication->gameplay_ui.dialogue->window_entries.size() == 1);
+    CHECK(localized.publication->gameplay_ui.dialogue->window_entries.front().text == "Hola Ada");
     const auto spanish_slot = core::TypedSaveSlotId::manual(2);
     auto spanish_saved = dispatch_settled(*session, core::SaveRuntimeInput{.slot = spanish_slot});
     REQUIRE(spanish_saved.diagnostics.empty());
@@ -3043,10 +3090,128 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
     REQUIRE(publication.publication->gameplay_ui.dialogue->line);
     CHECK(publication.publication->gameplay_ui.locale.active_locale == "es");
     CHECK(publication.publication->gameplay_ui.dialogue->line->text == "Hola Ada");
+    REQUIRE(publication.publication->gameplay_ui.dialogue->window_entries.size() == 1);
+    CHECK(publication.publication->gameplay_ui.dialogue->window_entries.front().text == "Hola Ada");
     auto unchanged_runs =
         runtime.evaluate_bool("lua_localized_runs == 1", "localized-restore-run-count");
     REQUIRE(unchanged_runs);
     CHECK(unchanged_runs.value());
+}
+
+TEST_CASE("Dialogue Window reconstructs mixed entries during a child Scene and restores its Layout")
+{
+    for (const bool preserve : {true, false}) {
+        CAPTURE(preserve);
+        auto project = make_localized_lua_dialogue_choice_project(preserve);
+        test_support::MemoryScriptSource sources;
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&sources}));
+        prepare_project_scripts(runtime, project);
+        FakePresentationRuntime presentation;
+        core::TypedMemorySaveSlotStore saves;
+        auto created =
+            test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+        REQUIRE(created);
+        auto session = std::move(created).value();
+        const auto override_mount =
+            [](const auto& result) -> const core::PresentationMountedLayout& {
+            REQUIRE(result.publication);
+            const auto& layouts = result.publication->presentation.layouts;
+            const auto found = std::ranges::find_if(
+                layouts, [](const auto& mount) { return mount.dialogue_document; });
+            REQUIRE(found != layouts.end());
+            CHECK(found->layout.text() == "hud-inline");
+            CHECK(std::holds_alternative<core::DialoguePresentationOwner>(found->owner));
+            return *found;
+        };
+        const auto check_window = [](const auto& result, std::string_view localized) {
+            const auto& view = published_view(result);
+            REQUIRE(view.dialogue);
+            const auto& entries = view.dialogue->window_entries;
+            REQUIRE(entries.size() == 3);
+            CHECK(entries[0].text == localized);
+            CHECK(entries[0].entry.localized_message.has_value());
+            CHECK(entries[1].text == "Frozen Lua");
+            CHECK_FALSE(entries[1].entry.localized_message);
+            CHECK(entries[2].text == localized);
+            CHECK(entries[2].entry.kind == core::DialogueWindowEntryKind::Choice);
+            CHECK(
+                std::ranges::none_of(entries, [](const auto& entry) { return entry.is_current; }));
+            CHECK_FALSE(view.dialogue->line);
+            CHECK_FALSE(view.dialogue->choice);
+        };
+        auto started = dispatch_settled(*session, core::StartRuntimeInput{});
+        REQUIRE(started.diagnostics.empty());
+        CHECK(override_mount(started).policy.visibility == core::LayoutVisibility::Visible);
+        CHECK(started.publication->presentation.dialogue_visible);
+        CHECK(started.publication->presentation.dialogue_foreground);
+        REQUIRE(published_view(started).dialogue->line);
+        CHECK(published_view(started).dialogue->line->text == "Choose Ada");
+        auto frozen = dispatch_settled(*session, core::ContinueInput{});
+        REQUIRE(frozen.diagnostics.empty());
+        REQUIRE(published_view(frozen).dialogue->line);
+        CHECK(published_view(frozen).dialogue->line->text == "Frozen Lua");
+        auto choices = dispatch_settled(*session, core::ContinueInput{});
+        REQUIRE(choices.diagnostics.empty());
+        REQUIRE(published_view(choices).dialogue->choice);
+        auto child = dispatch_settled(*session, core::SelectDialogueChoiceInput{
+                                                    core::DialogueEdgeId::create("pick").value()});
+        REQUIRE(child.diagnostics.empty());
+        REQUIRE(published_view(child).scene);
+        CHECK(child.publication->presentation.dialogue_visible == preserve);
+        CHECK_FALSE(child.publication->presentation.dialogue_foreground);
+        CHECK(override_mount(child).policy.input == core::LayoutInputMode::None);
+        CHECK(override_mount(child).policy.visibility ==
+              (preserve ? core::LayoutVisibility::Visible : core::LayoutVisibility::Hidden));
+        if (preserve)
+            check_window(child, "Choose Ada");
+        else
+            CHECK_FALSE(published_view(child).dialogue);
+
+        const auto slot = core::TypedSaveSlotId::manual(1);
+        REQUIRE(
+            dispatch_settled(*session, core::SaveRuntimeInput{.slot = slot}).diagnostics.empty());
+        const auto checkpoint = saves.read_checkpoint(slot);
+        REQUIRE(checkpoint);
+        const auto json = nlohmann::json::parse(checkpoint.value_if()->encoded_save);
+        REQUIRE(json["flowStack"].size() == 2);
+        const auto& entries = json["flowStack"][0]["window"]["entries"];
+        REQUIRE(entries.size() == 3);
+        CHECK(entries[0]["rawText"] == "Choose Ada");
+        CHECK(entries[1]["rawText"] == "Frozen Lua");
+        CHECK(entries[2]["kind"] == "choice");
+        auto spanish = session->commit_locale("es");
+        REQUIRE(spanish.diagnostics.empty());
+        if (preserve)
+            check_window(spanish, "Elige Ada");
+        auto restored =
+            runtime::RuntimeSession::restore(project, runtime, test_support::presentation_model(),
+                                             presentation, saves, slot, "es", {});
+        REQUIRE(restored);
+        auto publication = (*restored.value_if())->publish_initial_state();
+        REQUIRE(publication.diagnostics.empty());
+        REQUIRE(published_view(publication).scene);
+        CHECK(override_mount(publication).policy.visibility ==
+              (preserve ? core::LayoutVisibility::Visible : core::LayoutVisibility::Hidden));
+        if (preserve)
+            check_window(publication, "Elige Ada");
+        auto returned = dispatch_settled(**restored.value_if(), core::ContinueInput{});
+        REQUIRE(returned.diagnostics.empty());
+        CHECK(override_mount(returned).policy.visibility == core::LayoutVisibility::Visible);
+        REQUIRE(published_view(returned).dialogue);
+        const auto& after = published_view(returned).dialogue->window_entries;
+        REQUIRE(after.size() == 4);
+        CHECK(after[0].text == "Elige Ada");
+        CHECK(after[1].text == "Frozen Lua");
+        CHECK(after[2].text == "Elige Ada");
+        CHECK(after[3].text == "Done");
+        CHECK(after[3].is_current);
+        auto runs = runtime.evaluate_bool(
+            "window_localized_runs == 1 and window_frozen_runs == 1 and lua_choice_runs == 1",
+            "dialogue-window-run-count");
+        REQUIRE(runs);
+        CHECK(runs.value());
+    }
 }
 
 TEST_CASE("checkpoint restore uses the current runtime locale rather than saved locale state")
@@ -7359,6 +7524,186 @@ TEST_CASE("runtime Lua pause blocks gameplay and is reset by typed load")
                                 "local ok, err = Game.resume(); assert(ok and err == nil); "
                                 "assert(Game.paused() == false)",
                                 "typed-pause-resume"));
+}
+
+TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabilities", "[profile]")
+{
+    auto document = load_document("scene-program.json");
+    document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    document["profileProperties"] = nlohmann::json::parse(R"json({
+        "count":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0},
+        "data":{"type":"object","nullable":false,"hasDefault":true,
+            "defaultValue":{"items":[]},
+            "fields":[{"id":"items","required":true,"shape":
+                {"type":"array","nullable":false,"hasDefault":false,"defaultValue":null,
+                 "items":{"type":"string","nullable":true,"hasDefault":false,"defaultValue":null}}}]}
+    })json");
+    std::string source = R"lua(
+        assert(Game.profile == noveltea.profile)
+        assert(Game.profile.get('count') == 0)
+        assert(Game.profile.is_unlocked('ending') == false)
+        assert(Game.profile.set('count', 3))
+        assert(Game.profile.unlock('ending'))
+        assert(noveltea.profile.get('count') == 3)
+        assert(noveltea.profile.is_unlocked('ending'))
+        assert(Game.profile.set('data', {items={}}))
+        assert(Game.profile.set('data', {items={'x', Data.null}}))
+        local copy = Game.profile.get('data')
+        assert(copy.items[1] == 'x' and copy.items[2] == Data.null)
+        copy.items[1] = 'changed'
+        assert(Game.profile.get('data').items[1] == 'x')
+        local cyclic = {}; cyclic.items = cyclic
+        for _, bad in ipairs({cyclic, {items={[2]='gap'}}, {items={false}}, {items={}, extra=true}}) do
+            local ok, err = Game.profile.set('data', bad)
+            assert(not ok and type(err) == 'string')
+        end
+        local unknown = 'miss' .. 'ing'
+        local value, err = Game.profile.get(unknown)
+        assert(value == nil and type(err) == 'string')
+        local unlocked, unlock_err = Game.profile.is_unlocked(unknown)
+        assert(unlocked == nil and type(unlock_err) == 'string')
+        assert(not Game.profile.unlock(unknown))
+        assert(not Game.profile.set(unknown, 1))
+        assert(not Game.profile.clear(unknown))
+        assert(not Game.profile.set('count', 'bad'))
+        assert(not Game.profile.set('count', math.huge))
+        assert(Game.profile.clear('count'))
+        assert(Game.profile.get('count') == 0)
+        assert(Game.profile.set('count', 7))
+    )lua";
+    bool fail = false;
+    SECTION("Accepted script transaction persists") { fail = false; }
+    SECTION("A script fault discards every pending profile mutation")
+    {
+        fail = true;
+        source += "\nerror('reject profile transaction')";
+    }
+    document["definitions"]["scenes"][1]["program"]["events"] = scene_events(
+        nlohmann::json::array({{{"id", "profile-script"},
+                                {"kind", "run-lua"},
+                                {"autosaveSafePoint", false},
+                                {"mayYield", false},
+                                {"source", source}},
+                               {{"id", "wait"}, {"kind", "wait-input"}, {"skippable", false}}}));
+    auto project = decode_document(std::move(document), "lua-profile.json");
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&sources}));
+    prepare_project_scripts(runtime, project);
+    FakePresentationRuntime presentation;
+    core::MemoryPlayerProfileStorage storage;
+    core::Diagnostics recovery;
+    auto opened = core::PlayerProfileRepository::open(storage, project.profile_declarations(),
+                                                      project.settings().accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    auto created = runtime::RuntimeSession::create(
+        project, runtime, test_support::presentation_model(), presentation, repository.save_slots(),
+        "en", {}, {}, {.repository = &repository});
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    const auto count = core::ProfilePropertyId::create("count").value();
+    const auto ending = core::UnlockId::create("ending").value();
+    auto started = session->dispatch(core::StartRuntimeInput{});
+    INFO((started.diagnostics.empty() ? "" : started.diagnostics.front().message));
+    if (fail) {
+        CHECK(started.disposition == runtime::RuntimeInputDisposition::Failed);
+        CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{0}});
+        CHECK_FALSE(repository.state().unlocked().contains(ending));
+        return;
+    }
+    REQUIRE(started.accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    CHECK(repository.state().unlocked().contains(ending));
+
+    runtime::RuntimeCapabilityIssuer issuer(session->gateway(), session->gateway().generation());
+    for (const auto profile : {runtime::RuntimeCapabilityProfile::SynchronousExpression,
+                               runtime::RuntimeCapabilityProfile::StageControllerActivity,
+                               runtime::RuntimeCapabilityProfile::StaticLayoutInitialization,
+                               runtime::RuntimeCapabilityProfile::OnGameReady,
+                               runtime::RuntimeCapabilityProfile::GameplayLayoutEvent,
+                               runtime::RuntimeCapabilityProfile::ShellLayoutEvent,
+                               runtime::RuntimeCapabilityProfile::Tooling}) {
+        auto capabilities = issuer.issue(profile);
+        REQUIRE(capabilities);
+        CHECK(capabilities->can_query(runtime::RuntimeCapabilityGroup::Profile));
+        CHECK_FALSE(capabilities->can_command(runtime::RuntimeCapabilityGroup::Profile));
+        auto invoked = runtime.invoke({.source = R"lua(
+                assert(Game.profile.get('count') == 7)
+                assert(Game.profile.is_unlocked('ending'))
+                local ok, err = Game.profile.set('count', 99)
+                assert(not ok and type(err) == 'string')
+                assert(not Game.profile.clear('count'))
+                assert(not Game.profile.unlock('ending'))
+            )lua",
+                                       .chunk_name = "profile-read-only",
+                                       .result_kind = runtime::ScriptInvocationResultKind::None},
+                                      *capabilities);
+        INFO((invoked ? "" : invoked.error().message));
+        REQUIRE(invoked);
+    }
+    REQUIRE(runtime.execute(R"lua(
+        local value, err = Game.profile.get('count')
+        assert(value == nil and type(err) == 'string')
+        assert(not Game.profile.set('count', 99))
+    )lua"));
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+
+    // Ordinary Layout issuance remains read-only; the owner-thread callback
+    // scope is revocable, and never writes merely because the handler returned.
+    session->bind_profile_host_admission();
+    const auto capture = [&](std::int64_t value, bool succeeded,
+                             std::vector<core::RuntimeInputMessage> inputs = {},
+                             bool shell = false) {
+        auto scope = session->begin_layout_profile_event();
+        REQUIRE(scope);
+        auto caps = issuer.issue_layout_profile_event(scope);
+        REQUIRE(caps.can_command(runtime::RuntimeCapabilityGroup::Profile));
+        auto invoked = runtime.invoke(
+            {.source = "assert(Game.profile.set('count', " + std::to_string(value) +
+                       ")); assert(Game.profile.get('count') == " + std::to_string(value) + ")",
+             .chunk_name = "layout-profile-write",
+             .result_kind = runtime::ScriptInvocationResultKind::None},
+            caps);
+        REQUIRE(invoked);
+        CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+        core::Diagnostics diagnostics;
+        auto transaction =
+            session->finish_layout_profile_event(scope, succeeded, inputs, shell, diagnostics);
+        CHECK_FALSE(caps.can_command(runtime::RuntimeCapabilityGroup::Profile));
+        CHECK_FALSE(caps.set_profile_property(count, core::PersistableValue{std::int64_t{999}}));
+        CHECK(inputs.empty());
+        if (shell && succeeded)
+            REQUIRE_FALSE(diagnostics.empty());
+        else
+            CHECK(diagnostics.empty());
+        return transaction;
+    };
+    CHECK_FALSE(capture(10, false));
+    CHECK_FALSE(capture(11, true, {}, true));
+    {
+        auto dropped = capture(12, true);
+        REQUIRE(dropped);
+    }
+    const auto invalid_choice = core::SceneChoiceOptionId::create("not-a-choice").value();
+    auto rejected = capture(13, true, {core::SelectSceneChoiceInput{invalid_choice}});
+    REQUIRE(rejected);
+    CHECK_FALSE(session->dispatch(*rejected).accepted());
+    (void)session->settle_profile_host_transaction(false);
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    auto host_rejected = capture(14, true);
+    REQUIRE(host_rejected);
+    REQUIRE(session->dispatch(*host_rejected).accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    (void)session->settle_profile_host_transaction(false);
+    auto accepted = capture(15, true);
+    REQUIRE(accepted);
+    REQUIRE(session->dispatch(*accepted).accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    CHECK(session->settle_profile_host_transaction(true).empty());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{15}});
+    CHECK_FALSE(session->dispatch(*accepted).accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{15}});
 }
 
 TEST_CASE("runtime Lua pause takes effect before the next typed instruction")

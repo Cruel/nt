@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
+#include <locale>
+#include <sstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -392,6 +396,133 @@ std::map<std::string, std::size_t> controller_literal_fields(const std::vector<T
     return result;
 }
 
+std::optional<ProfileLuaLiteral> profile_literal(const std::vector<Token>& tokens, Argument arg,
+                                                 std::string_view source, unsigned depth = 0)
+{
+    using Literal = ProfileLuaLiteral;
+    using Kind = Literal::Kind;
+    if (arg.first >= arg.last || depth > 128)
+        return std::nullopt;
+    const auto is = [&](std::size_t i, std::string_view s) {
+        return i < arg.last && tokens[i].kind != Token::Kind::String && tokens[i].text == s;
+    };
+    if (arg.last == arg.first + 1) {
+        const auto& t = tokens[arg.first];
+        if (t.kind == Token::Kind::String)
+            return Literal{Kind::String, {}};
+        if (t.text == "true" || t.text == "false")
+            return Literal{Kind::Boolean, {}};
+        if (t.text == "nil" && depth == 0)
+            return Literal{Kind::Null, {}};
+    }
+    if (arg.last == arg.first + 3 && is(arg.first, "Data") && is(arg.first + 1, ".") &&
+        is(arg.first + 2, "null"))
+        return Literal{Kind::Null, {}};
+    if (is(arg.first, "{") && is(arg.last - 1, "}")) {
+        Literal table{Kind::Table, {}};
+        std::set<std::string> keys;
+        std::size_t start = arg.first + 1;
+        std::vector<std::string_view> closers;
+        const auto add = [&](std::size_t end) -> bool {
+            if (start == end)
+                return false;
+            std::optional<std::string> key;
+            auto value_start = start;
+            if (start + 2 < end && tokens[start].kind == Token::Kind::Identifier &&
+                is(start + 1, "=")) {
+                key = tokens[start].text;
+                value_start += 2;
+            } else if (start + 4 < end && is(start, "[") &&
+                       tokens[start + 1].kind == Token::Kind::String && is(start + 2, "]") &&
+                       is(start + 3, "=")) {
+                key = tokens[start + 1].text;
+                value_start += 4;
+            }
+            // Duplicate keys have Lua overwrite semantics; leave these to runtime.
+            if (key && !keys.insert(*key).second)
+                return false;
+            auto value = profile_literal(tokens, {value_start, end}, source, depth + 1);
+            if (!value)
+                return false;
+            table.fields.emplace_back(std::move(key), std::move(*value));
+            return true;
+        };
+        for (auto i = start; i < arg.last - 1; ++i) {
+            if (tokens[i].kind == Token::Kind::String)
+                continue;
+            const auto& s = tokens[i].text;
+            if (s == "(" || s == "{" || s == "[") {
+                closers.push_back(s == "(" ? ")" : s == "{" ? "}" : "]");
+            } else if (!closers.empty() && s == closers.back()) {
+                closers.pop_back();
+            } else if (s == ")" || s == "}" || s == "]") {
+                return std::nullopt;
+            } else if (closers.empty() && (s == "," || s == ";")) {
+                if (!add(i))
+                    return std::nullopt;
+                start = i + 1;
+            }
+        }
+        if (!closers.empty() || (start < arg.last - 1 && !add(arg.last - 1)))
+            return std::nullopt;
+        return table;
+    }
+    // Parse complete decimal numerals only. Do not mistake a concatenation,
+    // arithmetic expression, hexadecimal expression or identifier for a literal.
+    auto raw =
+        source.substr(tokens[arg.first].begin, tokens[arg.last - 1].end - tokens[arg.first].begin);
+    if (raw.empty() || !(std::isdigit(static_cast<unsigned char>(raw.front())) ||
+                         raw.front() == '-' || raw.front() == '.'))
+        return std::nullopt;
+    std::int64_t integer = 0;
+    const auto parsed_integer = std::from_chars(raw.data(), raw.data() + raw.size(), integer);
+    if (parsed_integer.ec == std::errc{} && parsed_integer.ptr == raw.data() + raw.size())
+        return Literal{Kind::Integer, {}};
+    double number = 0;
+    std::istringstream stream{std::string(raw)};
+    stream.imbue(std::locale::classic());
+    if (!(stream >> number) || stream.peek() != std::char_traits<char>::eof() ||
+        !std::isfinite(number))
+        return std::nullopt;
+    return Literal{std::trunc(number) == number && number >= -0x1p63 && number < 0x1p63
+                       ? Kind::Integer
+                       : Kind::Number,
+                   {}};
+}
+
+void analyze_profile_calls(SourceAnalysis& output, const std::vector<Token>& tokens,
+                           std::string_view source, std::size_t base_line, std::size_t base_column)
+{
+    const auto is = [&](std::size_t i, std::string_view s) {
+        return i < tokens.size() && tokens[i].kind != Token::Kind::String && tokens[i].text == s;
+    };
+    for (std::size_t i = 0; i + 5 < tokens.size(); ++i) {
+        if ((!is(i, "Game") && !is(i, "noveltea")) || (i && (is(i - 1, ".") || is(i - 1, ":"))) ||
+            !is(i + 1, ".") || !is(i + 2, "profile") || !is(i + 3, ".") || !is(i + 5, "(") ||
+            tokens[i + 4].kind != Token::Kind::Identifier)
+            continue;
+        const auto& method = tokens[i + 4].text;
+        const bool unlock = method == "unlock" || method == "is_unlocked";
+        if (!unlock && method != "get" && method != "set" && method != "clear")
+            continue;
+        const auto call = call_arguments(tokens, i + 5);
+        if (!call || call->first.size() != (method == "set" ? 2u : 1u))
+            continue;
+        const auto id = call->first.front();
+        if (id.last != id.first + 1 || tokens[id.first].kind != Token::Kind::String)
+            continue;
+        const auto& token = tokens[id.first];
+        const auto [line, column] = location(source, token.begin);
+        output.profile_references.push_back({
+            unlock ? "unlocks" : "profileProperties",
+            token.text,
+            method == "set" ? profile_literal(tokens, call->first[1], source) : std::nullopt,
+            base_line + line - 1,
+            line == 1 ? base_column + column - 1 : column,
+        });
+    }
+}
+
 void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& tokens,
                               std::string_view source, std::size_t base_line,
                               std::size_t base_column, std::size_t base_utf16_offset,
@@ -650,6 +781,7 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
         return;
     }
     const auto tokens = lua_tokens(source, output, base_line, base_column);
+    analyze_profile_calls(output, tokens, source, base_line, base_column);
     analyze_controller_calls(output, tokens, source, base_line, base_column, base_utf16_offset,
                              collect_lexical_literals);
     if (collect_lexical_literals) {

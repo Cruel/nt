@@ -238,7 +238,7 @@ data:
       saveSlot:
         slotId: autosave
       uiClick:
-        documentId: runtime_game
+        documentId: runtime_dialogue
         mountInstanceId: null
         selector: "#rt_options .option"
   preview:

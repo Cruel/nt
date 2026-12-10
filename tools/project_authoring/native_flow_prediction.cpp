@@ -95,12 +95,13 @@ Json summary(const Json& commands)
             entry["kind"] = "set-location";
             copy("subject");
             copy("location");
-        } else if (kind == "unset-property" || kind == "set-enabled" || kind == "set-visible" ||
-                   kind == "create-room" || kind == "create-character" ||
-                   kind == "create-interactable" || kind == "destroy-instance" ||
-                   kind == "split-quantity" || kind == "merge-quantity" ||
-                   kind == "transfer-quantity" || kind == "add-quantity" ||
-                   kind == "consume-quantity") {
+        } else if (kind == "unlock-profile-entry" || kind == "set-profile-property" ||
+                   kind == "clear-profile-property" || kind == "unset-property" ||
+                   kind == "set-enabled" || kind == "set-visible" || kind == "create-room" ||
+                   kind == "create-character" || kind == "create-interactable" ||
+                   kind == "destroy-instance" || kind == "split-quantity" ||
+                   kind == "merge-quantity" || kind == "transfer-quantity" ||
+                   kind == "add-quantity" || kind == "consume-quantity") {
             entry["kind"] = "invalidate-condition-facts";
         } else if (kind == "navigate-exit" || kind == "change-room") {
             entry["kind"] = "invalidate-prediction-state";
@@ -235,6 +236,8 @@ std::string scene_frontier(const Json& instruction)
 Json initial_dialogue_deps(const Json& dialogue)
 {
     Json result = Json::array();
+    if (truthy(get(dialogue, "layout")))
+        result.push_back({{"kind", "layout"}, {"layout", dialogue.at("layout")}});
     for (const auto& slot : array(dialogue, "stageSlots")) {
         const auto initial = get(slot, "initial");
         if (initial.is_object() && initial.value("visible", false))

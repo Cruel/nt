@@ -14,6 +14,10 @@ settings:
         $ref:
           collection: layouts
           id: feature-lab-hud
+      dialogue:
+        $ref:
+          collection: layouts
+          id: feature-lab-dialogue
       pause-menu:
         $ref:
           collection: layouts

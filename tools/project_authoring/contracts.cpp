@@ -2,6 +2,7 @@
 #include "embedded_contracts.hpp"
 #include <generated/operations.hpp>
 #include "localization_operations.hpp"
+#include "source_analysis.hpp"
 
 #include <jsoncons/json.hpp>
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
@@ -105,6 +106,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.activity-scope",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
+                                                   "profile.property-default",
                                                    "property.default-unique",
                                                    "property.default-value",
                                                    "property.local-unique",
@@ -488,6 +490,42 @@ bool layout_state_matches(const Json& shape, const Json& value, unsigned int dep
     return layout_scalar_matches(type, value);
 }
 
+bool profile_lua_literal_matches(const Json& shape, const ProfileLuaLiteral& literal)
+{
+    using Kind = ProfileLuaLiteral::Kind;
+    if (literal.kind == Kind::Null)
+        return shape.contains("nullable") && shape.at("nullable") == true;
+    const auto type = shape.at("type").as<std::string>();
+    if (literal.kind == Kind::Boolean)
+        return type == "boolean";
+    if (literal.kind == Kind::String)
+        return type == "string";
+    if (literal.kind == Kind::Integer)
+        return type == "number" || type == "integer";
+    if (literal.kind == Kind::Number)
+        return type == "number";
+    if (type == "array") {
+        for (const auto& [key, value] : literal.fields)
+            if (key || !profile_lua_literal_matches(shape.at("items"), value))
+                return false;
+        return true;
+    }
+    if (type != "object")
+        return false;
+    const auto& fields = shape.at("fields");
+    std::set<std::string> present;
+    for (const auto& [key, value] : literal.fields) {
+        if (!key || !fields.contains(*key) ||
+            !profile_lua_literal_matches(fields.at(*key).at("shape"), value))
+            return false;
+        present.insert(*key);
+    }
+    for (const auto& field : fields.object_range())
+        if (field.value().at("required") == true && !present.contains(std::string(field.key())))
+            return false;
+    return true;
+}
+
 class Validator {
     const Contracts& contracts_;
     std::size_t visits_ = 0;
@@ -803,6 +841,10 @@ class Validator {
                 !layout_state_matches(*value, value->at("defaultValue")))
                 issue(errors, path + "/defaultValue", "semantic." + id,
                       "Layout state default must match its recursive State Shape.");
+        } else if (id == "profile.property-default") {
+            if (value && value->is_object() && !value->contains("defaultValue"))
+                issue(errors, path + "/defaultValue", "semantic." + id,
+                      "Profile Property requires a defaultValue.");
         } else if (id == "property.default-unique" || id == "property.local-unique") {
             if (!value || !value->is_array())
                 return;
@@ -1302,6 +1344,40 @@ public:
 };
 } // namespace
 
+std::vector<Diagnostic> validate_profile_lua_references(std::string_view manifest_json,
+                                                        const SourceAnalysis& source)
+{
+    if (source.profile_references.empty() || manifest_json.empty())
+        return {};
+    const auto manifest = Json::parse(manifest_json);
+    std::vector<Diagnostic> diagnostics;
+    for (const auto& reference : source.profile_references) {
+        std::string code, message;
+        if (!manifest.contains(reference.collection) ||
+            !manifest.at(reference.collection).contains(reference.id)) {
+            code = "authoring.profile.lua_unknown_id";
+            message =
+                "Lua references undeclared " +
+                std::string(reference.collection == "unlocks" ? "Unlock" : "Profile Property") +
+                " '" + reference.id + "'.";
+        } else if (reference.assigned_value &&
+                   !profile_lua_literal_matches(manifest.at(reference.collection).at(reference.id),
+                                                *reference.assigned_value)) {
+            code = "authoring.profile.lua_literal_type";
+            message = "Literal assignment does not match Profile Property '" + reference.id +
+                      "' State Shape.";
+        }
+        if (!code.empty()) {
+            Diagnostic issue{"", std::move(code), std::move(message)};
+            issue.source_path = source.source_path;
+            issue.line = reference.line;
+            issue.column = reference.column;
+            diagnostics.push_back(std::move(issue));
+        }
+    }
+    return diagnostics;
+}
+
 ValidationResult validate_record(std::string_view contract, std::string_view source_json)
 {
     ValidationResult result;
@@ -1318,6 +1394,15 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
             return result;
         Value value = Json::parse(source_json);
         validator.parse(id, value, "", result.diagnostics);
+        if (contract == "WorkspaceManifest" && result.diagnostics.empty() && value &&
+            value->contains("settings") &&
+            value->at("settings").contains("dialogueLineMetaShape")) {
+            const auto& shape = value->at("settings").at("dialogueLineMetaShape");
+            if (shape.at("type") != "object" || shape.at("nullable") == true)
+                result.diagnostics.push_back(
+                    {"/settings/dialogueLineMetaShape", "dialogue.meta.shape",
+                     "Dialogue Line Meta Shape must be a non-nullable object shape."});
+        }
         if (contract == "WorkspaceTrackedEditor" && value && value->is_object() &&
             value->contains("recordMetadata") && value->at("recordMetadata").is_object()) {
             for (const auto& collection : value->at("recordMetadata").object_range()) {
@@ -1338,6 +1423,58 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
             result.effective_json = value->to_string();
     } catch (const std::exception& error) {
         result.diagnostics.push_back({"", "contract.failure", error.what()});
+    }
+    return result;
+}
+
+ValidationResult validate_dialogue_window_metadata(std::string_view normalized_record,
+                                                   std::string_view normalized_manifest)
+{
+    ValidationResult result{true};
+    try {
+        const auto manifest = Json::parse(normalized_manifest);
+        if (!manifest.contains("settings") ||
+            !manifest.at("settings").contains("dialogueLineMetaShape"))
+            return result;
+        const auto& shape = manifest.at("settings").at("dialogueLineMetaShape");
+        const auto record = Json::parse(normalized_record);
+        const auto& data = record.at("data");
+        const auto merge = [](Json target, const Json& scope) {
+            if (scope.contains("meta"))
+                for (const auto& item : scope.at("meta").object_range())
+                    target[item.key()] = item.value();
+            return target;
+        };
+        const auto dialogue = merge(Json(jsoncons::json_object_arg), data);
+        const auto validate = [&](const Json& meta, std::string path) {
+            if (!layout_state_matches(shape, meta)) {
+                result.accepted = false;
+                result.diagnostics.push_back(
+                    {std::move(path), "dialogue.meta.shape",
+                     "Inherited Dialogue Window metadata does not match dialogueLineMetaShape."});
+            }
+        };
+        const auto& blocks = data.at("blocks");
+        for (std::size_t index = 0; index < blocks.size(); ++index) {
+            const auto& block = blocks.at(index);
+            const auto path = "/data/blocks/" + std::to_string(index);
+            const auto inherited = merge(dialogue, block);
+            if (block.at("type") == "sequence") {
+                const auto& segments = block.at("segments");
+                for (std::size_t segment = 0; segment < segments.size(); ++segment) {
+                    const auto& line = segments.at(segment);
+                    if (line.at("type") == "line")
+                        validate(merge(inherited, line),
+                                 path + "/segments/" + std::to_string(segment) + "/meta");
+                }
+            } else if (block.at("type") == "choice" && data.contains("includeChoicesInWindow") &&
+                       data.at("includeChoicesInWindow") == true) {
+                validate(inherited, path + "/meta");
+            }
+        }
+    } catch (const std::exception& error) {
+        result.accepted = false;
+        result.diagnostics.push_back({"/data", "dialogue.meta.validation", error.what()});
     }
     return result;
 }

@@ -2277,6 +2277,52 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                       std::nullopt});
     }
 
+    const auto* visible_dialogue = presented_dialogue_frame(state.flow_stack());
+    result.publication.dialogue_visible = visible_dialogue != nullptr;
+    result.publication.dialogue_foreground =
+        visible_dialogue &&
+        std::get_if<DialogueFrame>(&state.flow_stack().back()) == visible_dialogue;
+    for (const auto& frame : state.flow_stack()) {
+        const auto* dialogue_owner = std::get_if<DialogueFrame>(&frame);
+        if (!dialogue_owner)
+            continue;
+        const auto* definition = project.find_dialogue(dialogue_owner->dialogue);
+        if (!definition || !definition->layout)
+            continue;
+        auto scoped = ScopedLayoutInstanceId::create(
+            "dialogue-window-" + std::to_string(dialogue_owner->frame_id.number()));
+        if (!scoped) {
+            append_diagnostics(diagnostics, std::move(scoped.error()));
+            continue;
+        }
+        MountedLayoutPolicy policy;
+        policy.plane = PresentationPlane::GameUi;
+        policy.local_order = 25;
+        policy.clock = LayoutClockDomain::Gameplay;
+        policy.input =
+            &frame == &state.flow_stack().back() ? LayoutInputMode::Normal : LayoutInputMode::None;
+        policy.gameplay_pause = GameplayPausePolicy::Continue;
+        policy.visibility = dialogue_owner == visible_dialogue ? LayoutVisibility::Visible
+                                                               : LayoutVisibility::Hidden;
+        policy.escape_dismissal = EscapeDismissalPolicy::Ignore;
+        result.publication.layouts.push_back(PresentationMountedLayout{
+            ScopedLayoutMountKey{*scoped.value_if()},
+            DialoguePresentationOwner{dialogue_owner->frame_id, dialogue_owner->dialogue},
+            *definition->layout,
+            policy,
+            {},
+            PresentationCompositionGroup::Interface,
+            std::nullopt,
+            {},
+            {},
+            std::nullopt,
+            {},
+            {},
+            std::nullopt,
+            std::nullopt,
+            true});
+    }
+
     validate_text_and_choice(project, world, state, diagnostics);
     result.publication.text_and_choice = {state.presented_text(), state.active_choice()};
 

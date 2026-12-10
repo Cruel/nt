@@ -417,6 +417,7 @@ Engine::Impl::Impl()
 #endif
           .runtime_session_replaced =
               [this]() {
+                  m_checkpoint_thumbnail_captures.reset();
                   m_stage_presentation.reset_reactive();
                   m_presentation_layouts.replace_runtime_session();
               },
@@ -624,6 +625,8 @@ const char* system_layout_role_key(core::compiled::SystemLayoutRole role)
         return "scene-text";
     case core::compiled::SystemLayoutRole::SceneChoice:
         return "scene-choice";
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return "dialogue";
     case core::compiled::SystemLayoutRole::Licenses:
         return "licenses";
     }
@@ -656,6 +659,8 @@ system_layout_builtin(core::compiled::SystemLayoutRole role)
         return RuntimeLayoutBuiltinDocument::SceneText;
     case core::compiled::SystemLayoutRole::SceneChoice:
         return RuntimeLayoutBuiltinDocument::SceneChoice;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return RuntimeLayoutBuiltinDocument::Dialogue;
     case core::compiled::SystemLayoutRole::Licenses:
         return RuntimeLayoutBuiltinDocument::Licenses;
     case core::compiled::SystemLayoutRole::DebugOverlay:
@@ -1327,7 +1332,10 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_runtime_ui.resize(m_presentation);
         const auto current_settings = m_game_host.runtime_user_settings();
         auto effective_settings =
-            current_settings.with_accessibility(project.settings().accessibility);
+            m_game_host.profile_repository()
+                ? core::Result<core::RuntimeUserSettings, core::Diagnostics>::success(
+                      current_settings)
+                : current_settings.with_accessibility(project.settings().accessibility);
         if (!effective_settings) {
             for (const auto& diagnostic : effective_settings.error())
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-settings] %s: %s",
@@ -1336,6 +1344,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
             auto reconfigured =
                 m_runtime_ui.reconfigure_user_settings(*effective_settings.value_if());
             if (!reconfigured) {
+                if (m_game_host.profile_repository())
+                    return reconfigured;
                 for (const auto& diagnostic : reconfigured.error())
                     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-settings] %s: %s",
                                  diagnostic.code.c_str(), diagnostic.message.c_str());
@@ -1673,13 +1683,13 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
     return true;
 }
 
-core::Result<core::MountedLayoutInstanceId, core::Diagnostics>
-Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
-                                  core::MountedLayoutPolicy policy)
+core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>
+Engine::Impl::system_layout_request(core::compiled::SystemLayoutRole role,
+                                    core::MountedLayoutPolicy policy) const
 {
     const auto* running_game = m_game_host.running_game();
     if (!running_game)
-        return core::Result<core::MountedLayoutInstanceId, core::Diagnostics>::failure(
+        return core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>::failure(
             {{.code = "runtime_shell.runtime_unavailable",
               .message = "System Layout mounting requires a running game"}});
 
@@ -1695,7 +1705,8 @@ Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
     const bool gameplay_owned = role == core::compiled::SystemLayoutRole::GameHud ||
                                 role == core::compiled::SystemLayoutRole::CommandBuilder ||
                                 role == core::compiled::SystemLayoutRole::SceneText ||
-                                role == core::compiled::SystemLayoutRole::SceneChoice;
+                                role == core::compiled::SystemLayoutRole::SceneChoice ||
+                                role == core::compiled::SystemLayoutRole::Dialogue;
     request.owner =
         gameplay_owned ? core::MountedLayoutOwner::Gameplay : core::MountedLayoutOwner::Shell;
     request.policy = policy;
@@ -1711,13 +1722,62 @@ Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
     } else {
         const auto builtin = system_layout_builtin(role);
         if (!builtin)
-            return core::Result<core::MountedLayoutInstanceId, core::Diagnostics>::failure(
-                {{.code = "runtime_shell.system_layout_unconfigured",
-                  .message = "System Layout role has no authored Layout or built-in fallback: " +
-                             std::string(system_layout_role_key(role))}});
+            return core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>::
+                failure({{.code = "runtime_shell.system_layout_unconfigured",
+                          .message =
+                              "System Layout role has no authored Layout or built-in fallback: " +
+                              std::string(system_layout_role_key(role))}});
         request.source = RuntimeLayoutBuiltinSource{*builtin};
     }
-    return m_game_host.runtime_layouts().mount(std::move(request));
+    return core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>::success(
+        std::move(request));
+}
+
+core::Result<core::MountedLayoutInstanceId, core::Diagnostics>
+Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
+                                  core::MountedLayoutPolicy policy)
+{
+    auto request = system_layout_request(role, policy);
+    if (!request)
+        return core::Result<core::MountedLayoutInstanceId, core::Diagnostics>::failure(
+            std::move(request).error());
+    return m_game_host.runtime_layouts().mount(std::move(request).value());
+}
+
+core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>
+Engine::Impl::replace_profile_title_layouts(const presentation::LayoutPublicationAdmission& admit)
+{
+    using Role = core::compiled::SystemLayoutRole;
+    using Outcome = core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>;
+    constexpr std::array roles{Role::Title,     Role::GameHud,     Role::CommandBuilder,
+                               Role::SceneText, Role::SceneChoice, Role::Dialogue};
+    std::vector<core::MountedLayoutInstanceId> instances;
+    instances.reserve(roles.size());
+    auto published = m_game_host.runtime_layouts().publish(
+        [&](presentation::RuntimeLayoutManager::PublicationDraft& draft)
+            -> core::Result<void, core::Diagnostics> {
+            draft.clear();
+            for (const auto role : roles) {
+                auto request = system_layout_request(
+                    role, presentation::runtime_system_layout_policy(role, role == Role::Title));
+                if (!request)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        std::move(request).error());
+                request.value().publication_revision =
+                    core::PresentationSnapshotRevision::from_number(0);
+                auto mounted = draft.mount(std::move(request).value());
+                if (!mounted)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        std::move(mounted).error());
+                instances.push_back(mounted.value());
+            }
+            return core::Result<void, core::Diagnostics>::success();
+        },
+        admit);
+    if (!published)
+        return Outcome::failure(std::move(published).error());
+    return Outcome::success(
+        {instances[0], instances[1], instances[2], instances[3], instances[4], instances[5]});
 }
 
 core::Result<void, core::Diagnostics>
@@ -1759,10 +1819,13 @@ core::Result<void, core::Diagnostics> Engine::Impl::set_runtime_ui_scale(double 
         scale, running_game->package().project().settings().accessibility);
     if (!settings)
         return core::Result<void, core::Diagnostics>::failure(std::move(settings).error());
-    auto reconfigured = m_runtime_ui.reconfigure_user_settings(*settings.value_if());
-    if (!reconfigured)
-        return reconfigured;
-    m_game_host.set_runtime_user_settings(*settings.value_if());
+    auto prepared = m_runtime_ui.prepare_environment(m_presentation, *settings.value_if());
+    if (!prepared)
+        return core::Result<void, core::Diagnostics>::failure(std::move(prepared).error());
+    auto persisted = m_game_host.persist_runtime_user_settings(*settings.value_if());
+    if (!persisted)
+        return persisted;
+    m_runtime_ui.commit_environment(std::move(*prepared.value_if()));
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -1779,10 +1842,13 @@ core::Result<void, core::Diagnostics> Engine::Impl::set_runtime_text_scale(doubl
         scale, running_game->package().project().settings().accessibility);
     if (!settings)
         return core::Result<void, core::Diagnostics>::failure(std::move(settings).error());
-    auto reconfigured = m_runtime_ui.reconfigure_user_settings(*settings.value_if());
-    if (!reconfigured)
-        return reconfigured;
-    m_game_host.set_runtime_user_settings(*settings.value_if());
+    auto prepared = m_runtime_ui.prepare_environment(m_presentation, *settings.value_if());
+    if (!prepared)
+        return core::Result<void, core::Diagnostics>::failure(std::move(prepared).error());
+    auto persisted = m_game_host.persist_runtime_user_settings(*settings.value_if());
+    if (!persisted)
+        return persisted;
+    m_runtime_ui.commit_environment(std::move(*prepared.value_if()));
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -1848,7 +1914,9 @@ Engine::Impl::set_runtime_player_preference(const core::RuntimePlayerPreferenceC
         return Result::failure(std::move(settings).error());
 
     const auto& voice = settings.value().preferences().voice_locale;
-    if (voice != current.preferences().voice_locale) {
+    const bool voice_changed = voice != current.preferences().voice_locale;
+    const auto previous_voice = current.preferences().voice_locale;
+    if (voice_changed) {
         const auto& localization = game->package().project().localization();
         if (voice &&
             std::ranges::find(localization.audio_locales, *voice) ==
@@ -1868,8 +1936,34 @@ Engine::Impl::set_runtime_player_preference(const core::RuntimePlayerPreferenceC
             return Result::failure({std::move(changed).error()});
         // Do not run text realization or the active audio replacement path.
     }
-    m_game_host.set_runtime_user_settings(std::move(settings).value());
-    return Result::success();
+    auto persisted = m_game_host.persist_runtime_user_settings(settings.value());
+    if (!persisted && voice_changed) {
+        auto restored = m_mandatory_assets.set_voice_locale_on_owner(previous_voice);
+        if (!restored)
+            persisted.error().push_back(std::move(restored).error());
+    }
+    return persisted;
+}
+
+core::Result<void, core::Diagnostics>
+Engine::Impl::apply_profile_shell_command(const core::RuntimeShellCommand& command)
+{
+    if (m_pending_runtime_locale_change || m_runtime_locale_resources_preparing)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "runtime_shell.profile_locale_pending",
+              .message = "Wait for the current locale transaction before changing profiles."}});
+    using Prepared = core::Result<std::function<void()>, core::Diagnostics>;
+    return m_game_host.apply_confirmed_profile_command(command, [this](const auto& settings) {
+        auto prepared = m_runtime_ui.prepare_environment(m_presentation, settings);
+        if (!prepared)
+            return Prepared::failure(std::move(prepared).error());
+        auto environment = std::make_shared<ui::rmlui::RmlUiHost::PreparedEnvironment>(
+            std::move(*prepared.value_if()));
+        return Prepared::success([this, environment]() mutable {
+            m_runtime_ui.commit_environment(std::move(*environment));
+            m_runtime_locale_change_result.reset();
+        });
+    });
 }
 
 core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
@@ -1883,6 +1977,12 @@ core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
     view.locale_change_result = m_runtime_locale_change_result;
     view.confirmation = confirmation;
     view.game_active = game_active;
+    if (const auto* profiles = m_game_host.profile_repository();
+        profiles && profiles->allow_multiple()) {
+        view.profiles_allow_multiple = true;
+        for (const auto& [id, label] : profiles->registry().profiles)
+            view.profiles.push_back({id, label, id == profiles->registry().active});
+    }
     if (!m_game_host.running_game())
         return view;
 
@@ -2281,6 +2381,7 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
 
     m_game_host.bind_save_slots(engine_config.save_slot_store ? *engine_config.save_slot_store
                                                               : m_typed_saves);
+    m_game_host.bind_profile_storage(engine_config.profile_storage);
     const std::string compiled_project = engine_config.compiled_project;
     const bool load_title_screen = engine_config.load_title_screen;
     if (!compiled_project.empty() && !load_compiled_project(compiled_project, load_title_screen,
@@ -2750,8 +2851,15 @@ bool Engine::Impl::publish_pending_runtime_locale_resources(
     m_stage_presentation.invalidate_resources();
     auto published =
         m_game_host.runtime_presentation().commit_prepared_published_snapshot_resources();
-    if (published)
-        return true;
+    if (published) {
+        // Persist only after the locale's semantic and resource transactions
+        // have both published, but before cues or media replacements escape.
+        auto persisted =
+            m_game_host.persist_runtime_user_settings(m_game_host.runtime_user_settings());
+        if (persisted)
+            return true;
+        published = core::Result<void, core::Diagnostics>::failure(std::move(persisted).error());
+    }
 
     (void)m_runtime_ui.activate_font_fallbacks(previous_fonts);
     m_assets.set_font_locale(previous_locale);
@@ -2778,7 +2886,6 @@ void Engine::Impl::finish_pending_runtime_locale_change(runtime::RunningGame& ru
                                                         const std::string& target)
 {
     m_runtime_ui.bind_message_localization(running_game.package().project().localization(), target);
-
     // Locale-positioned Dialogue Cues are semantic post-commit work. Reconcile them only after
     // every commit-critical locale surface has published successfully, so a failed locale switch
     // cannot consume a Cue or emit its effect before the old locale is restored.

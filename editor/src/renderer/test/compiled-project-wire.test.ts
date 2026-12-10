@@ -14,6 +14,37 @@ it('preserves the exact pre-Controller Save Contract for the unchanged golden', 
   expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
+it('keeps compiled profile declarations independent of the Save Contract', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  const project = parseCompiledProjectWire({
+    ...baseline,
+    profiles: { allowMultiple: false },
+    unlocks: { ending: { kind: 'ending' } },
+    profileProperties: {
+      count: { type: 'integer', nullable: false, hasDefault: true, defaultValue: 0 },
+    },
+  });
+  expect(project.profiles?.allowMultiple).toBe(false);
+  expect(project.unlocks?.ending?.kind).toBe('ending');
+  expect(computeCompiledProjectSaveContract(project)).toBe(
+    computeCompiledProjectSaveContract(baseline),
+  );
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...project,
+      unlocks: { ending: { kind: 'invalid' } },
+    }).success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...project,
+      profileProperties: {
+        count: { type: 'integer', nullable: false, hasDefault: false, defaultValue: null },
+      },
+    }).success,
+  ).toBe(false);
+});
+
 it('admits compiled inline Stages only through their exact Room-owned slot', () => {
   const baseline = representativeWireFixture();
   const room = baseline.definitions.rooms[0]!.id;

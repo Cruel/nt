@@ -87,6 +87,9 @@ NOVELTEA_DOMAIN_ID(StageMountSlotId);
 NOVELTEA_DOMAIN_ID(StageNodeId);
 NOVELTEA_DOMAIN_ID(StageCastEntryId);
 NOVELTEA_DOMAIN_ID(CompositionId);
+NOVELTEA_DOMAIN_ID(PlayerProfileId);
+NOVELTEA_DOMAIN_ID(UnlockId);
+NOVELTEA_DOMAIN_ID(ProfilePropertyId);
 #undef NOVELTEA_DOMAIN_ID
 
 using StageNodePath = std::vector<StageNodeId>;

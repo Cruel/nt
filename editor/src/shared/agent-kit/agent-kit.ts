@@ -117,6 +117,10 @@ const systemLayoutReferenceByRole: Readonly<
     document: 'ui/runtime/scene-choice.rml',
     supportingFiles: ['ui/runtime/scene-presentation.rcss'],
   },
+  dialogue: {
+    document: 'ui/runtime/dialogue.rml',
+    supportingFiles: ['ui/runtime/runtime_game.rcss'],
+  },
   licenses: {
     document: 'ui/menu/licenses.rml',
     supportingFiles: ['ui/menu/system-menu.rcss', 'ui/menu/licenses.rcss'],

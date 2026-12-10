@@ -50,6 +50,29 @@ describe('authoring scenes', () => {
     ).toBe(false);
   });
 
+  it('admits seen identity overrides only on text and choice options', () => {
+    const text = defaultSceneStep('show-text');
+    const choice = defaultSceneStep('choice');
+    expect(
+      sceneStepDataSchema.safeParse({ ...text, seenTracking: 'never', seenKey: 'intro' }).success,
+    ).toBe(true);
+    expect(sceneStepDataSchema.safeParse({ ...text, seenKey: '' }).success).toBe(false);
+    expect(sceneStepDataSchema.safeParse({ ...text, seenTracking: 'always' }).success).toBe(false);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...choice,
+        options: choice.options.map((option) => ({
+          ...option,
+          seenTracking: 'normal',
+          seenKey: 'intro-choice',
+        })),
+      }).success,
+    ).toBe(true);
+    expect(sceneStepDataSchema.safeParse({ ...choice, seenKey: 'whole-choice' }).success).toBe(
+      false,
+    );
+  });
+
   it('rejects the superseded Scene-specific gameplay operation shape', () => {
     const batch = defaultSceneStep('gameplay-effect-batch');
     expect(

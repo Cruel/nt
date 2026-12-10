@@ -4,7 +4,7 @@
 #include <noveltea/assets/asset_source.hpp>
 #include <noveltea/core/loading_progress.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
-#include <noveltea/core/typed_save_slot_store.hpp>
+#include <noveltea/core/player_profile_storage.hpp>
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
 #if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
@@ -39,6 +39,8 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
 extern "C" void noveltea_web_sync_persistent_fs();
+extern "C" void noveltea_web_mark_persistent_fs_dirty();
+extern "C" int noveltea_web_persistent_fs_status();
 extern "C" void noveltea_web_report_loading_progress(std::uint32_t operation, std::uint32_t phase,
                                                      std::uint32_t state, std::uint32_t completed,
                                                      std::int32_t total, std::int32_t retryable,
@@ -546,8 +548,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::uint32_t noveltea_player_retained_package_b
 }
 
 struct WebPlayerState {
+    std::unique_ptr<noveltea::core::FilesystemPlayerProfileStorage> profiles;
     std::unique_ptr<noveltea::Engine> engine;
-    std::unique_ptr<noveltea::core::TypedFilesystemSaveSlotStore> saves;
+    int last_storage_status = 0;
 };
 
 WebPlayerState* g_web_player_state = nullptr;
@@ -584,6 +587,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::int32_t noveltea_player_backbuffer_height()
 void web_main_loop(void* opaque)
 {
     auto* state = static_cast<WebPlayerState*>(opaque);
+    const auto storage_status = noveltea_web_persistent_fs_status();
+    if (storage_status != state->last_storage_status) {
+        if (storage_status < 0) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "[player.web_storage_sync_failed] Persistent writes are pending; "
+                         "browser storage has not acknowledged durability.");
+        } else if (storage_status == 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[player.web_storage_sync_completed] Browser storage acknowledged writes.");
+        }
+        state->last_storage_status = storage_status;
+    }
     if (state->engine->tick())
         return;
 
@@ -818,7 +833,7 @@ int main(int argc, char** argv)
         return fail_startup(bootstrap);
     }
     std::error_code error;
-    for (const auto* child : {"saves", "config", "cache", "logs"})
+    for (const auto* child : {"profiles", "cache", "logs"})
         std::filesystem::create_directories(roots / child, error);
     if (error) {
         bootstrap.diagnostics.push_back(
@@ -830,7 +845,12 @@ int main(int argc, char** argv)
         << bootstrap.config.version_name << '\n';
     log.flush();
 
-    auto saves = std::make_unique<noveltea::core::TypedFilesystemSaveSlotStore>(roots / "saves");
+#if defined(__EMSCRIPTEN__)
+    auto profiles = std::make_unique<noveltea::core::FilesystemPlayerProfileStorage>(
+        roots, [] { noveltea_web_mark_persistent_fs_dirty(); });
+#else
+    auto profiles = std::make_unique<noveltea::core::FilesystemPlayerProfileStorage>(roots);
+#endif
     noveltea::PlatformConfig platform;
     platform.title = bootstrap.config.display_name.c_str();
     const bool portrait =
@@ -874,7 +894,7 @@ int main(int argc, char** argv)
     report_web_loading(noveltea::core::LoadingPhase::LoadingStartupContent,
                        noveltea::core::LoadingState::Active);
 #endif
-    engine_config.save_slot_store = saves.get();
+    engine_config.profile_storage = profiles.get();
 
     auto engine = std::make_unique<noveltea::Engine>();
     auto player_tooling = tooling_config(argc, argv);
@@ -967,7 +987,7 @@ int main(int argc, char** argv)
 #if defined(__EMSCRIPTEN__)
     report_web_loading(noveltea::core::LoadingPhase::LoadingStartupContent,
                        noveltea::core::LoadingState::Completed, 1, 1);
-    auto* state = new WebPlayerState{std::move(engine), std::move(saves)};
+    auto* state = new WebPlayerState{std::move(profiles), std::move(engine)};
     g_web_player_state = state;
     emscripten_set_main_loop_arg(web_main_loop, state, 0, true);
     return 0;

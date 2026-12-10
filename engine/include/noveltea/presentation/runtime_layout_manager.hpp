@@ -28,6 +28,7 @@ enum class RuntimeLayoutBuiltinDocument : std::uint8_t {
     CommandBuilder,
     SceneText,
     SceneChoice,
+    Dialogue,
     Licenses,
     Inventory,
     VerbMenu,
@@ -171,18 +172,26 @@ public:
                                           RuntimeLayoutMountRequest request);
         [[nodiscard]] bool replace_policy(core::MountedLayoutInstanceId id,
                                           core::MountedLayoutPolicy policy);
+        void set_dialogue_document_state(bool visible, bool foreground) noexcept;
+        // Retire all predecessor documents in this publication, without
+        // changing the manager until admission succeeds.
+        void clear() noexcept;
 
     private:
         friend class RuntimeLayoutManager;
         explicit PublicationDraft(const RuntimeLayoutManager& manager)
             : m_candidate(manager.m_mounted_layouts),
               m_next_instance_id(manager.m_next_instance_id),
-              m_maximum_instance_id(manager.m_maximum_instance_id)
+              m_maximum_instance_id(manager.m_maximum_instance_id),
+              m_dialogue_visible(manager.m_dialogue_visible),
+              m_dialogue_foreground(manager.m_dialogue_foreground)
         {
         }
         std::vector<RuntimeMountedLayout> m_candidate;
         std::uint64_t m_next_instance_id;
         std::uint64_t m_maximum_instance_id;
+        bool m_dialogue_visible;
+        bool m_dialogue_foreground;
         bool m_changed = false;
     };
     [[nodiscard]] UpdateResult
@@ -219,12 +228,15 @@ public:
 private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_candidate(std::vector<RuntimeMountedLayout>& candidate,
-                        const LayoutPublicationAdmission& admit);
+                        const LayoutPublicationAdmission& admit, bool dialogue_visible,
+                        bool dialogue_foreground);
 
     RuntimeLayoutDocumentHost* m_host = nullptr;
     std::uint64_t m_next_instance_id = 1;
     std::uint64_t m_maximum_instance_id;
     std::vector<RuntimeMountedLayout> m_mounted_layouts;
+    bool m_dialogue_visible = false;
+    bool m_dialogue_foreground = false;
 };
 
 } // namespace noveltea::presentation

@@ -310,6 +310,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/settings\/ui\/systemLayouts\/command-builder\//, OWNER],
   [/^\/settings\/ui\/systemLayouts\/scene-text\//, OWNER],
   [/^\/settings\/ui\/systemLayouts\/scene-choice\//, OWNER],
+  [/^\/settings\/ui\/systemLayouts\/dialogue\//, OWNER],
+  [/^\/settings\/dialogueLineMetaShape(?:\/|$)/, OWNER],
   // #417 adds the Licenses shell Layout as a new authoring dependency at the same schema version.
   [/^\/settings\/ui\/systemLayouts\/licenses\//, OWNER],
   // Inventory presentation settings contribute to runtime dependency and preview invalidation.
@@ -372,6 +374,14 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll)(?:\/|$)/, OWNER],
   // #750: Stage mount options affect the owning Scene or Project projection.
   [/^\/sessionStages(?:\/|$)/, OWNER],
+  [/^\/(?:profiles|unlocks|profileProperties)(?:\/|$)/, OWNER],
+  // #759 adds Unlock references and persistable profile-value leaves to the
+  // shared Condition and Gameplay Command hosts. All 136 new leaves contribute
+  // to the owning record; retain the reviewed effects of existing paths.
+  [
+    /\/(?:condition|guard|availability|visibility|canEnter|canLeave|waitCondition|effects\/\*|instructions\/\*|operations\/\*|beforeEnter\/\*|afterEnter\/\*|beforeLeave\/\*|afterLeave\/\*|onEnterRejected\/\*|onLeaveRejected\/\*|onRejected\/\*)\/(?:unlockId|unlocked|value\/\*)$/,
+    OWNER,
+  ],
   [/^\/scripts\/\*\/data\/additionalDependencies(?:\/|$)/, OWNER],
   [
     /^\/(?:scenes|dialogues|interactions|verbs)\/\*\/data\/(?:.*\/)?(?:steps|events|segments|operations|effects|instructions|then|else)\/\*\/additionalDependencies(?:\/|$)/,
@@ -457,6 +467,17 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // Every field changes the owning Dialogue's compiled/runtime projection; none creates an
   // independent dependency-graph identity.
   [/^\/dialogues\/\*\/data\/(?:stageSlots|mediaSlots)(?:\/|$)/, OWNER],
+  [
+    /^\/dialogues\/\*\/data\/(?:layout|presentationMode|windowPolicy|meta|includeChoicesInWindow|maxWindowEntries)(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/dialogues\/\*\/data\/blocks\/\*\/(?:presentationMode|windowPolicy|meta)(?:\/|$)/, OWNER],
+  [
+    /^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/(?:presentationMode|windowPolicy|meta|clearWindow|seenTracking|seenKey)(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/dialogues\/\*\/data\/edges\/\*\/(?:seenTracking|seenKey)(?:\/|$)/, OWNER],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:options\/\*\/)?(?:seenTracking|seenKey)$/, OWNER],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues(?:\/|$)/, OWNER],
   // #98 adds Dialogue child-Scene bindings/UI policy and Handoff payload at the preserved authoring
   // schema version. These leaves alter the owning Dialogue runtime program but do not introduce a
@@ -1862,34 +1883,37 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
-    compositions: 'f67dc90c',
-    dialogues: '7ba0fd92',
+    compositions: '4f39132b',
+    dialogues: '41795470',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     interactableInstances: '991618e4',
-    interactables: '1285fa8a',
-    interactions: 'd1993a1d',
+    interactables: '8d3f78c5',
+    interactions: 'eaef4ff5',
     inventories: 'a8c38dae',
     layouts: '6907146b',
     localization: '3cedd4cb',
-    maps: '3c378ed1',
+    maps: '2d104694',
     materials: 'ebb95c76',
     'motion-tracks': '92a7e956',
     prefetchHints: 'b985056c',
+    profileProperties: '7610ba84',
+    profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: '27a2ae70',
-    scenes: 'd981ad97',
+    rooms: 'f83ad39d',
+    scenes: '4bc49962',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
-    settings: '2f074f5f',
-    stages: '7b96d6a7',
+    settings: 'd0559dda',
+    stages: 'fe58a06e',
     tests: '84724de4',
     traits: '371bbceb',
     typography: '7fd73b83',
-    undefinedInteractionProgram: 'e3b26e9c',
+    undefinedInteractionProgram: '7a8863e6',
+    unlocks: '394b72ce',
     variables: 'b023a11b',
-    verbs: '966783fb',
+    verbs: '713f6f2a',
   });
 
 function patternSegmentMatches(pattern: string, actual: string): boolean {

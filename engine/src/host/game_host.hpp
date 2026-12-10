@@ -262,8 +262,27 @@ public:
     [[nodiscard]] core::TypedSaveSlotStore& save_slots() noexcept { return *m_save_slots; }
     void bind_save_slots(core::TypedSaveSlotStore& save_slots) noexcept
     {
-        m_save_slots = &save_slots;
+        m_fallback_save_slots = &save_slots;
+        if (!m_profile_repository)
+            m_save_slots = &save_slots;
     }
+    void bind_profile_storage(core::PlayerProfileStorage* storage) noexcept
+    {
+        m_profile_storage = storage;
+    }
+    [[nodiscard]] const core::PlayerProfileRepository* profile_repository() const noexcept
+    {
+        return m_profile_repository.get();
+    }
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    persist_runtime_user_settings(const core::RuntimeUserSettings& settings);
+    using PrepareProfileSettings =
+        std::function<core::Result<std::function<void()>, core::Diagnostics>(
+            const core::RuntimeUserSettings&)>;
+    // Called by the authorized Shell dispatcher, not the gameplay command gateway.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_confirmed_profile_command(const core::RuntimeShellCommand& command,
+                                    const PrepareProfileSettings& prepare_settings);
 
     [[nodiscard]] const std::optional<runtime::RuntimePublication>&
     runtime_publication() const noexcept
@@ -346,14 +365,16 @@ private:
     void bind_runtime_ui_input_sink();
     [[nodiscard]] bool submit_runtime_ui_shell_command(GameSessionGeneration generation,
                                                        core::RuntimeShellCommand command);
-    [[nodiscard]] bool dispatch_runtime_ui_layout_event(GameSessionGeneration generation,
-                                                        core::MountedLayoutOwner owner,
-                                                        const std::function<bool()>& dispatch);
+    [[nodiscard]] bool dispatch_runtime_ui_layout_event(
+        GameSessionGeneration generation, core::MountedLayoutOwner owner,
+        const std::function<bool()>& dispatch, RuntimeUiLayoutEventCapture* capture = nullptr);
     void deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> events);
+    void refresh_profile_projection();
     [[nodiscard]] core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>
     prepare_runtime_replacement_candidate(const core::RuntimeInputMessage& input,
                                           script::ScriptRuntime& candidate_scripts,
-                                          RunningGamePresentationPort& candidate_presentation);
+                                          RunningGamePresentationPort& candidate_presentation,
+                                          const core::ProfileActivationTarget* profile = nullptr);
     [[nodiscard]] runtime::RuntimeDispatchResult
     replace_runtime_session(const core::RuntimeInputMessage& input,
                             std::vector<script::ScriptDebugMessage>& committed_debug_messages);
@@ -383,6 +404,10 @@ private:
 
     Dependencies m_dependencies;
     core::TypedSaveSlotStore* m_save_slots = nullptr;
+    core::TypedSaveSlotStore* m_fallback_save_slots = nullptr;
+    core::PlayerProfileStorage* m_profile_storage = nullptr;
+    // Repository lifetime encloses all sessions borrowing it.
+    std::unique_ptr<core::PlayerProfileRepository> m_profile_repository;
 
     // Declaration order is intentional: the copied asset lookup outlives the audio adapter, and
     // the audio adapter outlives the presentation bridge that borrows it.

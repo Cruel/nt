@@ -287,6 +287,8 @@ const showTextStepSchema = strict({
   ...commonRuntimeStep,
   ...safePoint,
   type: z.literal('show-text'),
+  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenKey: z.string().min(1).optional(),
   text: sceneTextContentSchema,
   speaker: sceneCharacterRefSchema.nullable(),
   wait: z.enum(['input', 'immediate']),
@@ -432,6 +434,8 @@ const conditionalBranchStepSchema = strict({
 });
 const choiceOptionSchema = strict({
   id: entityIdSchema,
+  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenKey: z.string().min(1).optional(),
   label: sceneTextContentSchema,
   condition: sceneConditionSchema.optional(),
   effects: z.array(gameplayCommandSchema),

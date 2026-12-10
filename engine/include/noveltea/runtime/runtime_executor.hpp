@@ -185,6 +185,12 @@ public:
     [[nodiscard]] RuntimeWorld& world() noexcept { return m_world; }
     [[nodiscard]] const RuntimeWorld& world() const noexcept { return m_world; }
     [[nodiscard]] core::FlowExecutor& flow() noexcept { return m_flow; }
+    void bind_profile(RuntimeProfileProgression& profile) noexcept
+    {
+        m_primitives.bind_profile(profile);
+        m_gateway.bind_profile(profile);
+        m_profile = &profile;
+    }
     [[nodiscard]] runtime::RuntimeCommandGateway& gateway() noexcept { return m_gateway; }
     [[nodiscard]] const runtime::RuntimeCommandGateway& gateway() const noexcept
     {
@@ -271,7 +277,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     start_transient(const core::DialogueId& dialogue);
     [[nodiscard]] core::Result<core::SceneView, core::Diagnostics> scene_view() const;
-    [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics> dialogue_view() const;
+    [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics>
+    dialogue_view(std::string_view runtime_locale = {}) const;
     [[nodiscard]] core::Result<core::RoomView, RuntimeExecutionError>
     room_view(std::string_view runtime_locale);
     [[nodiscard]] core::Result<core::InteractionView, RuntimeExecutionError>
@@ -408,7 +415,7 @@ private:
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_dialogue_unit(std::string_view runtime_locale);
     [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics>
-    dialogue_view(const core::DialogueFrame& frame) const;
+    dialogue_view(const core::DialogueFrame& frame, std::string_view runtime_locale) const;
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_room_unit(std::string_view runtime_locale);
     [[nodiscard]] std::optional<core::FlowRunOutcome>
@@ -453,6 +460,7 @@ private:
     RuntimeWorld m_world;
     core::FlowExecutor m_flow;
     core::SharedPrimitiveEvaluator m_primitives;
+    RuntimeProfileProgression* m_profile = nullptr;
     RuntimeCommandGateway m_gateway;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;

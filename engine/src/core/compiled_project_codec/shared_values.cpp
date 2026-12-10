@@ -238,6 +238,47 @@ std::optional<Condition> decode_condition_impl(Decoder& decoder, const nlohmann:
                           : std::nullopt;
         return source ? std::optional<Condition>(LuaPredicate{std::move(*source)}) : std::nullopt;
     }
+    if (*kind == "profile-unlocked") {
+        decoder.object(value, pointer, {"kind", "unlockId", "unlocked"});
+        const auto* unlock_value = decoder.member(value, "unlockId", pointer);
+        auto unlock = unlock_value
+                          ? decoder.id<UnlockId>(*unlock_value, pointer_child(pointer, "unlockId"))
+                          : std::nullopt;
+        const auto* unlocked_value = json_access::member(value, "unlocked");
+        auto unlocked = unlocked_value
+                            ? decoder.boolean(*unlocked_value, pointer_child(pointer, "unlocked"))
+                            : std::optional<bool>{true};
+        if (unlock && unlocked)
+            return Condition{ProfileUnlockedCondition{std::move(*unlock), *unlocked}};
+        return std::nullopt;
+    }
+    if (*kind == "profile-property") {
+        decoder.object(value, pointer, {"kind", "propertyId", "operator", "value"});
+        const auto* property_value = decoder.member(value, "propertyId", pointer);
+        const auto* operation_value = decoder.member(value, "operator", pointer);
+        const auto* comparison_value = decoder.member(value, "value", pointer);
+        auto property = property_value ? decoder.id<ProfilePropertyId>(
+                                             *property_value, pointer_child(pointer, "propertyId"))
+                                       : std::nullopt;
+        auto operation = operation_value
+                             ? decoder.enumeration<ValueComparisonOperator>(
+                                   *operation_value, pointer_child(pointer, "operator"),
+                                   {{"equal", ValueComparisonOperator::Equal},
+                                    {"not-equal", ValueComparisonOperator::NotEqual},
+                                    {"less", ValueComparisonOperator::Less},
+                                    {"less-equal", ValueComparisonOperator::LessEqual},
+                                    {"greater", ValueComparisonOperator::Greater},
+                                    {"greater-equal", ValueComparisonOperator::GreaterEqual}})
+                             : std::nullopt;
+        auto comparison = comparison_value
+                              ? decode_persistable_value(decoder, *comparison_value,
+                                                         pointer_child(pointer, "value"))
+                              : std::nullopt;
+        if (property && operation && comparison)
+            return Condition{ProfilePropertyComparison{std::move(*property), *operation,
+                                                       std::move(*comparison)}};
+        return std::nullopt;
+    }
     if (*kind == "global-property-comparison") {
         decoder.object(value, pointer, {"kind", "operator", "property", "value"});
         const auto* operation_value = decoder.member(value, "operator", pointer);
@@ -575,6 +616,42 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
         return std::nullopt;
     };
 
+    if (*kind == "unlock-profile-entry") {
+        decoder.object(value, pointer, {"id", "kind", "unlockId"});
+        const auto* unlock_value = decoder.member(value, "unlockId", pointer);
+        auto unlock = unlock_value
+                          ? decoder.id<UnlockId>(*unlock_value, pointer_child(pointer, "unlockId"))
+                          : std::nullopt;
+        if (unlock)
+            return GameplayCommand{std::move(*id), UnlockProfileEntryCommand{std::move(*unlock)}};
+        return std::nullopt;
+    }
+    if (*kind == "set-profile-property" || *kind == "clear-profile-property") {
+        const bool setting = *kind == "set-profile-property";
+        decoder.object(
+            value, pointer,
+            setting ? std::initializer_list<std::string_view>{"id", "kind", "propertyId", "value"}
+                    : std::initializer_list<std::string_view>{"id", "kind", "propertyId"});
+        const auto* property_value = decoder.member(value, "propertyId", pointer);
+        auto profile_property =
+            property_value ? decoder.id<ProfilePropertyId>(*property_value,
+                                                           pointer_child(pointer, "propertyId"))
+                           : std::nullopt;
+        if (!profile_property)
+            return std::nullopt;
+        if (!setting)
+            return GameplayCommand{std::move(*id),
+                                   ClearProfilePropertyCommand{std::move(*profile_property)}};
+        const auto* assigned_value = decoder.member(value, "value", pointer);
+        auto assigned = assigned_value ? decode_persistable_value(decoder, *assigned_value,
+                                                                  pointer_child(pointer, "value"))
+                                       : std::nullopt;
+        if (assigned)
+            return GameplayCommand{
+                std::move(*id),
+                SetProfilePropertyCommand{std::move(*profile_property), std::move(*assigned)}};
+        return std::nullopt;
+    }
     if (*kind == "set-global-property") {
         decoder.object(value, pointer, {"id", "kind", "property", "value"});
         auto p = property("property");

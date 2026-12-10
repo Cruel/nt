@@ -102,6 +102,10 @@ public:
         std::optional<core::PresentationSnapshotRevision> presentation_revision = std::nullopt);
     void commit_loaded_checkpoint(core::LatestSaveCheckpoint checkpoint) noexcept;
     void reset() noexcept;
+    // Profile-backed candidates may capture a checkpoint, but must not write
+    // into the active profile's save directory before host admission.
+    void defer_candidate_writes() noexcept { m_candidate_writes_deferred = true; }
+    void settle_candidate_writes(bool admitted);
 
 private:
     [[nodiscard]] core::Diagnostics
@@ -134,11 +138,11 @@ private:
         core::LatestSaveCheckpoint checkpoint;
     };
     std::deque<PendingThumbnailCapture> m_pending_thumbnail_captures;
-    std::uint64_t m_next_thumbnail_capture_token = 1;
     std::uint64_t m_next_checkpoint_revision = 1;
     std::uint64_t m_next_readiness_revision = 2;
     std::chrono::milliseconds m_next_time_only_refresh{0};
     std::chrono::milliseconds m_elapsed_runtime{0};
+    bool m_candidate_writes_deferred = false;
 };
 
 } // namespace noveltea::runtime

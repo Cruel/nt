@@ -1,6 +1,7 @@
 #include "compiled_project_validation.hpp"
 
 #include "noveltea/core/data_asset.hpp"
+#include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -82,6 +83,7 @@ public:
     Diagnostics run(std::set<MessageId>* active_text_messages)
     {
         validate_localization();
+        validate_profiles();
         validate_typography();
         validate_traits();
         validate_root_and_resources();
@@ -94,6 +96,30 @@ public:
     }
 
 private:
+    void validate_profiles()
+    {
+        for (const auto& [id, unlock] : m_input.profile_declarations.unlocks) {
+            const auto path = "/unlocks/" + id.text();
+            for (const auto& [name, message] :
+                 {std::pair{"title", unlock.title}, std::pair{"description", unlock.description}}) {
+                if (message && !m_message_ids.contains(message->id))
+                    error("compiled_project.unresolved_message",
+                          "Unlock Message is absent from the source locale catalog.",
+                          path + "/" + name);
+            }
+            if (unlock.asset && !m_assets.contains(*unlock.asset))
+                error("compiled_project.unresolved_asset", "Unlock Asset does not exist.",
+                      path + "/asset");
+        }
+        for (const auto& [id, property] : m_input.profile_declarations.properties) {
+            if (!layout_state_shape_valid(property.shape) ||
+                !persistable_value_matches(property.shape, property.default_value))
+                error("player_profile.invalid_property",
+                      "Profile Property requires a valid State Shape and matching default.",
+                      "/profileProperties/" + id.text());
+        }
+    }
+
     void validate_typography()
     {
         const auto& typography = m_input.typography;
@@ -846,6 +872,32 @@ private:
                     else
                         validate_condition(value.condition.front(), path + "/condition",
                                            interaction_slots, command_results);
+                } else if constexpr (std::is_same_v<T, ProfileUnlockedCondition>) {
+                    if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
+                        error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
+                              path + "/unlockId");
+                } else if constexpr (std::is_same_v<T, ProfilePropertyComparison>) {
+                    const auto& properties = m_input.profile_declarations.properties;
+                    const auto declaration = properties.find(value.property_id);
+                    if (declaration == properties.end()) {
+                        error("compiled_project.unknown_profile_property",
+                              "Unknown Profile Property.", path + "/propertyId");
+                    } else {
+                        const auto& shape = declaration->second.shape;
+                        if (!persistable_value_matches(shape, value.value))
+                            error("compiled_project.profile_property_type_mismatch",
+                                  "Comparison value does not match the Profile Property shape.",
+                                  path + "/value");
+                        const bool ordered = value.operation != ValueComparisonOperator::Equal &&
+                                             value.operation != ValueComparisonOperator::NotEqual;
+                        if (ordered && ((shape.type != LayoutStateShapeType::Integer &&
+                                         shape.type != LayoutStateShapeType::Number &&
+                                         shape.type != LayoutStateShapeType::String) ||
+                                        std::holds_alternative<std::monostate>(value.value.value)))
+                            error("compiled_project.invalid_profile_property_operator",
+                                  "Ordered comparison requires a non-null number or string.",
+                                  path + "/operator");
+                    }
                 } else if constexpr (std::is_same_v<T, GlobalPropertyComparison>) {
                     std::visit(
                         [&](const auto& comparison) {
@@ -1881,7 +1933,25 @@ private:
                         if constexpr (std::is_same_v<T, SetGlobalPropertyCommand>)
                             validate_effect(Effect{SetGlobalProperty{value.property, value.value}},
                                             command_path);
-                        else if constexpr (std::is_same_v<T, UnsetGlobalPropertyCommand>) {
+                        else if constexpr (std::is_same_v<T, UnlockProfileEntryCommand>) {
+                            if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
+                                error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
+                                      command_path + "/unlockId");
+                        } else if constexpr (std::is_same_v<T, SetProfilePropertyCommand> ||
+                                             std::is_same_v<T, ClearProfilePropertyCommand>) {
+                            const auto& properties = m_input.profile_declarations.properties;
+                            const auto declaration = properties.find(value.property_id);
+                            if (declaration == properties.end())
+                                error("compiled_project.unknown_profile_property",
+                                      "Unknown Profile Property.", command_path + "/propertyId");
+                            else if constexpr (std::is_same_v<T, SetProfilePropertyCommand>) {
+                                if (!persistable_value_matches(declaration->second.shape,
+                                                               value.value))
+                                    error("compiled_project.profile_property_type_mismatch",
+                                          "Assignment does not match the Profile Property shape.",
+                                          command_path + "/value");
+                            }
+                        } else if constexpr (std::is_same_v<T, UnsetGlobalPropertyCommand>) {
                             const auto* declaration = property(value.property);
                             if (!declaration)
                                 require(m_properties, value.property, "property",
@@ -5538,10 +5608,43 @@ private:
 
     void validate_dialogues()
     {
+        const auto& shape = m_input.settings.dialogue_line_meta_shape;
+        if (shape && (shape->type != LayoutStateShapeType::Object || shape->nullable ||
+                      !layout_state_shape_valid(*shape)))
+            error("compiled_project.invalid_dialogue_meta_shape",
+                  "Dialogue Line Meta Shape must be a valid non-nullable object shape.",
+                  "/settings/dialogueLineMetaShape");
         for (std::size_t dialogue_index = 0; dialogue_index < m_input.dialogues.size();
              ++dialogue_index) {
             const auto& value = m_input.dialogues[dialogue_index];
             const auto path = item("/definitions/dialogues", dialogue_index);
+            if (value.layout) {
+                require(m_layouts, *value.layout, "layout", path + "/layout");
+                const auto layout =
+                    std::ranges::find_if(m_input.layouts, [&](const auto& candidate) {
+                        return candidate.id == *value.layout;
+                    });
+                if (layout != m_input.layouts.end() &&
+                    (!layout->contract.inputs.empty() || !layout->contract.signals.empty() ||
+                     layout->contract.state))
+                    error("compiled_project.dialogue_layout_custom_contract",
+                          "Dialogue Layout overrides use the fixed Dialogue Layout contract.",
+                          path + "/layout");
+            }
+            if (value.max_window_entries == 0 || value.max_window_entries > 100000)
+                error("compiled_project.invalid_dialogue_window_limit",
+                      "Dialogue Window limit must be between 1 and 100000.",
+                      path + "/maxWindowEntries");
+            const auto validate_meta = [&](const DialogueWindowPresentation& block,
+                                           const DialogueWindowPresentation& line,
+                                           const std::string& meta_path) {
+                const auto merged = resolve_dialogue_window_presentation(value.window, block, line);
+                if (shape && !persistable_value_matches(*shape, PersistableValue{merged.meta}))
+                    error(
+                        "compiled_project.invalid_dialogue_meta",
+                        "Inherited Dialogue Window metadata does not match dialogueLineMetaShape.",
+                        meta_path);
+            };
             const auto validate_character_presentation =
                 [&](const CharacterId& character_id,
                     const CharacterPresentationProfileId& profile_id,
@@ -5711,6 +5814,8 @@ private:
                                                                segment_path + "/condition");
                                         using S = std::decay_t<decltype(typed)>;
                                         if constexpr (std::is_same_v<S, DialogueLineSegment>) {
+                                            validate_meta(block.window, typed.window,
+                                                          segment_path + "/meta");
                                             if (typed.speaker)
                                                 require(m_characters, *typed.speaker, "character",
                                                         segment_path + "/speaker");
@@ -5911,6 +6016,9 @@ private:
                                         }
                                     },
                                     block.segments[segment]);
+                        } else if constexpr (std::is_same_v<T, DialogueChoiceBlock>) {
+                            if (value.include_choices_in_window)
+                                validate_meta(block.window, {}, block_path + "/meta");
                         } else if constexpr (std::is_same_v<T, DialogueRedirectBlock>) {
                             if (!blocks.contains(block.target_block_id))
                                 error("compiled_project.unresolved_nested_reference",

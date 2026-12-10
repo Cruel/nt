@@ -11,6 +11,7 @@ import { DEFAULT_PROJECT_AUDIO_SETTINGS, projectAudioSettingsSchema } from './au
 import type { AuthoringProject, ProjectEntrypoint } from './authoring-project';
 import {
   layoutRecordRefSchema,
+  layoutStateShapeSchema,
   systemLayoutRoleValues,
   systemLayoutSettingsSchema,
 } from './authoring-layouts';
@@ -267,6 +268,7 @@ export function effectiveProjectAccessibilityScale(
 
 export const typedProjectSettingsSchema = z
   .object({
+    dialogueLineMetaShape: layoutStateShapeSchema.optional(),
     distributionNotices: z
       .array(
         z
@@ -811,6 +813,14 @@ export function validateTypedProjectSettings(
   const settings = parsed.success
     ? projectSettingsFromProject(project)
     : projectSettingsForEditing(project);
+  if (settings.dialogueLineMetaShape &&
+      (settings.dialogueLineMetaShape.type !== 'object' || settings.dialogueLineMetaShape.nullable)) {
+    diagnostics.push(diagnostic(
+      'dialogue.meta.shape',
+      '/settings/dialogueLineMetaShape',
+      'Dialogue Line Meta Shape must be a non-nullable object shape.',
+    ));
+  }
   validateDisplayAndAccessibilitySettings(settings, diagnostics);
   validateCursorSettings(project, settings, diagnostics);
   const transitionDiagnostics: Array<{

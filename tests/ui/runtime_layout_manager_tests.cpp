@@ -92,6 +92,85 @@ TEST_CASE("mounted Layout helpers use canonical typed defaults")
           }) == 1);
 }
 
+TEST_CASE("Profile Title layout replacement retires predecessor only on registry admission",
+          "[profile]")
+{
+    using namespace noveltea;
+    FakeDocumentHost host;
+    presentation::RuntimeLayoutManager manager;
+    manager.bind_document_host(&host);
+    const auto old = manager.mount_builtin_title();
+    REQUIRE(old);
+    std::optional<core::MountedLayoutInstanceId> replacement;
+    const auto prepare = [&](auto& draft) {
+        draft.clear();
+        auto request = custom_request("new-title", 0);
+        request.system_role = core::compiled::SystemLayoutRole::Title;
+        auto mounted = draft.mount(std::move(request));
+        if (!mounted)
+            return presentation::RuntimeLayoutManager::UpdateResult::failure(mounted.error());
+        replacement = mounted.value();
+        return presentation::RuntimeLayoutManager::UpdateResult::success();
+    };
+    auto failed = manager.publish(prepare, [&] {
+        CHECK(manager.find(old.value()));
+        CHECK_FALSE(manager.find(*replacement));
+        return presentation::RuntimeLayoutManager::UpdateResult::failure(
+            {{.code = "test.registry_failed", .message = "Registry not written"}});
+    });
+    REQUIRE_FALSE(failed);
+    REQUIRE(manager.find(old.value()));
+    REQUIRE(host.last_state.size() == 1);
+    CHECK(host.last_state.front().mounted.instance == old.value());
+    REQUIRE(manager.publish(prepare, [&] {
+        CHECK(manager.find(old.value()));
+        CHECK_FALSE(manager.find(*replacement));
+        return presentation::RuntimeLayoutManager::UpdateResult::success();
+    }));
+    CHECK_FALSE(manager.find(old.value()));
+    REQUIRE(manager.find(*replacement));
+    REQUIRE(host.last_state.size() == 1);
+    CHECK(host.last_state.front().mounted.instance == *replacement);
+}
+
+TEST_CASE("Dialogue fallback document follows published foreground and concealment ownership")
+{
+    using namespace noveltea;
+    FakeDocumentHost host;
+    presentation::RuntimeLayoutManager manager;
+    manager.bind_document_host(&host);
+    auto request = custom_request("authored-dialogue", 25);
+    request.system_role = core::compiled::SystemLayoutRole::Dialogue;
+    const auto mounted = manager.mount(std::move(request));
+    REQUIRE(mounted);
+    const auto check = [&](core::LayoutVisibility visibility, core::LayoutInputMode input) {
+        REQUIRE(host.last_state.size() == 1);
+        CHECK(host.last_state.front().mounted.policy.visibility == visibility);
+        CHECK(host.last_state.front().mounted.policy.input == input);
+        CHECK(manager.find(mounted.value())->mounted.policy.visibility ==
+              core::LayoutVisibility::Visible);
+    };
+    const auto state = [&](bool visible, bool foreground) {
+        return manager.publish([&](auto& draft) {
+            draft.set_dialogue_document_state(visible, foreground);
+            return presentation::RuntimeLayoutManager::UpdateResult::success();
+        });
+    };
+    check(core::LayoutVisibility::Hidden, core::LayoutInputMode::None);
+    REQUIRE(state(true, true));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::Normal);
+    REQUIRE(state(true, false));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::None);
+    host.realization_succeeds = false;
+    CHECK_FALSE(state(false, false));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::None);
+    host.realization_succeeds = true;
+    REQUIRE(state(false, false));
+    check(core::LayoutVisibility::Hidden, core::LayoutInputMode::None);
+    REQUIRE(state(true, true));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::Normal);
+}
+
 TEST_CASE("built-in realization preserves an explicitly resolved system Layout policy")
 {
     FakeDocumentHost host;

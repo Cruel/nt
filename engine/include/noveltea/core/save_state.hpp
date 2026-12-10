@@ -114,6 +114,7 @@ struct SavedDialogueFrame {
     std::vector<DialogueMediaSlotRuntimeState> media_slots;
     ReturnDestination destination;
     std::vector<CommandResultBinding> command_results;
+    DialogueWindow window = {};
 };
 struct SavedInteractionFrame {
     SavedFlowFrameId snapshot_id;

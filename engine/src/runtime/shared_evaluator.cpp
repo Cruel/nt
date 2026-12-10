@@ -2,6 +2,7 @@
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -126,6 +127,71 @@ Result<bool, Diagnostics> compare_quantity(std::uint64_t current, ValueCompariso
     return Result<bool, Diagnostics>::failure(
         evaluation_error("execution.invalid_comparison_operator",
                          "Inventory quantity comparison operator is invalid"));
+}
+
+bool profile_number(const PersistableValue& value) noexcept
+{
+    return std::holds_alternative<std::int64_t>(value.value) ||
+           std::holds_alternative<double>(value.value);
+}
+
+long double profile_number_value(const PersistableValue& value) noexcept
+{
+    if (const auto* integer = std::get_if<std::int64_t>(&value.value))
+        return static_cast<long double>(*integer);
+    return static_cast<long double>(std::get<double>(value.value));
+}
+
+bool profile_values_equal(const PersistableValue& left, const PersistableValue& right)
+{
+    if (profile_number(left) && profile_number(right))
+        return profile_number_value(left) == profile_number_value(right);
+    if (const auto* array = std::get_if<PersistableValue::Array>(&left.value)) {
+        const auto* other = std::get_if<PersistableValue::Array>(&right.value);
+        return other && std::equal(array->begin(), array->end(), other->begin(), other->end(),
+                                   profile_values_equal);
+    }
+    if (const auto* object = std::get_if<PersistableValue::Object>(&left.value)) {
+        const auto* other = std::get_if<PersistableValue::Object>(&right.value);
+        if (!other || object->size() != other->size())
+            return false;
+        return std::ranges::all_of(*object, [&](const auto& member) {
+            const auto found = std::ranges::find_if(
+                *other, [&](const auto& candidate) { return candidate.first == member.first; });
+            return found != other->end() && profile_values_equal(member.second, found->second);
+        });
+    }
+    return left == right;
+}
+
+Result<bool, Diagnostics> compare_profile_values(const LayoutStateShape& shape,
+                                                 const ProfilePropertyComparison& comparison,
+                                                 const PersistableValue& current)
+{
+    const auto& expected = comparison.value;
+    if (!persistable_value_matches(shape, current) || !persistable_value_matches(shape, expected))
+        return Result<bool, Diagnostics>::failure(
+            evaluation_error("execution.invalid_profile_property_value",
+                             "Profile Property comparison type mismatch"));
+    if (comparison.operation == ValueComparisonOperator::Equal)
+        return Result<bool, Diagnostics>::success(profile_values_equal(current, expected));
+    if (comparison.operation == ValueComparisonOperator::NotEqual)
+        return Result<bool, Diagnostics>::success(!profile_values_equal(current, expected));
+    int order = 0;
+    if (profile_number(current) && profile_number(expected)) {
+        const auto left = profile_number_value(current);
+        const auto right = profile_number_value(expected);
+        order = left < right ? -1 : (left > right ? 1 : 0);
+    } else if (const auto* left = std::get_if<std::string>(&current.value);
+               left && std::holds_alternative<std::string>(expected.value)) {
+        const auto& right = std::get<std::string>(expected.value);
+        order = *left < right ? -1 : (*left > right ? 1 : 0);
+    } else {
+        return Result<bool, Diagnostics>::failure(evaluation_error(
+            "execution.invalid_profile_property_operator",
+            "Ordered Profile Property comparisons require non-null numbers or strings"));
+    }
+    return compare_quantity(static_cast<std::uint64_t>(order + 1), comparison.operation, 1);
 }
 
 Result<GameplayOperandValue, Diagnostics>
@@ -444,6 +510,60 @@ const std::vector<TraitId>* effective_traits(runtime::RuntimeWorld& world,
 
 } // namespace
 
+const PlayerProfileState* SharedPrimitiveEvaluator::profile_state() const noexcept
+{
+    if (m_profile)
+        return &m_profile->state();
+    if (m_staged_profile)
+        return &*m_staged_profile;
+    return m_profile_source ? m_profile_source->profile_state() : nullptr;
+}
+
+PlayerProfileState* SharedPrimitiveEvaluator::staged_profile()
+{
+    if (!m_staged_profile) {
+        const auto* source = profile_state();
+        if (!source)
+            return nullptr;
+        m_staged_profile = *source;
+    }
+    return &*m_staged_profile;
+}
+
+Result<void, Diagnostics>
+SharedPrimitiveEvaluator::apply_profile(const UnlockProfileEntryCommand& command)
+{
+    if (m_profile)
+        return m_profile->unlock(command.unlock_id);
+    if (auto* state = staged_profile())
+        return state->unlock(m_project.profile_declarations(), command.unlock_id);
+    return Result<void, Diagnostics>::failure(evaluation_error(
+        "execution.profile_unavailable", "Profile command has no active profile transaction"));
+}
+
+Result<void, Diagnostics>
+SharedPrimitiveEvaluator::apply_profile(const SetProfilePropertyCommand& command)
+{
+    if (m_profile)
+        return m_profile->set_property(command.property_id, command.value);
+    if (auto* state = staged_profile())
+        return state->set_property(m_project.profile_declarations(), command.property_id,
+                                   command.value);
+    return Result<void, Diagnostics>::failure(evaluation_error(
+        "execution.profile_unavailable", "Profile command has no active profile transaction"));
+}
+
+Result<void, Diagnostics>
+SharedPrimitiveEvaluator::apply_profile(const ClearProfilePropertyCommand& command)
+{
+    if (m_profile)
+        return m_profile->clear_property(command.property_id);
+    if (auto* state = staged_profile())
+        return state->clear_property(m_project.profile_declarations(), command.property_id);
+    return Result<void, Diagnostics>::failure(evaluation_error(
+        "execution.profile_unavailable", "Profile command has no active profile transaction"));
+}
+
 Result<bool, Diagnostics>
 SharedPrimitiveEvaluator::evaluate(const Condition& condition,
                                    ConditionEvaluationContext context) const
@@ -482,6 +602,27 @@ SharedPrimitiveEvaluator::evaluate(const Condition& condition,
                 const auto* passed = result.value_if();
                 return passed ? Result<bool, Diagnostics>::success(!*passed)
                               : Result<bool, Diagnostics>::failure(result.error());
+            } else if constexpr (std::is_same_v<T, ProfileUnlockedCondition>) {
+                const auto* profile = profile_state();
+                if (!profile || !m_project.profile_declarations().unlocks.contains(value.unlock_id))
+                    return Result<bool, Diagnostics>::failure(evaluation_error(
+                        "execution.unknown_profile_unlock", "Profile or Unlock is unavailable"));
+                return Result<bool, Diagnostics>::success(
+                    profile->unlocked().contains(value.unlock_id) == value.unlocked);
+            } else if constexpr (std::is_same_v<T, ProfilePropertyComparison>) {
+                const auto* profile = profile_state();
+                const auto& properties = m_project.profile_declarations().properties;
+                const auto declaration = properties.find(value.property_id);
+                if (!profile || declaration == properties.end())
+                    return Result<bool, Diagnostics>::failure(
+                        evaluation_error("execution.unknown_profile_property",
+                                         "Profile or Profile Property is unavailable"));
+                const auto current = profile->properties().find(value.property_id);
+                if (current == profile->properties().end())
+                    return Result<bool, Diagnostics>::failure(
+                        evaluation_error("execution.missing_profile_property",
+                                         "Profile Property has no current value"));
+                return compare_profile_values(declaration->second.shape, value, current->second);
             } else if constexpr (std::is_same_v<T, GlobalPropertyComparison>) {
                 return std::visit(
                     [this](const auto& comparison) -> Result<bool, Diagnostics> {

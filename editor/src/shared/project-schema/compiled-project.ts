@@ -300,6 +300,13 @@ export type CompiledCondition =
   | { kind: 'all'; conditions: CompiledCondition[] }
   | { kind: 'any'; conditions: CompiledCondition[] }
   | { kind: 'not'; condition: CompiledCondition }
+  | { kind: 'profile-unlocked'; unlockId: string; unlocked?: boolean }
+  | {
+      kind: 'profile-property';
+      propertyId: string;
+      operator: z.infer<typeof compiledValueComparisonOperatorSchema>;
+      value: unknown;
+    }
   | {
       kind: 'global-property-comparison';
       operator: z.infer<typeof compiledPropertyComparisonOperatorSchema>;
@@ -340,6 +347,13 @@ export const compiledConditionSchema: z.ZodType<CompiledCondition> = z.lazy(() =
     strict({ kind: z.literal('all'), conditions: z.array(compiledConditionSchema) }),
     strict({ kind: z.literal('any'), conditions: z.array(compiledConditionSchema) }),
     strict({ kind: z.literal('not'), condition: compiledConditionSchema }),
+    strict({ kind: z.literal('profile-unlocked'), unlockId: id, unlocked: z.boolean().optional() }),
+    strict({
+      kind: z.literal('profile-property'),
+      propertyId: id,
+      operator: compiledValueComparisonOperatorSchema,
+      value: compiledLayoutPersistableValueSchema,
+    }),
     strict({
       kind: z.literal('global-property-comparison'),
       operator: compiledPropertyComparisonOperatorSchema,
@@ -402,6 +416,9 @@ export type CompiledGameplayCommand =
       value: z.infer<typeof runtimeValueSchema>;
     }
   | { id: string; kind: 'unset-global-property'; property: z.infer<typeof propertyReferenceSchema> }
+  | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
+  | { id: string; kind: 'set-profile-property'; propertyId: string; value: unknown }
+  | { id: string; kind: 'clear-profile-property'; propertyId: string }
   | {
       id: string;
       kind: 'set-property';
@@ -557,6 +574,14 @@ export type CompiledGameplayCommand =
 const compiledQuantitySchema = z.number().int().positive().safe();
 export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> = z.lazy(() =>
   z.union([
+    strict({ id, kind: z.literal('unlock-profile-entry'), unlockId: id }),
+    strict({
+      id,
+      kind: z.literal('set-profile-property'),
+      propertyId: id,
+      value: compiledLayoutPersistableValueSchema,
+    }),
+    strict({ id, kind: z.literal('clear-profile-property'), propertyId: id }),
     strict({
       id,
       kind: z.literal('set-global-property'),
@@ -1729,6 +1754,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     ...sceneInstructionCommon,
     autosaveSafePoint: z.boolean(),
     kind: z.literal('show-text'),
+    seenTracking: z.enum(['normal', 'never']).optional(),
+    seenKey: z.string().min(1).optional(),
     speaker: characterReferenceSchema.nullable(),
     text: compiledTextSchema,
     wait: z.enum(['input', 'immediate']),
@@ -1867,6 +1894,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
           id,
           label: compiledTextSchema,
           targetInstructionId: id,
+          seenTracking: z.enum(['normal', 'never']).optional(),
+          seenKey: z.string().min(1).optional(),
         }),
       )
       .min(1),
@@ -2201,8 +2230,25 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const dialogueWindowFields = {
+  presentationMode: z.string().min(1).optional(),
+  windowPolicy: z.enum(['replace', 'append']).optional(),
+  meta: z
+    .record(
+      z.string().min(1),
+      z.lazy(() => compiledLayoutPersistableValueSchema),
+    )
+    .optional(),
+};
+const dialogueSeenFields = {
+  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenKey: z.string().min(1).optional(),
+};
 const dialogueSegmentSchema = z.discriminatedUnion('kind', [
   strict({
+    ...dialogueWindowFields,
+    ...dialogueSeenFields,
+    clearWindow: z.boolean().optional(),
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
     cues: z.array(dialogueSemanticCueSchema),
@@ -2235,20 +2281,27 @@ const dialogueSegmentSchema = z.discriminatedUnion('kind', [
     kind: z.literal('handoff'),
     payload: runtimeValueSchema.optional(),
   }),
+  strict({
+    condition: compiledConditionSchema.optional(),
+    id,
+    kind: z.literal('clear-window'),
+  }),
 ]);
 const dialogueBlockSchema = z.discriminatedUnion('kind', [
   strict({
+    ...dialogueWindowFields,
     defaultSpeaker: characterReferenceSchema.nullable(),
     id,
     kind: z.literal('sequence'),
     segments: z.array(dialogueSegmentSchema),
   }),
-  strict({ id, kind: z.literal('choice') }),
+  strict({ ...dialogueWindowFields, id, kind: z.literal('choice') }),
   strict({ id, kind: z.literal('redirect'), targetBlockId: id }),
 ]);
 const dialogueEdgeSchema = z.discriminatedUnion('kind', [
   strict({ fromBlockId: id, id, kind: z.literal('next'), toBlockId: id }),
   strict({
+    ...dialogueSeenFields,
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
     effects: z.array(compiledGameplayCommandSchema),
@@ -2266,6 +2319,10 @@ export const dialogueProgramSchema = strict({
   entryBlockId: id,
 });
 const dialogueDefinitionSchema = strict({
+  ...dialogueWindowFields,
+  layout: layoutReferenceSchema.nullable().optional(),
+  includeChoicesInWindow: z.boolean().optional(),
+  maxWindowEntries: z.number().int().min(1).max(100000).optional(),
   id,
   completion: compiledFlowTargetSchema,
   defaultSpeaker: characterReferenceSchema.nullable(),
@@ -2627,6 +2684,7 @@ const cursorHotspotTargetSchema = z.union([
 ]);
 
 const runtimeSettingsSchema = strict({
+  dialogueLineMetaShape: compiledLayoutStateShapeSchema.optional(),
   display: strict({
     referenceResolution: strict({
       height: z.number().int().positive().max(MAX_REFERENCE_RESOLUTION_DIMENSION),
@@ -2699,6 +2757,7 @@ const runtimeSettingsSchema = strict({
         'command-builder',
         'scene-text',
         'scene-choice',
+        'dialogue',
         'licenses',
       ]),
     }),
@@ -2942,6 +3001,33 @@ const roomMountMappingSchema = z
   .optional();
 
 export const compiledProjectWireSchema = strict({
+  profiles: strict({ allowMultiple: z.boolean() }).optional(),
+  unlocks: z
+    .record(
+      id,
+      strict({
+        kind: z.enum(['cg', 'music', 'ending', 'achievement', 'custom']),
+        title: strict({
+          kind: z.literal('message'),
+          id: z.number().int().nonnegative(),
+        }).optional(),
+        description: strict({
+          kind: z.literal('message'),
+          id: z.number().int().nonnegative(),
+        }).optional(),
+        asset: typedReference('asset').optional(),
+      }),
+    )
+    .optional(),
+  profileProperties: z
+    .record(
+      id,
+      compiledLayoutStateShapeSchema.refine(
+        (shape) => (shape as { hasDefault: boolean }).hasDefault,
+        { message: 'Profile Property requires a default.' },
+      ),
+    )
+    .optional(),
   typography: compiledTypographySchema.optional(),
   sessionStages: z.array(strict(compiledStageMountShape)).optional(),
   stages: z

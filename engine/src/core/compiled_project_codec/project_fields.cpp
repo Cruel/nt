@@ -733,12 +733,16 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                         std::move(*catalogs), std::move(audio_locales)};
 }
 
+std::optional<LayoutStateShape>
+decode_layout_state_shape(Decoder& decoder, const nlohmann::json& value, std::string_view pointer);
+
 std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann::json& value,
                                                std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
                         {"accessibility", "audio", "cursors", "display", "interaction", "inventory",
-                         "roomNavigationTransition", "systemLayouts", "titleScreen"}))
+                         "roomNavigationTransition", "systemLayouts", "titleScreen",
+                         "dialogueLineMetaShape"}))
         return std::nullopt;
     const auto* accessibility_value = decoder.member(value, "accessibility", pointer);
     const auto* display_value = decoder.member(value, "display", pointer);
@@ -1155,6 +1159,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
                                              {"command-builder", SystemLayoutRole::CommandBuilder},
                                              {"scene-text", SystemLayoutRole::SceneText},
                                              {"scene-choice", SystemLayoutRole::SceneChoice},
+                                             {"dialogue", SystemLayoutRole::Dialogue},
                                              {"licenses", SystemLayoutRole::Licenses}})
                                       : std::nullopt;
                       std::optional<LayoutId> id;
@@ -1212,9 +1217,18 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
     if (!display || !accessibility || !cursors || !audio || !inventory || !interaction ||
         !layouts || !title || !transition)
         return std::nullopt;
-    return RuntimeSettings{std::move(*display),   std::move(*accessibility), std::move(*layouts),
-                           std::move(*title),     std::move(*transition),    std::move(*audio),
-                           std::move(*inventory), std::move(*interaction),   std::move(*cursors)};
+    std::optional<LayoutStateShape> dialogue_meta_shape;
+    if (const auto it = value.find("dialogueLineMetaShape"); it != value.end()) {
+        dialogue_meta_shape = decode_layout_state_shape(
+            decoder, *it, pointer_child(pointer, "dialogueLineMetaShape"));
+        if (!dialogue_meta_shape)
+            return std::nullopt;
+    }
+    return RuntimeSettings{std::move(*display),    std::move(*accessibility),
+                           std::move(*layouts),    std::move(*title),
+                           std::move(*transition), std::move(*audio),
+                           std::move(*inventory),  std::move(*interaction),
+                           std::move(*cursors),    std::move(dialogue_meta_shape)};
 }
 
 std::optional<PropertyOwnerRef>

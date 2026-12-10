@@ -3249,6 +3249,148 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
     }));
 }
 
+TEST_CASE("RuntimeUI projects accepted profile flags and recursive properties", "[profile]")
+{
+    using namespace noveltea;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    using Value = core::PersistableValue;
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto count = core::ProfilePropertyId::create("count").value();
+    const auto data = core::ProfilePropertyId::create("data").value();
+    RuntimeUiProfileValues view{
+        .unlocks = {{ending, core::UnlockKind::Ending, "The End", "Completed", std::nullopt,
+                     false}},
+        .properties = {{count, Value{std::int64_t{3}}},
+                       {data, Value{Value::Object{
+                                  {"items", Value{Value::Array{Value{std::string("first")}}}}}}}},
+        .seen_count = 2,
+    };
+    ui.apply_profile_values(view);
+    constexpr auto document = R"RML(
+<rml><head></head><body data-model="noveltea">
+    <div id="available">{{ profile.available }}</div>
+    <div id="flag">{{ profile.unlocked.ending }}</div>
+    <div id="count">{{ profile.properties.count }}</div>
+    <div id="nested">{{ profile.properties.data.items[0] }}</div>
+    <div id="title">{{ profile.unlocks[0].title }}</div>
+    <div id="kind">{{ profile.unlocks[0].kind }}</div>
+    <div id="seen">{{ profile.seen_count }}</div>
+</body></rml>)RML";
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "profile-probe", document,
+                                                             "preview://profile-probe.rml", true));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* probe = driver->document("profile-probe");
+    REQUIRE(probe);
+    probe->GetContext()->Update();
+    const auto inner = [&](const char* id) {
+        auto* element = driver->element("profile-probe", id);
+        REQUIRE(element);
+        return element->GetInnerRML();
+    };
+    CHECK(inner("count") == "3");
+    CHECK(inner("nested") == "first");
+    CHECK(inner("title") == "The End");
+    CHECK(inner("kind") == "ending");
+    CHECK(inner("seen") == "2");
+    const auto before = inner("flag");
+    view.unlocks.front().unlocked = true;
+    view.properties.at(count) = Value{std::int64_t{8}};
+    view.seen_count = 4;
+    ui.apply_profile_values(view);
+    probe->GetContext()->Update();
+    CHECK(inner("flag") != before);
+    CHECK(inner("count") == "8");
+    CHECK(inner("seen") == "4");
+}
+
+TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous line")
+{
+    using namespace noveltea;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    constexpr auto document = R"RML(
+<rml><head></head><body data-model="noveltea">
+    <span id="mode">{{ gameplay.dialogue.presentation_mode }}</span>
+    <span id="tone">{{ gameplay.dialogue.window_entries[0].meta.tone }}</span>
+    <span id="nested">{{ gameplay.dialogue.window_entries[0].meta.nested.count }}</span>
+    <span id="array">{{ gameplay.dialogue.window_entries[0].meta.values[1] }}</span>
+    <span id="seen">{{ gameplay.dialogue.window_entries[0].seen }}</span>
+    <span id="age">{{ gameplay.dialogue.window_entries[0].age }}</span>
+    <div id="previous" data-rml="gameplay.dialogue.previous_line.body_rml"></div>
+    <div id="retained" data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
+    <div id="current" data-rml="gameplay.dialogue.window_entries[1].body_rml"></div>
+    <nt-active-text id="active"></nt-active-text>
+</body></rml>)RML";
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "window-probe", document,
+                                                             "preview://window-probe.rml", true));
+    ui.set_system_layout_documents(
+        {{.role = core::compiled::SystemLayoutRole::Dialogue, .document_id = "window-probe"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    values.view.can_continue = true;
+    const auto dialogue = core::DialogueId::create("intro").value();
+    const std::string prior = "[b]First <unsafe>[/b][fx=shake]text[/fx][pause 1s lock]";
+    const core::DialogueWindowEntry retained{
+        .sequence = 1,
+        .kind = core::DialogueWindowEntryKind::Line,
+        .record_id = dialogue,
+        .item_id = "first",
+        .markup = core::TextMarkup::ActiveText,
+        .raw_text = prior,
+        .presentation_mode = "nvl",
+        .meta = {{"tone", core::PersistableValue{std::string("quiet")}},
+                 {"nested", core::PersistableValue{core::PersistableValue::Object{
+                                {"count", core::PersistableValue{std::int64_t{3}}}}}},
+                 {"values", core::PersistableValue{core::PersistableValue::Array{
+                                core::PersistableValue{std::int64_t{4}},
+                                core::PersistableValue{std::int64_t{5}}}}}}};
+    auto current = retained;
+    current.sequence = 2;
+    current.item_id = "second";
+    current.markup = core::TextMarkup::Plain;
+    current.raw_text = "Second";
+    values.view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = dialogue,
+        .segment = core::DialogueSegmentId::create("second").value(),
+        .line = core::PresentedTextState{std::nullopt, "Second", core::TextMarkup::Plain},
+        .window_entries = {{retained, prior, false}, {current, "Second", true}},
+        .previous_line = core::DialogueView::WindowEntry{retained, prior, false},
+        .presentation_mode = "nvl"};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* probe = driver->document("window-probe");
+    REQUIRE(probe);
+    probe->GetContext()->Update();
+    const auto inner = [&](const char* id) {
+        auto* element = driver->element("window-probe", id);
+        REQUIRE(element);
+        return element->GetInnerRML();
+    };
+    CHECK(inner("mode") == "nvl");
+    CHECK(inner("tone") == "quiet");
+    CHECK(inner("nested") == "3");
+    CHECK(inner("array") == "5");
+    CHECK(inner("age") == "1");
+    CHECK(inner("current").empty());
+    CHECK(inner("retained") == inner("previous"));
+    CHECK(inner("retained").find("nt-active-text__run--bold") != std::string::npos);
+    CHECK(inner("retained").find("shake") == std::string::npos);
+    CHECK(inner("retained").find("[pause") == std::string::npos);
+    Rml::ElementList unsafe;
+    probe->GetElementsByTagName(unsafe, "unsafe");
+    CHECK(unsafe.empty());
+    auto* active = driver->element("window-probe", "active");
+    REQUIRE(active);
+    CHECK(active->HasAttribute("data-awaiting-continue"));
+}
+
 TEST_CASE("RuntimeUI isolates ActiveText and provisional Map updates to supported system roles")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

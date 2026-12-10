@@ -3515,6 +3515,15 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
             }
         }
         if (record.valid && (family == "dialogues" || family == "scenes")) {
+            if (family == "dialogues") {
+                const auto metadata = validate_dialogue_window_metadata(record.normalized_json,
+                                                                        state.normalized_json);
+                state.valid &= metadata.accepted;
+                for (auto diagnostic : metadata.diagnostics) {
+                    diagnostic.path = "/" + owner + diagnostic.path;
+                    state.diagnostics.push_back(std::move(diagnostic));
+                }
+            }
             const auto entrypoint = validate_dialogue_scene_entrypoint(
                 family, record.normalized_json, state.normalized_json);
             state.valid &= entrypoint.accepted;
@@ -4385,6 +4394,19 @@ void ProjectSession::append_text_source_diagnostics(RoomSessionSnapshot& state) 
         const auto owners = text_source_owners_.find(path);
         if (owners == text_source_owners_.end())
             continue;
+        // Analyze only actual Lua/RML execution surfaces owned by the Project.
+        // The native source cache retains lexical evidence across edits.
+        if (!state.normalized_json.empty()) {
+            auto profile_issues = validate_profile_lua_references(state.normalized_json, analysis);
+            for (const auto& owner : owners->second)
+                for (auto issue : profile_issues) {
+                    issue.path = inline_source_diagnostic_paths_.contains(path)
+                                     ? inline_source_diagnostic_paths_.at(path)
+                                     : source_diagnostic_owner(path, owner);
+                    state.valid = false;
+                    state.diagnostics.push_back(std::move(issue));
+                }
+        }
         for (const auto& owner : owners->second)
             for (auto issue : analysis.diagnostics) {
                 issue.path = inline_source_diagnostic_paths_.contains(path)
@@ -4676,13 +4698,28 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
     const auto& data = record.at("data");
     std::map<std::string, std::string> inlined;
     collect_inline_lua(data, "/" + key + "/data", inlined);
-    for (const auto& [pointer, text] : inlined) {
-        const auto virtual_path = "inline/" + key + pointer.substr(key.size() + 1) + ".lua";
+    const auto index_inline = [&](const std::string& pointer, const std::string& text,
+                                  std::string_view extension) {
+        const auto virtual_path =
+            "inline/" + key + pointer.substr(key.size() + 1) + std::string(extension);
         inline_text_sources_.insert_or_assign(virtual_path, text);
         graph_inputs.emplace(virtual_path, text);
         inline_source_diagnostic_paths_.insert_or_assign(virtual_path, pointer);
         text_source_paths_.insert(virtual_path);
         text_source_owners_[virtual_path].insert(key);
+    };
+    for (const auto& [pointer, text] : inlined)
+        index_inline(pointer, text, ".lua");
+    if (owner.starts_with("layouts/")) {
+        for (const auto* channel : {"lua", "rml"}) {
+            if (!data.contains(channel) || !data.at(channel).is_object())
+                continue;
+            const auto& source = data.at(channel);
+            if (source.contains("sourceMode") && source.at("sourceMode") == "inline" &&
+                source.contains("sourceText") && source.at("sourceText").is_string())
+                index_inline("/" + key + "/data/" + channel + "/sourceText",
+                             source.at("sourceText").as<std::string>(), std::string(".") + channel);
+        }
     }
     const auto track = [&](std::string_view path) {
         if (analyzable_text_path(path) && !path.starts_with("/") &&
@@ -5710,9 +5747,10 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             add("editor", "/tags");
             add("editor", "/recordMetadata");
         } else if (unit == "project:settings") {
-            for (const auto* path : {"/project", "/settings", "/bootstrapModule", "/entrypoint",
-                                     "/undefinedInteractionProgram", "/prefetchHints",
-                                     "/sessionStages", "/export/assetMemoryPolicies"})
+            for (const auto* path :
+                 {"/project", "/settings", "/bootstrapModule", "/entrypoint",
+                  "/undefinedInteractionProgram", "/prefetchHints", "/sessionStages", "/profiles",
+                  "/unlocks", "/profileProperties", "/export/assetMemoryPolicies"})
                 add("project", path);
             // Project Settings also owns the initial Project Inventory. A
             // location edit may move an Instance out of it, so include the

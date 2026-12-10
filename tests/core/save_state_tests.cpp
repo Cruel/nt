@@ -531,6 +531,9 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
     REQUIRE(encoded);
     auto decoded = decode_save_state(project, encoded.value(), "dialogue-presentation-save.json");
     REQUIRE(decoded);
+    auto old_frame_shape = encoded.value();
+    old_frame_shape["flowStack"][0].erase("window");
+    CHECK_FALSE(decode_save_state(project, old_frame_shape, "missing-dialogue-window.json"));
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
     REQUIRE(restored.value().flow_stack().size() == 1);

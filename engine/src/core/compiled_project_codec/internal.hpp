@@ -66,6 +66,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
 std::optional<StageMountDeclaration> decode_stage_mount_declaration(Decoder&, const nlohmann::json&,
                                                                     const std::string&);
 Typography decode_typography(Decoder&, const nlohmann::json&);
+std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const nlohmann::json&,
+                                                          std::string_view);
 Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
 std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohmann::json&,
                                                          const std::string&);
@@ -83,6 +85,25 @@ std::optional<RuntimeValue> decode_runtime_value(Decoder&, const nlohmann::json&
 std::optional<PersistableValue> decode_persistable_value(Decoder&, const nlohmann::json&,
                                                          std::string_view);
 std::optional<TextContent> decode_text(Decoder&, const nlohmann::json&, std::string_view);
+
+template<class T>
+bool decode_seen_fields(Decoder& decoder, const nlohmann::json& value, std::string_view pointer,
+                        T& result)
+{
+    if (const auto it = value.find("seenTracking"); it != value.end()) {
+        auto tracking = decoder.enumeration<bool>(*it, pointer_child(pointer, "seenTracking"),
+                                                  {{"normal", true}, {"never", false}});
+        if (!tracking)
+            return false;
+        result.seen_tracking = *tracking;
+    }
+    if (const auto it = value.find("seenKey"); it != value.end()) {
+        result.seen_key = decoder.string(*it, pointer_child(pointer, "seenKey"), true);
+        if (!result.seen_key)
+            return false;
+    }
+    return true;
+}
 std::optional<Condition> decode_condition_impl(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<Effect> decode_effect_impl(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<GameplayIdentityOperand>

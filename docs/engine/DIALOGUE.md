@@ -230,6 +230,21 @@ world geometry; the runtime RmlUi model publishes the slot data to the Dialogue 
 Dialogue choices continue to use the specialized Dialogue choice contract and the existing Dialogue
 Layout path (`gameplay.dialogue.choices`). They do not route through the Scene Choice System Layout role.
 
+Dialogue presentation uses the Dialogue System Layout role. A Dialogue may reference its own
+`layout`, which takes precedence over the Project's role override and the built-in layout.
+`presentationMode` defaults to `adv`, and `windowPolicy` defaults to `replace`. Both inherit
+through Dialogue, Block and Line; `meta` is shallow-merged in that order. The optional Project
+`dialogueLineMetaShape` validates the merged object. `append` retains entries for cumulative
+layouts, and the built-in `nvl` mode displays those entries. `clearWindow` on a Line or a
+`clear-window` segment clears the retained window without clearing Text Log. Dialogue-level
+`includeChoicesInWindow` defaults to false; `maxWindowEntries` defaults to 100 (range 1–100000).
+
+Retained entries belong to the Dialogue frame. The Save V1 frame stores its window and next
+sequence; a replaced line used for a crossfade is transient. Localized entries store their
+captured message occurrence and arguments and are realized in the active locale without invoking
+Lua again. Other text, including evaluated Lua strings, remains frozen. A preserving child Scene
+can display the retained window but owns its own Continue and ActiveText input.
+
 The mutable cursor retains stable block, segment, edge, effect, next-cue, and revealed-code-point
 positions across input and Lua suspension. Save data stores only this logical cue cursor; audio
 decoder position, Gesture/Camera tween phase, ActiveText renderer progress, and backend handles are

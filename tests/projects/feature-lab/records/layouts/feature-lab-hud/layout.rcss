@@ -11,8 +11,6 @@ body { font-family: 'Liberation Sans'; color: #e8f3f7; }
 .feature-lab-check-subtext { margin: 3px 0 0 30px; color: #b6cbd4; font-size: 12px; line-height: 1.35; }
 #feature-lab-text-panel { position: absolute; left: 14%; right: 14%; bottom: 14%; min-height: 120px; padding: 18px; background-color: rgba(7, 16, 24, 242); border: 2px #52798a; border-radius: 10px; pointer-events: none; }
 #rt_body { display: block; min-height: 64px; font-size: 22px; }
-#rt_options { margin-top: 10px; }
-#rt_options button { display: block; width: 100%; pointer-events: auto; }
 .feature-lab-panel { position: absolute; left: 6%; top: 6%; width: 88%; max-height: 86%; overflow: auto; padding: 24px; background-color: rgba(7, 16, 24, 242); border: 2px #52798a; border-radius: 12px; pointer-events: auto; }
 .hidden { display: none; }
 .feature-lab-header, .feature-lab-controls { display: flex; align-items: center; gap: 10px; }

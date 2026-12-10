@@ -1102,7 +1102,7 @@ LayoutRealizationResult LayoutRealizer::apply_layout_realization(LayoutRealizati
                 const auto previous = m_realized.find(value.mounted.instance.number());
                 LayoutRealizationDisposition disposition = LayoutRealizationDisposition::Created;
                 if (previous != m_realized.end()) {
-                    const auto& old = previous->second.desired;
+                    const auto& old = previous->second.requested();
                     if (old.mounted.layout != desired.mounted.layout ||
                         old.source != desired.source)
                         disposition = LayoutRealizationDisposition::Replaced;
@@ -1125,7 +1125,7 @@ LayoutRealizationResult LayoutRealizer::apply_layout_realization(LayoutRealizati
                 next.reserve(m_realized.size() + (previous == m_realized.end() ? 1 : 0));
                 for (const auto& [_, realized] : m_realized) {
                     if (realized.desired.mounted.instance != value.mounted.instance)
-                        next.push_back(realized.desired);
+                        next.push_back(realized.requested());
                 }
                 next.push_back(std::move(desired));
                 auto reconciled = reconcile(std::move(next), false);
@@ -1159,7 +1159,7 @@ LayoutRealizationResult LayoutRealizer::apply_layout_realization(LayoutRealizati
                 next.reserve(m_realized.size() - 1);
                 for (const auto& [_, realized] : m_realized) {
                     if (realized.desired.mounted.instance != value.instance)
-                        next.push_back(realized.desired);
+                        next.push_back(realized.requested());
                 }
                 auto reconciled = reconcile(std::move(next), false);
                 if (!reconciled) {
@@ -1193,7 +1193,7 @@ LayoutRealizationResult LayoutRealizer::apply_layout_realization(LayoutRealizati
                 std::vector<RuntimeMountedLayout> desired;
                 desired.reserve(m_realized.size());
                 for (const auto& [_, realized] : m_realized)
-                    desired.push_back(realized.desired);
+                    desired.push_back(realized.requested());
                 auto reconciled = reconcile(std::move(desired), true);
                 if (!reconciled) {
                     return {.disposition = LayoutRealizationDisposition::Failed,
@@ -1345,6 +1345,33 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
     auto session = require_session(desired.empty() ? nullptr : &desired.front(), "reconcile");
     if (!session)
         return session;
+    // Dialogue-owned documents shadow the shell's default role only while visible.
+    // Keep the manager's requested policy intact so the fallback returns on exit.
+    const auto dialogue_role = core::compiled::SystemLayoutRole::Dialogue;
+    const auto is_dialogue_override = [dialogue_role](const RuntimeMountedLayout& item) {
+        return item.system_role == dialogue_role && item.semantic_owner &&
+               std::holds_alternative<core::DialoguePresentationOwner>(*item.semantic_owner);
+    };
+    const bool has_visible_override = std::ranges::any_of(desired, [&](const auto& item) {
+        return is_dialogue_override(item) &&
+               item.mounted.policy.visibility == core::LayoutVisibility::Visible;
+    });
+    std::unordered_map<std::uint64_t, RuntimeMountedLayout> shadowed_requests;
+    for (auto& item : desired) {
+        if (item.system_role != dialogue_role)
+            continue;
+        if (is_dialogue_override(item)) {
+            if (item.mounted.policy.visibility != core::LayoutVisibility::Visible) {
+                shadowed_requests.emplace(item.mounted.instance.number(), item);
+                item.system_role.reset();
+            }
+        } else if (has_visible_override) {
+            shadowed_requests.emplace(item.mounted.instance.number(), item);
+            item.mounted.policy.visibility = core::LayoutVisibility::Hidden;
+            item.mounted.policy.input = core::LayoutInputMode::None;
+            item.system_role.reset();
+        }
+    }
     std::sort(desired.begin(), desired.end(), ordered_before);
 
     std::unordered_set<std::uint64_t> instances;
@@ -1405,6 +1432,7 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
                 {diagnostic("layout_realizer.document_conflict", "validate", &item, &item.source,
                             "desired Layouts resolve to the same built-in document")});
         }
+        auto shadowed = shadowed_requests.find(item.mounted.instance.number());
         candidates.push_back(
             {.realized = {.desired = item,
                           .document_id = content_same ? old->second.document_id : std::string{},
@@ -1413,7 +1441,11 @@ LayoutRealizer::reconcile(std::vector<RuntimeMountedLayout> desired, bool recrea
                           .opacity = old == m_realized.end() ? 1.0f : old->second.opacity,
                           .scale_policy = std::move(*scale_policy.value_if()),
                           .composition_group = layout_composition_group(item.composition_group),
-                          .font_leases = std::move(font_leases)},
+                          .font_leases = std::move(font_leases),
+                          .shadowed_request = shadowed == shadowed_requests.end()
+                                                  ? std::nullopt
+                                                  : std::optional<RuntimeMountedLayout>{std::move(
+                                                        shadowed->second)}},
              .prepared = std::move(prepared_value),
              .load_required = recreate || !content_same});
     }
@@ -1951,6 +1983,8 @@ std::string LayoutRealizer::builtin_document_id(RuntimeLayoutBuiltinDocument doc
         return "runtime_scene_text";
     case RuntimeLayoutBuiltinDocument::SceneChoice:
         return "runtime_scene_choice";
+    case RuntimeLayoutBuiltinDocument::Dialogue:
+        return "runtime_dialogue";
     case RuntimeLayoutBuiltinDocument::Licenses:
         return "runtime_licenses";
     case RuntimeLayoutBuiltinDocument::Inventory:

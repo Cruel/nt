@@ -1,5 +1,6 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -633,6 +634,10 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                 return properties.set_global(value.property, value.value);
             else if constexpr (std::is_same_v<T, core::UnsetGlobalPropertyCommand>)
                 return properties.unset_global(value.property);
+            else if constexpr (std::is_same_v<T, core::UnlockProfileEntryCommand> ||
+                               std::is_same_v<T, core::SetProfilePropertyCommand> ||
+                               std::is_same_v<T, core::ClearProfilePropertyCommand>)
+                return primitives.apply_profile(value);
             else if constexpr (std::is_same_v<T, core::SetPropertyCommand> ||
                                std::is_same_v<T, core::UnsetPropertyCommand>) {
                 auto owner = primitives.resolve_property_owner_operand(value.owner, context);
@@ -1063,6 +1068,7 @@ core::Result<std::size_t, core::Diagnostics> RuntimeExecutor::apply_immediate_ga
     auto staged_state = m_state;
     core::FlowExecutor staged_flow(m_project, staged_state);
     core::SharedPrimitiveEvaluator staged_primitives(m_project, staged_state, staged_flow);
+    staged_primitives.stage_profile_from(m_primitives);
     RuntimeWorld staged_world(m_project, staged_state);
     staged_world.bind_drop_move_source(m_world.drop_move_source());
     auto staged_results = command_results;
@@ -2300,6 +2306,15 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!logged)
                         return fault(logged.error());
                     if (fast_forward) {
+                        // Skip advances a reached input-waiting text instruction, even
+                        // when no separate Continue blocker was created for it.
+                        if (m_profile && std::holds_alternative<core::InputWait>(value.wait)) {
+                            auto seen = core::resolve_seen_content_id(
+                                core::SeenSceneText{frame->scene, step}, !value.seen_tracking,
+                                value.seen_key);
+                            if (seen)
+                                m_profile->credit_seen(std::move(*seen));
+                        }
                         if (value.autosave_safe_point)
                             queue_autosave(frame->scene, step);
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});

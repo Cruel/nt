@@ -17,6 +17,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -548,6 +549,14 @@ struct RecordedStageActivityOutcome {
     ReplayStageActivityOutcomeInput input;
     bool operator==(const RecordedStageActivityOutcome&) const = default;
 };
+// An in-process admission token for a callback-local Layout transaction.
+// Its work belongs to the originating RuntimeSession; it has no wire form.
+struct LayoutProfileEventToken {};
+struct LayoutProfileEventInput {
+    std::shared_ptr<const LayoutProfileEventToken> token;
+    bool operator==(const LayoutProfileEventInput&) const = default;
+};
+
 using RuntimeInputMessage = std::variant<
     StartRuntimeInput, StopRuntimeInput, ResetRuntimeInput, AdvanceTimeInput, ContinueInput,
     FastForwardInput, AdvanceDialogueRevealInput, SelectSceneChoiceInput, SelectDialogueChoiceInput,
@@ -561,7 +570,8 @@ using RuntimeInputMessage = std::variant<
     BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
     CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput,
-    CompleteStageActivityInput, MockStageActivityOutcomeInput, ReplayStageActivityOutcomeInput>;
+    CompleteStageActivityInput, MockStageActivityOutcomeInput, ReplayStageActivityOutcomeInput,
+    LayoutProfileEventInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

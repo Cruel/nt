@@ -2,6 +2,7 @@
 
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
@@ -18,6 +19,25 @@ struct RuntimeUiGameplayValues {
     std::uint64_t revision = 0;
     core::TypedRuntimeUIViewState view;
     core::PersistableValue startup_context{core::PersistableValue::Object{}};
+};
+
+struct RuntimeUiUnlockView {
+    core::UnlockId id;
+    core::UnlockKind kind;
+    std::string title;
+    std::string description;
+    std::optional<core::AssetId> asset = std::nullopt;
+    bool unlocked = false;
+    bool operator==(const RuntimeUiUnlockView&) const = default;
+};
+
+// Detached, read-only accepted progression, independent of gameplay revision.
+struct RuntimeUiProfileValues {
+    std::vector<RuntimeUiUnlockView> unlocks;
+    std::map<core::ProfilePropertyId, core::PersistableValue> properties;
+    std::size_t seen_count = 0;
+    bool pending_durable_flush = false;
+    bool operator==(const RuntimeUiProfileValues&) const = default;
 };
 
 struct RuntimeUiLayoutMountContext {
@@ -47,6 +67,12 @@ struct RuntimeUiEventResult {
     std::vector<std::string> routed_layout_surface_documents = {};
 };
 
+struct RuntimeUiLayoutEventCapture {
+    std::vector<core::RuntimeInputMessage> inputs;
+    std::vector<core::RuntimeShellCommand> shell_commands;
+    bool failed = false;
+};
+
 class RuntimeUiInputSink {
 public:
     virtual ~RuntimeUiInputSink() = default;
@@ -55,6 +81,12 @@ public:
     [[nodiscard]] virtual bool submit_shell_command(core::RuntimeShellCommand command) = 0;
     [[nodiscard]] virtual bool dispatch_layout_event(core::MountedLayoutOwner owner,
                                                      const std::function<bool()>& dispatch) = 0;
+    [[nodiscard]] virtual bool dispatch_captured_layout_event(core::MountedLayoutOwner owner,
+                                                              const std::function<bool()>& dispatch,
+                                                              RuntimeUiLayoutEventCapture&)
+    {
+        return dispatch_layout_event(owner, dispatch);
+    }
 };
 
 } // namespace noveltea

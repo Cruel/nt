@@ -1036,6 +1036,10 @@ RecordGraphContribution record_contribution(const std::string& owner,
         for (const char* field : {"/settings/display", "/settings/accessibility",
                                   "/settings/ui/systemLayouts/game-hud"})
             result.graph.edge(key, project_key(field), "/" + owner, field, "explicit-ref");
+    if (family == "dialogues")
+        for (const char* field :
+             {"/settings/ui/systemLayouts/dialogue", "/settings/dialogueLineMetaShape"})
+            result.graph.edge(key, project_key(field), "/" + owner, field, "explicit-ref");
     if (result.record.contains("traits") && result.record.at("traits").is_array()) {
         std::size_t index = 0;
         for (const auto& value : result.record.at("traits").array_range()) {
@@ -1233,7 +1237,8 @@ ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manif
             const auto manifest_json = Json::parse(
                 manifest.valid && !manifest.normalized_json.empty() ? manifest.normalized_json
                                                                     : manifest.source_json);
-            for (const auto* field : {"settings", "project", "localization"}) {
+            for (const auto* field : {"settings", "project", "localization", "profiles", "unlocks",
+                                      "profileProperties"}) {
                 if (manifest_json.contains(field)) {
                     result.graph.node(project_key("/" + std::string(field)),
                                       "/" + std::string(field), field);
@@ -1246,6 +1251,7 @@ ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manif
             for (const char* field :
                  {"/settings/display", "/settings/accessibility",
                   "/settings/ui/systemLayouts/game-hud", "/settings/ui/systemLayouts/pause-menu",
+                  "/settings/ui/systemLayouts/dialogue", "/settings/dialogueLineMetaShape",
                   "/settings/inventory/defaultLayout",
                   "/settings/interaction/defaultVerbMenuLayout", "/localization/defaultLocale",
                   "/localization/sourceLocale", "/interactableInstances"}) {

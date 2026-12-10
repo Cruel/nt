@@ -237,6 +237,15 @@ reconfiguration preserves the other user preferences.
 Project admission synchronizes the settings text locale with the negotiated startup locale
 and drops an explicit Voice locale no longer present in the package. A rejected Project
 replacement restores the previous settings together with the previous running game.
+Packaged players open the active Player Profile's separate `settings.json` through the strict
+text codec. Fresh or recovered profiles use the Project's default text locale; a valid stored
+Supported text locale is restored before candidate startup and catalog/font admission unless
+the host supplied an explicit locale. Obsolete, malformed, or unreadable settings are backed up,
+diagnosed, and reset to defaults. Failed backups leave the original file untouched; subsequent
+explicit settings saves may replace it. The repository can be opened with the admitted Input
+Action IDs to reconcile stored overrides on load and copy; the Input Action declaration/routing
+implementation supplies those IDs at the host boundary (#762). Until then, the codec preserves
+valid action IDs rather than guessing which custom actions have been retired.
 
 At the compiled-project lookup boundary, an explicitly authored localized Source realization is
 distinct from an absent realization. The purpose-aware audio lookup consults the voice locale
@@ -259,7 +268,10 @@ rebuilds the dependency index and speculative plan at a settled publication boun
 replace active tracks, discard the current mandatory leases, or invoke text/font realization.
 Player bus gains are applied through the five AudioSystem buses, separately from Project mix and
 voice-ducking track gains. Typed Shell preference commands change one validated preference at a
-time and republish the resulting settings value.
+time, persist it through the active profile repository, and republish the resulting settings
+value. Failed saves reject the command without applying new bus gains or playback preferences;
+Voice locale preparation is restored if saving fails. Text locale changes persist after semantic
+and resource admission and before post-commit Cue/media realization.
 
 ## Playback and Debugging
 

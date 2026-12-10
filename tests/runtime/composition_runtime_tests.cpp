@@ -6,6 +6,7 @@
 #include "noveltea/runtime/runtime_session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 #include <fstream>
 
@@ -157,6 +158,431 @@ MountedCompositionSignal signal(const StageSnapshot& snapshot, const char* mount
     std::terminate();
 }
 } // namespace
+
+TEST_CASE("Profile commands and conditions share one speculative runtime transaction", "[profile]")
+{
+    auto doc = document();
+    doc["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    doc["profileProperties"] = {
+        {"count",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    events = nlohmann::json::parse(R"json([
+        {"id":"start","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"start","kind":"wait-input","skippable":false}},
+        {"id":"progress","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"progress","kind":"gameplay-effect-batch","operations":[
+          {"id":"unlock","kind":"unlock-profile-entry","unlockId":"ending"},
+          {"id":"set","kind":"set-profile-property","propertyId":"count","value":2},
+          {"id":"branch","kind":"if","condition":{"kind":"all","conditions":[
+            {"kind":"profile-unlocked","unlockId":"ending"},
+            {"kind":"profile-property","propertyId":"count","operator":"greater","value":1}
+          ]},"then":[{"id":"yes","kind":"set-profile-property","propertyId":"count","value":3}],
+             "else":[{"id":"no","kind":"set-profile-property","propertyId":"count","value":99}]}
+         ]}},
+        {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"cue","kind":"set-composition-inputs",
+         "condition":{"kind":"profile-property","propertyId":"count","operator":"equal","value":3},
+         "owner":"invocation","target":{"slotId":"main","address":{"compositionInstances":[],
+         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
+        {"id":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"wait","kind":"wait-input","skippable":false}},
+        {"id":"clear","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"clear","kind":"gameplay-effect-batch","operations":[
+          {"id":"reset","kind":"clear-profile-property","propertyId":"count"}]}},
+        {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
+    ])json");
+    SECTION("Unknown literal Unlock is rejected by the compiled contract")
+    {
+        events[1]["instruction"]["operations"][0]["unlockId"] = "missing";
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-unlock.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.unknown_unlock";
+        }));
+    }
+    SECTION("Unknown literal property is rejected by the compiled contract")
+    {
+        events[2]["instruction"]["condition"]["propertyId"] = "missing";
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-condition.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.unknown_profile_property";
+        }));
+    }
+    SECTION("Incompatible literal assignment is rejected by the compiled contract")
+    {
+        events[1]["instruction"]["operations"][1]["value"] = "wrong-type";
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-property.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.profile_property_type_mismatch";
+        }));
+    }
+    SECTION("Incompatible comparison value is rejected by the compiled contract")
+    {
+        events[2]["instruction"]["condition"]["value"] = true;
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-comparison.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.profile_property_type_mismatch";
+        }));
+    }
+    SECTION("The profile-dependent branch is staged and committed only upon admission")
+    {
+        auto decoded = decode_compiled_project(doc, "profile-command-runtime.json");
+        REQUIRE(decoded);
+        auto& project = decoded.value();
+        Scripts scripts;
+        Presentation port;
+        presentation::RuntimePresentationModel model;
+        MemoryPlayerProfileStorage storage;
+        Diagnostics recovery;
+        auto opened = PlayerProfileRepository::open(storage, project.profile_declarations(),
+                                                    project.settings().accessibility, recovery);
+        REQUIRE(opened);
+        auto& repository = opened.value();
+        const auto count = id<ProfilePropertyId>("count");
+        const auto ending = id<UnlockId>("ending");
+        auto created =
+            runtime::RuntimeSession::create(project, scripts, model, port, repository.save_slots(),
+                                            {}, {}, {}, {.repository = &repository});
+        REQUIRE(created);
+        auto& session = *created.value();
+        REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+        const auto replay_initial = repository.state();
+        const auto replay_slot = TypedSaveSlotId::manual(1);
+        REQUIRE(session.dispatch(SaveRuntimeInput{replay_slot}).accepted());
+        CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+        CHECK(repository.state().unlocked().empty());
+        const auto result = session.dispatch(ContinueInput{});
+        REQUIRE(result.accepted());
+        REQUIRE(port.pending);
+        CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+        CHECK(repository.state().unlocked().empty());
+        SECTION("Rejection discards the batch")
+        {
+            REQUIRE(session.settle_presentation_publication(*port.pending, false));
+            port.pending.reset();
+            CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+            CHECK(repository.state().unlocked().empty());
+        }
+        SECTION("Admission commits the correct branch and clearing returns the default")
+        {
+            REQUIRE(session.settle_presentation_publication(*port.pending, true));
+            port.pending.reset();
+            CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{3}});
+            CHECK(repository.state().unlocked().contains(ending));
+            // Hydration uses live progression, not the profile snapshot from
+            // when the save was captured. It cannot change that progression.
+            const auto live_before_restore = repository.state();
+            Presentation restored_port;
+            auto restored = runtime::RuntimeSession::restore(
+                project, scripts, model, restored_port, repository.save_slots(), replay_slot, {},
+                {}, {}, {.repository = &repository, .defer_publication = true});
+            REQUIRE(restored);
+            CHECK(restored.value()->profile_state() == live_before_restore);
+            REQUIRE(restored.value()->publish_initial_state().accepted());
+            CHECK(restored.value()->settle_profile_host_transaction(true).empty());
+            CHECK(repository.state() == live_before_restore);
+
+            // Re-execute the same saved branch against an explicit initial
+            // profile in an isolated sink while live progression is ahead.
+            Presentation replay_port;
+            auto replay = runtime::RuntimeSession::restore(
+                project, scripts, model, replay_port, repository.save_slots(), replay_slot, {}, {},
+                {}, {.initial_state = replay_initial});
+            REQUIRE(replay);
+            CHECK(replay.value()->profile_state() == replay_initial);
+            REQUIRE(replay.value()->publish_initial_state().accepted());
+            REQUIRE(replay.value()->dispatch(StartRuntimeInput{}).accepted());
+            REQUIRE(replay.value()->dispatch(ContinueInput{}).accepted());
+            REQUIRE(replay_port.pending);
+            REQUIRE(replay.value()->settle_presentation_publication(*replay_port.pending, true));
+            replay_port.pending.reset();
+            CHECK(replay.value()->profile_state() == live_before_restore);
+            CHECK(repository.state() == live_before_restore);
+            REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
+            REQUIRE(session.dispatch(ContinueInput{}).accepted());
+            CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+            CHECK(repository.state().unlocked().contains(ending));
+        }
+    }
+}
+
+TEST_CASE("Seen text and choices stay local until the runtime admission succeeds", "[profile]")
+{
+    const int tracking = GENERATE(0, 1, 2);
+    auto doc = document();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    events = nlohmann::json::parse(R"json([
+        {"id":"line","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"line","kind":"show-text",
+         "autosaveSafePoint":false,"speaker":null,
+         "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"choice","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"choice","kind":"choice",
+         "autosaveSafePoint":false,"prompt":null,"options":[
+         {"id":"yes","label":{"markup":"plain","source":{"kind":"message","id":1}},
+          "effects":[],"targetInstructionId":"cue"}]}},
+        {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"cue","kind":"set-composition-inputs",
+         "owner":"invocation","target":{"slotId":"main","address":{"compositionInstances":[],
+         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
+        {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
+    ])json");
+    if (tracking != 0) {
+        events[0]["instruction"]["seenKey"] = "shared-line";
+        events[1]["instruction"]["options"][0]["seenKey"] = "shared-choice";
+    }
+    if (tracking == 2) {
+        events[0]["instruction"]["seenTracking"] = "never";
+        events[1]["instruction"]["options"][0]["seenTracking"] = "never";
+    }
+    auto decoded = decode_compiled_project(doc, "profile-scene.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    presentation::RuntimePresentationModel model;
+    MemoryPlayerProfileStorage storage;
+    Diagnostics recovery;
+    auto opened = PlayerProfileRepository::open(storage, project.profile_declarations(),
+                                                project.settings().accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    auto created =
+        runtime::RuntimeSession::create(project, scripts, model, port, repository.save_slots(), {},
+                                        {}, {}, {.repository = &repository});
+    REQUIRE(created);
+    auto& session = *created.value();
+    const SeenContentId line =
+        tracking == 0
+            ? SeenContentId{SeenSceneText{id<SceneId>("opening"), id<SceneStepId>("line")}}
+            : SeenContentId{SeenExplicitKey{id<SceneId>("opening"), "shared-line"}};
+    const SeenContentId choice =
+        tracking == 0
+            ? SeenContentId{SeenSceneChoice{id<SceneId>("opening"), id<SceneStepId>("choice"),
+                                            id<SceneChoiceOptionId>("yes")}}
+            : SeenContentId{SeenExplicitKey{id<SceneId>("opening"), "shared-choice"}};
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    CHECK(repository.state().seen().empty());
+    REQUIRE(session.dispatch(ContinueInput{}).accepted());
+    CHECK(repository.state().seen().contains(line) == (tracking != 2));
+    CHECK_FALSE(repository.state().seen().contains(choice));
+    CHECK_FALSE(
+        session.dispatch(SelectSceneChoiceInput{id<SceneChoiceOptionId>("missing")}).accepted());
+    CHECK_FALSE(repository.state().seen().contains(choice));
+    REQUIRE(session.dispatch(SelectSceneChoiceInput{id<SceneChoiceOptionId>("yes")}).accepted());
+    REQUIRE(port.pending);
+    CHECK_FALSE(repository.state().seen().contains(choice));
+    SECTION("admitted presentation publishes the selection")
+    {
+        REQUIRE(session.settle_presentation_publication(*port.pending, true));
+        port.pending.reset();
+        CHECK(repository.state().seen().contains(choice) == (tracking != 2));
+        CHECK(repository.state().seen().size() == (tracking == 2 ? 0 : 2));
+    }
+    SECTION("rejected presentation discards the speculative selection")
+    {
+        REQUIRE(session.settle_presentation_publication(*port.pending, false));
+        port.pending.reset();
+        CHECK_FALSE(repository.state().seen().contains(choice));
+        CHECK(repository.state().seen().size() == (tracking == 2 ? 0 : 1));
+    }
+}
+
+TEST_CASE("Dialogue page reveal never earns seen credit until its final advance", "[profile]")
+{
+    const int tracking = GENERATE(0, 1, 2);
+    auto doc = document();
+    doc["entrypoint"] = {{"kind", "dialogue"},
+                         {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
+    doc["definitions"]["scenes"] = nlohmann::json::array();
+    doc["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+        "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+        "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+        "settings":{"logMode":"everything","showDisabledChoices":true},
+        "completion":{"kind":"room","room":{"kind":"room","id":"start"}},
+        "program":{"entryBlockId":"start","edges":[],"blocks":[
+        {"id":"start","kind":"sequence","defaultSpeaker":null,"segments":[
+          {"id":"line","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+           "logged":true,"showOnce":false,"speaker":null,"text":{
+             "markup":"active-text","source":{"kind":"inline","text":"One[page]Two"}}},
+          {"id":"next","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+           "logged":true,"showOnce":false,"speaker":null,"text":{
+             "markup":"plain","source":{"kind":"inline","text":"Next"}}}
+        ]}]}
+    }])json");
+    auto& line_data = doc["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0];
+    if (tracking != 0)
+        line_data["seenKey"] = "shared-line";
+    if (tracking == 2)
+        line_data["seenTracking"] = "never";
+    auto decoded = decode_compiled_project(doc, "profile-dialogue.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    REQUIRE(session.profile_state().seen().empty());
+    const auto frame = std::get<DialogueFrame>(session.presentation_state().flow_stack().back());
+    const auto line = id<DialogueSegmentId>("line");
+    const SeenContentId seen = tracking == 0
+                                   ? SeenContentId{SeenDialogueLine{frame.dialogue, line}}
+                                   : SeenContentId{SeenExplicitKey{frame.dialogue, "shared-line"}};
+    REQUIRE(session
+                .dispatch(
+                    AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 0.5, false, 0})
+                .accepted());
+    CHECK(session.profile_state().seen().empty());
+    SECTION("early page cannot award seen credit")
+    {
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        CHECK(session.profile_state().seen().empty());
+    }
+    SECTION("final reveal is not credit until accepted semantic advance")
+    {
+        REQUIRE(session
+                    .dispatch(AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 0.5,
+                                                         false, 1})
+                    .accepted());
+        CHECK(session.profile_state().seen().empty());
+        REQUIRE(session
+                    .dispatch(AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 1.0,
+                                                         false, 1})
+                    .accepted());
+        CHECK(session.profile_state().seen().empty());
+        session.bind_profile_host_admission();
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        CHECK(session.profile_state().seen().empty());
+        REQUIRE(session.settle_profile_host_transaction(true).empty());
+        CHECK(session.profile_state().seen().contains(seen) == (tracking != 2));
+        CHECK(session.profile_state().seen().size() == (tracking == 2 ? 0 : 1));
+    }
+    SECTION("host-rejected final advance does not publish seen credit")
+    {
+        REQUIRE(session
+                    .dispatch(AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 1.0,
+                                                         false, 1})
+                    .accepted());
+        session.bind_profile_host_admission();
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        REQUIRE(session.settle_profile_host_transaction(false).empty());
+        CHECK(session.profile_state().seen().empty());
+    }
+    SECTION("explicit fast-forward advances the remaining pages")
+    {
+        REQUIRE(session.dispatch(FastForwardInput{}).accepted());
+        CHECK(session.profile_state().seen().contains(seen) == (tracking != 2));
+    }
+}
+
+TEST_CASE("Dialogue choices resolve authored seen identities at selection", "[profile]")
+{
+    const int tracking = GENERATE(0, 1, 2);
+    auto doc = document();
+    doc["entrypoint"] = {{"kind", "dialogue"},
+                         {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
+    doc["definitions"]["scenes"] = nlohmann::json::array();
+    doc["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+        "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+        "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+        "settings":{"logMode":"everything","showDisabledChoices":true},
+        "completion":{"kind":"room","room":{"kind":"room","id":"start"}},
+        "includeChoicesInWindow":true,
+        "program":{"entryBlockId":"start","edges":[
+          {"id":"yes","kind":"choice","fromBlockId":"start","toBlockId":"next",
+           "label":{"markup":"plain","source":{"kind":"inline","text":"Yes"}},
+           "effects":[],"logged":true,"autosaveSafePoint":false}],
+          "blocks":[{"id":"start","kind":"choice"},
+            {"id":"next","kind":"sequence","defaultSpeaker":null,"segments":[
+              {"id":"line","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+               "logged":true,"showOnce":false,"speaker":null,
+               "text":{"markup":"plain","source":{"kind":"inline","text":"Next"}}}
+            ]}]}
+    }])json");
+    auto& edge = doc["definitions"]["dialogues"][0]["program"]["edges"][0];
+    if (tracking != 0)
+        edge["seenKey"] = "shared-choice";
+    if (tracking == 2)
+        edge["seenTracking"] = "never";
+    auto decoded = decode_compiled_project(doc, "profile-dialogue-choice.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    CHECK(session.profile_state().seen().empty());
+    CHECK_FALSE(
+        session.dispatch(SelectDialogueChoiceInput{id<DialogueEdgeId>("missing")}).accepted());
+    CHECK(session.profile_state().seen().empty());
+    session.bind_profile_host_admission();
+    REQUIRE(session.dispatch(SelectDialogueChoiceInput{id<DialogueEdgeId>("yes")}).accepted());
+    CHECK(session.profile_state().seen().empty());
+    REQUIRE(session.settle_profile_host_transaction(true).empty());
+    const SeenContentId seen =
+        tracking == 0 ? SeenContentId{SeenDialogueChoice{id<DialogueId>("opening"),
+                                                         id<DialogueEdgeId>("yes")}}
+                      : SeenContentId{SeenExplicitKey{id<DialogueId>("opening"), "shared-choice"}};
+    CHECK(session.profile_state().seen().contains(seen) == (tracking != 2));
+    CHECK(session.profile_state().seen().size() == (tracking == 2 ? 0 : 1));
+}
+
+TEST_CASE("Scene fast-forward credits reached input lines but not immediate text", "[profile]")
+{
+    auto doc = document();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    events = nlohmann::json::parse(R"json([
+        {"id":"line","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"line","kind":"show-text",
+          "autosaveSafePoint":false,"speaker":null,
+          "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"skipped","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"skipped","kind":"show-text",
+          "autosaveSafePoint":false,"speaker":null,"seenKey":"shared",
+          "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"immediate","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"immediate","kind":"show-text",
+          "autosaveSafePoint":false,"speaker":null,
+          "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"immediate"}},
+        {"id":"stop","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"stop","kind":"wait-input","skippable":false}}
+    ])json");
+    auto decoded = decode_compiled_project(doc, "profile-skip.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    REQUIRE(session.profile_state().seen().empty());
+    REQUIRE(session.dispatch(FastForwardInput{}).accepted());
+    CHECK(session.profile_state().seen().contains(
+        SeenSceneText{id<SceneId>("opening"), id<SceneStepId>("line")}));
+    CHECK(
+        session.profile_state().seen().contains(SeenExplicitKey{id<SceneId>("opening"), "shared"}));
+    CHECK(session.profile_state().seen().size() == 2);
+}
 
 TEST_CASE("Composition cuts roll back and signal waits match the mounted instance",
           "[composition][runtime]")

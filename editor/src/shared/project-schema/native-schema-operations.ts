@@ -33,6 +33,7 @@ export const nativeOperationCatalog = {
   'project.notice-extension': 'refinement',
   'project.notice-path': 'refinement',
   'property.default-unique': 'refinement',
+  'profile.property-default': 'refinement',
   'property.default-value': 'refinement',
   'property.local-unique': 'refinement',
   'property.local-value': 'refinement',

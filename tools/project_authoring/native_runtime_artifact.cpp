@@ -146,6 +146,11 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
         if (style.fields.material)
             style_materials.insert(style.fields.material->material);
     std::set<core::FeatureDependency> roots;
+    for (const auto& [id, unlock] : compiled.profile_declarations().unlocks) {
+        (void)id;
+        if (unlock.asset)
+            roots.emplace(*unlock.asset);
+    }
     if (typography.default_font_family)
         roots.emplace(*typography.default_font_family);
     if (typography.default_style)

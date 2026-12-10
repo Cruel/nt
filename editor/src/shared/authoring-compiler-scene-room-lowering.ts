@@ -483,6 +483,8 @@ function compileSceneStep(
       return {
         ...base,
         kind: 'show-text',
+        ...(step.seenTracking === undefined ? {} : { seenTracking: step.seenTracking }),
+        ...(step.seenKey === undefined ? {} : { seenKey: step.seenKey }),
         text: compileText(project, step.text, `/scenes/${sceneId}/data/events/@${step.id}/text`),
         speaker: characterRef(step.speaker),
         wait: step.wait,
@@ -704,6 +706,8 @@ function compileSceneStep(
           : null,
         options: step.options.map((option) => ({
           id: option.id,
+          ...(option.seenTracking === undefined ? {} : { seenTracking: option.seenTracking }),
+          ...(option.seenKey === undefined ? {} : { seenKey: option.seenKey }),
           label: compileText(
             project,
             option.label,

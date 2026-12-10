@@ -1183,6 +1183,7 @@ const systemLayoutRoleLabels: Record<SystemLayoutRole, string> = {
   'command-builder': 'Command builder',
   'scene-text': 'Scene text',
   'scene-choice': 'Scene choice',
+  dialogue: 'Dialogue',
   licenses: 'Licenses',
 };
 

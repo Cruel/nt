@@ -438,6 +438,38 @@ TEST_CASE("manual checkpoint save remains available while new promotion is ineli
     CHECK(saves.slots[manual] == retained_bytes);
 }
 
+TEST_CASE("profile candidate checkpoints cannot write slots before admission", "[profile]")
+{
+    const auto project = load_fixture("minimal.json");
+    auto state = make_state(project);
+    RecordingSaveStore saves;
+    RuntimeCheckpointService service(project, saves);
+    service.defer_candidate_writes();
+    (void)service.request(core::DeferredAutosaveRequest{});
+    REQUIRE(service.settle(state, ready_facts(), {}));
+    REQUIRE(service.latest_checkpoint());
+    CHECK(service.pending_deferred_autosave());
+    CHECK(saves.attempted_bytes.empty());
+    const auto manual = core::TypedSaveSlotId::manual(1);
+    auto result = service.request(core::ManualSaveRequest{manual});
+    REQUIRE(std::holds_alternative<core::CheckpointSaveFailed>(result));
+    CHECK(saves.attempted_bytes.empty());
+    SECTION("admitted candidate publishes its deferred autosave")
+    {
+        service.settle_candidate_writes(true);
+        CHECK_FALSE(service.pending_deferred_autosave());
+        REQUIRE(saves.attempted_bytes.size() == 1);
+        CHECK(saves.has_slot(core::TypedSaveSlotId::autosave()).value());
+    }
+    SECTION("rejected candidate discards the request without a write")
+    {
+        service.settle_candidate_writes(false);
+        CHECK_FALSE(service.pending_deferred_autosave());
+        REQUIRE(service.settle(state, ready_facts(), {}));
+        CHECK(saves.attempted_bytes.empty());
+    }
+}
+
 TEST_CASE("deferred autosave targets the next publication and retries identical retained bytes")
 {
     const auto project = load_fixture("scene-program.json");
@@ -788,6 +820,21 @@ TEST_CASE("checkpoint thumbnail token prevents stale attachment across revision 
     REQUIRE_FALSE(stale);
     CHECK(stale.error().front().code == "checkpoint.stale_thumbnail");
     REQUIRE(service.attach_thumbnail(current_request, thumbnail));
+
+    // A profile switch constructs an entirely new service and save store.
+    core::TypedMemorySaveSlotStore other_saves;
+    RuntimeCheckpointService other(project, other_saves);
+    REQUIRE(other.publish_candidate(state, presentation));
+    REQUIRE(std::holds_alternative<core::CheckpointWriteSucceeded>(
+        other.request(core::ImmediateRetainedCheckpointWriteRequest{slot})));
+    REQUIRE(other.pending_thumbnail_capture());
+    const auto other_request = *other.pending_thumbnail_capture();
+    CHECK(other_request.checkpoint == stale_request.checkpoint);
+    CHECK(other_request.presentation == stale_request.presentation);
+    CHECK(other_request.capture_token != stale_request.capture_token);
+    REQUIRE_FALSE(other.attach_thumbnail(stale_request, thumbnail));
+    CHECK_FALSE(other_saves.read_checkpoint(slot).value().thumbnail);
+    REQUIRE(other.attach_thumbnail(other_request, thumbnail));
 }
 
 TEST_CASE("checkpoint observation exposes readiness and replay distance without changing safety")

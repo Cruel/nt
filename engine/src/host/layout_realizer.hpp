@@ -210,6 +210,13 @@ private:
         LayoutContextCompatibilityGroup compatibility_group = 0;
         LayoutCompositionGroup composition_group = 0;
         std::vector<assets::AssetLease<assets::FontAsset>> font_leases;
+        // The requested role and policy must survive temporary Dialogue shadowing.
+        std::optional<presentation::RuntimeMountedLayout> shadowed_request = std::nullopt;
+
+        [[nodiscard]] const presentation::RuntimeMountedLayout& requested() const noexcept
+        {
+            return shadowed_request ? *shadowed_request : desired;
+        }
     };
 
     struct CandidateLayout {

@@ -68,13 +68,16 @@ sol::object lua_value(sol::state_view lua, const core::RuntimeValue& value)
 }
 
 core::Result<core::PersistableValue, core::Diagnostics>
-persistable_value(const sol::object& object, std::unordered_set<const void*>& active_tables)
+persistable_value(const sol::object& object, std::unordered_set<const void*>& active_tables,
+                  const core::LayoutStateShape* shape = nullptr, unsigned depth = 0)
 {
     using Result = core::Result<core::PersistableValue, core::Diagnostics>;
     const auto invalid = [](std::string message) {
         return Result::failure(core::Diagnostics{core::Diagnostic{
             .code = "script_host.invalid_startup_context", .message = std::move(message)}});
     };
+    if (depth > 128)
+        return invalid("Persistable value nesting exceeds the supported depth");
     if (!object.valid() || object == sol::lua_nil)
         return Result::success(core::PersistableValue{std::monostate{}});
 
@@ -122,7 +125,20 @@ persistable_value(const sol::object& object, std::unordered_set<const void*>& ac
     std::vector<std::pair<std::size_t, core::PersistableValue>> indexed;
     core::PersistableValue::Object object_values;
     for (const auto& [key, child] : table) {
-        auto converted = persistable_value(child, active_tables);
+        const core::LayoutStateShape* child_shape = nullptr;
+        if (shape) {
+            if (shape->type == core::LayoutStateShapeType::Array && shape->items.size() == 1)
+                child_shape = &shape->items.front();
+            else if (shape->type == core::LayoutStateShapeType::Object &&
+                     key.get_type() == sol::type::string) {
+                const auto key_text = key.as<std::string>();
+                const auto field =
+                    std::ranges::find(shape->fields, key_text, &core::LayoutStateObjectField::id);
+                if (field != shape->fields.end() && field->shape.size() == 1)
+                    child_shape = &field->shape.front();
+            }
+        }
+        auto converted = persistable_value(child, active_tables, child_shape, depth + 1);
         if (!converted)
             return Result::failure(std::move(converted).error());
         if (key.get_type() == sol::type::number && key.is<std::int64_t>()) {
@@ -142,6 +158,8 @@ persistable_value(const sol::object& object, std::unordered_set<const void*>& ac
     if (has_integer_keys && has_string_keys)
         return invalid("Startup context tables cannot mix array indices and object keys");
     if (!has_integer_keys) {
+        if (!has_string_keys && shape && shape->type == core::LayoutStateShapeType::Array)
+            return Result::success(core::PersistableValue{core::PersistableValue::Array{}});
         std::sort(object_values.begin(), object_values.end(),
                   [](const auto& left, const auto& right) { return left.first < right.first; });
         return Result::success(core::PersistableValue{std::move(object_values)});
@@ -155,10 +173,11 @@ persistable_value(const sol::object& object, std::unordered_set<const void*>& ac
     return Result::success(core::PersistableValue{std::move(array)});
 }
 
-core::Result<core::PersistableValue, core::Diagnostics> persistable_value(const sol::object& object)
+core::Result<core::PersistableValue, core::Diagnostics>
+persistable_value(const sol::object& object, const core::LayoutStateShape* shape = nullptr)
 {
     std::unordered_set<const void*> active_tables;
-    return persistable_value(object, active_tables);
+    return persistable_value(object, active_tables, shape);
 }
 
 sol::object persistable_lua_value(sol::state_view lua, const core::PersistableValue& value)
@@ -739,6 +758,83 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
     noveltea["project"] = project;
 
     sol::table game_properties = lua["Game"].get_or_create<sol::table>();
+    sol::table profile = lua.create_table();
+    profile.set_function(
+        "is_unlocked", [binding](std::string id, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::UnlockId>(std::move(id));
+            if (!parsed)
+                return failure(view, parsed.error());
+            auto result =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.profile_unlocked(*parsed.value_if());
+                });
+            return result ? ObjectResult{sol::make_object(view, *result.value_if()), nil(view)}
+                          : failure(view, result.error());
+        });
+    profile.set_function("get", [binding](std::string id, sol::this_state state) -> ObjectResult {
+        sol::state_view view(state);
+        auto parsed = parse_id<core::ProfilePropertyId>(std::move(id));
+        if (!parsed)
+            return failure(view, parsed.error());
+        auto result = with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+            return caps.profile_property(*parsed.value_if());
+        });
+        return result ? ObjectResult{persistable_lua_value(view, *result.value_if()), nil(view)}
+                      : failure(view, result.error());
+    });
+    profile.set_function(
+        "unlock", [binding](std::string id, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::UnlockId>(std::move(id));
+            if (!parsed)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(parsed.error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.unlock_profile_entry(*parsed.value_if());
+                }));
+        });
+    profile.set_function(
+        "set",
+        [binding](std::string id, sol::object value, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto parsed = parse_id<core::ProfilePropertyId>(std::move(id));
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            return mutation(
+                view,
+                with_capabilities(
+                    binding, [&](const runtime::RuntimeCapabilitySet& caps) -> Result {
+                        if (!caps.can_command(runtime::RuntimeCapabilityGroup::Profile))
+                            return Result::failure(detail::invalid_argument(
+                                "runtime.capability_denied",
+                                "Profile Property write is not admitted in this script context"));
+                        auto shape = caps.profile_property_shape(*parsed.value_if());
+                        if (!shape)
+                            return Result::failure(shape.error());
+                        auto converted = persistable_value(value, shape.value_if());
+                        if (!converted)
+                            return Result::failure(converted.error());
+                        return caps.set_profile_property(*parsed.value_if(),
+                                                         std::move(*converted.value_if()));
+                    }));
+        });
+    profile.set_function(
+        "clear", [binding](std::string id, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::ProfilePropertyId>(std::move(id));
+            if (!parsed)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(parsed.error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.clear_profile_property(*parsed.value_if());
+                }));
+        });
+    noveltea["profile"] = profile;
+    game_properties["profile"] = profile;
     game_properties.set_function(
         "prop",
         [binding](std::string id,
@@ -1591,6 +1687,7 @@ void clear_typed_script_host(lua_State* state)
     sol::table noveltea = lua["noveltea"].get_or_create<sol::table>();
     noveltea["project"] = sol::lua_nil;
     noveltea["properties"] = sol::lua_nil;
+    noveltea["profile"] = sol::lua_nil;
     noveltea["interactables"] = sol::lua_nil;
     noveltea["characters"] = sol::lua_nil;
     noveltea["navigation"] = sol::lua_nil;
@@ -1600,6 +1697,7 @@ void clear_typed_script_host(lua_State* state)
     game["startup_context"] = sol::lua_nil;
     game["restart"] = sol::lua_nil;
     game["prop"] = sol::lua_nil;
+    game["profile"] = sol::lua_nil;
     game["set_prop"] = sol::lua_nil;
     game["unset_prop"] = sol::lua_nil;
     game["continue"] = sol::lua_nil;

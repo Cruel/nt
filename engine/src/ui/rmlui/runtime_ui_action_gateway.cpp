@@ -1,6 +1,7 @@
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -389,8 +390,38 @@ bool RuntimeUiActionGateway::dispatch_shell_command(const core::RuntimeShellComm
 bool RuntimeUiActionGateway::dispatch_layout_event(core::MountedLayoutOwner owner,
                                                    const std::function<bool()>& dispatch)
 {
-    return m_input_sink ? m_input_sink->dispatch_layout_event(owner, dispatch)
-                        : dispatch && dispatch();
+    if (!m_input_sink)
+        return dispatch && dispatch();
+    if (!dispatch)
+        return false;
+    const bool outer_capture = m_event_capture_active;
+    const auto input_start = m_captured_runtime_inputs.size();
+    const auto shell_start = m_captured_shell_commands.size();
+    const auto diagnostic_start = m_diagnostics.size();
+    RuntimeUiLayoutEventCapture capture;
+    m_event_capture_active = true;
+    const bool consumed = m_input_sink->dispatch_captured_layout_event(
+        owner,
+        [&] {
+            const bool result = dispatch();
+            capture.inputs.assign(
+                std::make_move_iterator(m_captured_runtime_inputs.begin() + input_start),
+                std::make_move_iterator(m_captured_runtime_inputs.end()));
+            capture.shell_commands.assign(
+                std::make_move_iterator(m_captured_shell_commands.begin() + shell_start),
+                std::make_move_iterator(m_captured_shell_commands.end()));
+            m_captured_runtime_inputs.resize(input_start);
+            m_captured_shell_commands.resize(shell_start);
+            capture.failed = m_diagnostics.size() != diagnostic_start;
+            return result;
+        },
+        capture);
+    m_event_capture_active = outer_capture;
+    for (const auto& input : capture.inputs)
+        (void)dispatch_input(input);
+    for (const auto& command : capture.shell_commands)
+        (void)dispatch_shell_command(command);
+    return consumed;
 }
 
 void RuntimeUiActionGateway::begin_event_capture() noexcept

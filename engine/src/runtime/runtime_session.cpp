@@ -78,7 +78,8 @@ bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
                    std::is_same_v<T, core::LayoutSignalInput> ||
                    std::is_same_v<T, core::CommitLayoutStateInput> ||
                    std::is_same_v<T, core::ClearLayoutStateInput> ||
-                   std::is_same_v<T, core::DismissLayoutInput>;
+                   std::is_same_v<T, core::DismissLayoutInput> ||
+                   std::is_same_v<T, core::LayoutProfileEventInput>;
         },
         input);
 }
@@ -431,9 +432,11 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
                                core::TypedSaveSlotStore& saves,
                                std::unique_ptr<RuntimeExecutor> kernel, std::string runtime_locale,
                                RuntimeBudgetConfiguration runtime_budget,
-                               MotionDurationLookup motion_duration_lookup) noexcept
-    : m_project(project), m_motion_duration_lookup(std::move(motion_duration_lookup)),
-      m_scripts(scripts), m_presentation_model(presentation_model), m_presentation(presentation),
+                               MotionDurationLookup motion_duration_lookup,
+                               RuntimeProfileContext profile) noexcept
+    : m_project(project), m_profile(project.profile_declarations(), std::move(profile)),
+      m_motion_duration_lookup(std::move(motion_duration_lookup)), m_scripts(scripts),
+      m_presentation_model(presentation_model), m_presentation(presentation),
       m_checkpoint_service(project, saves), m_kernel(std::move(kernel)),
       m_runtime_budget(runtime_budget),
       m_runtime_locale(runtime_locale.empty() ? project.localization().default_locale
@@ -441,6 +444,9 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
       m_owner_thread(std::this_thread::get_id())
 {
     m_scripts.set_runtime_locale(m_runtime_locale);
+    if (profile.repository && profile.defer_publication)
+        m_checkpoint_service.defer_candidate_writes();
+    m_kernel->bind_profile(m_profile);
     m_kernel->gateway().bind_services(this);
     m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
         if (!m_logical_stage_snapshot || m_pending_operation_publication)
@@ -487,6 +493,8 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
 RuntimeSession::~RuntimeSession()
 {
     assert_owner_thread();
+    if (m_layout_profile_scope)
+        (void)m_layout_profile_scope->close();
     m_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
     invalidate_kernel(runtime::ScriptCancellationReason::RunningGameDestroyed);
 }
@@ -2421,10 +2429,13 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
         m_kernel->commit_pending_presentation();
         commit_logical_stage_sample();
         finish_controller_recording(true);
+        if (!m_profile_host_admission && !m_dispatch_active && !m_kernel->room_precommit_active())
+            core::append_diagnostics(m_profile_diagnostics, m_profile.accept());
         return true;
     }
 
     finish_controller_recording(false);
+    m_profile.discard();
 
     const auto rejected_completion = m_pending_presentation;
     const bool preserve_script_flow = rejected_completion &&
@@ -2474,11 +2485,240 @@ bool RuntimeSession::cancel_pending_presentation_publication()
     return settle_presentation_publication(m_pending_operation_publication->operation, false);
 }
 
+std::optional<core::SeenContentId> RuntimeSession::advancing_text_identity(bool skipping) const
+{
+    const auto& state = m_kernel->state();
+    if (state.flow_stack().empty() || !state.presented_text())
+        return std::nullopt;
+    const auto& top = state.flow_stack().back();
+    if (const auto* dialogue = std::get_if<core::DialogueFrame>(&top)) {
+        const auto& position = dialogue->position;
+        if (position.segment && !position.awaiting_completion && position.next_effect == 0 &&
+            !position.effect_command &&
+            position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects &&
+            position.reveal_progress == 1.0) {
+            // A normal Continue must originate at the final authored page.
+            // FastForward explicitly completes the remaining text as a skip.
+            if (!skipping && state.presented_text()->markup == core::TextMarkup::ActiveText &&
+                position.reveal_page <
+                    core::parse_rich_text(state.presented_text()->text).page_breaks.size())
+                return std::nullopt;
+            const auto* definition = m_project.find_dialogue(dialogue->dialogue);
+            if (!definition)
+                return std::nullopt;
+            for (const auto& block : definition->program.blocks) {
+                const auto* sequence = std::get_if<core::compiled::DialogueSequenceBlock>(&block);
+                if (!sequence || sequence->id != position.block)
+                    continue;
+                for (const auto& segment : sequence->segments) {
+                    const auto* line = std::get_if<core::compiled::DialogueLineSegment>(&segment);
+                    if (line && line->id == *position.segment)
+                        return core::resolve_seen_content_id(
+                            core::SeenDialogueLine{dialogue->dialogue, line->id},
+                            !line->seen_tracking, line->seen_key);
+                }
+            }
+            return std::nullopt;
+        }
+    }
+    if (const auto* scene = std::get_if<core::SceneFrame>(&top)) {
+        const auto* instruction = active_scene_instruction(m_project, *scene);
+        const auto* line =
+            instruction ? std::get_if<core::compiled::ShowTextInstruction>(instruction) : nullptr;
+        if (line && std::holds_alternative<core::SceneInstructionCompletionPosition>(
+                        scene->position.substate))
+            return core::resolve_seen_content_id(core::SeenSceneText{scene->scene, line->id},
+                                                 !line->seen_tracking, line->seen_key);
+    }
+    return std::nullopt;
+}
+
+core::Diagnostics RuntimeSession::settle_profile_host_transaction(bool admitted)
+{
+    assert_owner_thread();
+    if (!admitted) {
+        m_profile.reject_candidate();
+        m_checkpoint_service.settle_candidate_writes(false);
+        return {};
+    }
+    if (m_pending_operation_publication || m_kernel->room_precommit_active() ||
+        m_kernel->pending_presentation_operation())
+        return {};
+    auto diagnostics = m_profile.accept();
+    core::append_diagnostics(diagnostics, m_profile.activate_candidate());
+    m_checkpoint_service.settle_candidate_writes(true);
+    return diagnostics;
+}
+
+bool RuntimeSession::layout_profile_event_ready() const noexcept
+{
+    return m_running && !m_pending_operation_publication && !m_kernel->room_precommit_active() &&
+           !m_kernel->pending_presentation_operation() &&
+           m_kernel->gateway().command_queue().empty() && m_script_inputs.empty() &&
+           !m_profile.has_draft();
+}
+
+std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::begin_layout_profile_event()
+{
+    assert_owner_thread();
+    std::erase_if(m_layout_profile_work, [](const auto& work) { return work.token.expired(); });
+    const auto& declarations = m_project.profile_declarations();
+    if ((declarations.unlocks.empty() && declarations.properties.empty()) || m_dispatch_active ||
+        m_layout_profile_scope || !layout_profile_event_ready())
+        return {};
+    m_layout_profile_scope =
+        std::shared_ptr<LayoutProfileWriteScope>(new LayoutProfileWriteScope(m_kernel->gateway()));
+    return m_layout_profile_scope;
+}
+
+std::optional<core::LayoutProfileEventInput>
+RuntimeSession::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope,
+                                            bool succeeded,
+                                            std::vector<core::RuntimeInputMessage>& inputs,
+                                            bool has_shell_commands, core::Diagnostics& diagnostics)
+{
+    assert_owner_thread();
+    if (!scope || scope != m_layout_profile_scope)
+        return std::nullopt;
+    auto mutations = scope->close();
+    m_layout_profile_scope.reset();
+    // The callback started without a draft. Do not let a later unrelated
+    // dispatch accept these speculative writes.
+    m_profile.discard();
+    if (!succeeded || (!mutations.empty() && has_shell_commands)) {
+        m_script_inputs.clear();
+        m_kernel->gateway().command_queue().clear();
+        inputs.clear();
+        if (succeeded)
+            diagnostics.push_back(
+                diagnostic("runtime.layout_profile_shell_conflict",
+                           "Profile writes cannot share an event with Shell commands"));
+        return std::nullopt;
+    }
+    if (mutations.empty())
+        return std::nullopt;
+    const auto incompatible = [](const core::RuntimeInputMessage& input) {
+        return std::holds_alternative<core::StopRuntimeInput>(input) ||
+               std::holds_alternative<core::StartRuntimeInput>(input) ||
+               std::holds_alternative<core::ResetRuntimeInput>(input) ||
+               std::holds_alternative<core::LoadRuntimeInput>(input) ||
+               std::holds_alternative<core::BeginPlaybackInput>(input) ||
+               std::holds_alternative<core::EndPlaybackInput>(input) ||
+               std::holds_alternative<core::ClearPlaybackInput>(input) ||
+               std::holds_alternative<core::ReplayPlaybackInput>(input) ||
+               std::holds_alternative<core::UndoPlaybackStepInput>(input) ||
+               std::holds_alternative<core::LayoutProfileEventInput>(input);
+    };
+    if (std::ranges::any_of(inputs, incompatible) ||
+        std::ranges::any_of(m_script_inputs, incompatible)) {
+        m_script_inputs.clear();
+        m_kernel->gateway().command_queue().clear();
+        inputs.clear();
+        diagnostics.push_back(diagnostic("runtime.layout_profile_replacement_conflict",
+                                         "Profile writes cannot share a Layout event with session "
+                                         "replacement or Playback controls"));
+        return std::nullopt;
+    }
+    auto token = std::make_shared<const core::LayoutProfileEventToken>();
+    LayoutProfileWork work{.token = token,
+                           .base = m_profile.accepted_state(),
+                           .mutations = std::move(mutations),
+                           .inputs = std::exchange(m_script_inputs, {}),
+                           .commands = {}};
+    work.inputs.insert(work.inputs.end(), std::make_move_iterator(inputs.begin()),
+                       std::make_move_iterator(inputs.end()));
+    inputs.clear();
+    auto& queue = m_kernel->gateway().command_queue();
+    while (auto command = queue.pop_front())
+        work.commands.push_back({std::move(command->source), std::move(command->payload)});
+    m_layout_profile_work.push_back(std::move(work));
+    return core::LayoutProfileEventInput{std::move(token)};
+}
+
+void RuntimeSession::apply_layout_profile_event(const core::LayoutProfileEventInput& input,
+                                                WorkResult& result)
+{
+    const auto found = std::ranges::find_if(m_layout_profile_work, [&](const auto& work) {
+        return input.token && work.token.lock() == input.token;
+    });
+    if (found == m_layout_profile_work.end() || !layout_profile_event_ready() ||
+        found->base != m_profile.accepted_state()) {
+        result.diagnostics.push_back(diagnostic("runtime.layout_profile_event_unavailable",
+                                                "Layout profile event is stale, its profile "
+                                                "changed, already used, or admission is busy"));
+        if (found != m_layout_profile_work.end())
+            m_layout_profile_work.erase(found);
+        return;
+    }
+    auto work = std::move(*found);
+    m_layout_profile_work.erase(found);
+    for (auto& mutation : work.mutations) {
+        auto applied = std::visit(
+            [&](auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, core::UnlockProfileEntryCommand>)
+                    return m_profile.unlock(value.unlock_id);
+                else if constexpr (std::is_same_v<T, core::SetProfilePropertyCommand>)
+                    return m_profile.set_property(value.property_id, std::move(value.value));
+                else
+                    return m_profile.clear_property(value.property_id);
+            },
+            mutation);
+        if (!applied) {
+            core::append_diagnostics(result.diagnostics, std::move(applied).error());
+            return;
+        }
+    }
+    // Captured script commands must not drain in an unrelated transaction.
+    // Re-enqueue only when the routing/admission token actually reaches us.
+    for (auto& command : work.commands) {
+        auto queued = m_kernel->gateway().command_queue().enqueue(std::move(command));
+        if (!queued) {
+            core::append_diagnostics(result.diagnostics, std::move(queued).error());
+            return;
+        }
+    }
+    for (std::size_t index = 0; index < work.inputs.size(); ++index) {
+        const auto& nested = work.inputs[index];
+        if (index &&
+            (m_kernel->pending_presentation_operation() || m_kernel->room_precommit_active())) {
+            result.diagnostics.push_back(diagnostic(
+                "runtime.layout_profile_input_pending",
+                "A later Layout event action cannot bypass pending presentation admission"));
+            return;
+        }
+        if (std::holds_alternative<core::LayoutProfileEventInput>(nested)) {
+            result.diagnostics.push_back(diagnostic("runtime.layout_profile_nested_event",
+                                                    "Nested Layout profile event is invalid"));
+            return;
+        }
+        auto applied = apply_input(nested, true);
+        result.events.insert(result.events.end(), std::make_move_iterator(applied.events.begin()),
+                             std::make_move_iterator(applied.events.end()));
+        result.observations.insert(result.observations.end(),
+                                   std::make_move_iterator(applied.observations.begin()),
+                                   std::make_move_iterator(applied.observations.end()));
+        core::append_diagnostics(result.diagnostics, std::move(applied.diagnostics));
+        if (applied.disposition != RuntimeInputDisposition::Handled) {
+            result.diagnostics.push_back(
+                diagnostic("runtime.layout_profile_input_rejected",
+                           "A gameplay input from the Layout profile event was not admitted"));
+            return;
+        }
+        if (m_session_replacement_request)
+            result.diagnostics.push_back(
+                diagnostic("runtime.layout_profile_replacement_conflict",
+                           "A Layout profile transaction cannot replace its owning session"));
+        if (has_blocking_diagnostic(result.diagnostics))
+            return;
+    }
+}
+
 RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& input)
 {
     assert_owner_thread();
     runtime::RuntimeDispatchResult result;
-    if (m_dispatch_active) {
+    if (m_dispatch_active || m_layout_profile_scope) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics.push_back(diagnostic(
             "runtime.reentrant_dispatch", "Public runtime dispatch cannot be called recursively"));
@@ -2509,7 +2749,8 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
             return result;
         }
     }
-    if (m_pending_controller_recording &&
+    if ((m_pending_controller_recording || m_pending_operation_publication ||
+         m_kernel->room_precommit_active()) &&
         (std::holds_alternative<core::BeginPlaybackInput>(input) ||
          std::holds_alternative<core::EndPlaybackInput>(input) ||
          std::holds_alternative<core::ClearPlaybackInput>(input) ||
@@ -2518,7 +2759,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics.push_back(
             diagnostic("runtime.controller_replay_pending",
-                       "Recording controls require a settled Controller transaction"));
+                       "Recording controls require a settled runtime transaction"));
         return result;
     }
     if (m_pending_operation_publication &&
@@ -2548,6 +2789,8 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         rebound_input.emplace(std::move(rebound).value());
     }
     m_dispatch_active = true;
+    const auto profile_rollback_serial = m_kernel->presentation_rollback_serial();
+    auto profile_draft_checkpoint = m_profile.draft_checkpoint();
     m_activity_preentry_boundary = false;
     m_transaction_budget_outcome = {};
     m_session_replacement_request.reset();
@@ -2562,6 +2805,10 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         // advance the playback observation counter.
         m_transaction_impacts.clear();
         m_transaction_elapsed = std::chrono::milliseconds{0};
+        if (m_kernel->presentation_rollback_serial() != profile_rollback_serial)
+            m_profile.discard();
+        else
+            m_profile.restore_draft(std::move(profile_draft_checkpoint));
         if (!m_kernel->room_precommit_active() && !m_pending_operation_publication)
             finish_controller_recording(false);
         result.budget = m_transaction_budget_outcome;
@@ -2603,6 +2850,21 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
             m_force_publication = true;
     } else {
         result.session_replacement_request = std::move(m_session_replacement_request);
+    }
+    if (m_kernel->presentation_rollback_serial() != profile_rollback_serial ||
+        std::holds_alternative<core::StopRuntimeInput>(input) ||
+        result.session_replacement_request) {
+        m_profile.discard();
+    } else if (result.disposition == runtime::RuntimeInputDisposition::Failed) {
+        if (m_pending_operation_publication || m_kernel->room_precommit_active())
+            m_profile.restore_draft(std::move(profile_draft_checkpoint));
+        else
+            m_profile.discard();
+    } else if (!m_profile_host_admission &&
+               result.disposition == runtime::RuntimeInputDisposition::Handled &&
+               !m_pending_operation_publication && !m_kernel->room_precommit_active() &&
+               !m_kernel->pending_presentation_operation()) {
+        core::append_diagnostics(result.diagnostics, m_profile.accept());
     }
     result.budget = m_transaction_budget_outcome;
     m_transaction_impacts.clear();
@@ -2678,6 +2940,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_force_publication = true;
                     result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::StopRuntimeInput>) {
+                    m_layout_profile_work.clear();
                     m_kernel->rollback_room_precommit();
                     if (m_pending_operation_publication)
                         settle_presentation_publication(m_pending_operation_publication->operation,
@@ -2789,12 +3052,20 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 blocker = active_blocker<core::InputFlowBlocker>(*m_kernel);
                             }
                         }
+                        if (!blocker) {
+                            result.diagnostics = run_kernel(result.events, result.observations);
+                            return;
+                        }
+                        auto seen = advancing_text_identity(false);
                         auto completed = m_kernel->complete(
                             blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
                         if (!completed)
                             result.diagnostics = std::move(completed).error();
-                        else
+                        else {
+                            if (seen)
+                                m_profile.credit_seen(std::move(*seen));
                             result.diagnostics = run_kernel(result.events, result.observations);
+                        }
                     } else if (m_room_description_visible && m_script_view.room) {
                         m_room_description_visible = false;
                         m_transaction_impacts.record(
@@ -2858,13 +3129,17 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                             return;
                         }
+                        auto seen = advancing_text_identity(true);
                         auto completed = m_kernel->complete(
                             input->owner, core::AnyFlowBlockerHandle{input->handle});
                         if (!completed)
                             result.diagnostics = std::move(completed).error();
-                        else
+                        else {
+                            if (seen)
+                                m_profile.credit_seen(std::move(*seen));
                             result.diagnostics =
                                 run_kernel(result.events, result.observations, true);
+                        }
                     } else if (const auto* duration =
                                    blocker ? std::get_if<core::DurationFlowBlocker>(blocker)
                                            : nullptr) {
@@ -2892,19 +3167,65 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     if (!blocker)
                         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                     else if constexpr (std::is_same_v<T, core::SelectSceneChoiceInput>) {
+                        const auto* choice = m_kernel->state().active_choice()
+                                                 ? std::get_if<core::SceneChoiceState>(
+                                                       &*m_kernel->state().active_choice())
+                                                 : nullptr;
+                        std::optional<core::SeenContentId> seen;
+                        if (choice) {
+                            const auto* scene = m_project.find_scene(choice->scene);
+                            if (scene)
+                                for (const auto& instruction : scene->program.instructions) {
+                                    const auto* step =
+                                        std::get_if<core::compiled::ChoiceSceneInstruction>(
+                                            &instruction);
+                                    if (!step || step->id != choice->step)
+                                        continue;
+                                    for (const auto& option : step->options)
+                                        if (option.id == value.option)
+                                            seen = core::resolve_seen_content_id(
+                                                core::SeenSceneChoice{choice->scene, choice->step,
+                                                                      value.option},
+                                                !option.seen_tracking, option.seen_key);
+                                }
+                        }
                         auto chosen = m_kernel->choose_scene_option(blocker->owner, blocker->handle,
                                                                     value.option);
                         if (!chosen)
                             result.diagnostics = std::move(chosen).error();
-                        else
+                        else {
+                            if (seen)
+                                m_profile.credit_seen(std::move(*seen));
                             result.diagnostics = run_kernel(result.events, result.observations);
+                        }
                     } else {
+                        const auto* choice = m_kernel->state().active_choice()
+                                                 ? std::get_if<core::DialogueChoiceState>(
+                                                       &*m_kernel->state().active_choice())
+                                                 : nullptr;
+                        std::optional<core::SeenContentId> seen;
+                        if (choice) {
+                            const auto* dialogue = m_project.find_dialogue(choice->dialogue);
+                            if (dialogue)
+                                for (const auto& edge : dialogue->program.edges) {
+                                    const auto* option =
+                                        std::get_if<core::compiled::DialogueChoiceEdge>(&edge);
+                                    if (option && option->id == value.edge &&
+                                        option->from_block_id == choice->block)
+                                        seen = core::resolve_seen_content_id(
+                                            core::SeenDialogueChoice{choice->dialogue, value.edge},
+                                            !option->seen_tracking, option->seen_key);
+                                }
+                        }
                         auto chosen = m_kernel->choose_dialogue_option(blocker->owner,
                                                                        blocker->handle, value.edge);
                         if (!chosen)
                             result.diagnostics = std::move(chosen).error();
-                        else
+                        else {
+                            if (seen)
+                                m_profile.credit_seen(std::move(*seen));
                             result.diagnostics = run_kernel(result.events, result.observations);
+                        }
                     }
                 } else if constexpr (std::is_same_v<T, core::NavigateRoomInput>) {
                     const bool room_transition_active =
@@ -3891,6 +4212,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_command_builder.reset();
                     m_session_replacement_request = core::RuntimeInputMessage{value};
                 } else if constexpr (std::is_same_v<T, core::BeginPlaybackInput>) {
+                    m_profile.begin_recording();
                     m_playback = true;
                     m_controller_replay = false;
                     m_controller_replay_position = 0;
@@ -3901,10 +4223,12 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::EndPlaybackInput>) {
+                    m_profile.end_replay();
                     m_playback = false;
                     m_controller_replay = false;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::ClearPlaybackInput>) {
+                    m_profile.end_replay();
                     m_recorded_controller_batches.clear();
                     m_recorded_stage_activity_outcomes.clear();
                     m_activity_replay_position = 0;
@@ -3914,6 +4238,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::ReplayPlaybackInput>) {
+                    m_profile.begin_replay();
                     m_playback = false;
                     m_controller_replay = true;
                     m_controller_replay_position = 0;
@@ -4017,6 +4342,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                       return candidate.operation == value.operation;
                                   });
                     result.diagnostics = run_kernel(result.events, result.observations);
+                } else if constexpr (std::is_same_v<T, core::LayoutProfileEventInput>) {
+                    apply_layout_profile_event(value, result);
                 } else
                     static_assert(always_false<T>, "Unhandled RuntimeInputMessage alternative");
             },

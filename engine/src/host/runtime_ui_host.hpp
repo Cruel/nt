@@ -27,6 +27,12 @@ public:
     virtual void set_startup_context(core::PersistableValue context) noexcept = 0;
     [[nodiscard]] virtual bool apply_gameplay_ui_values(const RuntimeUiGameplayValues& values) = 0;
     virtual void clear_gameplay_ui_values() = 0;
+    virtual void apply_profile_values(std::optional<RuntimeUiProfileValues>) {}
+    // Nullopt means callback failure cannot be certified by this backend.
+    [[nodiscard]] virtual std::optional<std::uint64_t> layout_error_serial() const noexcept
+    {
+        return std::nullopt;
+    }
     virtual void clear_runtime_shell_view() = 0;
     virtual void set_runtime_notification(std::string notification) = 0;
     virtual void append_typed_runtime_diagnostics(core::Diagnostics diagnostics) = 0;

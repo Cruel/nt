@@ -202,10 +202,13 @@ describe('workbench dirty state', () => {
         '/entrypoint',
         '/export/assetMemoryPolicies',
         '/prefetchHints',
+        '/profileProperties',
+        '/profiles',
         '/project',
         '/sessionStages',
         '/settings',
         '/undefinedInteractionProgram',
+        '/unlocks',
       ],
     });
     expect(restoreSaveUnitPatchesFromSaved(settingsTab, current, saved)).toEqual([
