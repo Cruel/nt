@@ -150,6 +150,17 @@ All sampled deterministic counter limits passed, including the explicit motion-b
 
 The smoke timings warrant caution: static p50/p95 and active p50 exceed the nominal historical tolerances. A single short, non-clean run with no fresh historical leg cannot establish or rule out a regression. No matched timing pass is claimed, and the formal thresholds remain unchanged. The complete matched-host check is deferred, not passed. No full lengthy suites were started during this pass.
 
+### Timing recheck
+
+At the maintainer's request, repeated both pinned workloads with the same benchmark executable and byte-identical packages above, using the full three trials of 300 measured frames in the clean profile, sequentially under Xvfb with no concurrent build or test-suite execution. Raw reports and host observations: `build/reports/spatial-756-local/timing-recheck/`. The benchmark invocation used `--scenario engine-feature-lab --feature-lab-package <existing-package> --width 1280 --height 720 --clock-policy fixed-step --warmup-seconds 0 --frames 300 --repeats 3 --raw-samples --profile clean --output <report>`. All six trials completed.
+
+| Workload | Historical median p50 / p95 (ms) | Recheck median p50 / p95 (ms) | Change p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Static | 59.544 / 93.485 | 57.136 / 89.689 | -4.04% / -4.06% |
+| Active | 60.580 / 94.287 | 57.943 / 90.611 | -4.35% / -3.90% |
+
+The initial smoke timing concern did not reproduce. All four rechecked timing values satisfy the numerical tolerances against the historical ledger. This is strong scoped evidence, not a formal matched-host gate pass: the original historical raw files remain unavailable, the existing benchmark identifies its tracked source as dirty, and the diagnostic counter run remains 30 frames per workload. No acceptance thresholds changed.
+
 ## Remaining certification matrix
 
 All six invariance axes have functional witnesses above; the dedicated native illegal persisted Activity-blocker and finite-operation Skip test executions were not repeated after the build directory was cleared. The full native build/quick lane, exact clean-revision consolidation and fresh matched-host timing remain unverified. The maintainer's request to omit lengthy suites is recorded; the separate matched performance acceptance criterion is not silently waived. Feature Lab remains unchanged; prior 43/43 passing evidence is retained. ADR 0010 remains proposed and #756 remains the owner of the outstanding certification unless the maintainer explicitly reconciles that gate. Do not present the scoped smoke test as full V2 certification.
