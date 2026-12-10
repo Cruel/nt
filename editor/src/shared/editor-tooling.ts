@@ -103,6 +103,19 @@ export interface TestListResponse {
   error?: string;
 }
 
+/** Spatial evidence is emitted only by Test playback, never Project validation. */
+export type SpatialClickabilityReport =
+  | {
+      verdict: 'verified';
+      witness: { x: number; y: number };
+      warning?: { code: 'test.spatial.provisional'; message: string };
+    }
+  | { verdict: 'proven-unreachable' }
+  | {
+      verdict: 'inconclusive';
+      warning: { code: 'test.spatial.inconclusive'; message: string };
+    };
+
 export interface PlaybackReportResponse {
   ok: boolean;
   success?: boolean;

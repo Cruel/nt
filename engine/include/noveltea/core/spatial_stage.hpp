@@ -838,6 +838,53 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
 pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
                   const CanvasAlphaSampler& alpha = {});
 
+// Headless, controller-neutral evidence. Exhausted candidate budgets are not
+// evidence of impossibility.
+enum class SpatialClickabilityVerdict {
+    Verified,
+    ProvenUnreachable,
+    Inconclusive
+};
+
+struct SpatialClickability {
+    SpatialClickabilityVerdict verdict = SpatialClickabilityVerdict::Inconclusive;
+    std::optional<Vec2> witness;
+    bool provisional = false;
+};
+
+using SpatialClickabilityFrame = std::variant<CanvasStageOutputFrame, WorldStageOutputFrame>;
+
+[[nodiscard]] bool stage_output_miss_passes(const StageSnapshot& snapshot,
+                                            const StageMountKey& stage);
+
+struct StageStackInputOutput {
+    const StageMountKey& stage;
+    Rect viewport;
+    bool admits_input;
+};
+
+struct StageStackHit {
+    std::size_t output_index;
+    SpatialHitResult hit;
+};
+
+// Both the live renderer and neutral evaluation arbitrate the same admitting
+// output stack. Only the source of individual output geometry/raster data differs.
+[[nodiscard]] std::optional<StageStackHit>
+pick_admitting_stage_stack(const StageSnapshot* snapshot, std::size_t output_count, Vec2 pointer,
+                           const std::function<StageStackInputOutput(std::size_t)>& describe,
+                           const std::function<std::optional<SpatialHitResult>(std::size_t)>& pick);
+
+[[nodiscard]] SpatialClickability evaluate_spatial_clickability(
+    const StageSnapshot& snapshot, std::span<const SpatialClickabilityFrame> frames,
+    const compiled::ResolvedHotspotTarget& target, bool controller_dependent = false,
+    std::size_t candidate_budget = 256);
+
+[[nodiscard]] Result<SpatialClickability, Diagnostics>
+canonical_spatial_clickability(const StageSnapshot& snapshot,
+                               const compiled::ResolvedHotspotTarget& target, Size reference,
+                               const StageEvaluationSamples& samples = {});
+
 struct StageDrawItem {
     CanvasPlacement canvas;
     float camera_depth = 0; // Positive depth in front of the 3D Camera.

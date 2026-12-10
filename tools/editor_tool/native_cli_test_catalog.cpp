@@ -57,17 +57,18 @@ Json expectation(const Json& value)
 {
     const auto type = field(value, "type");
     Json result{{"id", field(value, "id")}, {"type", type}, {"operator", field(value, "operator")}};
-    const auto* group = type == "property"       ? "property"
-                        : type == "current-room" ? "currentRoom"
-                        : type == "location"     ? "location"
-                        : type == "quantity"     ? "quantity"
-                        : type == "trait"        ? "trait"
-                        : type == "entity-state" ? "entityState"
-                        : type == "active-flow"  ? "activeFlow"
-                        : type == "layout"       ? "layout"
-                        : type == "ui-element"   ? "uiElement"
-                        : type == "event"        ? "event"
-                                                 : "diagnostic";
+    const auto* group = type == "property"            ? "property"
+                        : type == "current-room"      ? "currentRoom"
+                        : type == "location"          ? "location"
+                        : type == "quantity"          ? "quantity"
+                        : type == "trait"             ? "trait"
+                        : type == "entity-state"      ? "entityState"
+                        : type == "active-flow"       ? "activeFlow"
+                        : type == "layout"            ? "layout"
+                        : type == "ui-element"        ? "uiElement"
+                        : type == "event"             ? "event"
+                        : type == "spatial-clickable" ? "spatialClickable"
+                                                      : "diagnostic";
     const auto& nested = object(value, group);
     if (type == "ui-element") {
         const auto mount = field(nested, "mountInstanceId");
@@ -232,6 +233,8 @@ Json lower_test_catalog(const Json& project, const Json& source_diagnostics)
                 steps.push_back({{"index", step_index},
                                  {"input", *typed},
                                  {"expectations", expectations(array(step, "expectations"))}});
+                if (step.value("verifyClickable", false))
+                    steps.back()["verifyClickable"] = true;
             }
             ++step_index;
         }

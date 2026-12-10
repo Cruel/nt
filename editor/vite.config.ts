@@ -360,6 +360,10 @@ export default defineConfig({
         ],
         output: [],
       },
+      'check:native-cli-inventory': {
+        command: 'node scripts/certify-native-cli-inventory.mjs --source-only',
+        cache: false,
+      },
       'check:all': {
         command: 'node -e "process.exit(0)"',
         dependsOn: [
@@ -367,6 +371,7 @@ export default defineConfig({
           'check:schema-version-policy:run',
           'check:graph-field-metadata',
           'check:native-schema',
+          'check:native-cli-inventory',
         ],
         cache: true,
         input: [],

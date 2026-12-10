@@ -8,6 +8,9 @@
 
 namespace noveltea::core::editor {
 
+[[nodiscard]] std::optional<SpatialClickability>
+verify_playback_action(const RuntimeInputMessage& input, const runtime::RuntimeSession& session);
+
 [[nodiscard]] TypedPlaybackExpectationReport evaluate_playback_expectation(
     const TypedPlaybackExpectation& expectation, const runtime::RuntimeSession& session,
     const runtime::RuntimePublication& publication,

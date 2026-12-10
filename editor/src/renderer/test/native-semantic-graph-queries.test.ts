@@ -696,6 +696,37 @@ describe('revision-pinned native graph presentation-only queries', () => {
     });
     expect(results.results.map((item) => item.document.id)).toContain('record:rooms:foyer');
   });
+  it('preserves native Stage mount dependencies for renderer consumers', () => {
+    const scene = { kind: 'record' as const, collection: 'scenes' as const, id: 'intro' };
+    const stage = { kind: 'record' as const, collection: 'stages' as const, id: 'overlay' };
+    const edge = {
+      ...fixture.edges[0]!,
+      id: 'scene-stage-mount',
+      source: scene,
+      target: stage,
+      sourcePath: '/scenes/intro/data/events/0/stage/$ref',
+      targetPath: '/stages/overlay',
+      role: 'stage-mount',
+      targetImpactPaths: ['/stages/overlay/@identity', '/stages/overlay/data'],
+    };
+    const graph = nativeSemanticGraphSchema.parse({
+      ...fixture,
+      nodes: [
+        { key: scene, keyText: JSON.stringify(scene), owningPath: '/scenes/intro', label: 'Intro' },
+        {
+          key: stage,
+          keyText: JSON.stringify(stage),
+          owningPath: '/stages/overlay',
+          label: 'Overlay',
+        },
+      ],
+      edges: [edge],
+      occurrences: [],
+    });
+    const snapshot = projectNativeGraphForRenderer(graph, 'stage-mount', 7);
+    expect(snapshot.graph.edgesById.get(edge.id)).toMatchObject(edge);
+    expect(semanticUsagesForTarget(snapshot, stage)).toMatchObject([{ role: 'stage-mount' }]);
+  });
   it('projects native structural edges and distinct physical-source evidence for real renderer consumers', () => {
     const snapshot = projectNativeGraphForRenderer(fixture, 'renderer-A', 17);
     const usages = semanticUsagesForTarget(snapshot, target);

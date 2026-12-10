@@ -471,6 +471,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // #243 adds typed semantic expectations to Tests. Expectations observe the already-compiled live
   // runtime and therefore do not contribute new Authoring dependency-graph edges or projections.
   [/^\/tests\/\*\/data\/(?:steps\/\*\/expectations|finalExpectations)(?:\/|$)/, NONE],
+  // #751 adds a test-only pre-action assertion; it has no runtime compilation effect.
+  [/^\/tests\/\*\/data\/steps\/\*\/verifyClickable$/, NONE],
   // Semantic custom-Mount UI-test addressing is tooling-only and contributes no Project graph edge.
   [/^\/tests\/\*\/data\/steps\/\*\/uiClick\/mountInstanceId$/, NONE],
   [/^\/shaders\/\*\/data\/samplers\/\*\/binding$/, OWNER],
@@ -1877,7 +1879,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     sessionStages: '664fb502',
     settings: '2f074f5f',
     stages: '7b96d6a7',
-    tests: '2e161d16',
+    tests: '2562a2ef',
     traits: '371bbceb',
     typography: '7fd73b83',
     undefinedInteractionProgram: 'e3b26e9c',

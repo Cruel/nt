@@ -820,11 +820,17 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
     return result;
 }
 
-int tests_from_native_runtime(const Arguments& args)
+int tests_from_native_runtime(const Arguments& incoming)
 {
+    auto args = incoming;
     const auto operation = args.command.size() > 1 ? args.command[1] : std::string{};
     const bool authored = operation == "run";
     const bool stdin_spec = operation == "run-spec" || operation == "run-ui-spec";
+    const auto flags = std::count(args.command.begin(), args.command.end(), "--verify-spatial");
+    if (flags > 1 || (flags && !authored))
+        return usage(args.json, "--verify-spatial may be supplied once to test run.");
+    if (flags)
+        std::erase(args.command, "--verify-spatial");
     if ((!authored && !stdin_spec) || (authored && args.command.size() > 3) ||
         (stdin_spec && args.command.size() != 2) ||
         (authored && args.command.size() == 3 && args.command[2].starts_with("--")))
@@ -954,6 +960,8 @@ int tests_from_native_runtime(const Arguments& args)
                  {"projectRoot", root_text},
                  {"shaderMaterialMetadata", artifact.value("shaderMaterialMetadata", Json())},
                  {"shaderVariants", options.value("shaderVariants", Json::array())}};
+    if (flags)
+        request["verifySpatial"] = true;
     for (const auto& item : options.value("textEntries", Json::array())) {
         if (item.value("packagePath", "") == "assets/.prepared-media/manifest.json") {
             request["preparedMediaManifest"] = item.at("text");
@@ -1059,6 +1067,42 @@ int tests_from_native_runtime(const Arguments& args)
                                              native.value("error", "Test execution failed.")));
     } else if (has_report) {
         const auto& report = native.at("report");
+        const auto collect_spatial = [&](const Json& playback, const std::string& path) {
+            const auto collect = [&](const Json& spatial, const std::string& location) {
+                const auto verdict = spatial.value("verdict", "");
+                if (spatial.contains("warning")) {
+                    const auto& warning = spatial.at("warning");
+                    auto finding = diagnostic(warning.value("code", "test.spatial.inconclusive"),
+                                              location, warning.value("message", ""));
+                    finding["severity"] = "warning";
+                    diagnostics.push_back(std::move(finding));
+                } else if (verdict == "proven-unreachable") {
+                    diagnostics.push_back(diagnostic("test.spatial.proven-unreachable", location,
+                                                     "Spatial target is proven unreachable."));
+                }
+            };
+            const auto expectations = [&](const Json& values, const std::string& location) {
+                for (const auto& expectation : values)
+                    if (expectation.contains("spatial"))
+                        collect(expectation.at("spatial"),
+                                location + "/" + expectation.value("id", ""));
+            };
+            for (const auto& step : playback.value("steps", Json::array())) {
+                const auto location = path + "/steps/" + std::to_string(step.value("index", 0));
+                if (step.contains("preActionSpatial"))
+                    collect(step.at("preActionSpatial"), location + "/verifyClickable");
+                expectations(step.value("expectations", Json::array()), location + "/expectations");
+            }
+            expectations(playback.value("finalExpectations", Json::array()),
+                         path + "/finalExpectations");
+        };
+        if (authored && args.command.size() == 2 && report.contains("entries")) {
+            for (const auto& entry : report.at("entries"))
+                if (entry.contains("report"))
+                    collect_spatial(entry.at("report"), "/tests/" + entry.value("id", ""));
+        } else {
+            collect_spatial(report, "/tests/" + report.value("id", ""));
+        }
         passed = passed && report.value("passed", true);
         if (authored && args.command.size() == 2 && report.contains("entries")) {
             const auto& counts = report.value("counts", Json::object());

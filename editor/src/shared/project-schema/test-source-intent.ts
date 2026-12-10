@@ -30,6 +30,7 @@ export const testSourceExpectationPayloads: Record<
   'ui-element': { key: 'uiElement', fields: ['selector', 'field'] },
   event: { key: 'event', fields: ['kind'] },
   diagnostic: { key: 'diagnostic', fields: ['code'] },
+  'spatial-clickable': { key: 'spatialClickable', fields: ['targetKind', 'targetId'] },
 };
 
 export const testSourceComparisonOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'] as const;

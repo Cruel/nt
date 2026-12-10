@@ -382,7 +382,7 @@ std::string read_pinned_controller_source(const std::filesystem::path& root,
                                           const std::string& relative, const std::string& revision)
 {
     namespace fs = std::filesystem;
-    const auto path = fs::u8path(relative);
+    const auto path = fs::path(std::u8string(relative.begin(), relative.end()));
     if (path.empty() || path.is_absolute() || path.has_root_name())
         throw std::runtime_error("Invalid Controller source path: " + relative);
     for (const auto& component : path)
@@ -510,10 +510,14 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
     };
     for (const auto* family : {"stages", "compositions"})
         if (spatial.contains(family))
-            for (auto& record : spatial[family])
-                visit(visit, record["nodes"],
-                      "/" + std::string(family) + "/" + record.at("id").get<std::string>() +
-                          "/data/nodes");
+            for (auto& record : spatial[family]) {
+                std::string path = "/";
+                path += family;
+                path += "/";
+                path += record.at("id").get<std::string>();
+                path += "/data/nodes";
+                visit(visit, record["nodes"], path);
+            }
 }
 
 Json compile_native_compiled_project(const Json& project, const Json* source_revisions,

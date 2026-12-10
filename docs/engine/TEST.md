@@ -193,6 +193,43 @@ codes. Operators are deliberately limited to equality/inequality, presence/absen
 comparisons where the target supports them. `ui-element` expectations address a named RuntimeUI
 document plus a selector and can distinguish an absent element from one that is present but hidden.
 
+### Spatial clickability
+
+Headless Tests can verify whether a semantic target admits a pointer in the
+settled, controller-neutral Stage stack at the Project reference resolution.
+Use an explicit expectation after any step or in `finalExpectations`:
+
+```yaml
+- id: exit-clickable
+  type: spatial-clickable
+  operator: present
+  spatialClickable:
+    targetKind: exit
+    roomId: hall
+    targetId: door
+    allowInconclusive: false
+```
+
+The target kinds are `interactable` (exact Instance ID), `room-feature` (Room ID
+and Feature ID), and `exit` (Room ID and Exit ID). For semantic
+`primary-activate` and `open-verb-menu` steps, set the step-level
+`verifyClickable: true` to evaluate the subject immediately before dispatch.
+`noveltea test run [<test-id>] --verify-spatial` applies that check to every
+such step without editing the Test records.
+
+The report carries a three-state spatial result: `verified` includes a
+reference-pixel witness through the shared Stage-stack picker;
+`proven-unreachable` means neutral geometry has been excluded or exhaustively
+covered; `inconclusive` means available evidence does not prove either result.
+Candidate exhaustion is never proof of occlusion. Controller-owned geometry,
+undecoded masks, and unsupported geometric coverage proofs may be inconclusive.
+Material-bearing or masked target witnesses may be provisional. The pre-action
+check fails without dispatch on proven unreachability, but warns and proceeds on
+inconclusive evidence. An explicit expectation fails on inconclusive evidence
+unless `allowInconclusive: true` is supplied. These warnings belong only to Test
+playback reports and the Test CLI, never Project validation. Use rendered
+acceptance for live Controller behavior and pixel-exact raster coverage.
+
 After every enabled authored input, native playback performs a zero-duration engine-time advance before
 accepting the next authored input. This drains deterministic runtime work without wall-clock sleeps or
 artificial elapsed gameplay time and makes step sequencing independent of whether the preceding step

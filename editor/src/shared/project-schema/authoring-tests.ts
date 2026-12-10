@@ -39,6 +39,7 @@ export const testExpectationTypeValues = [
   'ui-element',
   'event',
   'diagnostic',
+  'spatial-clickable',
 ] as const;
 export const testExpectationOperatorValues = [
   'eq',
@@ -163,6 +164,15 @@ export const testExpectationDataSchema = z
       .object({ code: z.string().default('') })
       .strict()
       .default({ code: '' }),
+    spatialClickable: z
+      .object({
+        targetKind: z.enum(['interactable', 'room-feature', 'exit']).default('interactable'),
+        targetId: z.string().default(''),
+        roomId: z.string().default(''),
+        allowInconclusive: z.boolean().default(false),
+      })
+      .strict()
+      .default({ targetKind: 'interactable', targetId: '', roomId: '', allowInconclusive: false }),
   })
   .strict();
 
@@ -210,6 +220,7 @@ export const testStepDataSchema = z
     }),
     label: z.string().min(1, 'Step label is required.'),
     enabled: z.boolean().default(true),
+    verifyClickable: z.boolean().default(false),
     expectations: z.array(testExpectationDataSchema).default([]),
     tick: z
       .object({ deltaSeconds: z.number().finite().nonnegative().default(0) })
@@ -343,7 +354,8 @@ export function defaultTestExpectation(
   operator: TestExpectationOperator = type === 'trait' ||
   type === 'layout' ||
   type === 'ui-element' ||
-  type === 'current-room'
+  type === 'current-room' ||
+  type === 'spatial-clickable'
     ? 'present'
     : 'eq',
 ): TestExpectationData {
@@ -461,6 +473,28 @@ function validateExpectation(
   const numeric = new Set<TestExpectationOperator>(['gt', 'gte', 'lt', 'lte']);
   const presence = new Set<TestExpectationOperator>(['present', 'absent']);
   const equality = new Set<TestExpectationOperator>(['eq', 'ne']);
+  if (expectation.type === 'spatial-clickable') {
+    const { targetKind, targetId, roomId } = expectation.spatialClickable;
+    if (expectation.operator !== 'present')
+      diagnostics.push(diagnostic(`${path}/operator`, 'Spatial clickability requires present.'));
+    if (targetKind === 'interactable') {
+      if (!project.interactableInstances[targetId])
+        diagnostics.push(
+          diagnostic(`${path}/spatialClickable/targetId`, 'Missing Interactable Instance.'),
+        );
+    } else {
+      const room = parseRoomData(project.rooms[roomId]?.data);
+      if (!room) diagnostics.push(diagnostic(`${path}/spatialClickable/roomId`, 'Missing Room.'));
+      else if (
+        !(targetKind === 'room-feature' ? room.features : room.exits).some(
+          (item) => item.id === targetId,
+        )
+      )
+        diagnostics.push(
+          diagnostic(`${path}/spatialClickable/targetId`, 'Missing Room spatial target.'),
+        );
+    }
+  }
   if (
     expectation.type === 'quantity' &&
     !numeric.has(expectation.operator) &&
@@ -716,6 +750,13 @@ function validateStep(
     validateExpectation(project, expectation, `${path}/expectations/${index}`, diagnostics),
   );
   if (!step.enabled) return;
+  if (step.verifyClickable && step.input !== 'primary-activate' && step.input !== 'open-verb-menu')
+    diagnostics.push(
+      diagnostic(
+        `${path}/verifyClickable`,
+        'verifyClickable requires primary-activate or open-verb-menu.',
+      ),
+    );
   if (step.input === 'select-subjects')
     step.selectSubjects.subjects.forEach((subject, index) =>
       validateInteractionSubject(

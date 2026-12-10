@@ -83,6 +83,7 @@ function buildTypedExpectation(expectation: TestExpectationData): Record<string,
       value: expectation.uiElement.value,
     };
   if (expectation.type === 'event') return { ...base, ...expectation.event };
+  if (expectation.type === 'spatial-clickable') return { ...base, ...expectation.spatialClickable };
   return { ...base, ...expectation.diagnostic };
 }
 
@@ -149,6 +150,7 @@ export function buildRuntimePlaybackSpecFromTestData(
     index: number;
     input: Record<string, unknown>;
     expectations: Record<string, unknown>[];
+    verifyClickable?: boolean;
   }> = [];
   data.steps
     .filter((step) => step.enabled)
@@ -181,6 +183,7 @@ export function buildRuntimePlaybackSpecFromTestData(
         index,
         input,
         expectations: step.expectations.map(buildTypedExpectation),
+        ...(step.verifyClickable ? { verifyClickable: true } : {}),
       });
     });
   const spec: Record<string, unknown> = {

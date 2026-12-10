@@ -144,6 +144,7 @@ const ipcWitnesses = {
   NATIVE_PROJECT_RECONCILE: 'native-authoring-reconciliation.test.ts',
   NATIVE_PROJECT_USE_DISK_UNIT: 'native-authoring-reconciliation.test.ts',
   NATIVE_PROJECT_VALIDATE: 'native-editor-session-controller.test.ts',
+  NATIVE_PROJECT_VALIDATION_EVENT: 'native-project-diagnostics.test.tsx',
   NATIVE_PROJECT_SEMANTIC_GRAPH: 'native-renderer-graph-runtime.test.ts',
   NATIVE_PROJECT_PREPARE_RUNTIME: 'native-authoring-worker.test.ts',
   NATIVE_PROJECT_PREPARE_FOCUSED_WORKING: 'native-focused-preview-preparation.test.ts',
@@ -167,7 +168,10 @@ assert.equal(
   'Retired TypeScript CLI implementation must not be restored.',
 );
 
-const binary = process.argv[2] || process.env.NOVELTEA_NATIVE_CLI_BINARY;
+const binary =
+  process.argv[2] === '--source-only'
+    ? undefined
+    : process.argv[2] || process.env.NOVELTEA_NATIVE_CLI_BINARY;
 if (binary) {
   const probe = spawnSync(path.resolve(binary), ['--help'], { encoding: 'utf8' });
   assert.equal(probe.status, 0, probe.stderr || probe.error?.message);
