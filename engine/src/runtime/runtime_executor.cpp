@@ -38,6 +38,85 @@ find_instruction(const core::compiled::SceneDefinition& scene, const core::Scene
     return found == scene.program.instructions.end() ? nullptr : &*found;
 }
 
+std::optional<core::CompositionValue> activity_value(const core::RuntimeValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<core::CompositionValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                          std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                return core::CompositionValue{item};
+            return std::nullopt;
+        },
+        value);
+}
+
+std::optional<core::RuntimeValue> activity_payload(const core::CompositionValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<core::RuntimeValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                          std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                return core::RuntimeValue{item};
+            return std::nullopt;
+        },
+        value);
+}
+
+const core::StageActivityContract* activity_contract(const core::CompiledProject& project,
+                                                     const core::StageId& id)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return nullptr;
+    const auto found = spatial->stages.find(id);
+    if (found == spatial->stages.end())
+        return nullptr;
+    const auto* primary = core::find_stage_activity_controller(found->second);
+    return primary ? &*primary->activity_contract : nullptr;
+}
+
+core::Result<core::CompositionInputs, core::Diagnostics>
+resolve_activity_inputs(const core::CompiledProject& project, core::SessionState& state,
+                        const core::SceneFrame& frame,
+                        const core::compiled::RunStageActivityInstruction& instruction)
+{
+    using Result = core::Result<core::CompositionInputs, core::Diagnostics>;
+    const auto* contract = activity_contract(project, instruction.stage);
+    if (!contract || contract->inputs.size() != instruction.inputs.size())
+        return Result::failure(execution_error("execution.activity_input_mismatch",
+                                               "Activity inputs do not match its contract"));
+    core::CompositionInputs inputs;
+    core::PropertyResolver properties(project, state);
+    for (const auto& [name, source] : instruction.inputs) {
+        std::optional<core::CompositionValue> value;
+        if (const auto* literal = std::get_if<core::CompositionValue>(&source))
+            value = *literal;
+        else if (const auto* property =
+                     std::get_if<core::compiled::StageActivityGlobalInput>(&source)) {
+            auto read = properties.get_global(property->property);
+            if (!read)
+                return Result::failure(read.error());
+            if (const auto* found = std::get_if<core::RuntimeValue>(read.value_if()))
+                value = activity_value(*found);
+        } else {
+            const auto& input = std::get<core::compiled::StageActivitySceneInput>(source);
+            const auto found = std::ranges::find(frame.inputs, input.input,
+                                                 &core::compiled::SceneInputBinding::input_id);
+            if (found != frame.inputs.end())
+                value = activity_value(found->value);
+        }
+        const auto declaration = contract->inputs.find(name);
+        if (!value || declaration == contract->inputs.end() ||
+            !core::validate_composition_value(declaration->second, *value))
+            return Result::failure(execution_error("execution.activity_input_mismatch",
+                                                   "Invalid evaluated Activity input: " + name));
+        inputs.emplace(name, std::move(*value));
+    }
+    return Result::success(std::move(inputs));
+}
+
 std::optional<core::SceneStepId> next_instruction(const core::compiled::SceneDefinition& scene,
                                                   const core::SceneStepId& step)
 {
@@ -1421,6 +1500,120 @@ RuntimeExecutor::cancel(const core::FlowFrameId& owner, const core::AnyFlowBlock
     return m_primitives.cancel(owner, handle);
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeExecutor::complete_stage_activity(const core::CompleteStageActivityInput& input)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* blocker = m_state.blocker()
+                              ? std::get_if<core::StageActivityFlowBlocker>(&*m_state.blocker())
+                              : nullptr;
+    const auto* frame = m_state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::SceneFrame>(&m_state.flow_stack().back());
+    if (input.session != m_state.presentation_session_id() || !blocker ||
+        blocker->owner != input.owner || blocker->handle != input.handle || !frame ||
+        frame->frame_id != input.owner || !frame->position.next_step ||
+        !std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate))
+        return Result::failure(
+            execution_error("execution.stale_stage_activity",
+                            "Activity completion does not match the active invocation"));
+    const auto scene = m_project.find_scene(frame->scene);
+    const auto* raw = scene ? find_instruction(*scene, *frame->position.next_step) : nullptr;
+    const auto* activity =
+        raw ? std::get_if<core::compiled::RunStageActivityInstruction>(raw) : nullptr;
+    const auto* contract = activity ? activity_contract(m_project, activity->stage) : nullptr;
+    if (!activity || !contract)
+        return Result::failure(execution_error("execution.invalid_stage_activity",
+                                               "Active Activity contract is missing"));
+    if (input.expect_inputs && *input.expect_inputs != blocker->inputs)
+        return Result::failure(
+            execution_error("execution.activity_expected_inputs",
+                            "Evaluated Activity inputs did not match expected inputs"));
+    std::optional<core::SceneStepId> target;
+    std::optional<core::PropertyId> binding;
+    std::optional<core::RuntimeValue> payload;
+    switch (input.settlement) {
+    case core::StageActivitySettlement::Finished: {
+        const auto outcome = contract->outcomes.find(input.outcome);
+        const auto branch = activity->outcomes.find(input.outcome);
+        if (outcome == contract->outcomes.end() || branch == activity->outcomes.end() ||
+            outcome->second.has_value() != input.payload.has_value() ||
+            (input.payload && !core::validate_composition_value(*outcome->second, *input.payload)))
+            return Result::failure(
+                execution_error("execution.invalid_activity_outcome",
+                                "Activity outcome or payload does not match its contract"));
+        target = branch->second.target;
+        binding = branch->second.payload_property;
+        if (input.payload)
+            payload = activity_payload(*input.payload);
+        break;
+    }
+    case core::StageActivitySettlement::Cancelled:
+        if (!contract->allow_cancel || !activity->on_cancel || input.payload ||
+            !input.outcome.empty())
+            return Result::failure(execution_error("execution.activity_cancel_not_allowed",
+                                                   "Activity does not admit cancellation"));
+        target = activity->on_cancel;
+        break;
+    case core::StageActivitySettlement::Faulted:
+        if (input.payload || !input.outcome.empty())
+            return Result::failure(
+                execution_error("execution.invalid_activity_fault",
+                                "Activity fault cannot carry an outcome or payload"));
+        target = activity->on_fault;
+        break;
+    default:
+        return Result::failure(execution_error("execution.invalid_activity_settlement",
+                                               "Unknown Activity settlement"));
+    }
+    core::PropertyResolver properties(m_project, m_state);
+    if (binding) {
+        if (!payload)
+            return Result::failure(execution_error("execution.invalid_activity_payload_binding",
+                                                   "Activity payload is not a Property value"));
+        auto valid = properties.validate_global_write(*binding, payload);
+        if (!valid)
+            return valid;
+    }
+    const auto scene_id = frame->scene;
+    const auto step = *frame->position.next_step;
+    auto resumed = m_flow.resume_blocker(input.owner, input.handle);
+    if (!resumed)
+        return resumed;
+    if (!target)
+        return m_flow.fault(execution_error("execution.stage_activity_fault",
+                                            "Primary Stage Activity controller faulted"));
+    if (binding) {
+        auto written = properties.set_global(*binding, *payload);
+        if (!written)
+            return m_flow.fault(written.error());
+    }
+    return m_flow.advance_scene(scene_id, step, {*target, core::SceneStepReady{}});
+}
+
+core::Result<void, core::Diagnostics> RuntimeExecutor::fail_stage_activity_entry()
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* frame = m_state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::SceneFrame>(&m_state.flow_stack().back());
+    if (!frame || !frame->position.next_step ||
+        !std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate) ||
+        m_state.blocker())
+        return Result::failure(
+            execution_error("execution.invalid_stage_activity",
+                            "Activity admission rollback lost its pre-entry cursor"));
+    const auto* scene = m_project.find_scene(frame->scene);
+    const auto* raw = scene ? find_instruction(*scene, *frame->position.next_step) : nullptr;
+    const auto* activity =
+        raw ? std::get_if<core::compiled::RunStageActivityInstruction>(raw) : nullptr;
+    if (!activity || !activity->on_fault)
+        return m_flow.fault(execution_error("execution.stage_activity_admission_failed",
+                                            "Stage Activity presentation admission failed"));
+    return m_flow.advance_scene(frame->scene, *frame->position.next_step,
+                                {*activity->on_fault, core::SceneStepReady{}});
+}
+
 core::Result<bool, core::Diagnostics>
 RuntimeExecutor::advance(const core::FlowFrameId& owner,
                          const core::DurationFlowBlockerHandle& handle,
@@ -1848,6 +2041,31 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
             return fault(execution_error("execution.invalid_scene_position",
                                          "Active Scene instruction is missing"));
 
+        if (std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate)) {
+            const auto* activity =
+                std::get_if<core::compiled::RunStageActivityInstruction>(instruction);
+            if (!activity)
+                return fault(execution_error("execution.invalid_stage_activity",
+                                             "Activity pre-entry cursor is invalid"));
+            auto inputs = resolve_activity_inputs(m_project, m_state, *frame, *activity);
+            if (!inputs) {
+                if (!activity->on_fault)
+                    return fault(inputs.error());
+                if (auto failed =
+                        commit(frame->scene, step, {*activity->on_fault, core::SceneStepReady{}}))
+                    return *failed;
+                ++executed;
+                continue;
+            }
+            const core::SessionState source_state = m_state;
+            auto blocked = m_flow.block_stage_activity(std::move(inputs).value());
+            if (!blocked)
+                return fault(blocked.error());
+            stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                       m_room_presentation);
+            return core::FlowBlockedOutcome{std::move(blocked).value()};
+        }
+
         auto outcome = std::visit(
             [&, this](const auto& value) -> std::optional<core::FlowRunOutcome> {
                 using T = std::decay_t<decltype(value)>;
@@ -1868,7 +2086,12 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
                 }
 
-                if constexpr (std::is_same_v<T, core::compiled::SetBackgroundInstruction>) {
+                if constexpr (std::is_same_v<T, core::compiled::RunStageActivityInstruction>) {
+                    if (auto failed = commit(frame->scene, step,
+                                             {step, core::SceneActivityPreEntryPosition{}}))
+                        return failed;
+                    return core::FlowActivityPreEntryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::SetBackgroundInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!resolved_owner)

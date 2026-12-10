@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -194,6 +195,29 @@ TEST_CASE("checkpoint service preserves deterministic projection diagnostic orde
     CHECK(service.readiness().issues[0].reason ==
           core::CheckpointReadinessReason::SaveProjectionFailed);
     CHECK(service.readiness().issues[0].diagnostic.code == "save.opaque_script_suspension");
+}
+
+TEST_CASE("Stage Activity keeps the pre-entry retained checkpoint while its barrier is active")
+{
+    const auto project = load_fixture("minimal.json");
+    auto state = make_state(project);
+    core::TypedMemorySaveSlotStore saves;
+    RuntimeCheckpointService service(project, saves);
+    REQUIRE(service.publish_candidate(state));
+    REQUIRE(service.latest_checkpoint());
+    const auto retained = *service.latest_checkpoint();
+
+    core::FlowExecutor flow(project, state);
+    REQUIRE(flow.block_top(core::FlowBlockerKind::StageActivity));
+    auto facts = ready_facts();
+    facts.flow_blocker = state.blocker();
+    REQUIRE(service.settle(state, facts, {}));
+    CHECK_FALSE(service.readiness().can_capture());
+    REQUIRE(service.latest_checkpoint());
+    CHECK(*service.latest_checkpoint() == retained);
+    CHECK(std::ranges::any_of(service.readiness().issues, [](const auto& issue) {
+        return issue.reason == core::CheckpointReadinessReason::FlowStateNotSerializable;
+    }));
 }
 
 TEST_CASE("checkpoint service captures schema-less dynamic Property presence exactly")

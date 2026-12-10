@@ -35,6 +35,7 @@ import type {
   SharedInteractionDefinition,
   SharedVerbDefinition,
 } from './authoring-compiler-shared-lowering';
+import { lowerCompositionValue } from './authoring-compiler-shared-lowering';
 
 export interface ProgramLoweringDiagnostic {
   code: string;
@@ -756,6 +757,46 @@ function compileSceneStep(
     }
     case 'unmount-stage':
       return { ...base, kind: 'unmount-stage', owner: step.owner, slotId: step.slotId };
+    case 'run-stage-activity':
+      return {
+        ...base,
+        kind: 'run-stage-activity',
+        stage: { kind: 'stage', id: step.stage.$ref.id },
+        ...(step.bounds === undefined ? {} : { bounds: step.bounds }),
+        inputs: Object.fromEntries(
+          Object.entries(step.inputs).map(([name, source]) => [
+            name,
+            'literal' in source
+              ? { literal: lowerCompositionValue(source.literal) }
+              : 'globalProperty' in source
+                ? {
+                    globalProperty: {
+                      kind: 'property' as const,
+                      id: source.globalProperty.$ref.id,
+                    },
+                  }
+                : source,
+          ]),
+        ),
+        outcomes: Object.fromEntries(
+          Object.entries(step.outcomes).map(([name, branch]) => [
+            name,
+            {
+              targetInstructionId: branch.targetStepId,
+              ...(branch.payloadProperty
+                ? {
+                    payloadProperty: {
+                      kind: 'property' as const,
+                      id: branch.payloadProperty.$ref.id,
+                    },
+                  }
+                : {}),
+            },
+          ]),
+        ),
+        ...(step.onCancel === undefined ? {} : { onCancel: step.onCancel }),
+        ...(step.onFault === undefined ? {} : { onFault: step.onFault }),
+      };
     case 'material-parameter':
       return {
         ...base,

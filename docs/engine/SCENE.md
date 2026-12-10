@@ -33,6 +33,29 @@ explicit start and duration values, and zero or more completion dependencies on 
 runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
 and safe-point data where meaningful.
 
+### Stage Activity
+
+`run-stage-activity` targets a standalone viewport Stage with exactly one primary Controller declaring
+an `activityContract`. Its `inputs` map binds named contract inputs to a `literal`, `globalProperty`
+reference, or `sceneInput` ID. Its `outcomes` map binds each declared outcome to a `targetStepId`
+and, for scalar payloads, an optional `payloadProperty` Global Property reference. `onCancel`
+is required when cancellation is allowed; `onFault` is optional. An optional normalized `bounds`
+rectangle specifies the activity viewport. The activity is not a skippable wait.
+
+The primary Controller receives evaluated inputs in `on_mount(ctx, inputs)` and can
+read them again through `ctx.inputs`. Only that Controller may settle the invocation
+with `ctx:finish(outcome, payload)` or `ctx:cancel()`. Settlement is buffered until
+the callback returns successfully; a fault discards the buffered request. All Stage
+Controllers remain read-only while the activity is active. Replay records semantic
+settlements with their evaluated inputs, not ephemeral mount or blocker handles.
+
+The runtime settles an outer transaction at a resumable pre-entry cursor before installing the
+activity blocker. A save taken during the activity retains that pre-entry checkpoint; restore
+re-enters from the cursor rather than replaying preceding Scene events. The active blocker is
+never serialized. Headless tests supply `stage-activity-outcome` with `outcome`, optional `payload`,
+and optional `expectInputs` (exact evaluated input mapping), through the same outcome settlement
+path as live activity completion.
+
 Timeline placement does not turn Scene into a graph or reorder semantic execution. Runtime starts
 Events in authored order. Non-blocking operations may remain in presentation realization after the
 Event cursor advances; explicit completion dependencies are the authored vocabulary for constraining

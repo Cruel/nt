@@ -475,6 +475,9 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                        (!value.mount.bounds || valid_stage_mount_bounds(*value.mount.bounds));
             } else if constexpr (std::is_same_v<T, compiled::UnmountStageInstruction>) {
                 return enum_at_most(value.owner, compiled::ScenePresentationOwner::RuntimeSession);
+            } else if constexpr (std::is_same_v<T, compiled::RunStageActivityInstruction>) {
+                return !value.outcomes.empty() &&
+                       (!value.bounds || valid_stage_mount_bounds(*value.bounds));
             } else if constexpr (std::is_same_v<T, compiled::SetLayoutInstruction>) {
                 if (!enum_at_most(value.action, compiled::LayoutAction::Swap) ||
                     !valid_scale_overrides(value.scale_overrides) ||
@@ -1221,7 +1224,7 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces, input.typography),
             motion_roots, composition_roots.value(), &asset_kinds, {}, typography_roots,
-            input.interactables, input.archetypes);
+            input.interactables, input.archetypes, input.scenes);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

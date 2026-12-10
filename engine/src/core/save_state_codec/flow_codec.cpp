@@ -252,6 +252,8 @@ nlohmann::json encode_scene_position(const SceneFramePosition& position)
                             {"nextStep", encode_optional_id(value.next_step)}};
             else if constexpr (std::is_same_v<T, SceneChoiceSelectionPosition>)
                 substate = {{"kind", "choice-selection"}};
+            else if constexpr (std::is_same_v<T, SceneActivityPreEntryPosition>)
+                substate = {{"kind", "activity-pre-entry"}};
             else
                 substate = {{"kind", "choice-effects"},
                             {"option", value.option.text()},
@@ -431,6 +433,10 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohma
         if (!completed_id || !after_id)
             return std::nullopt;
         decoded = SceneAutosavePendingPosition{std::move(*completed_id), std::move(after_id.value)};
+    } else if (*name == "activity-pre-entry") {
+        if (!d.object(*substate, sub, {"kind"}) || !next_id.value)
+            return std::nullopt;
+        decoded = SceneActivityPreEntryPosition{};
     } else if (*name == "choice-selection") {
         d.object(*substate, sub, {"kind"});
         decoded = SceneChoiceSelectionPosition{};
@@ -1541,6 +1547,11 @@ decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer
         }
         return std::optional<SavedFlowBlocker>(
             SavedDurationBlocker{{*owner_id}, std::chrono::milliseconds(*duration)});
+    }
+    if (*name == "stage-activity") {
+        d.error(k_variant, "An active Stage Activity cannot appear in a saved Flow.",
+                child(pointer, "kind"));
+        return std::nullopt;
     }
     d.error(k_variant, "Unknown blocker kind '" + *name + "'.", child(pointer, "kind"));
     return std::nullopt;

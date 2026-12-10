@@ -83,6 +83,10 @@ save_blocker(const SavedFrameMap& frame_ids, const std::optional<FlowBlocker>& b
         return Result<std::optional<SavedFlowBlocker>, Diagnostics>::failure(
             Diagnostics{Diagnostic{.code = "save.audio_blocker_active",
                                    .message = "An active audio operation is not serializable"}});
+    if (std::holds_alternative<StageActivityFlowBlocker>(*blocker))
+        return Result<std::optional<SavedFlowBlocker>, Diagnostics>::failure(
+            Diagnostics{Diagnostic{.code = "save.stage_activity_active",
+                                   .message = "An active Stage Activity is not serializable"}});
     return Result<std::optional<SavedFlowBlocker>, Diagnostics>::failure(
         Diagnostics{Diagnostic{.code = "save.opaque_script_suspension",
                                .message = "Opaque Lua coroutine suspension is not serializable"}});
@@ -333,9 +337,11 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                                 "Detached Lua coroutine suspension is not serializable");
         if (detached.context.blocker &&
             (std::holds_alternative<PresentationFlowBlocker>(*detached.context.blocker) ||
-             std::holds_alternative<AudioFlowBlocker>(*detached.context.blocker)))
+             std::holds_alternative<AudioFlowBlocker>(*detached.context.blocker) ||
+             std::holds_alternative<StageActivityFlowBlocker>(*detached.context.blocker)))
             add_preflight_error(diagnostics, "save.detached_causal_operation_active",
-                                "Detached causal presentation/audio work is not reconstructible");
+                                "Detached causal presentation, audio or activity work is not "
+                                "reconstructible");
     }
     if (!diagnostics.empty())
         return Result<SaveState, Diagnostics>::failure(std::move(diagnostics));

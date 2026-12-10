@@ -2430,14 +2430,65 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         const SpatialDefinitions empty_spatial;
         const auto* authored = project.spatial();
         std::vector<DesiredMountedStage> active_mounts;
+        std::optional<StageSnapshot::Activity> activity;
+        if (state.blocker()) {
+            if (const auto* blocker = std::get_if<StageActivityFlowBlocker>(&*state.blocker())) {
+                const auto* frame = state.flow_stack().empty()
+                                        ? nullptr
+                                        : std::get_if<SceneFrame>(&state.flow_stack().back());
+                const auto* scene = frame ? project.find_scene(frame->scene) : nullptr;
+                if (scene && frame->position.next_step) {
+                    for (const auto& raw : scene->program.instructions) {
+                        const auto* instruction =
+                            std::get_if<compiled::RunStageActivityInstruction>(&raw);
+                        if (!instruction || instruction->id != *frame->position.next_step)
+                            continue;
+                        StageMountKey key{
+                            ScenePresentationOwner{frame->frame_id, frame->scene},
+                            StageMountSlotId::create("activity-" +
+                                                     std::to_string(blocker->handle.number()))
+                                .value()};
+                        // Authored Scene slots are not reserved for transient activities.
+                        // Find a distinct slot without changing any durable mount identity.
+                        const auto activity_slot = key.slot.text();
+                        std::size_t suffix = 0;
+                        while (std::ranges::find(state.desired_mounted_stages(), key,
+                                                 &DesiredMountedStage::key) !=
+                               state.desired_mounted_stages().end())
+                            key.slot = StageMountSlotId::create(activity_slot + "-" +
+                                                                std::to_string(++suffix))
+                                           .value();
+                        activity = StageSnapshot::Activity{key, state.presentation_session_id(),
+                                                           blocker->owner, blocker->handle,
+                                                           blocker->inputs};
+                        active_mounts.push_back(
+                            {key, instruction->stage, std::numeric_limits<std::int32_t>::max(),
+                             instruction->bounds.value_or(compiled::NormalizedRect{0, 0, 1, 1}),
+                             true, true, StageDuringModalActivity::Hide,
+                             std::numeric_limits<std::uint64_t>::max()});
+                        break;
+                    }
+                }
+            }
+        }
         for (const auto& mount : state.desired_mounted_stages())
-            if (state.presentation_owner_is_active(mount.key.owner))
-                active_mounts.push_back(mount);
+            if (state.presentation_owner_is_active(mount.key.owner)) {
+                auto effective = mount;
+                if (activity) {
+                    effective.admits_input = false;
+                    if (std::holds_alternative<SessionPresentationOwner>(mount.key.owner) &&
+                        mount.during_modal_activity == StageDuringModalActivity::Hide)
+                        effective.visible = false;
+                }
+                active_mounts.push_back(std::move(effective));
+            }
         auto candidate = RoomStageProjection::prepare(
             stages->previous, project, world, sources, authored ? *authored : empty_spatial,
             state.stage_composition_inputs(), active_mounts);
         if (!candidate)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(candidate.error());
+        if (activity)
+            candidate.value_if()->bind_activity(std::move(*activity));
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());
         if (!desired)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(

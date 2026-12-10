@@ -67,7 +67,8 @@ public:
             const std::set<FeatureResource>& spatial_3d_resources = {},
             std::span<const FeatureDependency> extra_resource_roots = {},
             std::span<const compiled::InteractableDefinition> interactables = {},
-            std::span<const compiled::ArchetypeDefinition> archetypes = {});
+            std::span<const compiled::ArchetypeDefinition> archetypes = {},
+            std::span<const compiled::SceneDefinition> scenes = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }

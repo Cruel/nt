@@ -69,14 +69,15 @@ struct SceneAutosavePendingPosition {
     std::optional<SceneStepId> next_step;
 };
 struct SceneChoiceSelectionPosition {};
+struct SceneActivityPreEntryPosition {};
 struct SceneChoiceEffectPosition {
     SceneChoiceOptionId option;
     std::size_t next_effect = 0;
     bool awaiting_completion = false;
 };
-using SceneStepSubstate =
-    std::variant<SceneStepReady, SceneInstructionCompletionPosition, SceneAutosavePendingPosition,
-                 SceneChoiceSelectionPosition, SceneChoiceEffectPosition>;
+using SceneStepSubstate = std::variant<SceneStepReady, SceneInstructionCompletionPosition,
+                                       SceneAutosavePendingPosition, SceneChoiceSelectionPosition,
+                                       SceneChoiceEffectPosition, SceneActivityPreEntryPosition>;
 struct SceneFramePosition {
     std::optional<SceneStepId> next_step;
     SceneStepSubstate substate = SceneStepReady{};
@@ -308,20 +309,23 @@ struct InputFlowBlockerTag;
 struct DurationFlowBlockerTag;
 struct PresentationFlowBlockerTag;
 struct AudioFlowBlockerTag;
+struct StageActivityFlowBlockerTag;
 using InputFlowBlockerHandle = FlowBlockerHandle<InputFlowBlockerTag>;
 using DurationFlowBlockerHandle = FlowBlockerHandle<DurationFlowBlockerTag>;
 using PresentationFlowBlockerHandle = FlowBlockerHandle<PresentationFlowBlockerTag>;
 using AudioFlowBlockerHandle = FlowBlockerHandle<AudioFlowBlockerTag>;
+using StageActivityFlowBlockerHandle = FlowBlockerHandle<StageActivityFlowBlockerTag>;
 using AnyFlowBlockerHandle =
     std::variant<InputFlowBlockerHandle, DurationFlowBlockerHandle, PresentationFlowBlockerHandle,
-                 AudioFlowBlockerHandle, ScriptInvocationHandle>;
+                 AudioFlowBlockerHandle, ScriptInvocationHandle, StageActivityFlowBlockerHandle>;
 
 enum class FlowBlockerKind : std::uint8_t {
     Input,
     Duration,
     Presentation,
     Audio,
-    Script
+    Script,
+    StageActivity
 };
 struct InputFlowBlocker {
     FlowFrameId owner;
@@ -344,8 +348,13 @@ struct ScriptFlowBlocker {
     FlowFrameId owner;
     ScriptInvocationHandle handle;
 };
+struct StageActivityFlowBlocker {
+    FlowFrameId owner;
+    StageActivityFlowBlockerHandle handle;
+    CompositionInputs inputs;
+};
 using FlowBlocker = std::variant<InputFlowBlocker, DurationFlowBlocker, PresentationFlowBlocker,
-                                 AudioFlowBlocker, ScriptFlowBlocker>;
+                                 AudioFlowBlocker, ScriptFlowBlocker, StageActivityFlowBlocker>;
 
 [[nodiscard]] const FlowFrameId& flow_blocker_owner(const FlowBlocker& blocker) noexcept;
 [[nodiscard]] AnyFlowBlockerHandle flow_blocker_handle(const FlowBlocker& blocker);

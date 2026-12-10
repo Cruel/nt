@@ -3,6 +3,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
 #include <memory>
@@ -33,6 +34,15 @@ public:
     }
     void set_locale(std::string_view locale) noexcept { m_locale = locale; }
     void retire() noexcept;
+    [[nodiscard]] const core::StageActivityContract* activity_contract() const;
+    [[nodiscard]] const core::CompositionInputs* activity_inputs() const;
+    [[nodiscard]] bool finish_activity(std::string outcome,
+                                       std::optional<core::CompositionValue> payload);
+    [[nodiscard]] bool cancel_activity();
+    [[nodiscard]] std::optional<core::CompleteStageActivityInput> take_activity_completion()
+    {
+        return std::exchange(m_activity_completion, std::nullopt);
+    }
     [[nodiscard]] core::StageOccurrenceId owner() const noexcept { return m_owner; }
     [[nodiscard]] const ControllerSamples& samples() const noexcept { return m_writes; }
     [[nodiscard]] const core::MountedStageNode* resolve(core::StageOccurrenceId id) const;
@@ -100,6 +110,7 @@ private:
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;
     std::string_view m_locale;
     std::shared_ptr<runtime::ControllerCommandBatch> m_batch;
+    std::optional<core::CompleteStageActivityInput> m_activity_completion;
     ControllerSamples m_writes;
     std::set<core::StageControllerKey> m_held;
     std::optional<Vec2> m_pointer;

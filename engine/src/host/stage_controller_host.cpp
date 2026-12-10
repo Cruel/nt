@@ -84,6 +84,7 @@ StageControllerHost::initialize(const core::CompiledProject& project,
 void StageControllerHost::reset() noexcept
 {
     m_capture.reset();
+    m_activity_mount.reset();
     for (auto& [_, occurrence] : m_occurrences)
         occurrence.context->retire();
     m_occurrences.clear();
@@ -104,15 +105,20 @@ std::optional<bool> StageControllerHost::invoke(
     bool read_only, std::string_view callback, std::string_view args,
     StageControllerFrameResult& result)
 {
-    if (occurrence.faulted)
+    if (occurrence.faulted || occurrence.activity_settled || result.activity_completion)
         return std::nullopt;
     const auto& attachment = occurrence.attachment;
+    const bool primary = snapshot.activity && node.key.mount == snapshot.activity->mount &&
+                         attachment.activity_contract &&
+                         node.key.address.composition_instances.empty();
     std::string source =
         "(function() local entry = import(" + lua_literal(attachment.script.text()) + ")\n";
     source += "local callback = entry." + std::string(callback) + "\n";
     source += "if callback == nil then return false end; assert(type(callback) == 'function'); "
               "return callback(__nt_controller_ctx";
-    if (!args.empty()) {
+    if (primary && callback == "on_mount") {
+        source += ", __nt_controller_ctx.inputs";
+    } else if (!args.empty()) {
         source += ", ";
         source += args;
     }
@@ -128,19 +134,39 @@ std::optional<bool> StageControllerHost::invoke(
          .result_kind = runtime::ScriptInvocationResultKind::Boolean,
          .asset_path = std::nullopt},
         issuer,
-        read_only ? std::nullopt
-                  : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
+        (read_only || snapshot.activity)
+            ? std::nullopt
+            : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
         occurrence.context, &snapshot, &samples);
     if (!invoked) {
         occurrence.faulted = true;
         if (m_capture && m_capture->owner == node.occurrence)
             m_capture.reset();
         occurrence.context->retire();
+        if (primary) {
+            result.activity_completion =
+                core::CompleteStageActivityInput{snapshot.activity->session,
+                                                 snapshot.activity->owner,
+                                                 snapshot.activity->handle,
+                                                 core::StageActivitySettlement::Faulted,
+                                                 {},
+                                                 {},
+                                                 {}};
+            occurrence.activity_settled = true;
+            clear_input();
+        }
         result.diagnostics.push_back(controller_diagnostic(
             node, attachment, "stage.controller_fault", invoked.error().message));
         return std::nullopt;
     }
     auto& value = invoked.value();
+    if (auto terminal = occurrence.context->take_activity_completion()) {
+        if (primary) {
+            result.activity_completion = std::move(terminal);
+            occurrence.activity_settled = true;
+            clear_input();
+        }
+    }
     if (value.batch && !value.batch->commands.empty())
         result.batches.push_back(std::move(*value.batch));
     const auto* completed = std::get_if<runtime::ScriptInvocationCompleted>(&value.outcome);
@@ -155,6 +181,12 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                              const core::StageEvaluationSamples& base, bool read_only)
 {
     StageControllerFrameResult result;
+    const auto activity_mount =
+        snapshot.activity ? std::optional{snapshot.activity->mount} : std::nullopt;
+    if (m_activity_mount != activity_mount) {
+        clear_input();
+        m_activity_mount = activity_mount;
+    }
     std::set<core::StageOccurrenceId> live;
     struct Entry {
         const core::MountedStageNode* node;
@@ -223,7 +255,23 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                     node, attachment, "stage.controller_fault", environment.error().message));
         }
         auto& occurrence = found->second;
-        if (occurrence.faulted)
+        if (occurrence.faulted) {
+            if (snapshot.activity && node.key.mount == snapshot.activity->mount &&
+                attachment.activity_contract && node.key.address.composition_instances.empty() &&
+                !occurrence.activity_settled) {
+                result.activity_completion =
+                    core::CompleteStageActivityInput{snapshot.activity->session,
+                                                     snapshot.activity->owner,
+                                                     snapshot.activity->handle,
+                                                     core::StageActivitySettlement::Faulted,
+                                                     {},
+                                                     {},
+                                                     {}};
+                occurrence.activity_settled = true;
+            }
+            continue;
+        }
+        if (occurrence.activity_settled || result.activity_completion)
             continue;
         if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
@@ -236,10 +284,12 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         const auto before = result.batches.size();
         const auto schedule =
             occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
-        for (std::uint32_t step = 0; step < schedule.fixed_steps && !occurrence.faulted; ++step)
+        for (std::uint32_t step = 0;
+             step < schedule.fixed_steps && !occurrence.faulted && !result.activity_completion;
+             ++step)
             (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_fixed_update",
                          seconds(schedule.fixed_delta), result);
-        if (!occurrence.faulted && schedule.frame_delta.count() > 0)
+        if (!occurrence.faulted && !result.activity_completion && schedule.frame_delta.count() > 0)
             (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_update",
                          seconds(schedule.frame_delta), result);
         if (occurrence.faulted)
@@ -383,6 +433,41 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
         return result;
     const bool escape =
         key == core::StageControllerKey::Escape || key == core::StageControllerKey::GamepadEast;
+    if (escape && snapshot.activity) {
+        for (const auto& stage : snapshot.stages) {
+            if (stage.key != snapshot.activity->mount)
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto found = m_occurrences.find(node.occurrence);
+                if (found == m_occurrences.end() || !node.key.address.composition_instances.empty())
+                    continue;
+                auto& occurrence = found->second;
+                if (!occurrence.attachment.activity_contract)
+                    continue;
+                if (occurrence.attachment.escape_behavior ==
+                    core::StageControllerEscapeBehavior::CancelActivity) {
+                    result.consumed = true;
+                    if (down && !occurrence.faulted && !occurrence.activity_settled &&
+                        occurrence.attachment.activity_contract->allow_cancel) {
+                        result.activity_completion = core::CompleteStageActivityInput{
+                            snapshot.activity->session,
+                            snapshot.activity->owner,
+                            snapshot.activity->handle,
+                            core::StageActivitySettlement::Cancelled,
+                            {},
+                            {},
+                            {}};
+                        occurrence.activity_settled = true;
+                        clear_input();
+                    }
+                    return result;
+                }
+                if (occurrence.attachment.escape_behavior ==
+                    core::StageControllerEscapeBehavior::ShellPause)
+                    return result;
+            }
+        }
+    }
     std::vector<const core::MountedStageNode*> recipients;
     // Stage stack is bottom-to-top and nodes are parent-first. Reverse both
     // traversals so inner controllers and top overlays have first refusal.
@@ -416,11 +501,13 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
                                down ? "on_key_down" : "on_key_up",
                                lua_literal(core::stage_controller_key_name(key)), result);
         rebuild_samples(snapshot);
-        if (consumed && (*consumed || escape)) {
+        if (result.activity_completion || (consumed && (*consumed || escape))) {
             result.consumed = true;
             break;
         }
     }
+    if (snapshot.activity && !escape)
+        result.consumed = true;
     return result;
 }
 
@@ -431,6 +518,7 @@ StageControllerFrameResult StageControllerHost::route_pointer(
     bool read_only)
 {
     StageControllerFrameResult result;
+    result.consumed = snapshot.activity.has_value() && event.admitted;
     if (!event.admitted || event.kind == WorldPointerEventKind::Cancel) {
         clear_input();
         return result;
@@ -497,8 +585,10 @@ StageControllerFrameResult StageControllerHost::route_pointer(
         result.consumed = true;
         return result;
     }
-    if (!hit)
+    if (!hit) {
+        result.consumed = snapshot.activity.has_value();
         return result;
+    }
     for (const auto& stage : snapshot.stages) {
         if (!admits_input(snapshot, stage))
             continue;
@@ -521,8 +611,8 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                                        callback, args(hit->region), result);
                 rebuild_samples(snapshot);
                 samples.controllers = m_samples;
-                if (consumed.value_or(false)) {
-                    if (down)
+                if (result.activity_completion || consumed.value_or(false)) {
+                    if (down && !result.activity_completion)
                         m_capture = PointerCapture{node->occurrence, hit->node, hit->region,
                                                    event.pointer_id, touch,     event.primary};
                     result.consumed = true;

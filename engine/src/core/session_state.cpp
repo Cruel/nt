@@ -55,6 +55,8 @@ FlowBlockerKind flow_blocker_kind(const FlowBlocker& blocker) noexcept
                 return FlowBlockerKind::Presentation;
             else if constexpr (std::is_same_v<T, AudioFlowBlocker>)
                 return FlowBlockerKind::Audio;
+            else if constexpr (std::is_same_v<T, StageActivityFlowBlocker>)
+                return FlowBlockerKind::StageActivity;
             else
                 return FlowBlockerKind::Script;
         },

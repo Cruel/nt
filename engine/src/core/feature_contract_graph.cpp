@@ -434,7 +434,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     const CompositionAssetKinds* assets, const std::set<FeatureResource>& spatial_3d_resources,
     std::span<const FeatureDependency> extra_resource_roots,
     std::span<const compiled::InteractableDefinition> interactables,
-    std::span<const compiled::ArchetypeDefinition> archetypes)
+    std::span<const compiled::ArchetypeDefinition> archetypes,
+    std::span<const compiled::SceneDefinition> scenes)
 {
     FeatureContractGraph graph;
     if (assets)
@@ -874,6 +875,22 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
     }
+    // Activity Stages and typed literal inputs are package roots even when no
+    // Room or Session mount refers to them. Actual evaluated inputs are
+    // admitted at the mounted candidate boundary, below.
+    for (const auto& scene : scenes)
+        for (const auto& instruction : scene.program.instructions)
+            if (const auto* activity =
+                    std::get_if<compiled::RunStageActivityInstruction>(&instruction)) {
+                declared.emplace_back(activity->stage);
+                std::set<FeatureDependency> operands;
+                for (const auto& [name, source] : activity->inputs) {
+                    (void)name;
+                    if (const auto* literal = std::get_if<CompositionValue>(&source))
+                        append_composition_value(operands, *literal);
+                }
+                declared.insert(declared.end(), operands.begin(), operands.end());
+            }
     graph.m_package_roots = declared;
     declared.insert(declared.end(), extra_resource_roots.begin(), extra_resource_roots.end());
     auto closure = graph.closure(declared);
@@ -1023,6 +1040,11 @@ Result<FeatureClosure, Diagnostics>
 FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
 {
     Node effective;
+    if (snapshot.activity)
+        for (const auto& [name, value] : snapshot.activity->inputs) {
+            (void)name;
+            append_composition_value(effective.edges, value);
+        }
     FeatureClosure identities;
     for (const auto& stage : snapshot.stages) {
         // Legacy Room lowering is not an authored Stage root.

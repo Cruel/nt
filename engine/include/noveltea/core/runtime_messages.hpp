@@ -509,6 +509,45 @@ struct AcknowledgeAudioTerminationInput {
     AudioOperationId operation;
     auto operator<=>(const AcknowledgeAudioTerminationInput&) const = default;
 };
+enum class StageActivitySettlement : std::uint8_t {
+    Finished,
+    Cancelled,
+    Faulted
+};
+struct CompleteStageActivityInput {
+    PresentationSessionId session;
+    FlowFrameId owner;
+    StageActivityFlowBlockerHandle handle;
+    StageActivitySettlement settlement;
+    std::string outcome;
+    std::optional<CompositionValue> payload;
+    std::optional<CompositionInputs> expect_inputs;
+    bool operator==(const CompleteStageActivityInput&) const = default;
+};
+// A semantic playback step binds to the currently active activity, never a persisted handle.
+struct MockStageActivityOutcomeInput {
+    std::string outcome;
+    std::optional<CompositionValue> payload;
+    std::optional<CompositionInputs> expect_inputs;
+    bool operator==(const MockStageActivityOutcomeInput&) const = default;
+};
+// Replay rebinds the accepted semantic settlement to the new session's live
+// invocation. Raw session/frame/blocker identities never enter the recording.
+struct ReplayStageActivityOutcomeInput {
+    std::size_t ordinal;
+    SceneId scene;
+    SceneStepId step;
+    StageActivitySettlement settlement;
+    std::string outcome;
+    std::optional<CompositionValue> payload;
+    CompositionInputs expect_inputs;
+    bool operator==(const ReplayStageActivityOutcomeInput&) const = default;
+};
+struct RecordedStageActivityOutcome {
+    std::size_t step_index;
+    ReplayStageActivityOutcomeInput input;
+    bool operator==(const RecordedStageActivityOutcome&) const = default;
+};
 using RuntimeInputMessage = std::variant<
     StartRuntimeInput, StopRuntimeInput, ResetRuntimeInput, AdvanceTimeInput, ContinueInput,
     FastForwardInput, AdvanceDialogueRevealInput, SelectSceneChoiceInput, SelectDialogueChoiceInput,
@@ -521,7 +560,8 @@ using RuntimeInputMessage = std::variant<
     ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
     BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
-    CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput>;
+    CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput,
+    CompleteStageActivityInput, MockStageActivityOutcomeInput, ReplayStageActivityOutcomeInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

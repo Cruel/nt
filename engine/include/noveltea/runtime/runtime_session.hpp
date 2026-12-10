@@ -108,6 +108,11 @@ public:
     {
         return m_controller_replay_position;
     }
+    [[nodiscard]] const std::vector<core::RecordedStageActivityOutcome>&
+    recorded_stage_activity_outcomes() const noexcept
+    {
+        return m_recorded_stage_activity_outcomes;
+    }
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
 private:
@@ -332,6 +337,7 @@ private:
     std::chrono::milliseconds m_transaction_elapsed{0};
     RuntimeBudgetOutcome m_transaction_budget_outcome;
     bool m_dispatch_active = false;
+    bool m_activity_preentry_boundary = false;
     bool m_force_publication = false;
     std::optional<RuntimePublication> m_current_publication;
     core::LogicalStageMotionClock m_logical_clock;
@@ -359,6 +365,8 @@ private:
     std::size_t m_controller_replay_position = 0;
     ControllerReplayLineage m_controller_replay_lineage;
     std::vector<core::RecordedControllerBatch> m_recorded_controller_batches;
+    std::vector<core::RecordedStageActivityOutcome> m_recorded_stage_activity_outcomes;
+    std::size_t m_activity_replay_position = 0;
     std::optional<PendingControllerRecording> m_pending_controller_recording;
     core::EffectiveGameplayPause m_effective_gameplay_pause;
     std::size_t m_playback_step = 0;

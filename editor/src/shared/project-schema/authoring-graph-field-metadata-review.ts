@@ -385,6 +385,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:stage|bounds|visible|admitsInput|duringModalActivity)(?:\/|$)/,
     OWNER,
   ],
+  // #754: activity branches and payload bindings belong to the owning Scene program.
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:outcomes|onCancel|onFault)(?:\/|$)/, OWNER],
   // #91 replaces the provisional Character pose/expression sprite pair with named Presentation
   // Profiles, ordered Layers, profile-local Poses, semantic Expression overrides, and optional
   // Appearance at the preserved authoring schema version. These fields all contribute to the
@@ -473,6 +475,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/tests\/\*\/data\/(?:steps\/\*\/expectations|finalExpectations)(?:\/|$)/, NONE],
   // #751 adds a test-only pre-action assertion; it has no runtime compilation effect.
   [/^\/tests\/\*\/data\/steps\/\*\/verifyClickable$/, NONE],
+  // #754 mocks assert evaluated inputs and outcomes but do not contribute runtime dependencies.
+  [/^\/tests\/\*\/data\/steps\/\*\/stageActivityOutcome(?:\/|$)/, NONE],
   // Semantic custom-Mount UI-test addressing is tooling-only and contributes no Project graph edge.
   [/^\/tests\/\*\/data\/steps\/\*\/uiClick\/mountInstanceId$/, NONE],
   [/^\/shaders\/\*\/data\/samplers\/\*\/binding$/, OWNER],
@@ -1873,13 +1877,13 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     prefetchHints: 'b985056c',
     project: 'da3be83d',
     rooms: '27a2ae70',
-    scenes: 'ea7192e2',
+    scenes: 'd981ad97',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
     settings: '2f074f5f',
     stages: '7b96d6a7',
-    tests: '2562a2ef',
+    tests: '84724de4',
     traits: '371bbceb',
     typography: '7fd73b83',
     undefinedInteractionProgram: 'e3b26e9c',
