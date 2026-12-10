@@ -1,7 +1,7 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
-**Status:** Active — Phases 1 and 2 accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`. ADR 0005 is accepted. Phase 3 (`#718`, `#719`–`#725`) implementation is complete (final platform/exhaustive gate tracked in `#741`, ADR `0007` proposed). Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`#727`, `#728`–`#736`) is accepted at implementation revision `c48bbc6de` with its [certification ledger](../../architecture/certifications/room-stage-certification.md) and ADR `0008` accepted. Phase 4 (`#748`, `#749`–`#756`, ADR `0010` proposed) is specified, ticketed, and unblocked.
-**Last updated:** 2026-12-09 (Room–Stage milestone accepted at `c48bbc6de`; Phase 4 unblocked; earlier phase evidence retains its original revisions).
+**Status:** Active — Phases 1 and 2 accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`. ADR 0005 is accepted. Phase 3 (`#718`, `#719`–`#725`) implementation is complete (final platform/exhaustive gate tracked in `#741`, ADR `0007` proposed). Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`#727`, `#728`–`#736`) is accepted at implementation revision `c48bbc6de` with its [certification ledger](../../architecture/certifications/room-stage-certification.md) and ADR `0008` accepted. Phase 4 (`#748`, `#749`–`#756`, ADR `0010` accepted) is accepted at implementation revision `8e3519b0c` under the [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md); remaining full qualification is tracked by non-blocking `#757`.
+**Last updated:** 2026-12-10 (Phase 4 accepted under reduced certification scope; earlier phase evidence retains its original revisions).
 
 **Integration branch:** `refactor/spatial-presentation` is the long-lived base for the entire roadmap, including subsequent phases and the 3D track. Base implementation work on it and integrate independently green slices back into it. Phase acceptance closes the corresponding tracker issues and records the certified revision on this branch; it does not automatically merge the refactor into `master`. Keep `master` stable; promotion of the refactor to `master` requires a separate explicit decision.
 
@@ -83,7 +83,7 @@ flowchart LR
 
     RS["<b>Room–Stage — ACCEPTED (#727/#736)</b><br/>Inline Stages · Continuity · Reachability<br/>Unified Masks · Drop Surfaces<br/>Transition Materials &amp; Legacy Retirement"]:::done
 
-    P4["<b>Phase 4 — SPECIFIED (#748)</b><br/>Stage Controller · DesiredMountedStage<br/>Modal Stage Activity · Mock Outcomes<br/>CPU Spatial Clickability (#749–#756)"]:::next
+    P4["<b>Phase 4 — ACCEPTED (#748/#756)</b><br/>Stage Controller · DesiredMountedStage<br/>Modal Stage Activity · Mock Outcomes<br/>CPU Spatial Clickability (#749–#756)"]:::done
 
     T3D["<b>3D & Rich-Media Track — PARALLEL AFTER CLEANUP</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>3D AudioSource · Spine / Live2D Modules"]:::next
 
@@ -245,7 +245,7 @@ flowchart LR
 
 ### Phase 4 — Mount-Owned `Stage Controller`s, Modal `Stage Activity` Contracts, Session-Mounted Stages & Spatial Clickability Verification (`Cruel/nt#748`)
 
-**Status:** Specified (`#748`, `#749`–`#756`) and documented in `docs/adr/0010-stage-controllers-and-activities.md` (proposed) and `CONTEXT.md`. The Room–Stage milestone certification gate (`#736`) has been satisfied on `refactor/spatial-presentation`; implementation may proceed.
+**Status:** Accepted (`#748`, `#749`–`#756`) under the maintainer-approved [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md) on `refactor/spatial-presentation` at implementation revision `8e3519b0c`. ADR `0010` is accepted. Remaining full native and matched-host qualification is tracked by non-blocking `#757`; Phase 5 implementation may proceed.
 
 **Primary Goals:**
 1. Promote the Phase 1 `#660` internal Lua ergonomics probe into a general-purpose, mount-owned **`Stage Controller`** attachment powering persistent cross-Room 2D/3D gameplay features (such as an interactive `World3D` corner compass), reusable `Composition` widgets, and modal interactive sequences—retiring `tests/script/stage_lua_probe.hpp`.

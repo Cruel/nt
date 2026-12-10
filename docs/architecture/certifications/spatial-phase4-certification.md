@@ -1,6 +1,6 @@
 # Phase 4 spatial presentation certification (#756)
 
-Status: **In progress — not certified.** ADR 0010 remains proposed. This ledger distinguishes implementation checks from clean-revision certification; a passing implementation test is not sufficient to close the milestone.
+Status: **Accepted (2026-12-10) under maintainer-approved reduced certification scope.** Implementation revision `8e3519b0c26ae1ef733f1d6f738e4ee0bf5dfe9f`; timing recheck recorded at `6f3902903`. ADR 0010 accepted; full native and formal matched-host qualification deferred to non-blocking follow-up `#757`. This ledger distinguishes passing implementation evidence from unexecuted formal qualification.
 
 ## Implementation evidence
 
@@ -161,6 +161,6 @@ At the maintainer's request, repeated both pinned workloads with the same benchm
 
 The initial smoke timing concern did not reproduce. All four rechecked timing values satisfy the numerical tolerances against the historical ledger. This is strong scoped evidence, not a formal matched-host gate pass: the original historical raw files remain unavailable, the existing benchmark identifies its tracked source as dirty, and the diagnostic counter run remains 30 frames per workload. No acceptance thresholds changed.
 
-## Remaining certification matrix
+## Accepted exceptions and deferred qualification
 
-All six invariance axes have functional witnesses above; the dedicated native illegal persisted Activity-blocker and finite-operation Skip test executions were not repeated after the build directory was cleared. The full native build/quick lane, exact clean-revision consolidation and fresh matched-host timing remain unverified. The maintainer's request to omit lengthy suites is recorded; the separate matched performance acceptance criterion is not silently waived. Feature Lab remains unchanged; prior 43/43 passing evidence is retained. ADR 0010 remains proposed and #756 remains the owner of the outstanding certification unless the maintainer explicitly reconciles that gate. Do not present the scoped smoke test as full V2 certification.
+All six invariance axes have functional witnesses above; the dedicated native illegal persisted Activity-blocker and finite-operation Skip test executions were not repeated after the build directory was cleared. The full native build/quick lane, exact clean-revision consolidation and fresh matched-host timing remain unverified. Feature Lab remains unchanged; prior 43/43 passing evidence is retained. Following the passing three-by-300-frame timing recheck, the maintainer approved closing #756 on this reduced scope. ADR 0010 is accepted; #757 owns the remaining qualification, including those native witnesses, clean-revision evidence and the unchanged formal matched-host comparator. #757 does not block Phase 5. The scoped smoke test and timing recheck are not a full V2 certification pass.

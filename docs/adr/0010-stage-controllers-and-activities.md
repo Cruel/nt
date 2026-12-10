@@ -1,6 +1,6 @@
 # Mount-Owned Stage Controllers, Modal Stage Activities, Session-Mounted Stages, and Spatial Clickability Verification
 
-Status: proposed (Phase 4 spatial presentation runtime; follows Room–Stage ownership in ADR `0008`).
+Status: accepted (2026-12-10; Phase 4 spatial presentation runtime; follows Room–Stage ownership in ADR `0008`). Functional acceptance under the maintainer-approved reduced certification scope in [the Phase 4 ledger](../architecture/certifications/spatial-phase4-certification.md); remaining full native and matched-host qualification is tracked by `#757`.
 
 ## Decision
 
