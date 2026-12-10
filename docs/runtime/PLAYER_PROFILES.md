@@ -65,6 +65,25 @@ Compiled declarations validate Message and Asset references and property
 defaults. Projects omitting these fields retain their existing wire and Save
 Contract behavior.
 
+Profile Conditions and Gameplay Commands use the declared IDs directly:
+
+```json
+{"kind":"profile-unlocked","unlockId":"ending","unlocked":true}
+{"kind":"profile-property","propertyId":"count","operator":"greater","value":0}
+{"id":"unlock","kind":"unlock-profile-entry","unlockId":"ending"}
+{"id":"set","kind":"set-profile-property","propertyId":"count","value":1}
+{"id":"clear","kind":"clear-profile-property","propertyId":"count"}
+```
+
+`unlocked` defaults to true. Equality and inequality support all compatible
+State Shapes; ordered comparisons require non-null numbers or strings.
+Unknown IDs and incompatible literal values are rejected by the compiled
+project validator. Clearing restores the declared default rather than deleting
+the property. Immediate command batches validate against their own staged
+profile snapshot, including conditions that read earlier writes in that batch.
+Flow prediction treats profile conditions as unknown and invalidates cached
+condition facts at profile mutations rather than assuming a future value.
+
 ## Browser persistence
 
 Successful player save-slot writes mark the IDBFS mount dirty. The bridge
@@ -103,7 +122,7 @@ concern; Continue is the semantic advance emitted by the final-page UI.
 The repository and runtime transaction boundary are implemented; the
 production player has not yet been bound to a per-profile repository.
 Authored `seenTracking`/`seenKey` lowering, automatic and skip integration
-certification, profile Conditions and Gameplay Commands, Lua capabilities,
+certification, Lua capabilities,
 shell commands, RmlUi projection, host profile switching, and profile and
 settings IDBFS observers remain under #759. No change to the Save Contract
 hash is required by the repository.

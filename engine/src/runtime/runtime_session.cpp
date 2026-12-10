@@ -443,6 +443,7 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
       m_owner_thread(std::this_thread::get_id())
 {
     m_scripts.set_runtime_locale(m_runtime_locale);
+    m_kernel->bind_profile(m_profile);
     m_kernel->gateway().bind_services(this);
     m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
         if (!m_logical_stage_snapshot || m_pending_operation_publication)

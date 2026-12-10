@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { compileCondition } from '../../shared/authoring-condition-lowering';
+import { compileGameplayCommand } from '../../shared/authoring-compiler-dialogue-interaction-lowering';
+import { validateCondition } from '../../shared/project-schema/authoring-condition-validation';
+import {
+  compiledConditionSchema,
+  compiledGameplayCommandSchema,
+} from '../../shared/project-schema/compiled-project';
 import {
   FOCUSED_EDITOR_DOCUMENT_LIMITS,
   FOCUSED_PREVIEW_RESOURCE_LIMITS,
@@ -24,7 +31,11 @@ import {
   luaExplicitDependenciesSchema,
   validateLuaExplicitFallbackOwner,
 } from '../../shared/project-schema/authoring-lua-analysis';
-import { conditionSchema, textSourceSchema } from '../../shared/project-schema/authoring-flow';
+import {
+  conditionSchema,
+  gameplayCommandSchema,
+  textSourceSchema,
+} from '../../shared/project-schema/authoring-flow';
 import { defaultRoomData, roomDataSchema } from '../../shared/project-schema/authoring-rooms';
 import {
   focusedRoomLayoutDefinitionSchema,
@@ -66,6 +77,45 @@ describe('shared contracts characterization', () => {
         authoringProjectSchema.safeParse({ ...authored, profileProperties: { count: shape } })
           .success,
       ).toBe(false);
+    }
+  });
+  it('lowers profile conditions and commands without interpreting persistent values as references', () => {
+    const project = authoringProjectSchema.parse({
+      ...createAuthoringProject({ id: 'profile-test', name: 'Profiles' }),
+      unlocks: { ending: { kind: 'ending' } },
+      profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
+    });
+    for (const value of [
+      { kind: 'profile-unlocked', unlockId: 'ending' },
+      { kind: 'profile-property', propertyId: 'count', operator: 'greater', value: 1 },
+    ]) {
+      const condition = conditionSchema.parse(value);
+      expect(validateCondition(project, condition, '/condition')).toEqual([]);
+      expect(compiledConditionSchema.parse(compileCondition(condition))).toEqual(condition);
+    }
+    for (const value of [
+      { kind: 'profile-unlocked', unlockId: 'unknown' },
+      { kind: 'profile-property', propertyId: 'count', operator: 'equal', value: 'wrong' },
+    ]) {
+      expect(validateCondition(project, conditionSchema.parse(value), '/condition')).not.toEqual(
+        [],
+      );
+    }
+    for (const value of [
+      { id: 'unlock', kind: 'unlock-profile-entry', unlockId: 'ending' },
+      { id: 'set', kind: 'set-profile-property', propertyId: 'count', value: 2 },
+      { id: 'clear', kind: 'clear-profile-property', propertyId: 'count' },
+      {
+        id: 'structured',
+        kind: 'set-profile-property',
+        propertyId: 'data',
+        value: { nested: [1, { id: 'literal' }] },
+      },
+    ]) {
+      const command = gameplayCommandSchema.parse(value);
+      expect(
+        compiledGameplayCommandSchema.parse(compileGameplayCommand(project, command, '/command')),
+      ).toEqual(command);
     }
   });
   it('keeps focused limits and shader variants closed and in native parity', () => {

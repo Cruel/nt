@@ -12,6 +12,9 @@ import {
   type MaterialApplication,
 } from './authoring-material-applications';
 import { withSchemaDocumentation } from './schema-documentation';
+import { layoutPersistableValueSchema, type LayoutPersistableValue } from './persistable-value';
+
+export { layoutPersistableValueSchema, type LayoutPersistableValue } from './persistable-value';
 
 export const layoutKindValues = ['document', 'fragment'] as const;
 
@@ -59,13 +62,6 @@ export type LayoutPreviewBackground = (typeof layoutPreviewBackgroundValues)[num
 export type LayoutScaleInheritance = (typeof layoutScaleInheritanceValues)[number];
 export type LayoutContractValueType = (typeof layoutContractValueTypeValues)[number];
 export type LayoutStateShapeType = (typeof layoutStateShapeTypeValues)[number];
-export type LayoutPersistableValue =
-  | null
-  | boolean
-  | number
-  | string
-  | LayoutPersistableValue[]
-  | { [key: string]: LayoutPersistableValue };
 export type LayoutStateShapeData =
   | {
       type: 'boolean' | 'integer' | 'number' | 'string';
@@ -198,7 +194,7 @@ const layoutContractInputSchema = withSchemaDocumentation(
   },
 );
 
-function stateValueMatchesShape(
+export function stateValueMatchesShape(
   shape: LayoutStateShapeData,
   value: LayoutPersistableValue,
 ): boolean {
@@ -219,19 +215,6 @@ function stateValueMatchesShape(
     ([key, field]) => !field.required || Object.prototype.hasOwnProperty.call(object, key),
   );
 }
-
-export const layoutPersistableValueSchema: z.ZodType<LayoutPersistableValue> = z
-  .lazy(() =>
-    z.union([
-      z.null(),
-      z.boolean(),
-      z.number().finite(),
-      z.string(),
-      z.array(layoutPersistableValueSchema),
-      z.record(z.string().min(1), layoutPersistableValueSchema),
-    ]),
-  )
-  .meta({ title: 'LayoutPersistableValue' });
 
 export const layoutStateShapeSchema: z.ZodType<LayoutStateShapeData> = withSchemaDocumentation(
   z

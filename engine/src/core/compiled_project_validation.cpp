@@ -871,6 +871,32 @@ private:
                     else
                         validate_condition(value.condition.front(), path + "/condition",
                                            interaction_slots, command_results);
+                } else if constexpr (std::is_same_v<T, ProfileUnlockedCondition>) {
+                    if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
+                        error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
+                              path + "/unlockId");
+                } else if constexpr (std::is_same_v<T, ProfilePropertyComparison>) {
+                    const auto& properties = m_input.profile_declarations.properties;
+                    const auto declaration = properties.find(value.property_id);
+                    if (declaration == properties.end()) {
+                        error("compiled_project.unknown_profile_property",
+                              "Unknown Profile Property.", path + "/propertyId");
+                    } else {
+                        const auto& shape = declaration->second.shape;
+                        if (!persistable_value_matches(shape, value.value))
+                            error("compiled_project.profile_property_type_mismatch",
+                                  "Comparison value does not match the Profile Property shape.",
+                                  path + "/value");
+                        const bool ordered = value.operation != ValueComparisonOperator::Equal &&
+                                             value.operation != ValueComparisonOperator::NotEqual;
+                        if (ordered && ((shape.type != LayoutStateShapeType::Integer &&
+                                         shape.type != LayoutStateShapeType::Number &&
+                                         shape.type != LayoutStateShapeType::String) ||
+                                        std::holds_alternative<std::monostate>(value.value.value)))
+                            error("compiled_project.invalid_profile_property_operator",
+                                  "Ordered comparison requires a non-null number or string.",
+                                  path + "/operator");
+                    }
                 } else if constexpr (std::is_same_v<T, GlobalPropertyComparison>) {
                     std::visit(
                         [&](const auto& comparison) {
@@ -1906,7 +1932,25 @@ private:
                         if constexpr (std::is_same_v<T, SetGlobalPropertyCommand>)
                             validate_effect(Effect{SetGlobalProperty{value.property, value.value}},
                                             command_path);
-                        else if constexpr (std::is_same_v<T, UnsetGlobalPropertyCommand>) {
+                        else if constexpr (std::is_same_v<T, UnlockProfileEntryCommand>) {
+                            if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
+                                error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
+                                      command_path + "/unlockId");
+                        } else if constexpr (std::is_same_v<T, SetProfilePropertyCommand> ||
+                                             std::is_same_v<T, ClearProfilePropertyCommand>) {
+                            const auto& properties = m_input.profile_declarations.properties;
+                            const auto declaration = properties.find(value.property_id);
+                            if (declaration == properties.end())
+                                error("compiled_project.unknown_profile_property",
+                                      "Unknown Profile Property.", command_path + "/propertyId");
+                            else if constexpr (std::is_same_v<T, SetProfilePropertyCommand>) {
+                                if (!persistable_value_matches(declaration->second.shape,
+                                                               value.value))
+                                    error("compiled_project.profile_property_type_mismatch",
+                                          "Assignment does not match the Profile Property shape.",
+                                          command_path + "/value");
+                            }
+                        } else if constexpr (std::is_same_v<T, UnsetGlobalPropertyCommand>) {
                             const auto* declaration = property(value.property);
                             if (!declaration)
                                 require(m_properties, value.property, "property",

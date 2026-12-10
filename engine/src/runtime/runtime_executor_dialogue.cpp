@@ -273,6 +273,7 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
         auto staged_state = m_state;
         core::FlowExecutor staged_flow(m_project, staged_state);
         core::SharedPrimitiveEvaluator staged_primitives(m_project, staged_state, staged_flow);
+        staged_primitives.stage_profile_from(m_primitives);
         RuntimeWorld staged_world(m_project, staged_state);
         staged_world.bind_drop_move_source(m_world.drop_move_source());
         auto staged_results = command_results;

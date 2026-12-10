@@ -6,6 +6,7 @@ import {
   luaExplicitDependenciesSchema,
 } from './authoring-lua-analysis';
 import { namedMessageKeySchema } from './authoring-localization';
+import { layoutPersistableValueSchema, type LayoutPersistableValue } from './persistable-value';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -263,6 +264,13 @@ export type Condition =
   | { kind: 'all'; conditions: Condition[] }
   | { kind: 'any'; conditions: Condition[] }
   | { kind: 'not'; condition: Condition }
+  | { kind: 'profile-unlocked'; unlockId: string; unlocked?: boolean }
+  | {
+      kind: 'profile-property';
+      propertyId: string;
+      operator: z.infer<typeof valueComparisonOperatorSchema>;
+      value: LayoutPersistableValue;
+    }
   | {
       kind: 'variable-comparison';
       variable: z.infer<typeof variableRefSchema>;
@@ -308,6 +316,17 @@ export const conditionSchema: z.ZodType<Condition> = z
       strict({ kind: z.literal('all'), conditions: z.array(conditionSchema) }),
       strict({ kind: z.literal('any'), conditions: z.array(conditionSchema) }),
       strict({ kind: z.literal('not'), condition: conditionSchema }),
+      strict({
+        kind: z.literal('profile-unlocked'),
+        unlockId: entityIdSchema,
+        unlocked: z.boolean().optional(),
+      }),
+      strict({
+        kind: z.literal('profile-property'),
+        propertyId: entityIdSchema,
+        operator: valueComparisonOperatorSchema,
+        value: layoutPersistableValueSchema,
+      }),
       strict({
         kind: z.literal('variable-comparison'),
         variable: variableRefSchema,
@@ -375,6 +394,9 @@ export type GameplayCommand =
       value: z.infer<typeof runtimeScalarSchema>;
     }
   | { id: string; kind: 'unset-global-property'; variable: z.infer<typeof variableRefSchema> }
+  | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
+  | { id: string; kind: 'set-profile-property'; propertyId: string; value: LayoutPersistableValue }
+  | { id: string; kind: 'clear-profile-property'; propertyId: string }
   | {
       id: string;
       kind: 'set-property';
@@ -536,6 +558,22 @@ const quantitySchema = z.number().int().positive().safe();
 export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
   .lazy(() =>
     z.union([
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('unlock-profile-entry'),
+        unlockId: entityIdSchema,
+      }),
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('set-profile-property'),
+        propertyId: entityIdSchema,
+        value: layoutPersistableValueSchema,
+      }),
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('clear-profile-property'),
+        propertyId: entityIdSchema,
+      }),
       strict({
         id: entityIdSchema,
         kind: z.literal('set-global-property'),

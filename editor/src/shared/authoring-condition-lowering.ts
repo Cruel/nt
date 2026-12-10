@@ -186,6 +186,9 @@ export function compileCondition(condition: Condition): CompiledCondition {
       return { kind: 'any', conditions: condition.conditions.map(compileCondition) };
     case 'not':
       return { kind: 'not', condition: compileCondition(condition.condition) };
+    case 'profile-unlocked':
+    case 'profile-property':
+      return condition;
     case 'variable-comparison':
       return {
         kind: 'global-property-comparison',

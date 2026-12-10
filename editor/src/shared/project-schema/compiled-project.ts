@@ -300,6 +300,13 @@ export type CompiledCondition =
   | { kind: 'all'; conditions: CompiledCondition[] }
   | { kind: 'any'; conditions: CompiledCondition[] }
   | { kind: 'not'; condition: CompiledCondition }
+  | { kind: 'profile-unlocked'; unlockId: string; unlocked?: boolean }
+  | {
+      kind: 'profile-property';
+      propertyId: string;
+      operator: z.infer<typeof compiledValueComparisonOperatorSchema>;
+      value: unknown;
+    }
   | {
       kind: 'global-property-comparison';
       operator: z.infer<typeof compiledPropertyComparisonOperatorSchema>;
@@ -340,6 +347,13 @@ export const compiledConditionSchema: z.ZodType<CompiledCondition> = z.lazy(() =
     strict({ kind: z.literal('all'), conditions: z.array(compiledConditionSchema) }),
     strict({ kind: z.literal('any'), conditions: z.array(compiledConditionSchema) }),
     strict({ kind: z.literal('not'), condition: compiledConditionSchema }),
+    strict({ kind: z.literal('profile-unlocked'), unlockId: id, unlocked: z.boolean().optional() }),
+    strict({
+      kind: z.literal('profile-property'),
+      propertyId: id,
+      operator: compiledValueComparisonOperatorSchema,
+      value: compiledLayoutPersistableValueSchema,
+    }),
     strict({
       kind: z.literal('global-property-comparison'),
       operator: compiledPropertyComparisonOperatorSchema,
@@ -402,6 +416,9 @@ export type CompiledGameplayCommand =
       value: z.infer<typeof runtimeValueSchema>;
     }
   | { id: string; kind: 'unset-global-property'; property: z.infer<typeof propertyReferenceSchema> }
+  | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
+  | { id: string; kind: 'set-profile-property'; propertyId: string; value: unknown }
+  | { id: string; kind: 'clear-profile-property'; propertyId: string }
   | {
       id: string;
       kind: 'set-property';
@@ -557,6 +574,14 @@ export type CompiledGameplayCommand =
 const compiledQuantitySchema = z.number().int().positive().safe();
 export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> = z.lazy(() =>
   z.union([
+    strict({ id, kind: z.literal('unlock-profile-entry'), unlockId: id }),
+    strict({
+      id,
+      kind: z.literal('set-profile-property'),
+      propertyId: id,
+      value: compiledLayoutPersistableValueSchema,
+    }),
+    strict({ id, kind: z.literal('clear-profile-property'), propertyId: id }),
     strict({
       id,
       kind: z.literal('set-global-property'),

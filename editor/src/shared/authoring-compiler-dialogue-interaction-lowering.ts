@@ -192,6 +192,10 @@ export function compileGameplayCommand(
   semanticPath: string,
 ): CompiledGameplayCommand {
   switch (command.kind) {
+    case 'unlock-profile-entry':
+    case 'set-profile-property':
+    case 'clear-profile-property':
+      return command;
     case 'set-global-property':
       return {
         id: command.id,

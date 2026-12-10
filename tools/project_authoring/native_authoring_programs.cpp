@@ -125,6 +125,8 @@ Json condition(const Json& source)
     const auto kind = str(source, "kind");
     if (kind == "always")
         return {{"kind", kind}};
+    if (kind == "profile-unlocked" || kind == "profile-property")
+        return source;
     if (kind == "lua-predicate")
         return fields(source, {"kind", "source"});
     if (kind == "not")
@@ -591,6 +593,10 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
                             const Json& command, const std::string& semantic_path)
 {
     const auto kind = str(command, "kind");
+    // Profile values are literal persistable data, not authoring references.
+    if (kind == "unlock-profile-entry" || kind == "set-profile-property" ||
+        kind == "clear-profile-property")
+        return command;
     static const std::set<std::string> supported = {"set-global-property",
                                                     "unset-global-property",
                                                     "set-property",

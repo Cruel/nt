@@ -116,6 +116,9 @@ import type { OwnerLocalProperty } from '../../../shared/project-schema/authorin
 import { analyzeHookRegistry } from '../../../shared/hook-registry-analysis';
 
 const roomPrecommitGameplayCommandKinds: readonly GameplayCommandKind[] = [
+  'unlock-profile-entry',
+  'set-profile-property',
+  'clear-profile-property',
   'set-global-property',
   'unset-global-property',
   'set-property',

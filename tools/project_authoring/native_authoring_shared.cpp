@@ -183,6 +183,8 @@ Json condition(const Json& source)
     const auto kind = string(source, "kind");
     if (kind == "always")
         return source;
+    if (kind == "profile-unlocked" || kind == "profile-property")
+        return source;
     if (kind == "lua-predicate")
         return {{"kind", "lua-predicate"}, {"source", source.at("source")}};
     if (kind == "not")

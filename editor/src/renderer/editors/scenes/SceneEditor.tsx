@@ -81,6 +81,9 @@ function title(value: string) {
 }
 
 const sceneGameplayCommandKinds: readonly GameplayCommandKind[] = [
+  'unlock-profile-entry',
+  'set-profile-property',
+  'clear-profile-property',
   'set-global-property',
   'unset-global-property',
   'set-property',
@@ -103,6 +106,9 @@ const sceneGameplayCommandKinds: readonly GameplayCommandKind[] = [
 ];
 
 const sceneChoiceGameplayCommandKinds: readonly GameplayCommandKind[] = [
+  'unlock-profile-entry',
+  'set-profile-property',
+  'clear-profile-property',
   'set-global-property',
   'unset-global-property',
   'set-property',

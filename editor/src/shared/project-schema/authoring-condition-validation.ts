@@ -8,6 +8,7 @@ import type {
 import type { AuthoringProject } from './authoring-project';
 import { validateInventoryReference } from './authoring-inventory-validation';
 import { validateVariableRuntimeValue } from './authoring-variable-usage';
+import { stateValueMatchesShape } from './authoring-layouts';
 
 export interface ConditionValidationScope {
   interactionSlots?: readonly string[];
@@ -265,6 +266,49 @@ export function validateCondition(
       return diagnostics;
     case 'not':
       return validateCondition(project, condition.condition, `${path}/condition`, scope);
+    case 'profile-unlocked':
+      if (!project.unlocks?.[condition.unlockId])
+        diagnostics.push(
+          diagnostic(
+            `${path}/unlockId`,
+            'Unknown Profile Unlock.',
+            'authoring.profile.unknown-unlock',
+          ),
+        );
+      return diagnostics;
+    case 'profile-property': {
+      const shape = project.profileProperties?.[condition.propertyId];
+      if (!shape)
+        diagnostics.push(
+          diagnostic(
+            `${path}/propertyId`,
+            'Unknown Profile Property.',
+            'authoring.profile.unknown-property',
+          ),
+        );
+      else {
+        if (!stateValueMatchesShape(shape, condition.value))
+          diagnostics.push(
+            diagnostic(
+              `${path}/value`,
+              'Value does not match the Profile Property shape.',
+              'authoring.profile.property-type-mismatch',
+            ),
+          );
+        if (
+          !['equal', 'not-equal'].includes(condition.operator) &&
+          (!['integer', 'number', 'string'].includes(shape.type) || condition.value === null)
+        )
+          diagnostics.push(
+            diagnostic(
+              `${path}/operator`,
+              'Ordered comparison requires a non-null number or string.',
+              'authoring.profile.invalid-property-operator',
+            ),
+          );
+      }
+      return diagnostics;
+    }
     case 'variable-comparison': {
       const variableId = condition.variable.$ref.id;
       if (condition.value === undefined) {

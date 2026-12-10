@@ -185,6 +185,10 @@ public:
     [[nodiscard]] RuntimeWorld& world() noexcept { return m_world; }
     [[nodiscard]] const RuntimeWorld& world() const noexcept { return m_world; }
     [[nodiscard]] core::FlowExecutor& flow() noexcept { return m_flow; }
+    void bind_profile(RuntimeProfileProgression& profile) noexcept
+    {
+        m_primitives.bind_profile(profile);
+    }
     [[nodiscard]] runtime::RuntimeCommandGateway& gateway() noexcept { return m_gateway; }
     [[nodiscard]] const runtime::RuntimeCommandGateway& gateway() const noexcept
     {

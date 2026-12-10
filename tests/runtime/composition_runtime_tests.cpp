@@ -158,6 +158,126 @@ MountedCompositionSignal signal(const StageSnapshot& snapshot, const char* mount
 }
 } // namespace
 
+TEST_CASE("Profile commands and conditions share one speculative runtime transaction", "[profile]")
+{
+    auto doc = document();
+    doc["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    doc["profileProperties"] = {
+        {"count",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    events = nlohmann::json::parse(R"json([
+        {"id":"start","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"start","kind":"wait-input","skippable":false}},
+        {"id":"progress","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"progress","kind":"gameplay-effect-batch","operations":[
+          {"id":"unlock","kind":"unlock-profile-entry","unlockId":"ending"},
+          {"id":"set","kind":"set-profile-property","propertyId":"count","value":2},
+          {"id":"branch","kind":"if","condition":{"kind":"all","conditions":[
+            {"kind":"profile-unlocked","unlockId":"ending"},
+            {"kind":"profile-property","propertyId":"count","operator":"greater","value":1}
+          ]},"then":[{"id":"yes","kind":"set-profile-property","propertyId":"count","value":3}],
+             "else":[{"id":"no","kind":"set-profile-property","propertyId":"count","value":99}]}
+         ]}},
+        {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"cue","kind":"set-composition-inputs",
+         "condition":{"kind":"profile-property","propertyId":"count","operator":"equal","value":3},
+         "owner":"invocation","target":{"slotId":"main","address":{"compositionInstances":[],
+         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
+        {"id":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"wait","kind":"wait-input","skippable":false}},
+        {"id":"clear","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"clear","kind":"gameplay-effect-batch","operations":[
+          {"id":"reset","kind":"clear-profile-property","propertyId":"count"}]}},
+        {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
+    ])json");
+    SECTION("Unknown literal Unlock is rejected by the compiled contract")
+    {
+        events[1]["instruction"]["operations"][0]["unlockId"] = "missing";
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-unlock.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.unknown_unlock";
+        }));
+    }
+    SECTION("Unknown literal property is rejected by the compiled contract")
+    {
+        events[2]["instruction"]["condition"]["propertyId"] = "missing";
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-condition.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.unknown_profile_property";
+        }));
+    }
+    SECTION("Incompatible literal assignment is rejected by the compiled contract")
+    {
+        events[1]["instruction"]["operations"][1]["value"] = "wrong-type";
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-property.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.profile_property_type_mismatch";
+        }));
+    }
+    SECTION("Incompatible comparison value is rejected by the compiled contract")
+    {
+        events[2]["instruction"]["condition"]["value"] = true;
+        const auto invalid = decode_compiled_project(doc, "profile-invalid-comparison.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(std::ranges::any_of(invalid.error(), [](const auto& d) {
+            return d.code == "compiled_project.profile_property_type_mismatch";
+        }));
+    }
+    SECTION("The profile-dependent branch is staged and committed only upon admission")
+    {
+        auto decoded = decode_compiled_project(doc, "profile-command-runtime.json");
+        REQUIRE(decoded);
+        auto& project = decoded.value();
+        Scripts scripts;
+        Presentation port;
+        presentation::RuntimePresentationModel model;
+        MemoryPlayerProfileStorage storage;
+        Diagnostics recovery;
+        auto opened = PlayerProfileRepository::open(storage, project.profile_declarations(),
+                                                    project.settings().accessibility, recovery);
+        REQUIRE(opened);
+        auto& repository = opened.value();
+        const auto count = id<ProfilePropertyId>("count");
+        const auto ending = id<UnlockId>("ending");
+        auto created =
+            runtime::RuntimeSession::create(project, scripts, model, port, repository.save_slots(),
+                                            {}, {}, {}, {.repository = &repository});
+        REQUIRE(created);
+        auto& session = *created.value();
+        REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+        CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+        CHECK(repository.state().unlocked().empty());
+        const auto result = session.dispatch(ContinueInput{});
+        REQUIRE(result.accepted());
+        REQUIRE(port.pending);
+        CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+        CHECK(repository.state().unlocked().empty());
+        SECTION("Rejection discards the batch")
+        {
+            REQUIRE(session.settle_presentation_publication(*port.pending, false));
+            port.pending.reset();
+            CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+            CHECK(repository.state().unlocked().empty());
+        }
+        SECTION("Admission commits the correct branch and clearing returns the default")
+        {
+            REQUIRE(session.settle_presentation_publication(*port.pending, true));
+            port.pending.reset();
+            CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{3}});
+            CHECK(repository.state().unlocked().contains(ending));
+            REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
+            REQUIRE(session.dispatch(ContinueInput{}).accepted());
+            CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
+            CHECK(repository.state().unlocked().contains(ending));
+        }
+    }
+}
+
 TEST_CASE("Seen text and choices stay local until the runtime admission succeeds", "[profile]")
 {
     auto doc = document();
