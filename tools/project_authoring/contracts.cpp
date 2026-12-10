@@ -2,6 +2,7 @@
 #include "embedded_contracts.hpp"
 #include <generated/operations.hpp>
 #include "localization_operations.hpp"
+#include "source_analysis.hpp"
 
 #include <jsoncons/json.hpp>
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
@@ -487,6 +488,42 @@ bool layout_state_matches(const Json& shape, const Json& value, unsigned int dep
         return true;
     }
     return layout_scalar_matches(type, value);
+}
+
+bool profile_lua_literal_matches(const Json& shape, const ProfileLuaLiteral& literal)
+{
+    using Kind = ProfileLuaLiteral::Kind;
+    if (literal.kind == Kind::Null)
+        return shape.contains("nullable") && shape.at("nullable") == true;
+    const auto type = shape.at("type").as<std::string>();
+    if (literal.kind == Kind::Boolean)
+        return type == "boolean";
+    if (literal.kind == Kind::String)
+        return type == "string";
+    if (literal.kind == Kind::Integer)
+        return type == "number" || type == "integer";
+    if (literal.kind == Kind::Number)
+        return type == "number";
+    if (type == "array") {
+        for (const auto& [key, value] : literal.fields)
+            if (key || !profile_lua_literal_matches(shape.at("items"), value))
+                return false;
+        return true;
+    }
+    if (type != "object")
+        return false;
+    const auto& fields = shape.at("fields");
+    std::set<std::string> present;
+    for (const auto& [key, value] : literal.fields) {
+        if (!key || !fields.contains(*key) ||
+            !profile_lua_literal_matches(fields.at(*key).at("shape"), value))
+            return false;
+        present.insert(*key);
+    }
+    for (const auto& field : fields.object_range())
+        if (field.value().at("required") == true && !present.contains(std::string(field.key())))
+            return false;
+    return true;
 }
 
 class Validator {
@@ -1306,6 +1343,40 @@ public:
     }
 };
 } // namespace
+
+std::vector<Diagnostic> validate_profile_lua_references(std::string_view manifest_json,
+                                                        const SourceAnalysis& source)
+{
+    if (source.profile_references.empty() || manifest_json.empty())
+        return {};
+    const auto manifest = Json::parse(manifest_json);
+    std::vector<Diagnostic> diagnostics;
+    for (const auto& reference : source.profile_references) {
+        std::string code, message;
+        if (!manifest.contains(reference.collection) ||
+            !manifest.at(reference.collection).contains(reference.id)) {
+            code = "authoring.profile.lua_unknown_id";
+            message =
+                "Lua references undeclared " +
+                std::string(reference.collection == "unlocks" ? "Unlock" : "Profile Property") +
+                " '" + reference.id + "'.";
+        } else if (reference.assigned_value &&
+                   !profile_lua_literal_matches(manifest.at(reference.collection).at(reference.id),
+                                                *reference.assigned_value)) {
+            code = "authoring.profile.lua_literal_type";
+            message = "Literal assignment does not match Profile Property '" + reference.id +
+                      "' State Shape.";
+        }
+        if (!code.empty()) {
+            Diagnostic issue{"", std::move(code), std::move(message)};
+            issue.source_path = source.source_path;
+            issue.line = reference.line;
+            issue.column = reference.column;
+            diagnostics.push_back(std::move(issue));
+        }
+    }
+    return diagnostics;
+}
 
 ValidationResult validate_record(std::string_view contract, std::string_view source_json)
 {

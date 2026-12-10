@@ -999,6 +999,7 @@ struct Projection {
     ProjectProjection project;
     GameplayProjection gameplay;
     ShellProjection shell;
+    core::PersistableValue profile{core::PersistableValue::Object{}};
 };
 
 template<class Struct, class Member>
@@ -1548,6 +1549,7 @@ bool RuntimeUiDataModel::attach_context(Rml::Context& context)
         !constructor.Bind("project", &m_impl->projection.project) ||
         !constructor.Bind("gameplay", &m_impl->projection.gameplay) ||
         !constructor.Bind("shell", &m_impl->projection.shell) ||
+        !constructor.Bind("profile", &m_impl->projection.profile) ||
         !m_impl->register_callbacks(constructor)) {
         context.RemoveDataModel("noveltea");
         return false;
@@ -1852,6 +1854,55 @@ void RuntimeUiDataModel::clear_gameplay()
 {
     m_impl->projection.gameplay = {};
     m_impl->dirty_all();
+}
+
+void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>& values)
+{
+    using Value = core::PersistableValue;
+    Value::Object properties;
+    Value::Object unlocked;
+    Value::Array unlocks;
+    const auto kind_name = [](core::UnlockKind kind) -> std::string {
+        switch (kind) {
+        case core::UnlockKind::Cg:
+            return "cg";
+        case core::UnlockKind::Music:
+            return "music";
+        case core::UnlockKind::Ending:
+            return "ending";
+        case core::UnlockKind::Achievement:
+            return "achievement";
+        case core::UnlockKind::Custom:
+            return "custom";
+        }
+        return {};
+    };
+    if (values) {
+        for (const auto& [id, value] : values->properties)
+            properties.emplace_back(id.text(), value);
+        for (const auto& entry : values->unlocks) {
+            unlocked.emplace_back(entry.id.text(), Value{entry.unlocked});
+            unlocks.emplace_back(Value::Object{
+                {"id", Value{entry.id.text()}},
+                {"kind", Value{kind_name(entry.kind)}},
+                {"title", Value{entry.title}},
+                {"description", Value{entry.description}},
+                {"has_asset", Value{entry.asset.has_value()}},
+                {"asset_id", Value{entry.asset ? entry.asset->text() : std::string{}}},
+                {"unlocked", Value{entry.unlocked}},
+            });
+        }
+    }
+    m_impl->projection.profile = Value{Value::Object{
+        {"available", Value{values.has_value()}},
+        {"properties", Value{std::move(properties)}},
+        {"unlocked", Value{std::move(unlocked)}},
+        {"unlocks", Value{std::move(unlocks)}},
+        {"seen_count", Value{static_cast<std::int64_t>(values ? values->seen_count : 0)}},
+        {"pending_durable_flush", Value{values && values->pending_durable_flush}},
+    }};
+    for (auto& record : m_impl->handles)
+        record.handle.DirtyVariable("profile");
 }
 
 void RuntimeUiDataModel::set_gameplay_notification(const std::string& typed_notification,

@@ -214,6 +214,11 @@ public:
     }
 
     void clear_gameplay_ui_values() override { gameplay_values.reset(); }
+    void apply_profile_values(std::optional<RuntimeUiProfileValues> values) override
+    {
+        profile_values = std::move(values);
+    }
+    std::optional<RuntimeUiProfileValues> profile_values;
     void clear_runtime_shell_view() override { ++shell_clear_count; }
     void set_runtime_notification(std::string notification) override
     {
@@ -856,6 +861,8 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     CHECK(host.profile_repository()->registry().active == profile_id);
     CHECK(host.runtime_user_settings() == settings);
     CHECK(&host.save_slots() == &storage.save_slots(profile_id));
+    REQUIRE(runtime_ui.profile_values);
+    CHECK(runtime_ui.profile_values->seen_count == 0);
 
     const auto changed = settings.with_ui_scale(1.3, project.settings().accessibility).value();
     storage.reject_settings = true;
@@ -922,6 +929,7 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     host.shutdown();
     CHECK_FALSE(host.profile_repository());
     CHECK(&host.save_slots() == &fallback_saves);
+    CHECK_FALSE(runtime_ui.profile_values);
     auto restarted = core::PlayerProfileRepository::open(
         storage, project.profile_declarations(), project.settings().accessibility, recovery);
     REQUIRE(restarted);

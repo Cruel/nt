@@ -212,8 +212,31 @@ the candidate. Active deletion removes the old directory after publication.
 Late thumbnail captures use process-unique capture tokens in addition to
 the host generation guard.
 
-Automatic and skip integration certification, static validation of literal Lua profile calls and Layout Lua
-write admission,
-the gameplay `profile.*` projection, full RmlUi player smoke and browser
-end-to-end persistence verification remain under #759. No change to the Save Contract
-hash is required by the repository.
+## Read-only profile projection and source certification
+
+The RmlUi `noveltea` data model exposes the accepted profile independently
+of the gameplay publication revision:
+
+- `profile.available`, `profile.seen_count`, and
+  `profile.pending_durable_flush`.
+- `profile.unlocked.<id>`: a boolean for every declared Unlock, including
+  locked entries.
+- `profile.unlocks`: an array of entries with `id`, `kind`, localized
+  `title` and `description`, `unlocked`, `has_asset`, and `asset_id`.
+- `profile.properties.<id>`: the current typed property value, including
+  recursive objects and arrays.
+
+These values are detached, read-only snapshots. They update after runtime
+admission, locale commit, or profile replacement; a speculative draft
+does not update the data model. Use the typed Lua APIs to request writes.
+The native Project source validator recognizes direct literal calls to
+`Game.profile` and `noveltea.profile` in admitted Lua and RML sources,
+including inline sources and event attributes. It reports unknown IDs
+and closed literal assignments that do not match the declared State Shape.
+Computed values, aliases, and expressions outside its closed literal
+grammar still receive strict runtime validation.
+
+Automatic and skip integration certification, Layout Lua write admission,
+full RmlUi player smoke and browser end-to-end persistence verification
+remain under #759. No change to the Save Contract hash is required by the
+repository.

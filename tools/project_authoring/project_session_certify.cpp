@@ -2061,6 +2061,50 @@ void structural_record_roundtrip(const std::filesystem::path& fixture)
 
 void source_analysis_roundtrip(const std::filesystem::path& fixture)
 {
+    const auto profile = analyze_project_text("scripts/progression.lua", R"lua(
+-- Game.profile.unlock('comment')
+local fake = "Game.profile.get('string')"
+Game.profile.unlock('ending')
+noveltea.profile.is_unlocked('missing')
+Game.profile.get('count')
+Game.profile.set('count', 4)
+Game.profile.set('count', 'bad')
+Game.profile.set('count', 0.5)
+Game.profile.set('data', {items={'first', Data.null}})
+Game.profile.set('data', {items={}})
+Game.profile.set('data', {items={false}})
+Game.profile.set('data', {other={}})
+Game.profile.set('data', {items=dynamic})
+Game.profile.clear('not-' .. suffix)
+other.Game.profile.get('not-api')
+Game.profile.get(dynamic_id)
+)lua");
+    require(profile.complete && profile.profile_references.size() == 11,
+            "Profile analysis distinguishes direct closed literal IDs from computed calls");
+    const auto profile_manifest = R"json({
+        "unlocks":{"ending":{"kind":"ending"}},
+        "profileProperties":{
+            "count":{"type":"integer","nullable":false,"defaultValue":0},
+            "data":{"type":"object","nullable":false,"fields":{
+                "items":{"required":true,"shape":{"type":"array","nullable":false,
+                    "items":{"type":"string","nullable":true}}}},"defaultValue":{"items":[]}}
+        }
+    })json";
+    const auto profile_issues = validate_profile_lua_references(profile_manifest, profile);
+    require(profile_issues.size() == 5 &&
+                profile_issues[0].code == "authoring.profile.lua_unknown_id" &&
+                std::all_of(profile_issues.begin() + 1, profile_issues.end(),
+                            [](const auto& issue) {
+                                return issue.code == "authoring.profile.lua_literal_type" &&
+                                       issue.line.has_value() && issue.column.has_value();
+                            }),
+            "Profile literal validation rejects unknown IDs and recursive State Shape mismatches");
+    const auto profile_layout = analyze_project_text(
+        "layouts/probe.rml",
+        "<rml><head><script>Game.profile.get('missing')</script></head>"
+        "<body onclick=\"noveltea.profile.set('count', false)\"></body></rml>");
+    require(validate_profile_lua_references(profile_manifest, profile_layout).size() == 2,
+            "Profile literal certification covers RML script blocks and event attributes");
     const auto controller = analyze_project_text("scripts/controller.lua", R"lua(
 -- ctx:spawn_sprite({asset = "comment"})
 local a = import("helper")
@@ -2237,11 +2281,18 @@ local ignored = 'ctx:spawn_sprite({asset = "string"})'
     const auto unrelated = std::string("scripts/feature-lab-bootstrap.lua");
     require(baseline.contains(unrelated), "Independent Project source must be indexed");
     const auto staged = editor->stage_text_source(clean.working_revision, path,
-                                                  "local message = Text.tr(variable)\n");
+                                                  "local message = Text.tr(variable)\n"
+                                                  "Game.profile.unlock('undeclared-unlock')\n");
     require(staged.accepted && staged.snapshot.dirty && !staged.snapshot.valid &&
                 !staged.diagnostics_added.empty() &&
                 staged.diagnostics_added.front().source_path == path,
             "Dirty source must update the working validation without writing physical bytes");
+    require(std::any_of(staged.snapshot.diagnostics.begin(), staged.snapshot.diagnostics.end(),
+                        [&](const Diagnostic& issue) {
+                            return issue.code == "authoring.profile.lua_unknown_id" &&
+                                   issue.source_path == path && issue.line == 2;
+                        }),
+            "Working source validation reports literal profile IDs at physical source locations");
     require(read(temp.root / path) == disk,
             "Dirty source validation must not write to the Project Workspace");
     const auto changed = editor->source_analyses();

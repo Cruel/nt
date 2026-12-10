@@ -871,6 +871,7 @@ struct RuntimeUI::State {
     std::unique_ptr<RuntimeInputListener> runtime_input_listener;
     std::function<void()> game_started_handler;
     std::optional<core::RuntimeShellViewState> runtime_shell_view;
+    std::optional<RuntimeUiProfileValues> profile_values;
     std::unordered_map<core::compiled::SystemLayoutRole, std::string> system_layout_documents;
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
     using CursorOwnerToken = host::CursorAuthority::OwnerToken;
@@ -1896,6 +1897,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
             m_state->data_model->clear_gameplay();
         }
         m_state->refresh_data_model_shell();
+        m_state->data_model->set_profile(m_state->profile_values);
     }
     m_state->host->set_context_initializer(
         [model = m_state->data_model.get()](Rml::Context& context) {
@@ -3779,6 +3781,17 @@ void RuntimeUI::clear_gameplay_ui_values()
         m_state->data_model->clear_gameplay();
     m_state->refresh_game_hud_map();
     m_state->refresh_active_text_layout();
+}
+
+void RuntimeUI::apply_profile_values(std::optional<RuntimeUiProfileValues> values)
+{
+    if (!m_state)
+        m_state = new State;
+    if (m_state->profile_values == values)
+        return;
+    m_state->profile_values = std::move(values);
+    if (m_state->data_model)
+        m_state->data_model->set_profile(m_state->profile_values);
 }
 
 core::Result<void, core::Diagnostics>

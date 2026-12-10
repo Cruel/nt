@@ -2,6 +2,7 @@
 
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
@@ -18,6 +19,25 @@ struct RuntimeUiGameplayValues {
     std::uint64_t revision = 0;
     core::TypedRuntimeUIViewState view;
     core::PersistableValue startup_context{core::PersistableValue::Object{}};
+};
+
+struct RuntimeUiUnlockView {
+    core::UnlockId id;
+    core::UnlockKind kind;
+    std::string title;
+    std::string description;
+    std::optional<core::AssetId> asset = std::nullopt;
+    bool unlocked = false;
+    bool operator==(const RuntimeUiUnlockView&) const = default;
+};
+
+// Detached, read-only accepted progression, independent of gameplay revision.
+struct RuntimeUiProfileValues {
+    std::vector<RuntimeUiUnlockView> unlocks;
+    std::map<core::ProfilePropertyId, core::PersistableValue> properties;
+    std::size_t seen_count = 0;
+    bool pending_durable_flush = false;
+    bool operator==(const RuntimeUiProfileValues&) const = default;
 };
 
 struct RuntimeUiLayoutMountContext {

@@ -769,6 +769,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         auto rebound = attach_runtime_bindings(previous_show_title);
         if (!rebound)
             core::append_diagnostics(diagnostics, std::move(rebound).error());
+        refresh_profile_projection();
         return core::Result<void, core::Diagnostics>::failure(std::move(diagnostics));
     };
 
@@ -822,6 +823,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     core::append_diagnostics(profile_diagnostics, std::move(profile_recovery));
     if (!profile_diagnostics.empty())
         retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
+    refresh_profile_projection();
     advance_session_generation();
     advance_backend_generation();
     candidate_debug.commit();
@@ -1058,6 +1060,7 @@ runtime::RuntimeDispatchResult GameHost::commit_runtime_locale(std::string local
         m_project_audio_assets.install(m_running_game->package().project(),
                                        m_running_game->runtime_locale());
         deliver_runtime_ui_events(result.events);
+        refresh_profile_projection();
     }
     m_system_layouts.refresh();
     m_dispatch_active = false;
@@ -1245,6 +1248,7 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
         m_running_game->session().bind_profile_host_admission();
         core::append_diagnostics(recovery,
                                  m_running_game->session().settle_profile_host_transaction(true));
+        refresh_profile_projection();
         m_runtime_presentation.bind_presentation_id_allocator(
             [this]() { return m_running_game->session().allocate_presentation_operation_id(); });
         m_runtime_presentation.bind_audio_id_allocator(
@@ -1585,6 +1589,7 @@ void GameHost::finalize_runtime_dispatch(
     }
     if (runtime_replaced)
         bind_runtime_ui_input_sink();
+    refresh_profile_projection();
     const bool game_completed =
         result.publication &&
         std::ranges::any_of(result.publication->observations.values, [](const auto& observation) {
@@ -1942,6 +1947,7 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
             m_running_game->session().settle_profile_host_transaction(admitted);
         if (!profile_diagnostics.empty())
             retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
+        refresh_profile_projection();
     }
     return accepted;
 }
@@ -2088,6 +2094,7 @@ void GameHost::detach_runtime_bindings() noexcept
     m_dependencies.runtime_ui.set_startup_context(
         core::PersistableValue{core::PersistableValue::Object{}});
     m_dependencies.runtime_ui.clear_gameplay_ui_values();
+    m_dependencies.runtime_ui.apply_profile_values(std::nullopt);
     m_dependencies.runtime_ui.clear_runtime_shell_view();
     m_dependencies.runtime_ui.set_runtime_notification({});
     m_dependencies.runtime_ui.clear_typed_runtime_diagnostics();
@@ -2131,6 +2138,37 @@ void GameHost::deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> 
         if (const auto* notification = std::get_if<runtime::NotificationEvent>(&event))
             m_dependencies.runtime_ui.set_runtime_notification(notification->message);
     }
+}
+
+void GameHost::refresh_profile_projection()
+{
+    if (!m_running_game) {
+        m_dependencies.runtime_ui.apply_profile_values(std::nullopt);
+        return;
+    }
+    const auto& project = m_running_game->package().project();
+    const auto& state = m_running_game->session().profile_state();
+    const core::MessageRealizer realizer(project.localization());
+    const auto text = [&](const std::optional<core::MessageRef>& ref) {
+        if (ref) {
+            auto realized = realizer.realize({ref->id, m_running_game->runtime_locale()});
+            if (realized)
+                return std::move(realized->text);
+        }
+        return std::string{};
+    };
+    RuntimeUiProfileValues view{
+        .unlocks = {},
+        .properties = state.properties(),
+        .seen_count = state.seen().size(),
+        .pending_durable_flush =
+            m_profile_repository && m_profile_repository->pending_durable_flush(),
+    };
+    for (const auto& [id, definition] : project.profile_declarations().unlocks)
+        view.unlocks.push_back({id, definition.kind, text(definition.title),
+                                text(definition.description), definition.asset,
+                                state.unlocked().contains(id)});
+    m_dependencies.runtime_ui.apply_profile_values(std::move(view));
 }
 
 runtime::RuntimeDispatchResult

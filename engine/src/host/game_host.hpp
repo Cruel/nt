@@ -372,6 +372,7 @@ private:
                                                         core::MountedLayoutOwner owner,
                                                         const std::function<bool()>& dispatch);
     void deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> events);
+    void refresh_profile_projection();
     [[nodiscard]] core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>
     prepare_runtime_replacement_candidate(const core::RuntimeInputMessage& input,
                                           script::ScriptRuntime& candidate_scripts,

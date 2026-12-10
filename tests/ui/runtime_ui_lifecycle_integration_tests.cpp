@@ -3182,6 +3182,63 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
     }));
 }
 
+TEST_CASE("RuntimeUI projects accepted profile flags and recursive properties", "[profile]")
+{
+    using namespace noveltea;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    using Value = core::PersistableValue;
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto count = core::ProfilePropertyId::create("count").value();
+    const auto data = core::ProfilePropertyId::create("data").value();
+    RuntimeUiProfileValues view{
+        .unlocks = {{ending, core::UnlockKind::Ending, "The End", "Completed", std::nullopt,
+                     false}},
+        .properties = {{count, Value{std::int64_t{3}}},
+                       {data, Value{Value::Object{
+                                  {"items", Value{Value::Array{Value{std::string("first")}}}}}}}},
+        .seen_count = 2,
+    };
+    ui.apply_profile_values(view);
+    constexpr auto document = R"RML(
+<rml><head></head><body data-model="noveltea">
+    <div id="available">{{ profile.available }}</div>
+    <div id="flag">{{ profile.unlocked.ending }}</div>
+    <div id="count">{{ profile.properties.count }}</div>
+    <div id="nested">{{ profile.properties.data.items[0] }}</div>
+    <div id="title">{{ profile.unlocks[0].title }}</div>
+    <div id="kind">{{ profile.unlocks[0].kind }}</div>
+    <div id="seen">{{ profile.seen_count }}</div>
+</body></rml>)RML";
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "profile-probe", document,
+                                                             "preview://profile-probe.rml", true));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* probe = driver->document("profile-probe");
+    REQUIRE(probe);
+    probe->GetContext()->Update();
+    const auto inner = [&](const char* id) {
+        auto* element = driver->element("profile-probe", id);
+        REQUIRE(element);
+        return element->GetInnerRML();
+    };
+    CHECK(inner("count") == "3");
+    CHECK(inner("nested") == "first");
+    CHECK(inner("title") == "The End");
+    CHECK(inner("kind") == "ending");
+    CHECK(inner("seen") == "2");
+    const auto before = inner("flag");
+    view.unlocks.front().unlocked = true;
+    view.properties.at(count) = Value{std::int64_t{8}};
+    view.seen_count = 4;
+    ui.apply_profile_values(view);
+    probe->GetContext()->Update();
+    CHECK(inner("flag") != before);
+    CHECK(inner("count") == "8");
+    CHECK(inner("seen") == "4");
+}
+
 TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous line")
 {
     using namespace noveltea;
