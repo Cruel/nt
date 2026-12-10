@@ -887,7 +887,8 @@ struct MandatoryAssetGate::Impl {
     {
     }
 
-    core::DiagnosticResult<void> rebuild_index_on_owner(AssetSourceGeneration generation)
+    core::DiagnosticResult<void> rebuild_index_on_owner(AssetSourceGeneration generation,
+                                                        bool invalidate_spatial = true)
     {
         if (package == nullptr) {
             return core::DiagnosticResult<void>::failure(
@@ -897,8 +898,9 @@ struct MandatoryAssetGate::Impl {
         }
 
         auto index = StructuredAssetDependencyIndex::build(*package, active_renderer_variant,
-                                                           generation, active_locale);
-        published_stages.reset();
+                                                           generation, active_locale, voice_locale);
+        if (invalidate_spatial)
+            published_stages.reset();
         dependency_generation = generation;
         dependency_index.emplace(index);
         collector.emplace(std::move(index));
@@ -1284,6 +1286,7 @@ struct MandatoryAssetGate::Impl {
     const core::LoadedCompiledPackage* package = nullptr;
     std::string active_renderer_variant;
     std::string active_locale;
+    std::optional<std::string> voice_locale;
     std::optional<StructuredAssetDependencyIndex> dependency_index;
     std::optional<MandatoryAssetDependencyCollector> collector;
     runtime::FlowPredictionProjection entry_prediction;
@@ -1335,7 +1338,8 @@ MandatoryAssetGate& MandatoryAssetGate::operator=(MandatoryAssetGate&& other) no
 
 core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     const core::LoadedCompiledPackage& package, std::string_view active_renderer_variant,
-    AssetSourceGeneration generation, std::string_view active_locale)
+    AssetSourceGeneration generation, std::string_view active_locale,
+    std::optional<std::string_view> voice_locale)
 {
     rollback_candidate_on_owner();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
@@ -1350,6 +1354,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
 #endif
     m_impl->active_renderer_variant = std::string(active_renderer_variant);
     m_impl->active_locale = std::string(active_locale);
+    m_impl->voice_locale = voice_locale ? std::optional<std::string>{*voice_locale} : std::nullopt;
     if (generation != m_impl->assets.source_generation_on_owner()) {
         m_impl->dependency_index.reset();
         m_impl->collector.reset();
@@ -1375,8 +1380,9 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
             {.code = "assets.mandatory_gate_stale_source_generation",
              .message = "Mandatory asset dependency collection targets a stale source generation"});
     }
-    auto index = StructuredAssetDependencyIndex::build(package, m_impl->active_renderer_variant,
-                                                       generation, m_impl->active_locale);
+    auto index =
+        StructuredAssetDependencyIndex::build(package, m_impl->active_renderer_variant, generation,
+                                              m_impl->active_locale, m_impl->voice_locale);
     m_impl->package = &package;
     m_impl->dependency_generation = generation;
     m_impl->dependency_index.emplace(index);
@@ -1439,6 +1445,54 @@ core::DiagnosticResult<void> MandatoryAssetGate::set_active_locale_on_owner(std:
     return core::DiagnosticResult<void>::success();
 }
 
+core::DiagnosticResult<void>
+MandatoryAssetGate::set_voice_locale_on_owner(std::optional<std::string_view> locale)
+{
+    if (m_impl->voice_locale == locale)
+        return core::DiagnosticResult<void>::success();
+    if (!m_impl->package || m_impl->group || m_impl->transaction_active ||
+        m_impl->dependency_generation != m_impl->assets.source_generation_on_owner()) {
+        return core::DiagnosticResult<void>::failure(
+            {.code = "assets.mandatory_gate_voice_locale_not_ready",
+             .message = "Voice locale requires a settled, current compiled package"});
+    }
+    m_impl->voice_locale = locale ? std::optional<std::string>{*locale} : std::nullopt;
+    auto rebuilt = m_impl->rebuild_index_on_owner(m_impl->dependency_generation, false);
+    if (!rebuilt)
+        return rebuilt;
+
+    m_impl->entry_prediction = m_impl->predict_useful(m_impl->package->project().entrypoint(), {});
+    if (m_impl->active_scene_root)
+        m_impl->active_scene_prediction =
+            m_impl->predict_useful(*m_impl->active_scene_root, m_impl->prediction_context);
+    if (m_impl->active_dialogue_root)
+        m_impl->active_dialogue_prediction =
+            m_impl->predict_useful(*m_impl->active_dialogue_root, m_impl->prediction_context);
+    if (m_impl->resident_root)
+        m_impl->resident_prediction =
+            m_impl->predict_useful(*m_impl->resident_root, m_impl->prediction_context);
+    m_impl->rebuild_detached_predictions();
+    m_impl->adjacent_prediction_plan = {};
+    if (m_impl->latest_snapshot)
+        m_impl->append_adjacent_room_predictions(*m_impl->latest_snapshot);
+    // Voice selection changes future demand, not the current presentation or its pinned leases.
+    if (m_impl->latest_snapshot) {
+        auto plan = m_impl->speculative_plan();
+#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
+        const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
+#endif
+        auto submitted = m_impl->prefetch.replace_generation_on_owner(plan);
+#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
+        if (const auto* report = submitted.value_if())
+            m_impl->record_prefetch_replacement_on_owner(previous_generation, *report,
+                                                         m_impl->latest_snapshot->revision);
+#else
+        (void)submitted;
+#endif
+    }
+    return core::DiagnosticResult<void>::success();
+}
+
 void MandatoryAssetGate::clear_package_on_owner() noexcept
 {
     rollback_candidate_on_owner();
@@ -1474,6 +1528,7 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     m_impl->package = nullptr;
     m_impl->active_renderer_variant.clear();
     m_impl->active_locale.clear();
+    m_impl->voice_locale.reset();
     m_impl->publication.clear_on_owner();
 }
 
@@ -1620,8 +1675,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_audio_operatio
                               "Causal audio preparation requires a bound compiled package")});
     }
 
-    const auto* asset =
-        m_impl->package->project().resolve_asset(*operation.asset, m_impl->active_locale);
+    const auto* asset = m_impl->package->project().resolve_audio_asset(
+        *operation.asset, operation.purpose, m_impl->active_locale, m_impl->voice_locale);
     if (asset == nullptr) {
         return core::Result<void, core::Diagnostics>::failure({group_diagnostic(
             "assets.mandatory_audio_asset_missing",
@@ -1648,8 +1703,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_audio_operatio
     }
 
     m_impl->dependencies.requests.push_back(std::move(descriptor));
-    m_impl->group->cancel_on_owner();
-    m_impl->group.emplace(
+    // Acquire replacement subscriptions before releasing the existing group, so shared
+    // in-flight requests remain owned while the mandatory dependency set grows.
+    m_impl->group = MandatoryAssetRequestGroup(
         m_impl->assets, m_impl->dependencies.requests,
         MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
                                    .reason = AssetRequestReason::Demand,
@@ -1743,9 +1799,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             m_impl->dependencies.requests.push_back(std::move(descriptor));
     }
 
-    if (m_impl->group)
-        m_impl->group->cancel_on_owner();
-    m_impl->group.emplace(
+    // Keep existing subscriptions alive until the expanded group has acquired its own.
+    m_impl->group = MandatoryAssetRequestGroup(
         m_impl->assets, m_impl->dependencies.requests,
         MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
                                    .reason = AssetRequestReason::Demand,

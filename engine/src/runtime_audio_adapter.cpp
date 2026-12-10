@@ -206,7 +206,7 @@ RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const co
         static_cast<std::ptrdiff_t>(max_controller_voices))
         return Result::failure(
             audio_error("stage.sfx_voice_limit", "Controller SFX voice cap reached"));
-    const auto path = m_assets.resolve(asset);
+    const auto path = m_assets.resolve(asset, core::compiled::AudioPurpose::SoundEffect);
     if (!path)
         return Result::failure(audio_error("stage.sfx_asset_unavailable", "Unknown SFX Asset"));
     const assets::AudioAssetRequest request{
@@ -310,7 +310,7 @@ RuntimeAudioAdapter::resolve_request(const core::AudioOperation& operation) cons
         return Result::failure(audio_error("runtime_audio.asset_required",
                                            "Typed audio playback requires an Asset ID"));
     }
-    const auto path = m_assets.resolve(*operation.asset);
+    const auto path = m_assets.resolve(*operation.asset, operation.purpose);
     if (!path) {
         return Result::failure(
             audio_error("runtime_audio.asset_unavailable", "Typed audio Asset cannot be resolved"));
@@ -819,7 +819,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
     for (auto& active : m_active) {
         if (active.stopping || !m_audio.track_active(active.track))
             continue;
-        const auto target_path = m_assets.resolve(active.asset);
+        const auto target_path = m_assets.resolve(active.asset, active.purpose);
         if (!target_path) {
             fail_active(active,
                         audio_error("runtime_audio.locale_replacement_asset_unavailable",
@@ -862,7 +862,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
 
     std::vector<AudioTrackId> failed_desired;
     for (auto& desired : m_desired) {
-        const auto target_path = m_assets.resolve(desired.desired.asset);
+        const auto target_path = m_assets.resolve(desired.desired.asset, desired.desired.purpose);
         if (!target_path) {
             m_audio.stop_track(desired.track);
             m_async_diagnostics.push_back(
@@ -946,7 +946,7 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
                                           });
         if (current != m_desired.end() && desired_playback_equal(current->desired, candidate))
             continue;
-        const auto path = m_assets.resolve(candidate.asset);
+        const auto path = m_assets.resolve(candidate.asset, candidate.purpose);
         if (!path)
             return core::Result<void, core::Diagnostics>::failure(
                 {audio_error("runtime_audio.desired_asset_unavailable",

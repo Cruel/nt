@@ -1353,7 +1353,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         }
         auto gate_bound = m_mandatory_assets.bind_package_on_owner(
             game.package(), m_renderer.active_shader_variant(),
-            m_assets.source_generation_on_owner(), game.runtime_locale());
+            m_assets.source_generation_on_owner(), game.runtime_locale(),
+            m_game_host.runtime_user_settings().preferences().voice_locale);
         if (!gate_bound) {
             return core::Result<void, core::Diagnostics>::failure({gate_bound.error()});
         }
@@ -1831,6 +1832,41 @@ Engine::Impl::request_runtime_locale_change(std::string locale)
     m_runtime_locale_change_result.reset();
     m_pending_runtime_locale_change = std::move(locale);
     return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics>
+Engine::Impl::set_runtime_player_preference(const core::RuntimePlayerPreferenceChange& change)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* game = m_game_host.running_game();
+    if (!game)
+        return Result::failure({{.code = "runtime_shell.runtime_unavailable",
+                                 .message = "Player settings require a loaded compiled project."}});
+    const auto& current = m_game_host.runtime_user_settings();
+    auto settings = current.with_preference(change);
+    if (!settings)
+        return Result::failure(std::move(settings).error());
+
+    const auto& voice = settings.value().preferences().voice_locale;
+    if (voice != current.preferences().voice_locale) {
+        const auto& localization = game->package().project().localization();
+        if (voice && !std::ranges::any_of(localization.locales, [&](const auto& locale) {
+                return locale.supported && locale.locale == *voice;
+            })) {
+            return Result::failure({{.code = "runtime_shell.voice_locale_unsupported",
+                                     .message = "Requested voice locale is not packaged."}});
+        }
+        if (m_pending_runtime_locale_change || m_game_host.mandatory_assets_pending())
+            return Result::failure(
+                {{.code = "runtime_shell.voice_locale_not_ready",
+                  .message = "Voice locale cannot change during a pending presentation."}});
+        auto changed = m_mandatory_assets.set_voice_locale_on_owner(voice);
+        if (!changed)
+            return Result::failure({std::move(changed).error()});
+        // Do not run text realization or the active audio replacement path.
+    }
+    m_game_host.set_runtime_user_settings(std::move(settings).value());
+    return Result::success();
 }
 
 core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
@@ -2718,6 +2754,11 @@ void Engine::Impl::finish_pending_runtime_locale_change(runtime::RunningGame& ru
                                                         const std::string& target)
 {
     m_runtime_ui.bind_message_localization(running_game.package().project().localization(), target);
+    const auto& current = m_game_host.runtime_user_settings();
+    auto preferences = current.preferences();
+    preferences.text_locale = target;
+    if (auto settings = current.with_preferences(std::move(preferences)))
+        m_game_host.set_runtime_user_settings(std::move(settings).value());
 
     // Locale-positioned Dialogue Cues are semantic post-commit work. Reconcile them only after
     // every commit-critical locale surface has published successfully, so a failed locale switch

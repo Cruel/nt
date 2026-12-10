@@ -221,8 +221,11 @@ public:
     [[nodiscard]] core::DiagnosticResult<void>
     bind_package_on_owner(const core::LoadedCompiledPackage& package,
                           std::string_view active_renderer_variant,
-                          AssetSourceGeneration generation, std::string_view active_locale = {});
+                          AssetSourceGeneration generation, std::string_view active_locale = {},
+                          std::optional<std::string_view> voice_locale = std::nullopt);
     [[nodiscard]] core::DiagnosticResult<void> set_active_locale_on_owner(std::string_view locale);
+    [[nodiscard]] core::DiagnosticResult<void>
+    set_voice_locale_on_owner(std::optional<std::string_view> locale);
     void clear_package_on_owner() noexcept;
 
     [[nodiscard]] MandatoryAssetGateResult

@@ -28,7 +28,8 @@ class RuntimeAudioAssetResolver {
 public:
     virtual ~RuntimeAudioAssetResolver() = default;
 
-    [[nodiscard]] virtual std::optional<std::string> resolve(const core::AssetId& asset) const = 0;
+    [[nodiscard]] virtual std::optional<std::string>
+    resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const = 0;
 };
 
 class RuntimeAudioAdapter final {

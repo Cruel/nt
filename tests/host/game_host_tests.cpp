@@ -150,6 +150,12 @@ public:
         return core::Result<void, core::Diagnostics>::success();
     }
 
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_runtime_player_preference(const core::RuntimePlayerPreferenceChange&) override
+    {
+        return core::Result<void, core::Diagnostics>::success();
+    }
+
     [[nodiscard]] core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,

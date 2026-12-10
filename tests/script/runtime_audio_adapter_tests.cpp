@@ -45,7 +45,7 @@ core::PresentationOwner session_audio_owner()
     return core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
 }
 
-core::CompiledProject load_project()
+core::CompiledProject load_project(bool localized_voice = false)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/"
@@ -56,6 +56,21 @@ core::CompiledProject load_project()
                              std::istreambuf_iterator<char>());
     auto document = nlohmann::json::parse(source, nullptr, false);
     REQUIRE_FALSE(document.is_discarded());
+    if (localized_voice) {
+        auto& assets = document["resources"]["assets"];
+        for (auto& asset : assets) {
+            if (asset["id"] == "audio-voice") {
+                asset["localized"] = nlohmann::json::parse(R"([
+                    {"locale":"es","state":"variant","asset":{"kind":"asset","id":"audio-voice-es"}}
+                ])");
+                break;
+            }
+        }
+        assets.push_back({{"id", "audio-voice-es"},
+                          {"kind", "audio"},
+                          {"path", "assets/audio/voice-es.ogg"},
+                          {"aliases", nlohmann::json::array()}});
+    }
     auto decoded = core::decode_compiled_project(document, path);
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -203,7 +218,8 @@ public:
         m_path = std::move(path);
     }
 
-    [[nodiscard]] std::optional<std::string> resolve(const core::AssetId& asset) const override
+    [[nodiscard]] std::optional<std::string> resolve(const core::AssetId& asset,
+                                                     core::compiled::AudioPurpose) const override
     {
         if (!m_asset || *m_asset != asset)
             return std::nullopt;
@@ -1070,6 +1086,78 @@ TEST_CASE("locale media transition rebinds pending playback preparation before d
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
     REQUIRE(executor.shutdown_complete());
+}
+
+TEST_CASE("voice locale selection preserves the current cue and resolves later audio by purpose")
+{
+    const auto project = load_project(true);
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    const auto owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto completion = core::ScriptInvocationHandle::create(190);
+    REQUIRE(completion);
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_ptr = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    const auto asset = core::AssetId::create("audio-voice").value();
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project, "en");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+
+    core::AudioOperation cue{.id = core::AudioOperationId::from_number(190),
+                             .action = core::compiled::AudioAction::Play,
+                             .purpose = core::compiled::AudioPurpose::Voice,
+                             .audio_owner = session_audio_owner(),
+                             .asset = asset,
+                             .gain = 1.0,
+                             .completion_owner = owner,
+                             .completion = core::AudioCompletionHandle{completion.value()}};
+    REQUIRE(bridge.accept(cue));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(backend_ptr->active_voice_count() == 1);
+    backend_ptr->normalized_positions[1] = 0.42;
+
+    resolver.install(project, "en", "es");
+    CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::Voice) ==
+          "project:/assets/audio/voice-es.ogg");
+    CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::SoundEffect) ==
+          "project:/assets/audio/voice.ogg");
+    CHECK(bridge.poll_audio().inputs.empty());
+    CHECK(backend_ptr->next_voice == 2);
+    CHECK(backend_ptr->active_voice_count() == 1);
+    CHECK(backend_ptr->normalized_positions[1] == Catch::Approx(0.42));
+    backend_ptr->finish_all();
+    auto completed = bridge.poll_audio();
+    REQUIRE(completed.inputs.size() == 1);
+    CHECK(std::get<core::CompleteAudioInput>(completed.inputs.front()) ==
+          core::CompleteAudioInput{cue.id, owner, *cue.completion});
+
+    cue.id = core::AudioOperationId::from_number(191);
+    cue.completion_owner.reset();
+    cue.completion.reset();
+    REQUIRE(bridge.accept(cue));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    published_audio.run_until_idle();
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(backend_ptr->last_request);
+    CHECK(backend_ptr->last_request->path == "project:/assets/audio/voice-es.ogg");
+    CHECK(backend_ptr->last_request->kind == AudioClipKind::Voice);
+    CHECK(backend_ptr->active_voice_count() == 1);
+    cue.id = core::AudioOperationId::from_number(192);
+    cue.purpose = core::compiled::AudioPurpose::SoundEffect;
+    REQUIRE(bridge.accept(cue));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(backend_ptr->last_playback);
+    CHECK(backend_ptr->last_playback->bus == AudioBus::Sfx);
+    CHECK(backend_ptr->active_voice_count() == 2);
+    bridge.terminate(core::PresentationCancellationReason::ExplicitRequest);
 }
 
 TEST_CASE("locale media replacement preserves active audio operation progress and completion")

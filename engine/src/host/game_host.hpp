@@ -320,10 +320,7 @@ public:
     {
         return m_runtime_user_settings;
     }
-    void set_runtime_user_settings(core::RuntimeUserSettings settings) noexcept
-    {
-        m_runtime_user_settings = std::move(settings);
-    }
+    void set_runtime_user_settings(core::RuntimeUserSettings settings) noexcept;
     [[nodiscard]] const std::string& compiled_project_path() const noexcept
     {
         return m_compiled_project_path;

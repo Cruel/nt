@@ -94,6 +94,16 @@ struct FakeSystemLayoutHost final : RuntimeSystemLayoutHost {
         return core::Result<void, core::Diagnostics>::success();
     }
 
+    core::Result<void, core::Diagnostics>
+    set_runtime_player_preference(const core::RuntimePlayerPreferenceChange& change) override
+    {
+        auto changed = settings.with_preference(change);
+        if (!changed)
+            return core::Result<void, core::Diagnostics>::failure(std::move(changed).error());
+        settings = *changed.value_if();
+        return core::Result<void, core::Diagnostics>::success();
+    }
+
     core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,
@@ -320,6 +330,49 @@ TEST_CASE("system Layout workflow routes typed save load and settings commands")
         layouts.dispatch(core::RuntimeShellCommand{core::SetRuntimeUiScaleShellCommand{2.0}});
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().front().code == "runtime_user_settings.ui_scale_out_of_range");
+}
+
+TEST_CASE("system Layout commands publish validated player preferences independently")
+{
+    FakeSystemLayoutHost host;
+    RuntimeSystemLayouts layouts(host);
+    REQUIRE(layouts.initialize(true));
+    REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::OpenSettingsShellCommand{}}));
+    const auto change = [&](core::RuntimePlayerPreferenceChange preference) {
+        return layouts.dispatch(core::RuntimeShellCommand{
+            core::SetRuntimePlayerPreferenceShellCommand{std::move(preference)}});
+    };
+    using Bus = core::RuntimeAudioVolumeBus;
+    REQUIRE(change(core::RuntimeAudioVolumeChange{Bus::Master, 0.9}));
+    REQUIRE(change(core::RuntimeAudioVolumeChange{Bus::Music, 0.8}));
+    REQUIRE(change(core::RuntimeAudioVolumeChange{Bus::Ambience, 0.7}));
+    REQUIRE(change(core::RuntimeAudioVolumeChange{Bus::Voice, 0.6}));
+    REQUIRE(change(core::RuntimeAudioVolumeChange{Bus::Sfx, 0.5}));
+    REQUIRE(change(core::RuntimeTextRevealSpeedChange{core::InstantTextReveal{}}));
+    REQUIRE(change(core::RuntimeAutoAdvanceDelayChange{0}));
+    REQUIRE(change(
+        core::RuntimePlaybackFlagChange{core::RuntimePlaybackFlag::AutoWaitForVoice, false}));
+    REQUIRE(change(core::RuntimePlaybackFlagChange{core::RuntimePlaybackFlag::SkipUnseen, true}));
+    REQUIRE(
+        change(core::RuntimePlaybackFlagChange{core::RuntimePlaybackFlag::SkipAfterChoices, true}));
+    REQUIRE(change(
+        core::RuntimePlaybackFlagChange{core::RuntimePlaybackFlag::TouchGesturesEnabled, false}));
+    REQUIRE(change(core::RuntimeVoiceLocaleChange{std::string("es")}));
+    const auto preferences = host.settings.preferences();
+    CHECK(preferences.volumes == core::RuntimeAudioVolumes{0.9, 0.8, 0.7, 0.6, 0.5});
+    CHECK(std::holds_alternative<core::InstantTextReveal>(preferences.text_reveal_speed));
+    CHECK(preferences.auto_advance_delay_ms == 0);
+    CHECK_FALSE(preferences.auto_wait_for_voice);
+    CHECK(preferences.skip_unseen);
+    CHECK(preferences.skip_after_choices);
+    CHECK_FALSE(preferences.touch_gestures_enabled);
+    CHECK(preferences.voice_locale == "es");
+    CHECK(host.publications.back().settings.preferences() == preferences);
+    CHECK_FALSE(change(core::RuntimeAudioVolumeChange{Bus::Voice, 1.1}));
+    CHECK_FALSE(change(core::RuntimeAutoAdvanceDelayChange{10001}));
+    CHECK(host.settings.preferences() == preferences);
+    REQUIRE(change(core::RuntimeVoiceLocaleChange{std::nullopt}));
+    CHECK_FALSE(host.settings.preferences().voice_locale);
 }
 
 TEST_CASE("title load starts gameplay and escape uses shell-owned workflows")

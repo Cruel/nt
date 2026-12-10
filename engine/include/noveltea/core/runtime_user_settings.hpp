@@ -59,6 +59,53 @@ struct RuntimePlayerPreferences {
     bool operator==(const RuntimePlayerPreferences&) const = default;
 };
 
+enum class RuntimeAudioVolumeBus : std::uint8_t {
+    Master,
+    Music,
+    Ambience,
+    Voice,
+    Sfx,
+};
+
+struct RuntimeAudioVolumeChange {
+    RuntimeAudioVolumeBus bus;
+    double volume;
+    bool operator==(const RuntimeAudioVolumeChange&) const = default;
+};
+
+struct RuntimeTextRevealSpeedChange {
+    TextRevealSpeed speed;
+    bool operator==(const RuntimeTextRevealSpeedChange&) const = default;
+};
+
+struct RuntimeAutoAdvanceDelayChange {
+    std::uint32_t milliseconds;
+    bool operator==(const RuntimeAutoAdvanceDelayChange&) const = default;
+};
+
+enum class RuntimePlaybackFlag : std::uint8_t {
+    AutoWaitForVoice,
+    SkipUnseen,
+    SkipAfterChoices,
+    TouchGesturesEnabled,
+};
+
+struct RuntimePlaybackFlagChange {
+    RuntimePlaybackFlag flag;
+    bool enabled;
+    bool operator==(const RuntimePlaybackFlagChange&) const = default;
+};
+
+struct RuntimeVoiceLocaleChange {
+    std::optional<std::string> locale;
+    bool operator==(const RuntimeVoiceLocaleChange&) const = default;
+};
+
+using RuntimePlayerPreferenceChange =
+    std::variant<RuntimeAudioVolumeChange, RuntimeTextRevealSpeedChange,
+                 RuntimeAutoAdvanceDelayChange, RuntimePlaybackFlagChange,
+                 RuntimeVoiceLocaleChange>;
+
 class RuntimeUserSettings {
 public:
     static constexpr double default_ui_scale = 1.0;
@@ -78,6 +125,8 @@ public:
     with_accessibility(const compiled::AccessibilitySettings& accessibility) const;
     [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
     with_preferences(RuntimePlayerPreferences preferences) const;
+    [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+    with_preference(const RuntimePlayerPreferenceChange& change) const;
     [[nodiscard]] RuntimeUserSettings
     reconcile_input_bindings(std::span<const std::string> admitted_action_ids) const;
 

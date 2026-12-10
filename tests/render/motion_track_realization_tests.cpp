@@ -1614,7 +1614,8 @@ TEST_CASE("RuntimePresentationBridge fast_forward_one preserves queued motion ma
     StagePresentationBackend stages(resources);
     StageTransitionBackend transitions(stages);
     struct NullAudioAssetResolver final : RuntimeAudioAssetResolver {
-        [[nodiscard]] std::optional<std::string> resolve(const AssetId&) const override
+        [[nodiscard]] std::optional<std::string> resolve(const AssetId&,
+                                                         compiled::AudioPurpose) const override
         {
             return std::nullopt;
         }
@@ -1735,7 +1736,10 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     StagePresentationBackend stages(resources);
     StageTransitionBackend transitions(stages);
     struct NullAudioAssetResolver final : RuntimeAudioAssetResolver {
-        std::optional<std::string> resolve(const AssetId&) const override { return std::nullopt; }
+        std::optional<std::string> resolve(const AssetId&, compiled::AudioPurpose) const override
+        {
+            return std::nullopt;
+        }
     };
     AudioSystem audio_system;
     NullAudioAssetResolver audio_resolver;

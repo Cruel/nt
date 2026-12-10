@@ -1551,7 +1551,11 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
     REQUIRE(gate.bind_package_on_owner(package.value(), variant,
                                        fixture.assets.source_generation_on_owner(), "en"));
     struct NoAudio final : RuntimeAudioAssetResolver {
-        std::optional<std::string> resolve(const core::AssetId&) const override { return {}; }
+        std::optional<std::string> resolve(const core::AssetId&,
+                                           core::compiled::AudioPurpose) const override
+        {
+            return {};
+        }
     } audio_assets;
     AudioSystem audio;
     RuntimeAudioAdapter adapter(audio, audio_assets, fixture.assets);

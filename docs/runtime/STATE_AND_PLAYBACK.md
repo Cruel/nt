@@ -240,6 +240,14 @@ distinct from an absent realization. The purpose-aware audio lookup consults the
 first for Voice cues only; an explicit Source or localized variant ends that lookup, while an
 absent realization falls through to the text locale and finally the base Asset. Non-Voice audio
 uses the ordinary text-locale lookup.
+Runtime playback resolves transient operations, desired audio, and Controller SFX with an
+explicit Audio Purpose; the mandatory readiness gate and structured Flow prefetch resolve the
+same physical Asset before generating their typed request/cache keys. A live voice-locale change
+rebuilds the dependency index and speculative plan at a settled publication boundary. It does not
+replace active tracks, discard the current mandatory leases, or invoke text/font realization.
+Player bus gains are applied through the five AudioSystem buses, separately from Project mix and
+voice-ducking track gains. Typed Shell preference commands change one validated preference at a
+time and republish the resulting settings value.
 
 ## Playback and Debugging
 

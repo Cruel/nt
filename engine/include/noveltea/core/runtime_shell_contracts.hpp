@@ -130,6 +130,10 @@ struct RequestRuntimeLocaleShellCommand {
     std::string locale;
     auto operator<=>(const RequestRuntimeLocaleShellCommand&) const = default;
 };
+struct SetRuntimePlayerPreferenceShellCommand {
+    RuntimePlayerPreferenceChange change;
+    bool operator==(const SetRuntimePlayerPreferenceShellCommand&) const = default;
+};
 struct ConfirmShellCommand {
     auto operator<=>(const ConfirmShellCommand&) const = default;
 };
@@ -144,6 +148,6 @@ using RuntimeShellCommand =
                  CloseShellScreenCommand, RequestReturnToTitleShellCommand, RequestQuitShellCommand,
                  SaveShellSlotCommand, RequestLoadShellSlotCommand, SetRuntimeUiScaleShellCommand,
                  SetRuntimeTextScaleShellCommand, RequestRuntimeLocaleShellCommand,
-                 ConfirmShellCommand, CancelShellCommand>;
+                 SetRuntimePlayerPreferenceShellCommand, ConfirmShellCommand, CancelShellCommand>;
 
 } // namespace noveltea::core

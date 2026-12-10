@@ -240,6 +240,7 @@ struct StructuredAssetDependencyIndex::Impl {
     AssetSourceGeneration source_generation;
     std::string renderer_variant;
     std::string active_locale;
+    std::optional<std::string> voice_locale;
     core::Diagnostics configuration_diagnostics;
     core::Diagnostics diagnostics;
     std::unordered_map<std::string, std::uint64_t> package_entry_sizes;
@@ -393,7 +394,9 @@ struct StructuredAssetDependencyIndex::Impl {
                       core::compiled::AudioPurpose channel,
                       core::Diagnostics& collection_diagnostics, std::string_view context) const
     {
-        const auto* asset = find_asset(id);
+        const auto* resolved =
+            package->project().resolve_audio_asset(id, channel, active_locale, voice_locale);
+        const auto* asset = resolved ? package->resources().find_asset(resolved->id) : nullptr;
         if (asset == nullptr) {
             add_diagnostic(collection_diagnostics, "assets.prefetch_missing_audio",
                            std::string(context) + " references missing audio asset '" + id.text() +
@@ -969,13 +972,16 @@ StructuredAssetDependencyIndex::StructuredAssetDependencyIndex(
 
 StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
     const core::LoadedCompiledPackage& package, std::string_view active_renderer_variant,
-    AssetSourceGeneration source_generation, std::string_view active_locale)
+    AssetSourceGeneration source_generation, std::string_view active_locale,
+    std::optional<std::string_view> voice_locale)
 {
     auto impl = std::make_shared<Impl>();
     impl->package = &package;
     impl->source_generation = source_generation;
     impl->renderer_variant = active_renderer_variant;
     impl->active_locale = active_locale;
+    if (voice_locale)
+        impl->voice_locale = std::string(*voice_locale);
 
     if (!source_generation.valid()) {
         add_diagnostic(impl->diagnostics, "assets.prefetch_invalid_source_generation",

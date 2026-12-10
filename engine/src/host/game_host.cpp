@@ -407,6 +407,25 @@ GameHost::GameHost(Dependencies dependencies) noexcept
 
 GameHost::~GameHost() { shutdown(); }
 
+void GameHost::set_runtime_user_settings(core::RuntimeUserSettings settings) noexcept
+{
+    const bool voice_changed =
+        m_runtime_user_settings.preferences().voice_locale != settings.preferences().voice_locale;
+    m_runtime_user_settings = std::move(settings);
+    const auto& preferences = m_runtime_user_settings.preferences();
+    const auto& volumes = preferences.volumes;
+    auto& audio = m_dependencies.audio;
+    audio.set_bus_volume(AudioBus::Master, static_cast<float>(volumes.master));
+    audio.set_bus_volume(AudioBus::Music, static_cast<float>(volumes.music));
+    audio.set_bus_volume(AudioBus::Ambience, static_cast<float>(volumes.ambience));
+    audio.set_bus_volume(AudioBus::Voice, static_cast<float>(volumes.voice));
+    audio.set_bus_volume(AudioBus::Sfx, static_cast<float>(volumes.sfx));
+    if (voice_changed && m_running_game) {
+        m_project_audio_assets.install(m_running_game->package().project(),
+                                       m_running_game->runtime_locale(), preferences.voice_locale);
+    }
+}
+
 std::optional<core::CheckpointThumbnailCaptureRequest>
 GameHost::pending_checkpoint_thumbnail_capture() const noexcept
 {
@@ -686,7 +705,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         m_runtime_audio_adapter.set_mix_settings(
             m_running_game->package().project().settings().audio);
         m_project_audio_assets.install(m_running_game->package().project(),
-                                       m_running_game->runtime_locale());
+                                       m_running_game->runtime_locale(),
+                                       m_runtime_user_settings.preferences().voice_locale);
         m_dependencies.script_certifier.synchronize_project_data_assets(
             m_running_game->package().project());
         if (hooks.restore_previous_resources) {
@@ -718,7 +738,8 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_runtime_events = std::move(candidate_events);
     m_runtime_observations = (*candidate_publication)->observations;
     m_project_audio_assets.install(m_running_game->package().project(),
-                                   m_running_game->runtime_locale());
+                                   m_running_game->runtime_locale(),
+                                   m_runtime_user_settings.preferences().voice_locale);
     m_dependencies.script_certifier.synchronize_project_data_assets(
         m_running_game->package().project());
 
@@ -974,7 +995,8 @@ runtime::RuntimeDispatchResult GameHost::commit_runtime_locale(std::string local
         result.disposition = runtime::RuntimeInputDisposition::Failed;
     } else {
         m_project_audio_assets.install(m_running_game->package().project(),
-                                       m_running_game->runtime_locale());
+                                       m_running_game->runtime_locale(),
+                                       m_runtime_user_settings.preferences().voice_locale);
         deliver_runtime_ui_events(result.events);
     }
     m_system_layouts.refresh();

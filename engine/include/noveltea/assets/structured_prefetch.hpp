@@ -54,7 +54,8 @@ public:
 
     [[nodiscard]] static StructuredAssetDependencyIndex
     build(const core::LoadedCompiledPackage& package, std::string_view active_renderer_variant,
-          AssetSourceGeneration source_generation, std::string_view active_locale = {});
+          AssetSourceGeneration source_generation, std::string_view active_locale = {},
+          std::optional<std::string_view> voice_locale = std::nullopt);
 
     StructuredAssetDependencyIndex(const StructuredAssetDependencyIndex&) noexcept = default;
     StructuredAssetDependencyIndex&

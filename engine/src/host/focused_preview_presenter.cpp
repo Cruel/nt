@@ -1530,7 +1530,8 @@ public:
             std::make_unique<assets::MandatoryAssetRequestGroup>(m_assets, std::move(requests));
     }
 
-    std::optional<std::string> resolve(const core::AssetId& asset) const override
+    std::optional<std::string> resolve(const core::AssetId& asset,
+                                       core::compiled::AudioPurpose) const override
     {
         const auto found = m_paths.find(asset);
         return found == m_paths.end() ? std::nullopt : std::optional{found->second};

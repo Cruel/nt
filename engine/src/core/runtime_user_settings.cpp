@@ -205,4 +205,65 @@ RuntimeUserSettings RuntimeUserSettings::reconcile_input_bindings(
     return result;
 }
 
+Result<RuntimeUserSettings, Diagnostics>
+RuntimeUserSettings::with_preference(const RuntimePlayerPreferenceChange& change) const
+{
+    auto preferences = m_preferences;
+    const bool recognized = std::visit(
+        [&](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, RuntimeAudioVolumeChange>) {
+                switch (value.bus) {
+                case RuntimeAudioVolumeBus::Master:
+                    preferences.volumes.master = value.volume;
+                    break;
+                case RuntimeAudioVolumeBus::Music:
+                    preferences.volumes.music = value.volume;
+                    break;
+                case RuntimeAudioVolumeBus::Ambience:
+                    preferences.volumes.ambience = value.volume;
+                    break;
+                case RuntimeAudioVolumeBus::Voice:
+                    preferences.volumes.voice = value.volume;
+                    break;
+                case RuntimeAudioVolumeBus::Sfx:
+                    preferences.volumes.sfx = value.volume;
+                    break;
+                default:
+                    return false;
+                }
+            } else if constexpr (std::is_same_v<T, RuntimeTextRevealSpeedChange>) {
+                preferences.text_reveal_speed = value.speed;
+            } else if constexpr (std::is_same_v<T, RuntimeAutoAdvanceDelayChange>) {
+                preferences.auto_advance_delay_ms = value.milliseconds;
+            } else if constexpr (std::is_same_v<T, RuntimePlaybackFlagChange>) {
+                switch (value.flag) {
+                case RuntimePlaybackFlag::AutoWaitForVoice:
+                    preferences.auto_wait_for_voice = value.enabled;
+                    break;
+                case RuntimePlaybackFlag::SkipUnseen:
+                    preferences.skip_unseen = value.enabled;
+                    break;
+                case RuntimePlaybackFlag::SkipAfterChoices:
+                    preferences.skip_after_choices = value.enabled;
+                    break;
+                case RuntimePlaybackFlag::TouchGesturesEnabled:
+                    preferences.touch_gestures_enabled = value.enabled;
+                    break;
+                default:
+                    return false;
+                }
+            } else if constexpr (std::is_same_v<T, RuntimeVoiceLocaleChange>) {
+                preferences.voice_locale = value.locale;
+            }
+            return true;
+        },
+        change);
+    if (!recognized)
+        return Result<RuntimeUserSettings, Diagnostics>::failure(
+            {{.code = "runtime_user_settings.invalid_preference",
+              .message = "Unknown runtime player preference"}});
+    return with_preferences(std::move(preferences));
+}
+
 } // namespace noveltea::core

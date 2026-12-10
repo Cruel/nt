@@ -148,6 +148,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     set_runtime_text_scale(double scale) override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_runtime_locale_change(std::string locale) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_runtime_player_preference(const core::RuntimePlayerPreferenceChange& change) override;
     [[nodiscard]] core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,
