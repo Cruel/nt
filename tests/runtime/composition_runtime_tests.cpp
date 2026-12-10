@@ -251,6 +251,9 @@ TEST_CASE("Profile commands and conditions share one speculative runtime transac
         REQUIRE(created);
         auto& session = *created.value();
         REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+        const auto replay_initial = repository.state();
+        const auto replay_slot = TypedSaveSlotId::manual(1);
+        REQUIRE(session.dispatch(SaveRuntimeInput{replay_slot}).accepted());
         CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
         CHECK(repository.state().unlocked().empty());
         const auto result = session.dispatch(ContinueInput{});
@@ -271,6 +274,35 @@ TEST_CASE("Profile commands and conditions share one speculative runtime transac
             port.pending.reset();
             CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{3}});
             CHECK(repository.state().unlocked().contains(ending));
+            // Hydration uses live progression, not the profile snapshot from
+            // when the save was captured. It cannot change that progression.
+            const auto live_before_restore = repository.state();
+            Presentation restored_port;
+            auto restored = runtime::RuntimeSession::restore(
+                project, scripts, model, restored_port, repository.save_slots(), replay_slot, {},
+                {}, {}, {.repository = &repository, .defer_publication = true});
+            REQUIRE(restored);
+            CHECK(restored.value()->profile_state() == live_before_restore);
+            REQUIRE(restored.value()->publish_initial_state().accepted());
+            CHECK(restored.value()->settle_profile_host_transaction(true).empty());
+            CHECK(repository.state() == live_before_restore);
+
+            // Re-execute the same saved branch against an explicit initial
+            // profile in an isolated sink while live progression is ahead.
+            Presentation replay_port;
+            auto replay = runtime::RuntimeSession::restore(
+                project, scripts, model, replay_port, repository.save_slots(), replay_slot, {}, {},
+                {}, {.initial_state = replay_initial});
+            REQUIRE(replay);
+            CHECK(replay.value()->profile_state() == replay_initial);
+            REQUIRE(replay.value()->publish_initial_state().accepted());
+            REQUIRE(replay.value()->dispatch(StartRuntimeInput{}).accepted());
+            REQUIRE(replay.value()->dispatch(ContinueInput{}).accepted());
+            REQUIRE(replay_port.pending);
+            REQUIRE(replay.value()->settle_presentation_publication(*replay_port.pending, true));
+            replay_port.pending.reset();
+            CHECK(replay.value()->profile_state() == live_before_restore);
+            CHECK(repository.state() == live_before_restore);
             REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
             REQUIRE(session.dispatch(ContinueInput{}).accepted());
             CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{0}});
