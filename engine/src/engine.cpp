@@ -452,6 +452,7 @@ Engine::Impl::Impl()
                   return core::Result<void, core::Diagnostics>::failure(
                       {{.code = "spatial.transient_unavailable",
                         .message = "No committed Stage presentation"}});
+              m_stage_presentation.set_controller_samples(m_game_host.stage_controller_samples());
               m_controller_transient_candidate = &candidate;
               auto result = m_game_host.runtime_presentation().reapply_published_snapshot_backend();
               m_controller_transient_candidate = nullptr;

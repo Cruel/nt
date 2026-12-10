@@ -566,6 +566,12 @@ bool RuntimeSession::controller_snapshot_settled() const noexcept
            !m_pending_operation_publication;
 }
 
+std::uint64_t RuntimeSession::presentation_rollback_serial() const noexcept
+{
+    assert_owner_thread();
+    return m_kernel->presentation_rollback_serial();
+}
+
 core::Diagnostics RuntimeSession::settle_transaction()
 {
     // The execution fault is already reported. Re-projecting the same unsaveable state every frame

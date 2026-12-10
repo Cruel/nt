@@ -1245,6 +1245,10 @@ TEST_CASE("Stage Controller transient admission publishes render and picking tog
     REQUIRE_FALSE(backend.pick(world ? Vec2{50, 50} : Vec2{20, 20}));
     auto spawned = forest.spawn(definitions, base, owner_id, owner_id, root, 2);
     REQUIRE(spawned);
+    StageControllerSample sample;
+    sample.transform.position = world ? Vec3{0.25f, 0, 0} : Vec3{5, 0, 0};
+    backend.set_controller_samples({{owner_id, sample}});
+    backend.realize({});
     const auto target = world ? Vec2{50, 50} : Vec2{20, 20};
     const auto hit = backend.pick(target);
     REQUIRE(hit);
@@ -1272,6 +1276,12 @@ TEST_CASE("Stage Controller transient admission publishes render and picking tog
     CHECK_FALSE(backend.pick(target));
     CHECK(backend.frame()->sprites.empty());
     CHECK(occurrences.snapshot().stages.front().nodes.size() == 2);
+    CHECK(backend.frame()->ambient_samples.eval.controllers.contains(owner_id));
+    // A rollback may restore an identical canonical snapshot. The old
+    // disposable transform must not be retained by the unchanged-frame fast path.
+    backend.set_controller_samples({});
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(base), revision, {100, 100}));
+    CHECK(backend.frame()->ambient_samples.eval.controllers.empty());
 }
 
 TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",

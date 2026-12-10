@@ -1167,6 +1167,43 @@ StageControllerTransientForest::resolve(core::StageOccurrenceId owner,
     return found == tree->second.nodes.end() ? nullptr : &*found;
 }
 
+void StageControllerTransientForest::prune(const core::StageSnapshot& base)
+{
+    if (m_owned.empty())
+        return;
+    std::set<core::StageOccurrenceId> live;
+    for (const auto& stage : base.stages)
+        for (const auto& node : stage.nodes)
+            if (!node.transient)
+                live.insert(node.occurrence);
+    for (auto entry = m_owned.begin(); entry != m_owned.end();) {
+        if (!live.contains(entry->first)) {
+            entry = m_owned.erase(entry);
+            continue;
+        }
+        auto& tree = entry->second;
+        // Trees are parent-first. A removed parent cannot keep consuming the
+        // owner's or aggregate budget, nor can its descendants become live again.
+        auto parents = live;
+        std::erase_if(tree.nodes, [&](const auto& node) {
+            if (!node.parent || !parents.contains(*node.parent))
+                return true;
+            parents.insert(node.occurrence);
+            return false;
+        });
+        std::erase_if(tree.composition_motion_tracks, [&](const auto& track) {
+            return std::ranges::none_of(tree.nodes, [&](const auto& node) {
+                const auto* composition = std::get_if<core::CompositionId>(&node.authored.record);
+                return composition && *composition == track.first;
+            });
+        });
+        if (tree.nodes.empty())
+            entry = m_owned.erase(entry);
+        else
+            ++entry;
+    }
+}
+
 core::Result<core::StageOccurrenceId, core::Diagnostics>
 StageControllerTransientForest::spawn(const core::SpatialDefinitions& definitions,
                                       const core::StageSnapshot& base,
@@ -1265,12 +1302,22 @@ StageControllerContext::spawn(core::StageNode root,
         if (!allowed)
             return core::Result<core::StageOccurrenceId, core::Diagnostics>::failure(
                 allowed.error());
-        for (const auto& resource : resources)
+        for (const auto& resource : resources) {
             if (!allowed.value().admitted.contains(resource))
                 return transient_failure<core::StageOccurrenceId>(
                     "spatial.resource_not_admitted",
                     "Controller resource is not admitted: " +
                         std::visit([](const auto& id) { return id.text(); }, resource));
+            // Asset IDs in direct spawn options are image inputs; an admitted
+            // Audio Asset cannot be reinterpreted as a sprite or mesh texture.
+            if (const auto* asset = std::get_if<core::AssetId>(&resource)) {
+                const auto* record = m_project->find_asset(*asset);
+                if (!record || record->kind != core::compiled::AssetKind::Image)
+                    return transient_failure<core::StageOccurrenceId>(
+                        "spatial.resource_kind",
+                        "Transient visual requires an Image Asset: " + asset->text());
+            }
+        }
     }
     return m_transients->spawn(*m_project->spatial(), *m_snapshot, m_owner, target, std::move(root),
                                controller->max_transient_nodes);
@@ -1324,6 +1371,8 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
                                    const core::StageEvaluationSamples& samples,
                                    std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
 {
+    if (m_retired)
+        return;
     m_snapshot = &snapshot;
     m_base_samples = &samples;
     m_batch = std::move(batch);
@@ -1342,6 +1391,9 @@ void StageControllerContext::end() noexcept
 
 void StageControllerContext::retire() noexcept
 {
+    if (m_retired)
+        return;
+    m_retired = true;
     end();
     if (m_retire_sfx)
         m_retire_sfx(m_owner);
@@ -1350,6 +1402,11 @@ void StageControllerContext::retire() noexcept
     m_writes.clear();
     m_cursor.reset();
     clear_input();
+    m_project = nullptr;
+    m_cursor_image_ready = {};
+    m_sfx = {};
+    m_retire_sfx = {};
+    m_transients.reset();
 }
 
 void StageControllerContext::clear_input() noexcept
@@ -1383,7 +1440,8 @@ const core::MountedStageNode* StageControllerContext::resolve(core::StageOccurre
         if (m_transients)
             if (const auto* transient = m_transients->resolve(m_owner, occurrence))
                 return transient;
-        return find_node(*m_snapshot, occurrence);
+        const auto* authored = find_node(*m_snapshot, occurrence);
+        return authored && !authored->transient ? authored : nullptr;
     };
     const auto* target = lookup(id);
     auto* ancestor = target;

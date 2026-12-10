@@ -383,6 +383,10 @@ public:
         return m_room_precommit_state.has_value();
     }
     void rollback_room_precommit() noexcept;
+    [[nodiscard]] std::uint64_t presentation_rollback_serial() const noexcept
+    {
+        return m_presentation_rollback_serial;
+    }
     [[nodiscard]] core::Result<void, core::Diagnostics>
     fail_pending_presentation(std::string code, std::string message);
 
@@ -460,6 +464,7 @@ private:
         m_scene_event_audio_operation_checker;
     std::optional<core::RoomPresentationResolution> m_room_presentation;
     std::optional<core::SessionState> m_room_precommit_state;
+    std::uint64_t m_presentation_rollback_serial = 0;
     bool m_controller_room_precommit = false;
     std::vector<core::SceneStageRoomPresentation> m_scene_stage_presentations;
     core::Diagnostics m_room_lifecycle_diagnostics;

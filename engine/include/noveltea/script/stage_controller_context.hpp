@@ -37,6 +37,8 @@ public:
                                                                 core::StageOccurrenceId owner,
                                                                 core::StageOccurrenceId id);
     void retire(core::StageOccurrenceId owner) noexcept { m_owned.erase(owner); }
+    // Only committed base publications may retire orphaned parent subtrees.
+    void prune(const core::StageSnapshot& base);
 
 private:
     [[nodiscard]] core::StageSnapshot
@@ -150,6 +152,7 @@ private:
         return std::nullopt;
     }
     core::StageOccurrenceId m_owner;
+    bool m_retired = false;
     const core::CompiledProject* m_project;
     const core::StageSnapshot* m_snapshot = nullptr;
     const core::StageEvaluationSamples* m_base_samples = nullptr;

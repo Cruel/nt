@@ -1477,6 +1477,8 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
         assert(extra == nil and err == "spatial.node_limit")
         local invalid, why = ctx:spawn_sprite({asset="binary-blob"})
         assert(invalid == nil and why == "spatial.resource_not_admitted")
+        local wrong_kind, kind_error = ctx:spawn_sprite({asset="audio-voice"})
+        assert(wrong_kind == nil and kind_error == "spatial.resource_kind")
         assert(ctx:play_sfx("audio-voice", {clock="unscaled",gain=0.5,pan=-0.25}))
         assert(not ctx:play_sfx("image-main"))
         assert(not ctx:play_sfx("binary-blob"))
@@ -1522,6 +1524,12 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
         assert(not child:destroy() and not child:commit_transform())
         sprite = assert(__nt_controller_ctx:spawn_sprite({asset="image-main"}))
         assert(sprite:set_visible(false))
+        local text = assert(__nt_controller_ctx:spawn_text({text="literal [b]",
+            bounds={x=0,y=0,width=100,height=30}}))
+        assert(text:set_text_content("updated"))
+        assert(not text:commit_transform())
+        assert(text:destroy())
+        assert(not text:position())
     )",
                  *base);
     CHECK(published.stages.front().nodes.size() == base->stages.front().nodes.size() + 1);
@@ -1554,6 +1562,11 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
     CHECK(forest->empty());
     CHECK(context->samples().empty());
     CHECK_FALSE(context->resolve(camera.occurrence));
+    // Rollback can restore the same canonical occurrence, unlike Load.
+    // Retirement must not allow any old handle to acquire authority again.
+    context->begin(*base, samples, nullptr);
+    CHECK_FALSE(context->resolve(camera.occurrence));
+    context->end();
     commit_load_candidate(fixture, slot);
     REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
     const auto restored = fixture.presentation.reconciled_snapshots.back().stages;
@@ -1621,6 +1634,119 @@ TEST_CASE("Stage Controller transient budget is shared by all mounted owners",
     CHECK(forest.compose(base).stages.front().nodes.size() == 1026);
     forest.retire(owner_b);
     CHECK(forest.empty());
+}
+
+TEST_CASE("Stage Controller public world spawn methods construct mesh and input geometry",
+          "[spatial][controller-transients]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& project) {
+        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                        {"source", "return {}"}};
+        project["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        project["stages"] = nlohmann::json::parse(R"JSON([
+          {"id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20},
+             "controller":{"script":{"kind":"script","id":"controller"}}}
+          ]}
+        ])JSON");
+        project["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto base = started.publication->stages;
+    const auto& owner = stage_node_named(*base, "camera");
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto published = *base;
+    auto forest =
+        std::make_shared<StageControllerTransientForest>([&](const core::StageSnapshot& candidate) {
+            published = candidate;
+            return core::Result<void, core::Diagnostics>::success();
+        });
+    auto context = std::make_shared<StageControllerContext>(owner.occurrence, &fixture.project,
+                                                            nullptr, forest);
+    core::StageEvaluationSamples samples;
+    auto result = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+        local ctx=__nt_controller_ctx
+        local box=assert(ctx:spawn_mesh({primitive="box",position={x=0,y=0,z=-4},
+            size={x=2,y=3,z=4}}))
+        local plane=assert(ctx:spawn_mesh({primitive="plane",parent=box}))
+        local region=assert(ctx:spawn_input_region({parent=box,shape="box",id="hit",
+            minimum={x=-1,y=-1,z=-1},maximum={x=1,y=1,z=1}}))
+        assert(box:position().z==-4)
+        assert(not box:commit_transform())
+        assert(not plane:commit_transform())
+        assert(not region:commit_transform())
+        assert(not ctx:spawn_mesh({primitive="unknown"}))
+        )",
+         .chunk_name = "controller-world-spawn"},
+        issuer, core::ControllerCommandBatchInput{owner.occurrence, owner.key, {}}, context,
+        base.get(), &samples);
+    if (!result)
+        UNSCOPED_INFO(result.error().message);
+    REQUIRE(result);
+    CHECK_FALSE((result.value().batch && !result.value().batch->commands.empty()));
+    const auto& nodes = published.stages.front().nodes;
+    REQUIRE(nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto& box = nodes[nodes.size() - 3];
+    const auto& plane = nodes[nodes.size() - 2];
+    const auto& region = nodes.back();
+    CHECK(std::get<core::Mesh>(box.attachments.front()).primitive == core::MeshPrimitive::Box);
+    CHECK(std::get<core::Mesh>(box.attachments.front()).size == Vec3{2, 3, 4});
+    CHECK(std::get<core::Mesh>(plane.attachments.front()).primitive == core::MeshPrimitive::Plane);
+    CHECK(plane.parent == box.occurrence);
+    CHECK(region.parent == box.occurrence);
+    CHECK(std::holds_alternative<core::InputBox>(
+        std::get<core::InputRegion>(region.attachments.front()).shape));
+}
+
+TEST_CASE("Stage Controller transient budgets release orphaned authored-parent subtrees",
+          "[spatial][controller-transients]")
+{
+    core::SpatialDefinitions definitions;
+    const auto stage_id = core::StageId::create("stage").value();
+    core::StageNode owner{.id = core::StageNodeId::create("owner").value()};
+    owner.children.push_back({.id = core::StageNodeId::create("parent").value()});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id, core::StageSpace::Canvas2D, {owner}, {}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         core::StageMountSlotId::create("main").value()},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto base = occurrences.snapshot();
+    const auto owner_id = base.stages.front().nodes[0].occurrence;
+    const auto parent_id = base.stages.front().nodes[1].occurrence;
+    StageControllerTransientForest forest([](const core::StageSnapshot&) {
+        return core::Result<void, core::Diagnostics>::success();
+    });
+    const core::StageNode root{.id = core::StageNodeId::create("spawn").value()};
+    const auto child = forest.spawn(definitions, base, owner_id, parent_id, root, 2);
+    REQUIRE(child);
+    const auto grandchild = forest.spawn(definitions, base, owner_id, child.value(), root, 2);
+    REQUIRE(grandchild);
+    auto removed = base;
+    removed.stages.front().nodes.pop_back();
+    CHECK(forest.compose(removed).stages.front().nodes.size() == 1);
+    CHECK(forest.resolve(owner_id, child.value())); // Uncommitted candidates do not retire.
+    forest.prune(removed);
+    CHECK_FALSE(forest.resolve(owner_id, child.value()));
+    CHECK_FALSE(forest.resolve(owner_id, grandchild.value()));
+    CHECK(forest.empty());
+    CHECK(forest.compose(base) == base);
+    REQUIRE(forest.spawn(definitions, removed, owner_id, owner_id, root, 2));
 }
 
 TEST_CASE("Stage Controller callback property and transform batches commit atomically")

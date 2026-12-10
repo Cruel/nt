@@ -411,7 +411,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             for (const auto& node : stage.nodes)
                 if (const auto sample =
                         previous->ambient_samples.eval.controllers.find(node.occurrence);
-                    sample != previous->ambient_samples.eval.controllers.end())
+                    sample != previous->ambient_samples.eval.controllers.end() &&
+                    m_controller_samples.contains(node.occurrence))
                     retained_controllers.emplace(sample->first, sample->second);
 
     // Multiple occurrences of the same resolved authored definition share compiled
@@ -1078,10 +1079,13 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         });
     // A predecessor and a destination may be sampled differently in the same
     // transition frame. They cannot alias writable surface generations.
-    const bool unchanged = previous && snapshot && !m_resources_dirty && !hotspots_changed &&
-                           previous->viewport == viewport &&
-                           (!has_surfaces || m_revision == revision) &&
-                           (previous->snapshot == snapshot || *previous->snapshot == *snapshot);
+    const bool unchanged =
+        previous && snapshot && !m_resources_dirty && !hotspots_changed &&
+        previous->viewport == viewport && (!has_surfaces || m_revision == revision) &&
+        std::ranges::all_of(
+            previous->ambient_samples.eval.controllers,
+            [&](const auto& sample) { return m_controller_samples.contains(sample.first); }) &&
+        (previous->snapshot == snapshot || *previous->snapshot == *snapshot);
     std::shared_ptr<RealizedStageFrame> candidate;
     if (unchanged) {
         const auto current = m_frames.find(*m_revision);

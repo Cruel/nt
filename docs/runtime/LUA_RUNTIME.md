@@ -94,6 +94,24 @@ Options can include a `parent` Node handle from the same controller; the default
 Children use the normal Node transform and visibility methods, and `node:destroy()` removes the
 owned transient subtree. Transient handles cannot commit authored transforms. Expanded Composition
 nodes count toward the controller's budget (default 512) and the global 2048-node budget.
+All spawn methods accept optional `position`, `scale`, and `pivot` vectors
+(`{x=...,y=...,z=...}`). The attachment-specific options are:
+
+- Sprite: `asset` or `animation` (optional `motion`), `material`, and
+  `bounds={x=...,y=...,width=...,height=...}`.
+- Mesh: `primitive="box"` or `"plane"`, `size` vector, `texture`, and `material`.
+  Meshes require World3D; material roles and rendering capabilities obey the ordinary Stage rules.
+- Text: literal `text`, optional `style` and `material`, and `bounds`.
+- Input Region: `id`, `shape="rect"` and `bounds`, or `shape="box"` with
+  `minimum` and `maximum` vectors in World3D.
+- Composition: `composition` ID, expanded with its authored/default input values.
+  Access expanded children with `node:node("child/grandchild")`.
+
+Resource IDs must be admitted for the owning controller, not merely present in the package.
+Rejected requests do not modify the committed subtree. A rollback retires disposable handles and
+voices even if the restored canonical Stage retains the same occurrence IDs. A new controller
+environment mounts after the rollback settles; Save and successful continuous Stage retention
+do not restart it.
 
 `ctx:play_sfx(assetId, {clock="gameplay", gain=1, pan=0})` or
 `ctx:play_sfx({asset=assetId, clock="unscaled"})` starts a non-looping disposable Sound Effect.

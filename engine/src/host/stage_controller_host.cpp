@@ -140,6 +140,8 @@ void StageControllerHost::retire_unmounted(const core::StageSnapshot& snapshot)
         m_scripts.destroy_environment(item.second.environment);
         return true;
     });
+    if (m_transients)
+        m_transients->prune(snapshot);
     rebuild_samples(snapshot);
 }
 
@@ -186,6 +188,7 @@ std::optional<bool> StageControllerHost::invoke(
             m_capture.reset();
         occurrence.context->retire();
         if (m_transients && m_transient_admission) {
+            rebuild_samples(snapshot);
             auto cleaned = m_transient_admission(m_transients->compose(snapshot));
             if (!cleaned)
                 for (auto& diagnostic : cleaned.error())

@@ -98,6 +98,7 @@ public:
 
     [[nodiscard]] bool explicit_gameplay_paused() const noexcept;
     [[nodiscard]] bool controller_snapshot_settled() const noexcept;
+    [[nodiscard]] std::uint64_t presentation_rollback_serial() const noexcept;
     [[nodiscard]] bool controller_replay_active() const noexcept { return m_controller_replay; }
     [[nodiscard]] const std::vector<core::RecordedControllerBatch>&
     recorded_controller_batches() const noexcept

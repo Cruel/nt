@@ -3015,10 +3015,11 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     CHECK(host.project_script_runtime() == nullptr);
 }
 
-TEST_CASE("GameHost preserves committed UI when deferred publication is canceled or fails")
+TEST_CASE("Stage Controller rollback discards disposable state while preserving committed UI")
 {
     bool reject_texture = false;
     bool cut = false;
+    bool reject_hook = false;
     SECTION("backend reset cancels a pending publication") {}
     SECTION("late destination texture failure rejects the timed candidate")
     {
@@ -3029,6 +3030,7 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         reject_texture = true;
         cut = true;
     }
+    SECTION("synchronous precommit hook failure rolls back") { reject_hook = true; }
     jobs::InlineJobExecutor executor;
     struct ExecutorShutdown {
         jobs::InlineJobExecutor& exec;
@@ -3102,6 +3104,10 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
             "assert(Game.set_prop('hook-count', 1)); "
             "assert(noveltea.presentation.set_background({owner='session', color='#123456'})) "
             "end, after_enter = function() assert(Game.set_prop('hook-count', 2)) end }"}}}});
+    if (reject_hook)
+        project["resources"]["scripts"].back()["source"]["source"] =
+            "return { before_enter = function() error('injected rollback') end, "
+            "after_enter = function() end }";
     project["definitions"]["rooms"][1]["scriptHooks"] =
         nlohmann::json::array({{{"hook", "before-enter"},
                                 {"handler",
@@ -3113,8 +3119,15 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
                                   {"export", "after_enter"}}}}});
     project["stages"] = nlohmann::json::parse(R"([
       {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
-        {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node"}]}
+        {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node",
+          "controller":{"script":{"kind":"script","id":"rollback-controller"}}}]}
     ])");
+    project["resources"]["scripts"].push_back(
+        {{"id", "rollback-controller"},
+         {"source",
+          {{"kind", "inline-lua"},
+           {"source", "return {on_mount=function(ctx) local child=assert(ctx:spawn_node()); "
+                      "assert(child:set_position(42,0,0)) end}"}}}});
     project["roomStageMounts"] = nlohmann::json::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
@@ -3194,6 +3207,7 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         std::optional<WorldTransitionRenderState> m_render_state;
     } world_transitions;
 
+    std::optional<core::StageSnapshot> admitted_transients;
     GameHost host({.content_assets = assets,
                    .script_invocations = scripts,
                    .save_slots = saves,
@@ -3205,7 +3219,11 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
                    .system_layout_host = system_layout_host,
                    .world_transitions = &world_transitions,
                    .script_certifier = script_certifier,
-                   .diagnostic_sink = {}});
+                   .diagnostic_sink = {},
+                   .controller_transient_admission = [&](const core::StageSnapshot& snapshot) {
+                       admitted_transients = snapshot;
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
 
     assets::MandatoryAssetGate gate(assets);
     GameHostLoadHooks hooks;
@@ -3236,6 +3254,17 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     }
     (void)executor.dispatch_owner_completions(1024);
     REQUIRE(host.flush_runtime_presentation());
+    const auto mount_frame = runtime_clock.advance(0.016, false, false);
+    REQUIRE(mount_frame);
+    REQUIRE(host.advance({.frame_clock = mount_frame.value(),
+                          .effective_gameplay_pause = {},
+                          .runtime_input_admitted = true}));
+    REQUIRE(admitted_transients);
+    const auto transient = std::ranges::find_if(admitted_transients->stages.front().nodes,
+                                                [](const auto& node) { return node.transient; });
+    REQUIRE(transient != admitted_transients->stages.front().nodes.end());
+    const auto transient_id = transient->occurrence;
+    REQUIRE(host.stage_controller_samples().contains(transient_id));
     REQUIRE(host.runtime_publication());
     REQUIRE(host.runtime_publication()->gameplay_ui.room);
     CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
@@ -3259,6 +3288,21 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     // The trailing AdvanceTimeInput is blocked by the pending mandatory publication.
     const auto exit_id = core::RoomExitId::create("north-exit");
     REQUIRE(exit_id);
+    if (reject_hook) {
+        const auto serial = session.presentation_rollback_serial();
+        const auto rejected = host.submit_runtime_input(core::NavigateRoomInput{exit_id.value()});
+        CHECK_FALSE(rejected.diagnostics.empty());
+        CHECK(session.presentation_rollback_serial() != serial);
+        CHECK(host.stage_controller_samples().empty());
+        REQUIRE(admitted_transients);
+        CHECK(*admitted_transients == *source_stages);
+        CHECK(*host.compose_controller_transients(source_stages) == *source_stages);
+        CHECK(session.gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+        host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+        gate.clear_package_on_owner();
+        return;
+    }
     host.enqueue_runtime_input(core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
     const auto frame = runtime_clock.advance(0.016, false, false);
     REQUIRE(frame);
@@ -3289,6 +3333,11 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         REQUIRE(host.runtime_publication());
         CHECK(host.runtime_publication()->revision == initial_revision);
         CHECK(host.runtime_publication()->presentation.stages == source_stages);
+        CHECK(host.stage_controller_samples().empty());
+        const auto restored = host.compose_controller_transients(source_stages);
+        CHECK(*restored == *source_stages);
+        REQUIRE(admitted_transients);
+        CHECK(*admitted_transients == *source_stages);
         CHECK(session.gateway().global_property(hook_count).value() ==
               core::RuntimeValue{std::int64_t{0}});
         CHECK(session.presentation_state().background_overrides().empty());
@@ -3311,6 +3360,8 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
 
     REQUIRE(host.begin_backend_reset());
     REQUIRE(host.finish_backend_reset());
+    CHECK(host.stage_controller_samples().empty());
+    CHECK(*host.compose_controller_transients(source_stages) == *source_stages);
 
     REQUIRE(host.runtime_publication());
     CHECK(host.runtime_publication()->revision == initial_revision);
