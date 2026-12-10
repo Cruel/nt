@@ -1365,6 +1365,9 @@ bool GameHost::advance(GameHostAdvanceInput input)
     const auto stage_samples = input.stage_samples && m_stage_controllers
                                    ? *input.stage_samples
                                    : core::StageEvaluationSamples{};
+    const auto motion_samples = input.stage_motion_samples && m_stage_controllers
+                                    ? std::optional{*input.stage_motion_samples}
+                                    : std::nullopt;
 
     // Existing presentation/audio backends advance after this runtime stage. Keep operations
     // accepted by frame inputs staged until that backend update finishes so newly created work does
@@ -1408,8 +1411,10 @@ bool GameHost::advance(GameHostAdvanceInput input)
             m_stage_controllers->set_locale(m_running_game->runtime_locale());
             auto& gateway = m_running_game->session().gateway();
             runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+            m_stage_controllers->set_motion_sample(motion_samples ? &*motion_samples : nullptr);
             auto frame =
                 m_stage_controllers->advance(*snapshot, input.frame_clock, issuer, stage_samples);
+            m_stage_controllers->set_motion_sample(nullptr);
             report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                        std::move(frame.diagnostics));
             if (!m_running_game->session().controller_replay_active())
@@ -1455,7 +1460,8 @@ void GameHost::clear_stage_controller_input() noexcept
 
 bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool down,
                                           bool gameplay_paused,
-                                          const core::StageEvaluationSamples* samples)
+                                          const core::StageEvaluationSamples* samples,
+                                          const core::StageMotionNodeSamples* motion)
 {
     if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
         !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
@@ -1467,9 +1473,11 @@ bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool dow
     auto& gateway = m_running_game->session().gateway();
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     const core::StageEvaluationSamples empty;
+    m_stage_controllers->set_motion_sample(motion);
     auto result =
         m_stage_controllers->route_key(*m_runtime_publication->stages, key, down, gameplay_paused,
                                        issuer, samples ? *samples : empty);
+    m_stage_controllers->set_motion_sample(nullptr);
     report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
     if (!m_running_game->session().controller_replay_active())
         for (auto& batch : result.batches)
@@ -1487,7 +1495,8 @@ void GameHost::update_stage_controller_pointer(std::optional<Vec2> pointer, bool
 bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,
                                               const std::optional<core::SpatialHitResult>& hit,
                                               bool gameplay_paused,
-                                              const core::StageEvaluationSamples* samples)
+                                              const core::StageEvaluationSamples* samples,
+                                              const core::StageMotionNodeSamples* motion)
 {
     if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
         !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
@@ -1499,9 +1508,11 @@ bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,
     auto& gateway = m_running_game->session().gateway();
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     const core::StageEvaluationSamples empty;
+    m_stage_controllers->set_motion_sample(motion);
     auto result =
         m_stage_controllers->route_pointer(*m_runtime_publication->stages, event, hit,
                                            gameplay_paused, issuer, samples ? *samples : empty);
+    m_stage_controllers->set_motion_sample(nullptr);
     report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
     if (!m_running_game->session().controller_replay_active())
         for (auto& batch : result.batches)

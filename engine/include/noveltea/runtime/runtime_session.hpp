@@ -151,6 +151,18 @@ private:
         std::size_t step_index;
         bool recording;
         std::optional<ControllerReplayLineage> replay_lineage = std::nullopt;
+        struct FeatureSelection {
+            std::vector<core::compiled::InteractionSubject> subjects;
+            bool menu_open;
+            std::optional<core::TriggerContext> context;
+            std::optional<core::LayoutPresentationParent> parent;
+        };
+        std::optional<FeatureSelection> previous_selection = std::nullopt;
+        struct Audio {
+            core::ControllerAudioCommand command;
+            core::PresentationOwner owner;
+        };
+        std::vector<Audio> audio = {};
     };
     [[nodiscard]] core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
     rebind_controller_replay(const core::ControllerCommandBatchInput& batch,

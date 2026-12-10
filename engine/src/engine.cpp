@@ -2301,7 +2301,10 @@ bool Engine::Impl::tick()
              .runtime_input_admitted = runtime_input_admitted,
              .stage_samples = m_stage_presentation.frame()
                                   ? &m_stage_presentation.frame()->ambient_samples.eval
-                                  : nullptr});
+                                  : nullptr,
+             .stage_motion_samples = m_stage_presentation.frame()
+                                         ? &m_stage_presentation.frame()->ambient_samples
+                                         : nullptr});
         update_presentation_audio_backends(runtime_input_admitted);
     }
     if (auto* game = m_game_host.running_game()) {
@@ -3117,7 +3120,8 @@ void Engine::Impl::handle_events()
                 controller_consumed = m_game_host.route_stage_controller_key(
                     normalized.controller_key,
                     normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
-                    frame ? &frame->ambient_samples.eval : nullptr);
+                    frame ? &frame->ambient_samples.eval : nullptr,
+                    frame ? &frame->ambient_samples : nullptr);
                 if (controller_consumed)
                     routed.disposition = host::HostInputDisposition::Consumed;
             }
@@ -3240,7 +3244,8 @@ void Engine::Impl::handle_events()
                     const auto* frame = m_stage_presentation.frame();
                     controller_pointer_consumed = m_game_host.route_stage_controller_pointer(
                         controller_event, stage_hit, controller_pause,
-                        frame ? &frame->ambient_samples.eval : nullptr);
+                        frame ? &frame->ambient_samples.eval : nullptr,
+                        frame ? &frame->ambient_samples : nullptr);
                 }
                 auto world = panel.consumed || controller_pointer_consumed
                                  ? WorldPointerEventResult{}

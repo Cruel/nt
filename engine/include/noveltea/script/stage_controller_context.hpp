@@ -2,6 +2,7 @@
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
 #include <memory>
@@ -26,6 +27,11 @@ public:
     void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
                std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept;
     void end() noexcept;
+    void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept
+    {
+        m_motion_samples = samples;
+    }
+    void set_locale(std::string_view locale) noexcept { m_locale = locale; }
     void retire() noexcept;
     [[nodiscard]] core::StageOccurrenceId owner() const noexcept { return m_owner; }
     [[nodiscard]] const ControllerSamples& samples() const noexcept { return m_writes; }
@@ -91,6 +97,8 @@ private:
     const core::CompiledProject* m_project;
     const core::StageSnapshot* m_snapshot = nullptr;
     const core::StageEvaluationSamples* m_base_samples = nullptr;
+    const core::StageMotionNodeSamples* m_motion_samples = nullptr;
+    std::string_view m_locale;
     std::shared_ptr<runtime::ControllerCommandBatch> m_batch;
     ControllerSamples m_writes;
     std::set<core::StageControllerKey> m_held;

@@ -31,6 +31,9 @@
 
 namespace noveltea {
 struct WorldPointerEvent;
+namespace core {
+struct StageMotionNodeSamples;
+}
 
 class PresentationTransitionBackend;
 
@@ -70,6 +73,7 @@ struct GameHostAdvanceInput {
     core::EffectiveGameplayPause effective_gameplay_pause;
     bool runtime_input_admitted = true;
     const core::StageEvaluationSamples* stage_samples = nullptr;
+    const core::StageMotionNodeSamples* stage_motion_samples = nullptr;
 };
 
 struct GameHostLoadRequest {
@@ -156,13 +160,15 @@ public:
     stage_controller_cursor(Vec2 normalized_pointer,
                             const std::optional<core::SpatialHitResult>& hit) const;
     void clear_stage_controller_input() noexcept;
-    [[nodiscard]] bool route_stage_controller_key(core::StageControllerKey key, bool down,
-                                                  bool gameplay_paused,
-                                                  const core::StageEvaluationSamples* samples);
+    [[nodiscard]] bool
+    route_stage_controller_key(core::StageControllerKey key, bool down, bool gameplay_paused,
+                               const core::StageEvaluationSamples* samples,
+                               const core::StageMotionNodeSamples* motion = nullptr);
     void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
     [[nodiscard]] bool route_stage_controller_pointer(
         const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit,
-        bool gameplay_paused, const core::StageEvaluationSamples* samples);
+        bool gameplay_paused, const core::StageEvaluationSamples* samples,
+        const core::StageMotionNodeSamples* motion = nullptr);
     [[nodiscard]] bool dispatch_pending_runtime_inputs();
     [[nodiscard]] bool flush_runtime_presentation(core::Diagnostics* diagnostics = nullptr);
     [[nodiscard]] bool mandatory_assets_pending() const noexcept

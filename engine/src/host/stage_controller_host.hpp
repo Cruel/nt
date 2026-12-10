@@ -46,6 +46,11 @@ public:
                   const core::StageEvaluationSamples& base, bool read_only = false);
     void clear_input(bool gameplay_only = false) noexcept;
     void set_locale(std::string_view locale);
+    // Borrowed only for the duration of a single host advance or input dispatch.
+    void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept
+    {
+        m_motion_samples = samples;
+    }
 
 private:
     struct Occurrence {
@@ -75,6 +80,7 @@ private:
     std::optional<PointerCapture> m_capture;
     script::ScriptRuntime m_scripts;
     const core::CompiledProject* m_project = nullptr;
+    const core::StageMotionNodeSamples* m_motion_samples = nullptr;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;
     std::function<bool(const core::AssetId&)> m_cursor_image_ready;

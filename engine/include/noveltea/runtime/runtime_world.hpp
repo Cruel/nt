@@ -2,73 +2,21 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
 namespace noveltea::runtime {
 
-struct ArchetypeInstanceConfiguration {
-    core::ArchetypeId archetype;
-};
-struct CompiledInstanceConfiguration {
-    core::GameplayInstanceRef instance;
-};
-struct EffectiveInstanceConfiguration {
-    core::GameplayInstanceRef instance;
-};
-using RuntimeInstanceConfigurationRequest =
-    std::variant<ArchetypeInstanceConfiguration, CompiledInstanceConfiguration,
-                 EffectiveInstanceConfiguration>;
-
-struct InteractablePropertyMatch {
-    core::PropertyId property;
-    core::RuntimeValue value;
-};
-
-// Narrow reusable matcher for exact live Interactable Instances. Empty fields mean broad matching;
-// populated fields are conjunctive rather than a second recursive boolean expression language.
-struct InteractableMatcher {
-    std::optional<core::InteractableDefinitionId> definition;
-    std::vector<core::TraitId> traits;
-    std::vector<InteractablePropertyMatch> properties;
-    std::optional<core::InteractableInstanceId> instance;
-
-    InteractableMatcher() = default;
-    explicit InteractableMatcher(core::InteractableDefinitionId definition_id)
-        : definition(std::move(definition_id))
-    {
-    }
-    explicit InteractableMatcher(std::optional<core::InteractableDefinitionId> definition_id)
-        : definition(std::move(definition_id))
-    {
-    }
-};
-
-struct InteractableQuantityFilter {
-    InteractableMatcher matcher;
-    std::optional<core::compiled::InteractableLocation> location;
-
-    InteractableQuantityFilter() = default;
-    InteractableQuantityFilter(std::optional<core::InteractableDefinitionId> definition,
-                               std::optional<core::compiled::InteractableLocation> target_location)
-        : matcher(std::move(definition)), location(std::move(target_location))
-    {
-    }
-};
-
-struct InteractableQuantityMutation {
-    std::uint64_t quantity = 0;
-    std::vector<core::InteractableInstanceId> surviving;
-    std::vector<core::InteractableInstanceId> changed;
-    std::vector<core::InteractableInstanceId> created;
-    std::vector<core::InteractableInstanceId> ended;
-};
-
-enum class InteractableRoomPresentationPolicy : std::uint8_t {
-    Resolve,
-    None,
-    Drop
-};
+using core::ArchetypeInstanceConfiguration;
+using core::CompiledInstanceConfiguration;
+using core::EffectiveInstanceConfiguration;
+using core::InteractableMatcher;
+using core::InteractablePropertyMatch;
+using core::InteractableQuantityFilter;
+using core::InteractableQuantityMutation;
+using core::InteractableRoomPresentationPolicy;
+using core::RuntimeInstanceConfigurationRequest;
 
 // Read-only sampling inputs from the current evaluated presentation. The caller
 // retains the snapshot and CPU mask bytes throughout this synchronous operation.

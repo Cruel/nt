@@ -2081,7 +2081,12 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 assert(dt == 0.01)
                 assert(root:set_position(helper.next(), 0, 0))
             end,
-            on_update = function(ctx, dt) assert(dt <= 0.05) end,
+            on_update = function(ctx, dt)
+                assert(dt <= 0.05)
+                if ctx.input:is_down('a') and not ctx:node('child') then
+                    assert(root:commit_transform())
+                end
+            end,
             on_pointer_down = function(ctx, event)
                 assert(event.region == 'child' and event.primary and event.x == 10)
                 assert(root:set_pivot(1, 0, 0))
@@ -2099,12 +2104,14 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 return false
             end,
             on_key_down = function(ctx, key)
+                if key == 'a' then return true end
                 assert(key == 'right' and ctx.input:is_down('right'))
                 assert(ctx.input:axis('left', 'right') == 1)
                 assert(root:set_visible(false))
                 return true
             end,
             on_key_up = function(ctx, key)
+                if key == 'a' then return true end
                 assert(key == 'right' and not ctx.input:is_down('right'))
                 assert(root:set_visible(true))
                 assert(root:commit_transform())
@@ -2305,6 +2312,14 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK(host.running_game()->session().recorded_controller_batches().empty());
     REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
     CHECK_FALSE(host.running_game()->session().controller_replay_active());
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+    tick(0.010);
+    tick(0.010);
+    tick(0.010);
+    CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
+              return diagnostic.code == "stage.controller_frame_mutation";
+          }) == 1);
+    host.clear_stage_controller_input();
     CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
     CHECK(host.stage_controller_samples().empty());
     CHECK_FALSE(host.has_stage_controller_cursor_requests());

@@ -117,6 +117,7 @@ std::optional<bool> StageControllerHost::invoke(
         source += args;
     }
     source += ") == true end)()";
+    occurrence.context->set_motion_sample(m_motion_samples);
     auto invoked = m_scripts.invoke_controller_callback(
         occurrence.environment,
         {.source = std::move(source),

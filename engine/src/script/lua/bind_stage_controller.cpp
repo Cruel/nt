@@ -1,6 +1,7 @@
 #include "bind_stage_controller.hpp"
 
 #include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 #include <lua.hpp>
@@ -239,9 +240,14 @@ int set_rotation(lua_State* state)
         lua_pushliteral(state, "w");
         lua_rawget(state, 2);
         w = number(state, -1);
+        const bool invalid = !lua_isnil(state, -1) && !w;
         lua_pop(state, 1);
+        if (invalid)
+            return rejected(state, "spatial.invalid_controller_rotation");
     } else {
         w = number(state, 5);
+        if (!lua_isnoneornil(state, 5) && !w)
+            return rejected(state, "spatial.invalid_controller_rotation");
     }
     transform.rotation =
         w ? core::Quaternion{value->x, value->y, value->z, *w} : core::euler_yxz_degrees(*value);
@@ -805,6 +811,8 @@ void StageControllerContext::end() noexcept
 {
     m_snapshot = nullptr;
     m_base_samples = nullptr;
+    m_motion_samples = nullptr;
+    m_locale = {};
     m_batch.reset();
 }
 
@@ -948,10 +956,21 @@ std::optional<double> StageControllerContext::opacity(core::StageOccurrenceId id
         return std::nullopt;
     if (auto value = sample(id, &core::StageControllerSample::opacity))
         return value;
+    std::optional<double> base;
     if (const auto* visual = attachment<core::Visual>(node))
-        return visual->color ? visual->color->a : 1.0;
-    return attachment<core::Mesh>(node) || attachment<core::StageText>(node) ? std::optional{1.0}
-                                                                             : std::nullopt;
+        base = visual->color ? visual->color->a : 1.0;
+    else if (attachment<core::Mesh>(node) || attachment<core::StageText>(node))
+        base = 1.0;
+    if (base && m_motion_samples)
+        if (const auto found = m_motion_samples->opacity.find(id);
+            found != m_motion_samples->opacity.end()) {
+            auto blended = core::blend_motion_value(
+                core::MotionProperty::Opacity, core::MotionValue{*base},
+                core::MotionValue{found->second.second}, found->second.first);
+            if (blended)
+                base = std::get<double>(blended.value());
+        }
+    return base;
 }
 
 bool StageControllerContext::set_opacity(core::StageOccurrenceId id, double value)
@@ -965,9 +984,15 @@ bool StageControllerContext::set_opacity(core::StageOccurrenceId id, double valu
 std::optional<double> StageControllerContext::text_reveal(core::StageOccurrenceId id) const
 {
     const auto* text = attachment<core::StageText>(resolve(id));
-    return text ? std::optional{sample(id, &core::StageControllerSample::text_reveal)
-                                    .value_or(text->reveal)}
-                : std::nullopt;
+    if (!text)
+        return std::nullopt;
+    if (auto value = sample(id, &core::StageControllerSample::text_reveal))
+        return value;
+    if (m_motion_samples)
+        if (const auto found = m_motion_samples->text_reveal.find(id);
+            found != m_motion_samples->text_reveal.end())
+            return found->second;
+    return text->reveal;
 }
 
 bool StageControllerContext::set_text_reveal(core::StageOccurrenceId id, double value)
@@ -987,6 +1012,16 @@ std::optional<std::string> StageControllerContext::text_content(core::StageOccur
         return value;
     if (const auto* literal = std::get_if<core::InlineText>(&text->content.source))
         return literal->value;
+    if (m_project)
+        if (const auto* message = std::get_if<core::MessageRef>(&text->content.source)) {
+            const auto& localization = m_project->localization();
+            const auto locale =
+                m_locale.empty() ? std::string_view(localization.default_locale) : m_locale;
+            const auto realized = core::MessageRealizer(localization)
+                                      .realize({message->id, locale, {}, text->content.markup});
+            if (realized)
+                return realized->text;
+        }
     return std::nullopt;
 }
 
@@ -1074,12 +1109,49 @@ StageControllerContext::material_parameter(core::StageOccurrenceId id,
             if (const auto value = found->second.material_parameters.find(std::string(parameter));
                 value != found->second.material_parameters.end())
                 return value->second;
+    std::optional<MaterialValue> base;
     for (const auto& entry : application->parameters)
         if (entry.name == parameter)
             if (const auto* literal =
                     std::get_if<core::compiled::MaterialApplicationLiteralSource>(&entry.source))
-                return literal->value;
-    return std::nullopt;
+                base = literal->value;
+    if (m_motion_samples)
+        if (const auto found = m_motion_samples->material_parameters.find(id);
+            found != m_motion_samples->material_parameters.end()) {
+            for (const auto& entry : found->second) {
+                if (entry.parameter != parameter)
+                    continue;
+                auto motion_base = std::visit(
+                    [](const auto& value) -> core::MotionValue {
+                        using T = std::decay_t<decltype(value)>;
+                        if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                            return core::compiled::MaterialColorValue{0, 0, 0, 0};
+                        else
+                            return T{};
+                    },
+                    entry.value);
+                if (base)
+                    std::visit(
+                        [&](const auto& value) {
+                            using T = std::decay_t<decltype(value)>;
+                            if constexpr (!std::is_same_v<T, std::int64_t>)
+                                if (std::holds_alternative<T>(motion_base))
+                                    motion_base = value;
+                        },
+                        *base);
+                auto blended = core::blend_motion_value(core::MotionProperty::MaterialParameter,
+                                                        motion_base, entry.value, entry.blend);
+                if (blended)
+                    std::visit(
+                        [&](const auto& value) {
+                            using T = std::decay_t<decltype(value)>;
+                            if constexpr (std::is_constructible_v<MaterialValue, T>)
+                                base = MaterialValue{value};
+                        },
+                        blended.value());
+            }
+        }
+    return base;
 }
 
 bool StageControllerContext::set_material_parameter(core::StageOccurrenceId id,

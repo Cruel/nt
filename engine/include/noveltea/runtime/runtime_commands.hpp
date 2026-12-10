@@ -6,6 +6,7 @@
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_diagnostic_context.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
 
@@ -210,11 +211,7 @@ struct RemoveDesiredAudioPurposeCommand {
     core::PresentationOwner owner;
     bool operator==(const RemoveDesiredAudioPurposeCommand&) const = default;
 };
-struct LayoutFadeRequest {
-    std::chrono::milliseconds duration{0};
-    bool skippable = true;
-    bool operator==(const LayoutFadeRequest&) const = default;
-};
+using core::LayoutFadeRequest;
 struct UpsertMountedStageCommand {
     core::DesiredMountedStage value;
     bool operator==(const UpsertMountedStageCommand&) const = default;

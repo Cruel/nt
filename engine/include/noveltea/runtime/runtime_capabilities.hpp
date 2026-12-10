@@ -142,6 +142,11 @@ public:
     }
 
     [[nodiscard]] bool active() const noexcept { return m_input.has_value(); }
+    [[nodiscard]] std::span<const core::ControllerCommand> commands() const noexcept
+    {
+        return m_input ? std::span<const core::ControllerCommand>(m_input->commands)
+                       : std::span<const core::ControllerCommand>{};
+    }
     [[nodiscard]] core::Result<void, core::Diagnostics> append(core::ControllerCommand command);
     [[nodiscard]] std::optional<core::ControllerCommandBatchInput> finish() noexcept
     {
@@ -486,6 +491,9 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     buffer_controller_state(RuntimeCapabilityGroup group,
                             core::ControllerStateCommand command) const;
+    [[nodiscard]] core::Result<core::ControllerWorldResult, core::Diagnostics>
+    buffer_controller_world(RuntimeCapabilityGroup group,
+                            core::ControllerWorldOperation operation) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     buffer_controller_transition(RuntimeCapabilityGroup group,
                                  core::ControllerTransition transition) const;

@@ -26,8 +26,9 @@ environment through the unguarded layout activation API.
 The controller callback boundary issues `StageControllerActivity` for read-only gameplay queries
 or a `StageControllerAmbient` capability set bound to a callback-local command buffer. The
 transaction path validates buffered Property writes, authored transforms, Character and Interactable
-location changes, Stage mounts and removals, immediate Layout mounts and removals (including reserved
-slots), and persistent desired audio changes against a candidate `SessionState` and the live Stage
+location changes, drop and offscreen placement, quantity changes, instance creation, destruction
+and configuration, Stage mounts and removals, Layout mounts and removals (including reserved
+slots and finite fades), and desired or non-awaited audio changes against a candidate `SessionState` and the live Stage
 occurrence registry before publishing the candidate. An invalid later command cannot commit an
 earlier Property write. A batch changing dynamic Stage mounts, Layout mounts or desired audio retains
 its entire predecessor for mandatory asset admission rollback. Lua gameplay reads use the committed
@@ -43,9 +44,10 @@ services are unavailable during controller-originated Room precommit; finite Lay
 unavailable during Room precommit. Child Flow calls require an
 unblocked caller, and replacements may not abandon a causal blocker. Non-Room Flow transitions
 commit their initial Flow state through presentation admission before running the new Flow; subsequent
-Scene/Dialogue instructions are separate runtime work. Drop placement, quantity and instance
-operations, one-shot audio, and finite Layout fades are not yet admitted by this partial transaction
-path.
+Scene/Dialogue instructions are separate runtime work. World commands predict their results from
+the buffered prefix and require identical results at dispatch. A callback may submit at most one
+finite Layout fade and cannot combine it with a Flow transition. Awaited audio is unavailable;
+non-awaited audio is released only after batch admission and is processed by the runtime step.
 
 `ctx:emit_signal(name, payload)` buffers a typed Composition Signal from the controller's own
 mounted Composition instance. A controller on a Composition mount uses that mount; a controller
@@ -54,8 +56,9 @@ declared field names and types exactly (resource IDs are strings; vectors and RG
 numeric arrays). Read-only callbacks cannot buffer authoritative signals. Dispatch revalidates the
 instance identity and contract, and resolves Scene signal waits on the candidate state. An exit
 binding starts navigation through the same pre-batch rollback boundary, and cannot be combined
-with another transition. Room Feature signal bindings fail closed until transactional interaction
-admission is implemented.
+with another transition. Room Feature bindings resolve reachability, primary verb activation or
+verb-menu selection on the candidate; interaction Flow executes after admission. Feature routing
+while a Command Builder is open is rejected rather than changing its selection speculatively.
 
 The native Replay boundary journals accepted nonempty controller batches while recording is
 enabled (`BeginPlaybackInput`). A pending admission is not a recorded step; admission rejection
@@ -134,8 +137,9 @@ bounds. Camera zoom is positive (Canvas zoom, or an orthographic magnification f
 applies only to perspective cameras. Material writes require an unambiguous mounted application
 and a declared parameter of the matching type; vectors and colors use indexed component tables.
 These samples are not saved and are removed with their controller occurrence. Property reads
-currently resolve controller overrides and available authored literals, not every evaluated motion,
-localization, or dynamic material source.
+resolve controller overrides before available sampled motion and authored literals. Text reads also
+resolve authored message references in the current locale. Renderer-derived material parameters
+are not read back from the renderer.
 
 ## Canonical visibility and off-screen relocation
 

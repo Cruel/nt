@@ -695,8 +695,9 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
                                              std::vector<core::RuntimeObservation>& observations,
                                              bool fast_forward)
 {
-    if (m_pending_operation_publication && (m_pending_operation_publication->composition_cut ||
-                                            m_pending_operation_publication->room_navigation))
+    if (m_pending_operation_publication &&
+        (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
+         m_pending_operation_publication->room_navigation))
         return {};
     auto semantic_wait = m_kernel->resume_scene_semantic_wait_if_ready();
     if (!semantic_wait)
@@ -2198,10 +2199,15 @@ RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput
                                 return true;
                             } else if constexpr (std::is_same_v<M, core::ControllerSetAudio>)
                                 return owner(mutation.value.owner);
-                            else if constexpr (std::is_same_v<M, core::ControllerUnmountLayout> ||
-                                               std::is_same_v<M, core::ControllerRemoveAudio> ||
-                                               std::is_same_v<M,
-                                                              core::ControllerRemoveAudioPurpose>)
+                            else if constexpr (std::is_same_v<M, core::ControllerMoveOffscreen>) {
+                                if (!m_current_publication)
+                                    return false;
+                                mutation.revision = m_current_publication->revision.number();
+                                return true;
+                            } else if constexpr (std::is_same_v<M, core::ControllerUnmountLayout> ||
+                                                 std::is_same_v<M, core::ControllerRemoveAudio> ||
+                                                 std::is_same_v<M,
+                                                                core::ControllerRemoveAudioPurpose>)
                                 return owner(mutation.owner);
                             else
                                 return true;
@@ -2223,8 +2229,42 @@ void RuntimeSession::finish_controller_recording(bool accepted)
         return;
     auto pending = std::move(*m_pending_controller_recording);
     m_pending_controller_recording.reset();
-    if (!accepted)
+    if (!accepted) {
+        if (pending.previous_selection) {
+            auto& selection = *pending.previous_selection;
+            m_selection = std::move(selection.subjects);
+            m_verb_menu_open = selection.menu_open;
+            m_interaction_trigger_context = std::move(selection.context);
+            m_interaction_presentation_parent = std::move(selection.parent);
+        }
         return;
+    }
+    // Audio playback is external work. Do not hand it to the backend until
+    // every command and any mandatory admission have succeeded.
+    for (auto& item : pending.audio) {
+        auto& command = item.command;
+        const bool playing = command.action == core::compiled::AudioAction::Play ||
+                             command.action == core::compiled::AudioAction::FadeIn;
+        auto target = playing ? core::AudioOperationTarget{core::NewAudioPlaybackTarget{}}
+                              : core::AudioOperationTarget{
+                                    core::AudioPurposeOperationTarget{command.purpose, item.owner}};
+        m_kernel->m_pending_audio_operations.push_back(
+            PendingAudioOperation{.action = command.action,
+                                  .purpose = command.purpose,
+                                  .pause_policy = command.pause_policy,
+                                  .owner = std::move(item.owner),
+                                  .asset = std::move(command.asset),
+                                  .fade = command.fade,
+                                  .gain = command.gain,
+                                  .pan = command.pan,
+                                  .pan_source = std::nullopt,
+                                  .completion = std::nullopt,
+                                  .target = std::move(target),
+                                  .causality = command.causality,
+                                  .synchronized = false,
+                                  .skip_behavior = command.skip_behavior,
+                                  .scene_source = std::nullopt});
+    }
     if (pending.input.replay_ordinal) {
         if (pending.replay_lineage)
             m_controller_replay_lineage = std::move(*pending.replay_lineage);
@@ -2333,7 +2373,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         return result;
     }
     if (m_pending_operation_publication &&
-        (m_pending_operation_publication->composition_cut ||
+        (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation) &&
         (is_gameplay_advancement(input) ||
          std::holds_alternative<core::ControllerCommandBatchInput>(input) ||
@@ -2376,6 +2416,10 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         return result;
     }
     project_publication(work, result);
+    if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
+        has_blocking_diagnostic(result.diagnostics) && m_pending_controller_recording &&
+        !m_pending_operation_publication && m_kernel->pending_presentation_operation())
+        m_kernel->rollback_pending_presentation();
     core::append_diagnostics(result.diagnostics, settle_transaction());
     if (m_pending_controller_recording && !m_pending_operation_publication &&
         !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
@@ -3116,7 +3160,12 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     core::PropertyResolver resolver(m_project, candidate);
                     bool has_transition = false;
                     bool signal_consumed = false;
+                    bool world_changed = false;
                     std::optional<core::compiled::RoomExitRef> signal_navigation;
+                    std::optional<core::compiled::InteractionSubject> signal_feature;
+                    std::optional<PendingLayoutOperation> layout_fade;
+                    std::vector<PendingControllerRecording::Audio> audio;
+                    std::optional<bool> feature_menu;
                     for (const auto& command : value.commands) {
                         if (has_transition) {
                             result.diagnostics = {diagnostic(
@@ -3139,12 +3188,83 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                : resolver.unset_global(item.property);
                                 } else if constexpr (std::is_same_v<Command,
                                                                     core::ControllerStateCommand>) {
+                                    using Result = core::Result<void, core::Diagnostics>;
+                                    world_changed =
+                                        world_changed ||
+                                        std::holds_alternative<core::ControllerWorldCommand>(
+                                            item) ||
+                                        std::holds_alternative<core::ControllerMoveCharacter>(
+                                            item) ||
+                                        std::holds_alternative<core::ControllerMoveInteractable>(
+                                            item) ||
+                                        std::holds_alternative<core::ControllerMoveOffscreen>(item);
+                                    if (const auto* move =
+                                            std::get_if<core::ControllerMoveOffscreen>(&item)) {
+                                        auto visible = interactable_visibility(move->instance);
+                                        if (!visible)
+                                            return Result::failure(std::move(visible).error());
+                                        if (visible.value().visible ||
+                                            visible.value().revision.number() != move->revision)
+                                            return Result::failure(
+                                                {diagnostic("runtime.stale_visibility_revision",
+                                                            "Off-screen relocation requires a "
+                                                            "current invisible Interactable")});
+                                    }
+                                    std::optional<PendingLayoutOperation> fade;
+                                    if (const auto* mount =
+                                            std::get_if<core::ControllerMountLayout>(&item);
+                                        mount && mount->entrance)
+                                        fade = PendingLayoutOperation{
+                                            mount->mount.key, mount->mount.owner,
+                                            mount->entrance->duration, mount->entrance->skippable,
+                                            std::nullopt};
+                                    if (const auto* unmount =
+                                            std::get_if<core::ControllerUnmountLayout>(&item);
+                                        unmount && unmount->exit)
+                                        fade = PendingLayoutOperation{
+                                            unmount->key, unmount->owner, unmount->exit->duration,
+                                            unmount->exit->skippable, std::nullopt};
+                                    if (fade) {
+                                        if (layout_fade)
+                                            return Result::failure({diagnostic(
+                                                "runtime.presentation_operation_already_pending",
+                                                "Only one finite presentation operation may be "
+                                                "admitted in a Controller batch")});
+                                        layout_fade = std::move(fade);
+                                    }
                                     return RuntimeCommandGateway::apply_controller_state_command(
-                                        m_project, candidate, item);
+                                        m_project, candidate, item,
+                                        m_kernel->world().drop_move_source());
+                                } else if constexpr (std::is_same_v<Command,
+                                                                    core::ControllerAudioCommand>) {
+                                    using Result = core::Result<void, core::Diagnostics>;
+                                    auto valid = RuntimeCommandGateway::validate_controller_audio(
+                                        m_project, item);
+                                    if (!valid)
+                                        return valid;
+                                    if (m_pending_audio)
+                                        return Result::failure(
+                                            {diagnostic("runtime.audio_operation_pending",
+                                                        "A blocking audio operation must finish "
+                                                        "before Controller audio")});
+                                    core::PresentationOwner owner{
+                                        candidate.session_presentation_owner()};
+                                    if (!candidate.flow_stack().empty()) {
+                                        const auto& top = candidate.flow_stack().back();
+                                        if (const auto* scene = std::get_if<core::SceneFrame>(&top))
+                                            owner = core::ScenePresentationOwner{scene->frame_id,
+                                                                                 scene->scene};
+                                        else if (const auto* dialogue =
+                                                     std::get_if<core::DialogueFrame>(&top))
+                                            owner = core::DialoguePresentationOwner{
+                                                dialogue->frame_id, dialogue->dialogue};
+                                    }
+                                    audio.push_back({item, std::move(owner)});
+                                    return Result::success();
                                 } else if constexpr (std::is_same_v<Command,
                                                                     core::ControllerTransition>) {
                                     has_transition = true;
-                                    if (signal_navigation)
+                                    if (signal_navigation || signal_feature || layout_fade)
                                         return core::Result<void, core::Diagnostics>::failure(
                                             {diagnostic(
                                                 "runtime.controller_transition_not_last",
@@ -3207,7 +3327,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                 if (const auto* exit =
                                                         std::get_if<core::compiled::RoomExitRef>(
                                                             &*target)) {
-                                                    if (signal_navigation)
+                                                    if (signal_navigation || signal_feature)
                                                         return Result::failure(
                                                             {diagnostic("runtime.controller_"
                                                                         "transition_not_last",
@@ -3215,11 +3335,15 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                                         "multiple transitions")});
                                                     signal_navigation = *exit;
                                                 } else {
-                                                    return Result::failure({diagnostic(
-                                                        "composition.controller_feature_route_"
-                                                        "unavailable",
-                                                        "Room Feature signal routing requires "
-                                                        "transactional interaction admission")});
+                                                    if (signal_navigation || signal_feature)
+                                                        return Result::failure(
+                                                            {diagnostic("runtime.controller_"
+                                                                        "transition_not_last",
+                                                                        "Controller batch requests "
+                                                                        "multiple Room actions")});
+                                                    signal_feature = std::get<
+                                                        core::compiled::InteractionSubject>(
+                                                        *target);
                                                 }
                                             }
                                         }
@@ -3266,6 +3390,82 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             return;
                         }
                     }
+                    if (signal_feature) {
+                        // Resolve the ordinary Exploration action in a candidate executor,
+                        // with read-only conditions and no bound host command services.
+                        // Interaction instructions run only after this candidate is admitted.
+                        RuntimeExecutor staged(m_project, m_scripts, m_presentation_model,
+                                               std::move(candidate),
+                                               m_kernel->gateway().generation());
+                        auto offers = staged.verb_offers(*signal_feature, m_runtime_locale);
+                        if (!offers) {
+                            result.diagnostics = as_diagnostics(std::move(offers).error());
+                            return;
+                        }
+                        auto reachability = staged.exploration_reachability(*signal_feature);
+                        if (!reachability ||
+                            std::holds_alternative<core::compiled::VisualOnlyReachability>(
+                                *reachability) ||
+                            m_command_builder) {
+                            result.diagnostics = {
+                                diagnostic("composition.controller_feature_unavailable",
+                                           "Controller Room Feature requires an admitted "
+                                           "Exploration subject outside the Command Builder")};
+                            return;
+                        }
+                        if (const auto* approach =
+                                std::get_if<core::compiled::ApproachExitReachability>(
+                                    &*reachability)) {
+                            signal_navigation = core::compiled::RoomExitRef{
+                                staged.state().current_room_presentation_owner()->room,
+                                approach->exit};
+                        } else {
+                            if (!staged.interaction_subject_available(*signal_feature)) {
+                                result.diagnostics = {diagnostic(
+                                    "composition.controller_feature_unavailable",
+                                    "Controller Room Feature is not available for interaction")};
+                                return;
+                            }
+                            std::vector<const core::VerbOfferView*> primary;
+                            for (const auto& offer : offers.value())
+                                if (offer.primary)
+                                    primary.push_back(&offer);
+                            if (primary.size() == 1 && primary.front()->binding_order.size() == 1 &&
+                                primary.front()->slot == primary.front()->binding_order.front()) {
+                                auto invoked =
+                                    staged.interact(primary.front()->verb,
+                                                    {{primary.front()->slot, *signal_feature}});
+                                if (!invoked) {
+                                    result.diagnostics = as_diagnostics(std::move(invoked).error());
+                                    return;
+                                }
+                                auto dismissed = staged.dismiss_verb_menu();
+                                if (!dismissed) {
+                                    result.diagnostics = std::move(dismissed).error();
+                                    return;
+                                }
+                                feature_menu = false;
+                                has_transition = true;
+                            } else {
+                                auto presented = staged.present_verb_menu(*signal_feature);
+                                if (!presented) {
+                                    result.diagnostics = std::move(presented).error();
+                                    return;
+                                }
+                                feature_menu = true;
+                                if (primary.size() > 1) {
+                                    std::vector<core::VerbId> verbs;
+                                    for (const auto* offer : primary)
+                                        verbs.push_back(offer->verb);
+                                    result.events.emplace_back(
+                                        runtime::ObservationEvent{core::RuntimeObservation{
+                                            core::VerbOfferAmbiguityObservation{
+                                                *signal_feature, std::move(verbs)}}});
+                                }
+                            }
+                        }
+                        candidate = std::move(staged.state());
+                    }
                     if (signal_navigation) {
                         auto changed = RuntimeCommandGateway::apply_controller_transition(
                             m_project, candidate, core::ControllerNavigate{*signal_navigation});
@@ -3274,6 +3474,14 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             return;
                         }
                         has_transition = true;
+                    }
+                    if (layout_fade && has_transition) {
+                        result.events.clear();
+                        result.diagnostics = {
+                            diagnostic("runtime.presentation_operation_already_pending",
+                                       "A finite Layout fade cannot share a Controller batch with "
+                                       "a Flow transition")};
+                        return;
                     }
                     const bool navigation = has_transition && !candidate.flow_stack().empty() &&
                                             std::holds_alternative<core::RoomTransitionFrame>(
@@ -3284,7 +3492,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_kernel->m_room_precommit_state = m_kernel->state();
                         m_kernel->m_controller_room_precommit = true;
                         m_kernel->gateway().set_controller_precommit(true);
-                    } else if (has_transition || signal_consumed ||
+                    } else if (has_transition || signal_consumed || world_changed || layout_fade ||
+                               feature_menu ||
                                candidate.desired_mounted_stages() !=
                                    m_kernel->state().desired_mounted_stages() ||
                                candidate.mounted_layouts() != m_kernel->state().mounted_layouts() ||
@@ -3292,14 +3501,27 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         std::optional<core::RoomPresentationResolution> source_room;
                         if (m_kernel->room_presentation())
                             source_room = *m_kernel->room_presentation();
-                        m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
-                                                             m_kernel->state(),
-                                                             std::move(source_room));
+                        PendingPresentationOperation operation =
+                            layout_fade
+                                ? PendingPresentationOperation{*layout_fade}
+                                : PendingPresentationOperation{PendingSpatialCutOperation{}};
+                        m_kernel->stage_pending_presentation(
+                            std::move(operation), m_kernel->state(), std::move(source_room));
                     }
                     m_kernel->state() = std::move(candidate);
-                    if (m_playback || m_controller_replay)
-                        m_pending_controller_recording =
-                            PendingControllerRecording{value, m_playback_step, m_playback};
+                    m_pending_controller_recording =
+                        PendingControllerRecording{value, m_playback_step, m_playback};
+                    m_pending_controller_recording->audio = std::move(audio);
+                    if (feature_menu) {
+                        m_pending_controller_recording->previous_selection =
+                            PendingControllerRecording::FeatureSelection{
+                                m_selection, m_verb_menu_open, m_interaction_trigger_context,
+                                m_interaction_presentation_parent};
+                        m_selection = {*signal_feature};
+                        m_verb_menu_open = *feature_menu;
+                        m_interaction_trigger_context.reset();
+                        m_interaction_presentation_parent.reset();
+                    }
                     record_structural_mutation();
                     if (navigation) {
                         result.diagnostics = run_kernel(result.events, result.observations);

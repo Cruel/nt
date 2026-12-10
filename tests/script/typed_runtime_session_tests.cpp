@@ -1633,6 +1633,7 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
         assert(noveltea.stages.mount('overlay', 'controller-overlay', {owner='session'}))
         assert(noveltea.layouts.mount('controller-hud', 'hud-assets', {owner='session'}))
         assert(audio.set_music('audio-voice', {owner='session'}))
+        assert(audio.play('audio-voice', 'voice'))
         assert(Game.prop('count') == before)
         assert(not noveltea.stages.mount('invalid', 'missing-stage', {owner='session'}))
     )",
@@ -1641,13 +1642,14 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
         UNSCOPED_INFO(buffered.error().message);
     REQUIRE(buffered);
     REQUIRE(buffered.value().batch);
-    REQUIRE(buffered.value().batch->commands.size() == 6);
+    REQUIRE(buffered.value().batch->commands.size() == 7);
     CHECK(gateway.global_property(count).value() == before.value());
     CHECK(gateway.character_location(character).value() == character_before.value());
     CHECK(gateway.interactable_location(interactable).value() == interactable_before.value());
     CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
     CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
     const auto audio_before = fixture.session->presentation_state().desired_audio();
+    const auto operations_before = fixture.presentation.audio_operations.size();
     auto invalid = *buffered.value().batch;
     invalid.commands.emplace_back(core::ControllerStateCommand{
         core::ControllerMoveCharacter{core::CharacterId::create("missing-character").value(),
@@ -1660,11 +1662,13 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
     CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
     CHECK(fixture.session->presentation_state().desired_audio() == audio_before);
+    CHECK(fixture.presentation.audio_operations.size() == operations_before);
     fixture.presentation.defer_operation_publication = true;
     auto pending = fixture.session->dispatch(*buffered.value().batch);
     REQUIRE(pending.diagnostics.empty());
     REQUIRE(fixture.presentation.last_candidate_operation);
     CHECK(fixture.session->recorded_controller_batches().empty());
+    CHECK(fixture.presentation.audio_operations.size() == operations_before);
     REQUIRE(fixture.session->settle_presentation_publication(
         *fixture.presentation.last_candidate_operation, false));
     CHECK(gateway.global_property(count).value() == before.value());
@@ -1673,6 +1677,7 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
     CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
     CHECK(fixture.session->presentation_state().desired_audio() == audio_before);
+    CHECK(fixture.presentation.audio_operations.size() == operations_before);
     auto accepted = fixture.session->dispatch(*buffered.value().batch);
     REQUIRE(accepted.diagnostics.empty());
     CHECK(fixture.session->recorded_controller_batches().empty());
@@ -1680,6 +1685,8 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     const auto operation = *fixture.presentation.last_candidate_operation;
     REQUIRE(fixture.session->settle_presentation_publication(operation, true));
     CHECK_FALSE(fixture.session->settle_presentation_publication(operation, true));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK(fixture.presentation.audio_operations.size() == operations_before + 1);
     REQUIRE(fixture.session->recorded_controller_batches().size() == 1);
     CHECK(fixture.session->recorded_controller_batches().front().input == *buffered.value().batch);
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
@@ -1720,6 +1727,113 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     CHECK(fixture.session->dispatch(replay).disposition ==
           runtime::RuntimeInputDisposition::Failed);
     CHECK(fixture.session->recorded_controller_batches().size() == 1);
+}
+
+TEST_CASE("Stage Controller world mutations predict identities and defer audio until admission")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        for (auto& stage : document["stages"])
+            for (auto& node : stage["nodes"])
+                if (node["id"] == "camera")
+                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        for (auto& definition : document["definitions"]["interactables"])
+            if (definition["id"] == "credits") {
+                definition["stackable"] = true;
+                definition["stackLimit"] = 100;
+            }
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto count = make_id<core::PropertyIdTag>("count");
+    auto& gateway = fixture.session->gateway();
+    const auto before = gateway.global_property(count).value();
+    const auto interactables_before = fixture.session->presentation_state().interactables().size();
+    const auto characters_before = fixture.session->presentation_state().character_world().size();
+    const auto audio_before = fixture.presentation.audio_operations.size();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    const auto invoke = [&](std::string source, bool ambient) {
+        return controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "controller-world"},
+            issuer,
+            ambient ? std::optional{core::ControllerCommandBatchInput{
+                          camera.occurrence, camera.key, {}}}
+                    : std::nullopt);
+    };
+    REQUIRE(invoke(R"(
+        assert(not noveltea.interactables.create_quantity('credits', 4, {kind='unplaced'}))
+        assert(not noveltea.instances.create('character', 'compiled', 'hero'))
+        assert(not audio.play('audio-voice', 'voice'))
+    )",
+                   false));
+    const auto buffered = invoke(R"(
+        local before = Game.prop('count')
+        assert(Game.set_prop('count', 123))
+        local result = assert(noveltea.interactables.create_quantity('credits', 4, {kind='unplaced'}))
+        assert(#result.created == 1)
+        local id = result.created[1]
+        assert(not noveltea.interactables.quantity(id))
+        local split = assert(noveltea.interactables.split(id, 1))
+        assert(#split.created == 1)
+        assert(noveltea.interactables.merge(id, split.created[1]))
+        assert(noveltea.interactables.consume(id, 2))
+        local character = assert(noveltea.instances.create('character', 'compiled', 'hero'))
+        assert(noveltea.characters.set_location(character, {kind='room', room='hall'}))
+        assert(audio.play('audio-voice', 'voice'))
+        assert(not audio.play_and_wait('audio-voice', 'voice'))
+        assert(Game.prop('count') == before)
+    )",
+                                 true);
+    if (!buffered)
+        UNSCOPED_INFO(buffered.error().message);
+    REQUIRE(buffered);
+    REQUIRE(buffered.value().batch);
+    const auto& batch = *buffered.value().batch;
+    REQUIRE(batch.commands.size() == 8);
+    const auto& create = std::get<core::ControllerWorldCommand>(
+        std::get<core::ControllerStateCommand>(batch.commands[1]));
+    const auto id = std::get<core::InteractableQuantityMutation>(create.expected).created.front();
+    const auto& create_character = std::get<core::ControllerWorldCommand>(
+        std::get<core::ControllerStateCommand>(batch.commands[5]));
+    const auto character = std::get<core::CharacterId>(create_character.expected);
+    CHECK_FALSE(gateway.interactable_quantity(id));
+    CHECK_FALSE(gateway.character_location(character));
+    CHECK(gateway.global_property(count).value() == before);
+    CHECK(fixture.presentation.audio_operations.size() == audio_before);
+    auto forged = batch;
+    auto& forged_create = std::get<core::ControllerWorldCommand>(
+        std::get<core::ControllerStateCommand>(forged.commands[1]));
+    std::get<core::InteractableQuantityMutation>(forged_create.expected).quantity = 999;
+    CHECK(fixture.session->dispatch(forged).disposition ==
+          runtime::RuntimeInputDisposition::Failed);
+    CHECK(gateway.global_property(count).value() == before);
+    CHECK(fixture.session->presentation_state().interactables().size() == interactables_before);
+    CHECK(fixture.session->presentation_state().character_world().size() == characters_before);
+    CHECK(fixture.presentation.audio_operations.size() == audio_before);
+    CHECK(fixture.session->recorded_controller_batches().empty());
+    auto accepted = fixture.session->dispatch(batch);
+    for (const auto& diagnostic : accepted.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(accepted.diagnostics.empty());
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK(gateway.interactable_quantity(id).value() == 2);
+    CHECK(gateway.character_location(character).value() ==
+          core::CharacterWorldLocation{
+              core::compiled::RoomLocation{make_id<core::RoomIdTag>("hall")}});
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
+    CHECK(fixture.presentation.audio_operations.size() == audio_before + 1);
+    REQUIRE(fixture.session->recorded_controller_batches().size() == 1);
+    CHECK(fixture.session->recorded_controller_batches().front().input == batch);
 }
 
 TEST_CASE("Stage Controller trailing navigation rolls back the entire callback on rejection")
@@ -2043,6 +2157,107 @@ TEST_CASE("Stage Controller signals validate their own Composition and roll back
     }
 }
 
+TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are transactional")
+{
+    Fixture fixture("interaction-program.json", {}, [](nlohmann::json& document) {
+        for (auto& interaction : document["definitions"]["interactions"])
+            for (auto& rule : interaction["rules"])
+                if (rule.contains("offer") && !rule["offer"].is_null())
+                    rule["offer"]["primary"] = false;
+        document["compositions"] = nlohmann::json::parse(R"json([{
+            "id":"badge","inputs":{},"signals":{"selected":{}},
+            "nodes":[{"id":"button","controller":{"script":{"kind":"script","id":"controller"}}}]
+        }])json");
+        for (auto& stage : document["stages"])
+            if (stage["id"] == "room:start:default")
+                stage["nodes"].push_back(
+                    {{"id", "badge"}, {"composition", {{"kind", "composition"}, {"id", "badge"}}}});
+        document["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
+            {"instance":{"compositionInstances":[],"terminal":["badge"]},
+             "signalId":"selected","target":{"kind":"feature","id":"door"}}
+        ])json");
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& snapshot = *started.publication->stages;
+    const auto& node = probe_node(snapshot, "button");
+    auto context = std::make_shared<StageControllerContext>(node.occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    auto& gateway = fixture.session->gateway();
+    const auto count = make_id<core::PropertyIdTag>("count");
+    const auto before = gateway.global_property(count).value();
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).accepted());
+    const auto invoke = [&](std::string source) {
+        return controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "controller-feature"},
+            issuer, core::ControllerCommandBatchInput{node.occurrence, node.key, {}}, context,
+            &snapshot, &samples);
+    };
+    SECTION("Feature activation rolls back its selection and writes")
+    {
+        auto emitted = invoke("assert(Game.set_prop('count', 456)); "
+                              "assert(__nt_controller_ctx:emit_signal('selected', {}))");
+        if (!emitted)
+            UNSCOPED_INFO(emitted.error().message);
+        REQUIRE(emitted);
+        REQUIRE(emitted.value().batch);
+        fixture.presentation.defer_operation_publication = true;
+        auto pending = fixture.session->dispatch(*emitted.value().batch);
+        for (const auto& diagnostic : pending.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(pending.diagnostics.empty());
+        REQUIRE(fixture.presentation.last_candidate_operation);
+        REQUIRE(fixture.session->settle_presentation_publication(
+            *fixture.presentation.last_candidate_operation, false));
+        CHECK(gateway.global_property(count).value() == before);
+        CHECK(fixture.session->recorded_controller_batches().empty());
+        fixture.presentation.defer_operation_publication = false;
+        auto accepted = dispatch_settled(*fixture.session, *emitted.value().batch);
+        REQUIRE(accepted.diagnostics.empty());
+        REQUIRE(accepted.publication);
+        CHECK(accepted.publication->gameplay_ui.verb_menu_open);
+        CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{456}});
+        CHECK(fixture.session->recorded_controller_batches().size() == 1);
+    }
+    SECTION("Finite Layout fade rejects the whole candidate on admission failure")
+    {
+        const auto layouts = fixture.session->presentation_state().mounted_layouts();
+        auto emitted = invoke(R"(
+            assert(Game.set_prop('count', 456))
+            assert(noveltea.layouts.mount('fade', 'hud-assets',
+                {owner='session', transition='fade', duration_ms=100}))
+            assert(not noveltea.layouts.mount('second-fade', 'hud-assets',
+                {owner='session', transition='fade', duration_ms=100}))
+        )");
+        if (!emitted)
+            UNSCOPED_INFO(emitted.error().message);
+        REQUIRE(emitted);
+        REQUIRE(emitted.value().batch);
+        REQUIRE(emitted.value().batch->commands.size() == 2);
+        fixture.presentation.defer_operation_publication = true;
+        auto pending = fixture.session->dispatch(*emitted.value().batch);
+        for (const auto& diagnostic : pending.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(pending.diagnostics.empty());
+        REQUIRE(fixture.presentation.last_candidate_operation);
+        REQUIRE(fixture.session->settle_presentation_publication(
+            *fixture.presentation.last_candidate_operation, false));
+        CHECK(gateway.global_property(count).value() == before);
+        CHECK(fixture.session->presentation_state().mounted_layouts() == layouts);
+        CHECK(fixture.session->recorded_controller_batches().empty());
+    }
+}
+
 TEST_CASE("Stage Controller cursor images require an occurrence allowlist and live callback")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
@@ -2144,11 +2359,20 @@ TEST_CASE("Stage Controller Material samples validate declared types and remain 
     REQUIRE(environment);
     auto& gateway = fixture.session->gateway();
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    core::StageMotionNodeSamples motion;
+    motion.opacity.emplace(node.occurrence, std::pair{core::MotionBlend::Replace, 0.5});
+    motion.material_parameters[node.occurrence].push_back(
+        {core::MotionBlend::Additive, "u_runtime", core::MotionValue{0.125}});
+    context->set_motion_sample(&motion);
     auto invoked =
         controllers.invoke_controller_callback(environment.value(),
                                                {.source = R"(
             local node = assert(__nt_controller_ctx:root())
-            assert(node:material_parameter('u_runtime') == 0.25)
+            assert(node:material_parameter('u_runtime') == 0.375)
+            assert(node:opacity() == 0.5)
+            assert(node:set_opacity(0.8))
+            assert(math.abs(node:opacity() - 0.8) < 1e-6)
+            assert(not node:set_rotation({x=0,y=0,z=0,w='invalid'}))
             assert(node:set_material_parameter('u_runtime', 0.75))
             assert(node:material_parameter('u_runtime') == 0.75)
             assert(not node:set_material_parameter('u_runtime', true))

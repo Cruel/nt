@@ -2201,6 +2201,7 @@ ScriptRuntime::invoke_controller_callback(
               : *issuer.issue(runtime::RuntimeCapabilityProfile::StageControllerActivity);
     if (context && snapshot && samples && m_impl &&
         m_impl->controller_environments.contains(environment.value)) {
+        context->set_locale(m_impl->runtime_locale);
         context->begin(*snapshot, *samples, batch);
         auto* state = m_impl->lua.lua_state();
         lua_rawgeti(state, LUA_REGISTRYINDEX, m_impl->environment_reference(environment));
