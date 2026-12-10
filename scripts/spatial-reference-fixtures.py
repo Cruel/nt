@@ -22,6 +22,9 @@ COLORS = {
 }
 
 POINTERS = {
+    "f-runtime-ui": [(45, "move", 500, 333), (46, "down", 500, 333), (47, "up", 500, 333),
+                     (65, "move", 500, 333), (66, "down", 500, 333), (67, "up", 500, 333),
+                     (85, "move", 400, 240), (86, "down", 400, 240), (87, "up", 400, 240)],
     "f-replay": [(30, "move", 1132, 90), (31, "down", 1132, 90), (32, "up", 1132, 90),
                  (47, "move", 640, 648), (48, "down", 640, 648), (49, "up", 640, 648),
                  (75, "move", 640, 360), (76, "down", 640, 360), (77, "up", 640, 360)],
@@ -131,7 +134,11 @@ D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures"
 E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", "e-drop",
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
               "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
+F_VARIANTS = ("f", "f-extended", "f-replay", "f-runtime-ui")
 ACTIONS = {
+    "f-runtime-ui": [(10, "continue"), (20, "navigate:ui-probe"), (30, "continue"),
+                     (35, "inspect-feature:ui-probe:cover"), (55, "save"),
+                     (75, "save-slot:2"), (95, "save-slot:3")],
     "f-replay": [(1, "rate-30"), (10, "continue"), (20, "save"),
                  (22, "record-begin"), (40, "key:r"), (46, "capture-signal"),
                  (55, "inspect-feature:hall:start-activity"),
@@ -272,6 +279,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "f-runtime-ui": (110,),
     "f-replay": (385,),
     "f-extended": (260,),
     "f": (260,),
@@ -499,6 +507,9 @@ def readback(output, variant):
                 raise RuntimeError("f: Session compass lost during compilation")
             if not {"canvas", "compass", "activity"} <= {stage["id"] for stage in game["stages"]}:
                 raise RuntimeError("f: missing authored stages")
+            probe = next(stage for stage in game["stages"] if stage["id"] == "ui-probe")
+            if any(node.get("inputRegion") or node.get("inputRegions") for node in probe["nodes"]):
+                raise RuntimeError("f: live-only UI probe must have no authored Input Region")
             if "assets/audio/activity-cue.wav" not in archive.namelist():
                 raise RuntimeError("f: missing reachable Controller SFX")
             if "assets/images/mask.png" not in archive.namelist():
@@ -614,6 +625,9 @@ def capture(output, player, variant):
         capture_at(directory, player, variant, 130, True)
     if variant == "f-extended":
         capture_at(directory, player, variant, 140, True)
+    if variant == "f-runtime-ui":
+        capture_at(directory, player, variant, 44, True)
+        capture_at(directory, player, variant, 60, True)
     for frame_limit in frames:
         capture_at(directory, player, variant, frame_limit,
                    len(frames) > 1)
@@ -1510,6 +1524,40 @@ def verify_e_click_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant == "f-runtime-ui":
+        log = (directory / "player-stderr.log").read_text()
+        if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
+            raise RuntimeError("f-runtime-ui: incomplete schedule")
+        if re.search(r"^ERROR: \[runtime:", log, re.MULTILINE):
+            raise RuntimeError("f-runtime-ui: unexpected runtime errors")
+        for slot, expected in ((1, 0), (2, 1), (3, 1)):
+            state = read_fixture_c_save(directory, f"slot-{slot}.ntsav")
+            props = {row["property"]: row["value"] for row in state["propertyOverrides"]}
+            if props.get("ui-clicks") != 1 or props.get("spawned-clicks", 0) != expected:
+                raise RuntimeError(f"f-runtime-ui: wrong click owner at slot {slot}: {props}")
+        for frame, covered in ((44, True), (60, False)):
+            width, pixels = read_ppm(directory / f"frame-{frame}.ppm")
+            color = tuple(pixels[(333 * width + 500) * 3:(333 * width + 500) * 3 + 3])
+            is_cover = color[0] > 120 and color[1] < 60 and color[2] > 70
+            if is_cover != covered:
+                raise RuntimeError(f"f-runtime-ui: cover pixel mismatch at frame {frame}: {color}")
+            if not covered:
+                # The sprite uses the fixture's two-tone mask image. Observe
+                # actual rendered sprite pixels, not only absence of the cover.
+                sprite = tuple(pixels[(350 * width + 550) * 3:(350 * width + 550) * 3 + 3])
+                if sprite[0] < 180 or sprite[1] > 20 or sprite[2] > 20:
+                    raise RuntimeError(f"f-runtime-ui: transient sprite not rendered: {sprite}")
+        if "NOVELTEA_SMOKE_INPUT " in log:
+            for frame, fields in (
+                (45, "ui=1 wants_pointer=1 gameplay=0 block=runtime-ui evaluated=0"),
+                (65, "region=live-only consumed=1"),
+                (85, "node=0 region=- consumed=0"),
+            ):
+                line = re.search(rf"NOVELTEA_SMOKE_INPUT event=mouse-button-down frame={frame} .+", log)
+                if not line or fields not in line.group():
+                    raise RuntimeError(f"f-runtime-ui: incorrect input routing trace at {frame}")
+        print("f-runtime-ui: rendered RuntimeUI cover consumes click, dismissed cover exposes transient Controller region, outside miss: pass")
+        return
     if variant == "f-replay":
         log = (directory / "player-stderr.log").read_text()
         if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
@@ -1997,7 +2045,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "f", "f-extended", "f-replay", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
+    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, *F_VARIANTS, "phase4", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
@@ -2017,7 +2065,8 @@ def main():
                 VARIANTS if args.fixture == "all" else
                 C_VARIANTS if args.fixture == "c" else
                 D_VARIANTS if args.fixture == "typography" else
-                E_VARIANTS if args.fixture == "room-stage" else (args.fixture,))
+                E_VARIANTS if args.fixture == "room-stage" else
+                F_VARIANTS if args.fixture == "phase4" else (args.fixture,))
     for variant in variants:
         if args.phase == "package":
             package(args.output.resolve(), args.cli.resolve(strict=True), variant)

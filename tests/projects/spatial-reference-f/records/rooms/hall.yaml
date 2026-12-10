@@ -30,3 +30,4 @@ data:
   exits:
     - {id: gallery, label: Gallery, direction: east, target: gallery}
     - {id: coverage-canvas, label: Coverage, direction: north, target: coverage-canvas}
+    - {id: ui-probe, label: UI probe, direction: south, target: ui-probe}

@@ -1,0 +1,4 @@
+id: ui-probe
+label: Transient pointer target
+data:
+  source: {kind: project-file, path: scripts/ui-probe.lua}

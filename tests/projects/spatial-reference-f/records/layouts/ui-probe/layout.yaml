@@ -1,0 +1,10 @@
+id: ui-probe
+label: Cover the transient region
+data:
+  displayName: UI probe
+  dependencies: {data: [], fonts: [], images: [], scripts: [], stylesheets: []}
+  lua: {sourceMode: file}
+  rcss: {sourceMode: file}
+  rml: {sourceMode: file}
+  script: {enabled: true, namespace: fixture_ui_probe}
+  target: menu-ui

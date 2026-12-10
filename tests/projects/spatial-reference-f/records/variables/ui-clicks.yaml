@@ -1,0 +1,3 @@
+id: ui-clicks
+label: UI button clicks
+data: {type: integer, value: 0}

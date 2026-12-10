@@ -1,0 +1,17 @@
+id: ui-probe
+label: Rendered UI input arbitration
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: background
+      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+      visualColor: "#263548"
+    - id: controller
+      controller:
+        script: {$ref: {collection: scripts, id: ui-probe}}
+        dependencies: {assets: [mask]}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

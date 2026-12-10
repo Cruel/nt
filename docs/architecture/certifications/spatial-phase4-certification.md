@@ -67,7 +67,23 @@ Additional local implementation checks on top of `2eed26eba89189fda38edd8f203e4f
 
 `f-replay` records exactly one accepted Controller batch containing the compass Property write and committed needle transform at 30 Hz, an accepted Room-local Composition Signal through real pointer picking, and one accepted Activity outcome. A rejected navigation batch must not enter the recording. It restores the starting checkpoint, switches to 120 Hz, and submits those typed records through the normal runtime gateway in their authored causal order, with no replay pointer events. The signal interaction requires the committed compass Property and increments a non-idempotent counter. The live and replay V1 saves compare equal in every field except elapsed play time, with the exact committed needle transform, signal and Activity counters, and won branch. The original live and extended witnesses also pass with the new non-idempotent Activity entry counter. The graphics-free subset is registered as `native_cli_spatial_reference_f`; full render parity remains an explicit certification invocation.
 
-The existing CLI UI runner uses a HeadlessPresentationRuntime and RmlUi selector input, not the live Stage Controller host/picker. The remaining rendered runtime-ui requirement therefore needs an actual rendered test path rather than treating a selector test as a Controller witness. Full clean-revision verification (including the exact rollback/save-contract/preview witnesses, Feature Lab, policies, editor and Web, and matched baseline reproduction) remains pending.
+### Rendered RuntimeUI input arbitration
+
+The authored `ui-probe` Room has no authored Input Regions. Its Controller creates a sprite and a child `live-only` region. The ordinary RuntimeUI Layout `ui-probe` covers that region with a normal-input button; dismissing it increments a separate Property. The authored `ui-probe` Test exercises the named document's selector and proves UI input increments only its own Property. The `f-runtime-ui` rendered-player witness exercises the same Layout and actual host picker: a pointer press on the cover is consumed by RuntimeUI, the same coordinates after dismissal increment the Controller's Property once, and an outside click does not increment either count. Package readback proves there is no authored Input Region; screenshot assertions prove both the cover and the transient sprite render, and the DevTools input trace identifies the live region and shows the UI consuming the earlier press. This is a rendered RuntimeUI integration test through the real player, not a new graphics requirement for the existing selector-only `runtime-ui` CLI runner. The generic CLI runner remains graphics-free; no new public coordinate-click or rendered-runner Test input contract has been introduced.
+
+Local implementation evidence on top of `f92591c96`:
+
+| Check | Result |
+| --- | --- |
+| `noveltea test run ui-probe` and full `tests/native_cli/spatial_reference_f.py` | Passed; selector, all negative spatial witnesses, mock, and Neutral renders |
+| `scripts/spatial-reference-fixtures.py package/readback/capture/verify --fixture f-runtime-ui` | Passed; `build/reports/spatial-756-local/ui-probe/f-runtime-ui/` |
+| `python3 scripts/test-spatial-2d-baseline.py` | 10 passed |
+| `noveltea --no-daemon --project tests/projects/feature-lab --json test run` | 43/43 passed, 0 blocked/failed/errors; existing informational diagnostic `hotspot.authoring.target.none` |
+| `cmake --build --preset linux-debug --target noveltea-benchmark-app cxx-policy module-boundary-policy noveltea-schema-version-policy public-header-probes module-dependency-inventory` | Passed |
+| `pnpm -C editor run check` | Passed; schema, generated contracts, lint, typechecking |
+| `pnpm -C editor run test` (concurrent with native build) | 2717 passed, 286 skipped, 1 Project Explorer test timed out; the same file passed in isolation (26/26) |
+
+The harness accepts `--fixture phase4` to run all four permanent Fixture F schedules. The CLI driver executes every negative coverage witness and the selector Test before its `--semantic-only` early return. Feature Lab is already covered by its existing tests and was not edited; the transient/UI arbitration case belongs to dedicated Fixture F. Full clean-revision verification (including the exact rollback/save-contract/preview witnesses, native quick, editor/Web, and matched baseline reproduction) remains pending.
 
 ## Performance gate
 

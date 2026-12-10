@@ -1,0 +1,23 @@
+id: ui-probe
+label: RuntimeUI selector and property contract
+data:
+  displayName: RuntimeUI selector and property contract
+  steps:
+    - id: start
+      label: Enter UI probe
+      input: navigate
+      navigate: {exitId: ui-probe}
+    - id: mount
+      label: Mount normal-input cover
+      input: primary-activate
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: ui-probe, featureId: cover}}
+      expectations:
+        - {id: visible, type: ui-element, operator: eq, uiElement: {documentId: "mount:ui-cover", selector: "#cover", field: visible, value: true}}
+    - id: dismiss
+      label: Dismiss through actual UI button
+      input: ui-click
+      uiClick: {documentId: "mount:ui-cover", selector: "#cover"}
+      expectations:
+        - {id: ui-count, type: property, operator: eq, property: {scope: global, propertyId: ui-clicks, value: 1}}
+        - {id: controller-count, type: property, operator: eq, property: {scope: global, propertyId: spawned-clicks, value: 0}}

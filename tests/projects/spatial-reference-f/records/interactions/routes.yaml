@@ -2,6 +2,20 @@ id: routes
 label: Room routes
 data:
   rules:
+    - id: ui-probe-cover
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: ui-probe, featureId: cover}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: mount
+            kind: run-lua
+            source: assert(noveltea.layouts.mount('ui-cover','ui-probe',{owner='current-room',plane='menu-overlay',input='normal'}))
     - id: behind-compass
       verb: inspect
       slots:

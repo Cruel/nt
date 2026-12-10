@@ -104,10 +104,6 @@ def main():
         validate()
         negative.unlink()
 
-        print("Fixture F: Activity mock, three-state coverage, provisional witnesses and warning isolation passed.")
-        if args.semantic_only:
-            return
-
         write_test([
             {"id": "start", "label": "Enter Canvas", "input": "navigate",
              "navigate": {"exitId": "coverage-canvas"},
@@ -137,6 +133,13 @@ def main():
         assert results["no-effect"]["passed"], results["no-effect"]
         validate()
         negative.unlink()
+
+        report = invoke("test", "run", "ui-probe")
+        assert all(e["passed"] for e in expectations(report).values()), report
+        validate()
+        print("Fixture F: Activity mock, three-state coverage, provisional witnesses, RuntimeUI selector and warning isolation passed.")
+        if args.semantic_only:
+            return
 
         # Render Neutral twice at the same logical time. Neither call may
         # execute Lua or sample the live compass's elapsed-time animation.
