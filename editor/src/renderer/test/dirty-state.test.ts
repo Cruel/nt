@@ -203,6 +203,7 @@ describe('workbench dirty state', () => {
         '/export/assetMemoryPolicies',
         '/prefetchHints',
         '/project',
+        '/sessionStages',
         '/settings',
         '/undefinedInteractionProgram',
       ],

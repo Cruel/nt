@@ -450,6 +450,75 @@ async function main() {
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    if (process.argv.includes('--controller-playback')) {
+      const generation = sequence;
+      let requestSeq = 0;
+      const inspect = async () => {
+        const result = await send({ type: 'devtools-request-debug-report' });
+        return (
+          await wait(
+            (m) => m.type === 'devtools-debug-report' && m.requestId === result.requestId,
+            'Controller DevTools report',
+          )
+        ).report;
+      };
+      const mode = async (action, expected, inputs, settlement) => {
+        const start = await evaluate('window.messages.length');
+        await send({
+          type: 'set-focused-controller-mode',
+          generation,
+          requestSeq: ++requestSeq,
+          action,
+          ...(inputs === undefined ? {} : { inputs }),
+        });
+        return await wait(
+          (m, index) =>
+            index >= start &&
+            m.type === 'focused-controller-state' &&
+            m.generation === generation &&
+            m.mode === expected &&
+            (settlement === undefined || m.settlement?.kind === settlement),
+          'Controller ' + expected,
+        );
+      };
+      const initial = await inspect();
+      assert.equal(initial.snapshot.stage.controllerMode, 'neutral');
+      assert.ok(!initial.snapshot.stage.nodes.some((node) => node.transient));
+      await mode('play', 'live-play', { count: 7 });
+      // Publication and engine ticks are asynchronous relative to the port
+      // acknowledgment. Wait for the native transient witness.
+      let live;
+      for (let i = 0; i < 100; i++) {
+        live = await inspect();
+        if (live.snapshot.stage.nodes.some((node) => node.transient)) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.ok(
+        live.snapshot.stage.nodes.some((node) => node.transient),
+        'Live transient witness',
+      );
+      assert.equal(live.snapshot.stage.controllerMode, 'live-play');
+      await mode('pause', 'live-paused');
+      const paused = await inspect();
+      assert.equal(paused.snapshot.stage.controllerMode, 'live-paused');
+      assert.ok(paused.snapshot.stage.nodes.some((node) => node.transient));
+      await mode('reset', 'neutral');
+      assert.ok(!(await inspect()).snapshot.stage.nodes.some((node) => node.transient));
+      const finished = await mode('play', 'live-paused', { count: 9 }, 'finished');
+      assert.deepEqual(finished.settlement, { kind: 'finished', outcome: 'done', payload: 9 });
+      await send({
+        type: 'set-focused-preview-sample-time',
+        generation,
+        requestSeq: 1,
+        sampleTimeMs: 250,
+      });
+      const scrubbed = await inspect();
+      assert.equal(scrubbed.snapshot.stage.controllerMode, 'neutral');
+      assert.ok(!scrubbed.snapshot.stage.nodes.some((node) => node.transient));
+      console.log(JSON.stringify({ phase: 'focused-controller-wasm', passed: true }));
+      win.destroy();
+      return;
+    }
     if (fixtureDParity) {
       const gallery = document.recordId === 'gallery';
       const times = gallery ? [0, 1000, 500, 1000, 500] : [1000, 0, 1000];

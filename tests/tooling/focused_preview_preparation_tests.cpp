@@ -683,6 +683,103 @@ data:
                     "Saved and working Controller query/resource projections diverged.");
         }
         {
+            Fixture authoring_fixture(argv[1]);
+            const auto authoring_root = authoring_fixture.directory / "project";
+            fs::create_directories(authoring_root / "records/scenes");
+            fs::create_directories(authoring_root / "records/tests");
+            fs::create_directories(authoring_root / "records/variables");
+            std::ofstream(authoring_root / "records/variables/preview-count.yaml")
+                << "id: preview-count\nlabel: Preview Count\ndata:\n  type: integer\n  value: 7\n";
+            std::ofstream(authoring_root / "records/stages/activity.yaml") << R"(id: activity
+label: Activity
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+)";
+            std::ofstream(authoring_root / "records/scenes/activity.yaml") << R"(id: activity
+label: Activity Scene
+data:
+  displayName: Activity Scene
+  stage: {kind: inherited}
+  events:
+    - id: after
+      label: Continue
+      type: wait
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      waitKind: input
+      skippable: false
+  terminal: {kind: complete-game}
+)";
+            std::ofstream(authoring_root / "records/tests/activity.yaml") << R"(id: activity
+label: Activity Test
+data:
+  displayName: Activity Test
+  steps:
+    - {id: start, label: Start, input: tick}
+)";
+            auto authoring = authoring::ProjectSession::open_editor(authoring_root, error);
+            require(authoring != nullptr, error);
+            const auto
+                edit =
+                    authoring
+                        ->patch(authoring->working_revision(),
+                                {{authoring::RoomPatch::Operation::Add,
+                                  "/stages/activity/data/nodes/0/controller",
+                                  R"({"script":{"$ref":{"collection":"scripts","id":"bootstrap"}},"activityContract":{"inputs":{"count":{"type":"integer"}},"outcomes":{"done":{"payload":{"type":"integer"}}},"allowCancel":true},"escapeBehavior":"cancel-activity"})"},
+                                 {authoring::RoomPatch::Operation::Add, "/sessionStages",
+                                  R"([{"slotId":"overlay","stage":{"$ref":{"collection":"stages","id":"layered-pan"}},"order":2,"visible":true,"admitsInput":false,"duringModalActivity":"hide"}])"},
+                                 {authoring::RoomPatch::Operation::Add, "/rooms/hall/data/features",
+                                  R"([{"id":"panel","label":"Panel","traits":[],"localProperties":[],"defaultProperties":[],"inventories":[]}])"},
+                                 {authoring::RoomPatch::Operation::Replace, "/scenes/activity/data/events", R"([{"id":"mount","label":"Mount","type":"mount-stage","timeline":{"trackId":"main","startMs":0,"durationMs":0},"owner":"invocation","slotId":"overlay","stage":{"$ref":{"collection":"stages","id":"layered-pan"}},"order":1,"bounds":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"visible":true,"admitsInput":false,"duringModalActivity":"visible"},{"id":"activity","label":"Play","type":"run-stage-activity","timeline":{"trackId":"main","startMs":0,"durationMs":0},"inputs":{"count":{"globalProperty":{"$ref":{"collection":"variables","id":"preview-count"}}}},"stage":{"$ref":{"collection":"stages","id":"activity"}},"outcomes":{"done":{"targetStepId":"unmount","payloadProperty":{"$ref":{"collection":"variables","id":"preview-count"}}}},"onCancel":"after","onFault":"after","bounds":{"x":0,"y":0,"width":1,"height":1}},{"id":"unmount","label":"Unmount","type":"unmount-stage","timeline":{"trackId":"main","startMs":0,"durationMs":0},"owner":"invocation","slotId":"overlay"},{"id":"after","label":"Continue","type":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},"waitKind":"input","skippable":false}])"},
+                                 {authoring::RoomPatch::Operation::Replace,
+                                  "/tests/activity/data/steps",
+                                  R"([{"id":"start","label":"Start","input":"stage-activity-outcome","stageActivityOutcome":{"outcome":"done","payload":8,"expectInputs":{"count":7}},"expectations":[{"id":"exit","type":"spatial-clickable","operator":"present","spatialClickable":{"targetKind":"exit","targetId":"pan","roomId":"hall","allowInconclusive":true}}]},{"id":"activate","label":"Activate panel","input":"primary-activate","verifyClickable":true,"subjectAction":{"subject":{"kind":"feature","feature":{"ownerKind":"room","room":{"$ref":{"collection":"rooms","id":"hall"}},"featureId":"panel"}}}}])"}});
+            require(edit.accepted, "Native Activity authoring edit failed: " + edit.error);
+            const std::vector<std::string> owners{"project", "stages/activity", "scenes/activity",
+                                                  "tests/activity", "rooms/hall"};
+            std::map<std::string, nlohmann::json> working;
+            for (const auto& owner : owners) {
+                const auto state = owner == "project" ? std::optional{authoring->snapshot()}
+                                                      : authoring->record_snapshot(owner);
+                require(state && state->valid,
+                        "Invalid working Activity authoring owner: " + owner);
+                working.emplace(owner, nlohmann::json::parse(state->normalized_json));
+            }
+            const auto working_validation = authoring->validate_working_project();
+            const auto relevant_diagnostics = [](const auto& validation) {
+                std::set<std::tuple<std::string, std::string, std::string>> result;
+                for (const auto& issue : validation.diagnostics) {
+                    require(!issue.code.starts_with("test.spatial."),
+                            "Test-run spatial warning leaked into Project validation.");
+                    result.emplace(issue.path, issue.code, issue.severity);
+                }
+                return result;
+            };
+            const auto saved = authoring->save_owners(authoring->working_revision(), owners, false,
+                                                      authoring::TransactionDecision::KeepComments);
+            require(saved.accepted, "Native Activity authoring Save failed: " + saved.error);
+            authoring.reset();
+            const auto reopened = authoring::ProjectSession::open_editor(authoring_root, error);
+            require(reopened != nullptr, error);
+            const auto cold_validation =
+                authoring::ProjectSession::validate_cold_project(authoring_root, error);
+            require(cold_validation && cold_validation->valid == working_validation.valid &&
+                        relevant_diagnostics(*cold_validation) ==
+                            relevant_diagnostics(working_validation),
+                    "Saved and working Activity authoring validation diverged.");
+            for (const auto& owner : owners) {
+                if (owner != "project")
+                    require(reopened->inspect_record(owner).accepted, "Cannot reopen " + owner);
+                const auto state = owner == "project" ? std::optional{reopened->snapshot()}
+                                                      : reopened->record_snapshot(owner);
+                require(state && state->valid && !state->dirty &&
+                            nlohmann::json::parse(state->normalized_json) == working.at(owner),
+                        "Native Activity authoring round trip changed " + owner);
+            }
+        }
+        {
             const auto interactive_dir = fixture.directory / "interactive";
             fs::create_directory(interactive_dir);
             cli::FocusedStageOptions live{.id = "layered", .request_id = "live"};

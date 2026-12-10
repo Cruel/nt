@@ -1736,10 +1736,12 @@ Interactive Stage and Composition documents containing Controllers may include a
 `controllerResources` projection. It is prepared from the admitted working
 snapshot, and travels inside the existing opaque focused-document `data`
 envelope. It includes compiled Asset, Script Module, Layout and Material
-interface declarations, scalar Global Property query values and definition
-summaries present in the admitted focused dependency closure, and named cursor IDs.
-Message-valued Properties and the full initial-world query projection are not
-provided by this catalog. Localization and spatial definitions are shared
+interface declarations, named cursor IDs, and read-only initial authored
+gameplay evidence: scalar Global and entity Properties, definition summaries,
+and Character and Interactable locations. Query-only records are source-fenced
+independently of the rendering closure; they do not contribute executable
+scripts or presentation assets. Message-valued Properties and live gameplay
+state are not projected. Localization and spatial definitions are shared
 with the document's render data. The native decoder rebuilds the canonical
 feature-contract graph and rejects missing Controller Script Modules; the catalog
 does not grant gameplay mutations or bootstrap execution authority. Static CLI
