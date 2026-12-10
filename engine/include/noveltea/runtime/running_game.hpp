@@ -56,8 +56,9 @@ public:
            ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
            PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
            std::string runtime_locale = {},
-           core::PersistableValue startup_context = core::PersistableValue{
-               core::PersistableValue::Object{}});
+           core::PersistableValue startup_context =
+               core::PersistableValue{core::PersistableValue::Object{}},
+           RuntimeProfileContext profile = {});
 
     [[nodiscard]] const core::LoadedCompiledPackage& package() const noexcept { return m_package; }
     [[nodiscard]] std::string_view runtime_locale() const noexcept { return m_runtime_locale; }

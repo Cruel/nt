@@ -175,6 +175,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/runtime/runtime_executor.hpp
     engine/include/noveltea/runtime/runtime_identity.hpp
     engine/include/noveltea/runtime/runtime_ports.hpp
+    engine/include/noveltea/runtime/runtime_profile_progression.hpp
     engine/include/noveltea/runtime/runtime_query_provider.hpp
     engine/include/noveltea/runtime/runtime_session.hpp
     engine/include/noveltea/runtime/runtime_world.hpp
@@ -191,6 +192,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/typed_save_slot_store.cpp
     engine/src/runtime/player_profile_storage.cpp
     engine/src/runtime/player_profile_repository.cpp
+    engine/src/runtime/runtime_profile_progression.cpp
     engine/src/runtime/running_game.cpp
     engine/src/runtime/runtime_capabilities.cpp
     engine/src/runtime/runtime_checkpoint_service.cpp

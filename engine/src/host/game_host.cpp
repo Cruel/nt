@@ -443,9 +443,11 @@ void GameHost::replace_running_game(std::unique_ptr<runtime::RunningGame> runnin
     m_running_game_presentation_port.reset();
     clear_loaded_game_state();
     m_running_game = std::move(running_game);
-    if (m_running_game)
+    if (m_running_game) {
+        m_running_game->session().bind_profile_host_admission();
         m_runtime_audio_adapter.set_mix_settings(
             m_running_game->package().project().settings().audio);
+    }
     advance_session_generation();
     advance_backend_generation();
     bind_runtime_ui_input_sink();
@@ -752,6 +754,10 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         (void)m_running_game->session().settle_presentation_publication(*staged_operation, true);
     }
 
+    m_running_game->session().bind_profile_host_admission();
+    auto profile_diagnostics = m_running_game->session().settle_profile_host_transaction(true);
+    if (!profile_diagnostics.empty())
+        retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
     advance_session_generation();
     advance_backend_generation();
     candidate_debug.commit();
@@ -898,6 +904,7 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
     previous_session.reset();
     previous_scripts.reset();
     previous_presentation.reset();
+    m_running_game->session().bind_profile_host_admission();
     candidate_debug.release_to(committed_debug_messages);
     return runtime_result;
 }
@@ -1329,12 +1336,26 @@ void GameHost::finalize_runtime_dispatch(
     }
     m_system_layouts.refresh();
 
+    const bool host_publication_failed = !application_accepted || !application_diagnostics.empty();
     if (!application_diagnostics.empty()) {
         core::append_diagnostics(result.diagnostics, std::move(application_diagnostics));
         result.disposition = runtime::RuntimeInputDisposition::Failed;
     }
     if (!application_accepted)
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+
+    if (m_running_game) {
+        if (host_publication_failed || (runtime_replaced && !result.accepted())) {
+            (void)m_running_game->session().settle_profile_host_transaction(false);
+        } else if (result.accepted() && !m_runtime_presentation.mandatory_assets_pending() &&
+                   !m_pending_runtime_publication) {
+            auto diagnostics = m_running_game->session().settle_profile_host_transaction(true);
+            if (!diagnostics.empty()) {
+                retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, diagnostics);
+                core::append_diagnostics(result.diagnostics, std::move(diagnostics));
+            }
+        }
+    }
 
     if (result.accepted() && !runtime_replaced) {
         if (std::holds_alternative<core::ReplayPlaybackInput>(input)) {
@@ -1650,10 +1671,16 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
     }
 
     auto flushed = m_runtime_presentation.flush();
+    const bool profile_admission_boundary =
+        flushed.operation_publication.has_value() || m_pending_runtime_publication.has_value();
     if (flushed.operation_publication) {
         auto& publication = *flushed.operation_publication;
         const bool settled = m_running_game->session().settle_presentation_publication(
             publication.operation, publication.admitted);
+        auto profile_diagnostics = m_running_game->session().take_profile_diagnostics();
+        if (!profile_diagnostics.empty()) {
+            retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
+        }
         if (!publication.admitted) {
             // Rollback invalidates disposable state even when the restored
             // canonical Stage retains the very same occurrence identities.
@@ -1700,6 +1727,15 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
                 core::append_diagnostics(*diagnostics, publication_diagnostics);
             accepted = false;
         }
+    }
+    if (!m_dispatch_active && profile_admission_boundary &&
+        !m_runtime_presentation.mandatory_assets_pending()) {
+        const bool admitted =
+            accepted && (!flushed.operation_publication || flushed.operation_publication->admitted);
+        auto profile_diagnostics =
+            m_running_game->session().settle_profile_host_transaction(admitted);
+        if (!profile_diagnostics.empty())
+            retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
     }
     return accepted;
 }

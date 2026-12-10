@@ -1,12 +1,14 @@
 #include <noveltea/core/player_profile_codec.hpp>
 #include <noveltea/core/player_profile_repository.hpp>
 #include <noveltea/core/runtime_user_settings_text_codec.hpp>
+#include <noveltea/runtime/runtime_profile_progression.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 
 using namespace noveltea::core;
+namespace runtime = noveltea::runtime;
 
 namespace {
 template<class Id> Id id(std::string text) { return Id::create(std::move(text)).value(); }
@@ -337,4 +339,93 @@ TEST_CASE("player profile management is disabled by project policy", "[profile]"
     CHECK_FALSE(profiles.rename_profile(profiles.registry().active, "Other"));
     CHECK_FALSE(profiles.delete_profile(profiles.registry().active, recovery));
     CHECK(profiles.registry().profiles.size() == 1);
+}
+
+TEST_CASE("runtime profile drafts publish only after acceptance and candidate admission",
+          "[profile]")
+{
+    FaultStorage storage;
+    Diagnostics recovery;
+    auto opened = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    runtime::RuntimeProfileProgression live(declarations, {.repository = &repository});
+    const SeenContentId line = SeenSceneText{id<SceneId>("intro"), id<SceneStepId>("line")};
+    live.credit_seen(line);
+    REQUIRE(live.unlock(ending));
+    CHECK(live.state().seen().contains(line));
+    CHECK(repository.state().seen().empty());
+    live.discard();
+    CHECK(live.state().seen().empty());
+    CHECK(live.state().unlocked().empty());
+    live.credit_seen(line);
+    REQUIRE(live.accept().empty());
+    CHECK(repository.state().seen().contains(line));
+    {
+        runtime::RuntimeProfileProgression rejected(declarations, live.replacement_context());
+        REQUIRE(rejected.unlock(ending));
+        REQUIRE(rejected.accept().empty());
+        CHECK(rejected.accepted_state().unlocked().contains(ending));
+        CHECK(repository.state().unlocked().empty());
+    }
+    runtime::RuntimeProfileProgression admitted(declarations, live.replacement_context());
+    REQUIRE(admitted.unlock(ending));
+    REQUIRE(admitted.set_property(count, PersistableValue{std::int64_t{3}}));
+    REQUIRE(admitted.accept().empty());
+    storage.fail_write = progression(repository.registry().active);
+    const auto diagnostics = admitted.activate_candidate();
+    REQUIRE_FALSE(diagnostics.empty());
+    CHECK(repository.state().unlocked().contains(ending));
+    CHECK(repository.pending_durable_flush());
+    storage.fail_write.reset();
+    CHECK(admitted.accept().empty());
+    CHECK_FALSE(repository.pending_durable_flush());
+}
+
+TEST_CASE("runtime profile replay restores its explicit initial snapshot and never writes live "
+          "progression",
+          "[profile]")
+{
+    MemoryPlayerProfileStorage storage;
+    Diagnostics recovery;
+    auto opened = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    runtime::RuntimeProfileProgression live(declarations, {.repository = &repository});
+    REQUIRE(live.set_property(count, PersistableValue{std::int64_t{1}}));
+    REQUIRE(live.accept().empty());
+    live.begin_recording();
+    REQUIRE(live.set_property(count, PersistableValue{std::int64_t{2}}));
+    REQUIRE(live.accept().empty());
+    live.begin_replay();
+    CHECK(live.state().properties().at(count) == PersistableValue{std::int64_t{1}});
+    REQUIRE(live.set_property(count, PersistableValue{std::int64_t{99}}));
+    REQUIRE(live.unlock(ending));
+    REQUIRE(live.accept().empty());
+    CHECK(repository.state().properties().at(count) == PersistableValue{std::int64_t{2}});
+    CHECK(repository.state().unlocked().empty());
+    live.begin_replay();
+    CHECK(live.state().properties().at(count) == PersistableValue{std::int64_t{1}});
+    live.end_replay();
+    CHECK(live.state() == repository.state());
+}
+
+TEST_CASE("runtime profile publication rejects candidates from a retired profile generation",
+          "[profile]")
+{
+    MemoryPlayerProfileStorage storage;
+    Diagnostics recovery;
+    auto opened = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    runtime::RuntimeProfileProgression live(declarations, {.repository = &repository});
+    auto context = live.replacement_context();
+    auto other = id<PlayerProfileId>("other");
+    REQUIRE(repository.create_profile(other, "Other"));
+    REQUIRE(repository.activate_profile(other, recovery));
+    runtime::RuntimeProfileProgression stale(declarations, std::move(context));
+    REQUIRE(stale.unlock(ending));
+    REQUIRE(stale.accept().empty());
+    CHECK_FALSE(stale.activate_candidate().empty());
+    CHECK(repository.state().unlocked().empty());
 }

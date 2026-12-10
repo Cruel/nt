@@ -158,6 +158,158 @@ MountedCompositionSignal signal(const StageSnapshot& snapshot, const char* mount
 }
 } // namespace
 
+TEST_CASE("Seen text and choices stay local until the runtime admission succeeds", "[profile]")
+{
+    auto doc = document();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    events = nlohmann::json::parse(R"json([
+        {"id":"line","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"line","kind":"show-text",
+         "autosaveSafePoint":false,"speaker":null,
+         "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"choice","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"choice","kind":"choice",
+         "autosaveSafePoint":false,"prompt":null,"options":[
+         {"id":"yes","label":{"markup":"plain","source":{"kind":"message","id":1}},
+          "effects":[],"targetInstructionId":"cue"}]}},
+        {"id":"cue","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"cue","kind":"set-composition-inputs",
+         "owner":"invocation","target":{"slotId":"main","address":{"compositionInstances":[],
+         "terminal":["a"]}},"set":{"count":9},"clear":[],"resetAll":false}},
+        {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
+    ])json");
+    auto decoded = decode_compiled_project(doc, "profile-scene.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    presentation::RuntimePresentationModel model;
+    MemoryPlayerProfileStorage storage;
+    Diagnostics recovery;
+    auto opened = PlayerProfileRepository::open(storage, project.profile_declarations(),
+                                                project.settings().accessibility, recovery);
+    REQUIRE(opened);
+    auto& repository = opened.value();
+    auto created =
+        runtime::RuntimeSession::create(project, scripts, model, port, repository.save_slots(), {},
+                                        {}, {}, {.repository = &repository});
+    REQUIRE(created);
+    auto& session = *created.value();
+    const SeenContentId line = SeenSceneText{id<SceneId>("opening"), id<SceneStepId>("line")};
+    const SeenContentId choice = SeenSceneChoice{id<SceneId>("opening"), id<SceneStepId>("choice"),
+                                                 id<SceneChoiceOptionId>("yes")};
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    CHECK(repository.state().seen().empty());
+    REQUIRE(session.dispatch(ContinueInput{}).accepted());
+    CHECK(repository.state().seen().contains(line));
+    CHECK_FALSE(repository.state().seen().contains(choice));
+    CHECK_FALSE(
+        session.dispatch(SelectSceneChoiceInput{id<SceneChoiceOptionId>("missing")}).accepted());
+    CHECK_FALSE(repository.state().seen().contains(choice));
+    REQUIRE(session.dispatch(SelectSceneChoiceInput{id<SceneChoiceOptionId>("yes")}).accepted());
+    REQUIRE(port.pending);
+    CHECK_FALSE(repository.state().seen().contains(choice));
+    SECTION("admitted presentation publishes the selection")
+    {
+        REQUIRE(session.settle_presentation_publication(*port.pending, true));
+        port.pending.reset();
+        CHECK(repository.state().seen().contains(choice));
+        CHECK(repository.state().seen().size() == 2);
+    }
+    SECTION("rejected presentation discards the speculative selection")
+    {
+        REQUIRE(session.settle_presentation_publication(*port.pending, false));
+        port.pending.reset();
+        CHECK_FALSE(repository.state().seen().contains(choice));
+        CHECK(repository.state().seen().size() == 1);
+    }
+}
+
+TEST_CASE("Dialogue page reveal never earns seen credit until its final advance", "[profile]")
+{
+    auto doc = document();
+    doc["entrypoint"] = {{"kind", "dialogue"},
+                         {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
+    doc["definitions"]["scenes"] = nlohmann::json::array();
+    doc["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+        "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+        "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+        "settings":{"logMode":"everything","showDisabledChoices":true},
+        "completion":{"kind":"room","room":{"kind":"room","id":"start"}},
+        "program":{"entryBlockId":"start","edges":[],"blocks":[
+        {"id":"start","kind":"sequence","defaultSpeaker":null,"segments":[
+          {"id":"line","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+           "logged":true,"showOnce":false,"speaker":null,"text":{
+             "markup":"active-text","source":{"kind":"inline","text":"One[page]Two"}}},
+          {"id":"next","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+           "logged":true,"showOnce":false,"speaker":null,"text":{
+             "markup":"plain","source":{"kind":"inline","text":"Next"}}}
+        ]}]}
+    }])json");
+    auto decoded = decode_compiled_project(doc, "profile-dialogue.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    REQUIRE(session.profile_state().seen().empty());
+    const auto frame = std::get<DialogueFrame>(session.presentation_state().flow_stack().back());
+    const auto line = id<DialogueSegmentId>("line");
+    const SeenContentId seen = SeenDialogueLine{frame.dialogue, line};
+    REQUIRE(session
+                .dispatch(
+                    AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 0.5, false, 0})
+                .accepted());
+    CHECK(session.profile_state().seen().empty());
+    SECTION("early page cannot award seen credit")
+    {
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        CHECK(session.profile_state().seen().empty());
+    }
+    SECTION("final reveal is not credit until accepted semantic advance")
+    {
+        REQUIRE(session
+                    .dispatch(AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 0.5,
+                                                         false, 1})
+                    .accepted());
+        CHECK(session.profile_state().seen().empty());
+        REQUIRE(session
+                    .dispatch(AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 1.0,
+                                                         false, 1})
+                    .accepted());
+        CHECK(session.profile_state().seen().empty());
+        session.bind_profile_host_admission();
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        CHECK(session.profile_state().seen().empty());
+        REQUIRE(session.settle_profile_host_transaction(true).empty());
+        CHECK(session.profile_state().seen().contains(seen));
+        CHECK(session.profile_state().seen().size() == 1);
+    }
+    SECTION("host-rejected final advance does not publish seen credit")
+    {
+        REQUIRE(session
+                    .dispatch(AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 1.0,
+                                                         false, 1})
+                    .accepted());
+        session.bind_profile_host_admission();
+        REQUIRE(session.dispatch(ContinueInput{}).accepted());
+        REQUIRE(session.settle_profile_host_transaction(false).empty());
+        CHECK(session.profile_state().seen().empty());
+    }
+    SECTION("explicit fast-forward advances the remaining pages")
+    {
+        REQUIRE(session.dispatch(FastForwardInput{}).accepted());
+        CHECK(session.profile_state().seen().contains(seen));
+    }
+}
+
 TEST_CASE("Composition cuts roll back and signal waits match the mounted instance",
           "[composition][runtime]")
 {

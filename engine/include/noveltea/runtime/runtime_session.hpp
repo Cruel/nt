@@ -7,6 +7,7 @@
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 #include "noveltea/runtime/runtime_ports.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 #include "noveltea/runtime/runtime_checkpoint_service.hpp"
 
 #include <cstddef>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace noveltea::runtime {
@@ -33,16 +35,32 @@ public:
            PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
            core::TypedSaveSlotStore& saves, std::string runtime_locale = {},
            RuntimeBudgetConfiguration runtime_budget = {},
-           MotionDurationLookup motion_duration_lookup = {});
+           MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     restore(const core::CompiledProject& project, ScriptInvocationPort& scripts,
             PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
             core::TypedSaveSlotStore& saves, core::TypedSaveSlotId slot,
             std::string runtime_locale = {}, RuntimeBudgetConfiguration runtime_budget = {},
-            MotionDurationLookup motion_duration_lookup = {});
+            MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
     ~RuntimeSession() override;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
+    [[nodiscard]] const core::PlayerProfileState& profile_state() const noexcept
+    {
+        return m_profile.accepted_state();
+    }
+    [[nodiscard]] RuntimeProfileContext replacement_profile_context() const
+    {
+        return m_profile.replacement_context();
+    }
+    // A host additionally admits the immutable runtime publication and its UI/layout
+    // bindings. Graphics-free consumers settle at the RuntimeSession boundary instead.
+    void bind_profile_host_admission() noexcept { m_profile_host_admission = true; }
+    [[nodiscard]] core::Diagnostics settle_profile_host_transaction(bool admitted);
+    [[nodiscard]] core::Diagnostics take_profile_diagnostics()
+    {
+        return std::exchange(m_profile_diagnostics, {});
+    }
     bool settle_presentation_publication(core::PresentationOperationId operation, bool admitted);
     bool cancel_pending_presentation_publication();
     [[nodiscard]] RuntimeDispatchResult publish_initial_state();
@@ -234,11 +252,13 @@ private:
                    PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
                    core::TypedSaveSlotStore& saves, std::unique_ptr<RuntimeExecutor> executor,
                    std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
-                   MotionDurationLookup motion_duration_lookup) noexcept;
+                   MotionDurationLookup motion_duration_lookup,
+                   RuntimeProfileContext profile) noexcept;
 
     [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input,
                                          bool scripted = false);
     [[nodiscard]] core::Diagnostics settle_transaction();
+    [[nodiscard]] std::optional<core::SeenContentId> advancing_text_identity(bool skipping) const;
     void project_publication(WorkResult& work, RuntimeDispatchResult& result);
     [[nodiscard]] FlowPredictionContext
     build_prediction_context(const FlowPredictionContext& navigation_context,
@@ -333,6 +353,9 @@ private:
     void commit_logical_stage_sample();
 
     const core::CompiledProject& m_project;
+    RuntimeProfileProgression m_profile;
+    core::Diagnostics m_profile_diagnostics;
+    bool m_profile_host_admission = false;
     MotionDurationLookup m_motion_duration_lookup;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;

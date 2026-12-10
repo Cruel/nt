@@ -74,10 +74,36 @@ Failure retains dirty state, reports a structured diagnostic, and permits
 retry on subsequent writes or an explicit flush. Profile and settings store
 observers use the same boundary once wired into the player host.
 
+## Runtime transaction ownership
+
+`RuntimeProfileProgression` holds the accepted profile snapshot and allocates
+a transaction-local draft only on mutation. Candidate-local reads include
+the draft. The Runtime Session retains uncommitted writes across pending
+presentation admission and Room precommit, discarding them on failed
+transactions and rollback. Hosted sessions additionally wait for accepted
+host presentation and UI publication. A replacement session inherits the
+active snapshot but defers repository writes until admission; a destroyed
+candidate cannot publish. Hydration itself does not emit seen credits.
+
+The optional `RuntimeProfileContext` connects a session to the repository
+generation or supplies an isolated initial snapshot. Playback recording
+captures the initial profile; replay reads that snapshot and keeps its
+mutations isolated from live progression. Ending replay restores the
+previous live profile. Accepted writes that fail durable persistence remain
+authoritative and report a warning, leaving the repository pending retry.
+
+Seen credit now follows successful semantic Continue and Fast Forward
+operations on blocked text and successful Choice selection, not initial
+text publication or reveal-progress updates. Dialogue Continue additionally
+checks the final authored page. Scene pagination remains a presentation
+concern; Continue is the semantic advance emitted by the final-page UI.
+
 ## Integration status
 
-This is the persistence boundary, not the completed player profile feature.
-Runtime candidate and replay integration, exact seen-credit emission, Lua
-and shell commands, RmlUi projection, host session lifecycle, and the profile
-and settings IDBFS observers still need to be connected under #759. No
-change to the Save Contract hash is required by the repository.
+The repository and runtime transaction boundary are implemented; the
+production player has not yet been bound to a per-profile repository.
+Authored `seenTracking`/`seenKey` lowering, automatic and skip integration
+certification, profile Conditions and Gameplay Commands, Lua capabilities,
+shell commands, RmlUi projection, host profile switching, and profile and
+settings IDBFS observers remain under #759. No change to the Save Contract
+hash is required by the repository.
