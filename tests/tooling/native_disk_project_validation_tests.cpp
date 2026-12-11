@@ -9,6 +9,7 @@
 #include "../../tools/project_authoring/source_authority.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -118,11 +119,17 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
         ctx:spawn_sprite({asset = "helper-image"})
         ctx:spawn_mesh({primitive = "plane"})
         ctx:play_sfx("helper-audio")
+        ctx.input:is_action_down("continue")
+        ctx.input:is_action_down("move_left")
+        ctx.input:is_action_down(computed_action)
     )lua";
     write(project.root / "scripts/helper.lua", helper);
     Json revisions{{"scripts/helper.lua", noveltea::authoring::exact_source_revision(helper)}};
     const auto reader = noveltea::cli::pinned_controller_source_reader(project.root, revisions);
-    noveltea::cli::infer_stage_controller_resources(document, scripts, reader);
+    CHECK_THROWS_WITH(noveltea::cli::infer_stage_controller_resources(document, scripts, reader),
+                      Catch::Matchers::ContainsSubstring("Unknown Input Action 'move_left'"));
+    const Json actions{{"move_left", {{"keyboard", {"left"}}}}};
+    noveltea::cli::infer_stage_controller_resources(document, scripts, reader, actions);
     const auto& controller = document["stages"].back()["nodes"][0]["controller"];
     CHECK(controller.at("requiresSpatial3D") == true);
     CHECK(controller.at("inferredDependencies") == Json::parse(R"([

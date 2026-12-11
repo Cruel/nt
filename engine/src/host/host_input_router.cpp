@@ -505,7 +505,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     if (semantic_active && actions.capture_gamepad && !native_debug_shortcut &&
         !result.debug_result.consumed) {
         if (event.kind == NormalizedHostEventKind::KeyDown) {
-            auto& state = m_action_keys.at(physical_key);
+            auto& state = m_action_keys[physical_key];
             state.claimed = true;
             if (new_press && event.key == NormalizedHostKey::SystemBack)
                 result.cancel_binding_capture = true;
@@ -553,7 +553,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                                     key >= ControllerKey::GamepadSouth;
             if (navigation) {
                 if (event.kind == NormalizedHostEventKind::KeyDown)
-                    m_action_keys.at(physical_key).claimed = true;
+                    m_action_keys[physical_key].claimed = true;
                 consume_semantic_action(result);
                 return result;
             }
@@ -776,7 +776,7 @@ bool HostInputRouter::route_action_key(const NormalizedHostEvent& event,
     if (id.empty() || priority != priority_action)
         return false;
     const PhysicalActionKey physical_key{event.controller_key, event.scancode, event.input_device};
-    auto& state = m_action_keys.at(physical_key);
+    auto& state = m_action_keys[physical_key];
     // An unclaimed key from the previous context cannot become a new press.
     if (!new_press)
         return false;
