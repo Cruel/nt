@@ -227,11 +227,11 @@
       "onTimeUpdate": 1
     },
     "characters/CharacterEditor.tsx": {
-      "onChange": 30,
+      "onChange": 31,
       "onClick": 24,
       "onShowUsages": 1,
       "onTraitStateChange": 1,
-      "onValueChange": 17
+      "onValueChange": 18
     },
     "comfyui/ComfyUiWorkflowsEditor.tsx": {
       "onChange": 2,
@@ -246,7 +246,7 @@
     },
     "dialogues/DialogueEditor.tsx": {
       "onChange": 54,
-      "onCheckedChange": 21,
+      "onCheckedChange": 23,
       "onClick": 30,
       "onCommit": 5,
       "onConnectBlocks": 1,
@@ -407,7 +407,7 @@
       "onChange": 24,
       "onCheckedChange": 5,
       "onClick": 24,
-      "onCommit": 10,
+      "onCommit": 11,
       "onKeyDown": 1,
       "onOpenChange": 5,
       "onSelect": 3,
@@ -482,10 +482,10 @@
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
       "onChange": 69,
-      "onCheckedChange": 16,
+      "onCheckedChange": 18,
       "onClick": 22,
       "onCommit": 6,
-      "onValueChange": 68
+      "onValueChange": 69
     },
     "scenes/SceneStageFields.tsx": {
       "onClick": 1,
