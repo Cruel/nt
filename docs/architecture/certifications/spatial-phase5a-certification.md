@@ -40,7 +40,7 @@ a substitute for the report itself.
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
 | W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Matched #653 timing and renderer counter gate blocked: original raw baseline missing, pinned historical source available but no binaries; build and run fresh clean historical and candidate measurements. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Current Web player builds and boots with DWARF stripped; title-start admission of the browser witness fails. Full native CTest and browser reload persistence remain open. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Full native CTest and final cold qualification remain open. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -478,6 +478,65 @@ The #653 issue closure comment confirms the historical report location but
 contains no raw report artifact; the pinned detached source remains clean.
 Matched baseline reconstruction remains open.
 
+### W6 Title lifecycle and Web persistence repair (2026-12-11)
+
+Production repair `68903b2b913a45a7e7863e60168d18fbe0eb88e2` follows the
+browser diagnostic `runtime_shell.start_failed`. A stopped Title is now
+prepared without executing the entrypoint, rather than starting gameplay and
+then discarding its speculative Profile transaction. Returning to Title uses
+one stopped reset; a stopped Start may pass the mounted Title layout pause,
+but explicit and platform/engine pauses still block it. An unhandled Start
+is not reported as a successful lifecycle transition. The headless/non-title
+stopped preview path retains its prior preparation behavior.
+
+The new regression uses a foreground Scene Lua instruction (the first
+fixture attempted a forbidden Profile write in a Room entry hook). It checks
+zero initial progression, suspended Start rejection, one accepted Start,
+duplicate Start, return to Title and a second accepted Start. Shell tests
+check the single stopped reset. The browser smoke checks fatal native log
+severity and JS/browser errors rather than treating all ordinary native
+stderr as failures; the exact optional template license-index and favicon
+404s are not fatal.
+
+Rebuilt the existing Web Debug configuration with only the local linker
+flag `-DCMAKE_EXE_LINKER_FLAGS_DEBUG=-g0`, avoiding Chromium's module-size
+limit without changing Debug compilation, assertions, stack checks or
+production build defaults. The resulting 58,377,763-byte WASM has SHA-256
+`379ddd155dc6fa2ded4be8107065efb4b54f797ff701913dc91a34e7d28b45b7`.
+The unchanged authored package SHA-256 is
+`5a4c427b89966fa8737259b4977444365f57d27d60a2fc80a2d1dd667325f433`.
+
+```sh
+NOVELTEA_WEB_SMOKE_ANGLE_BACKEND=swiftshader \
+  NOVELTEA_WEB_PLAYER_SMOKE_TIMEOUT_MS=30000 \
+  node scripts/web-player-package-smoke.mjs --build-dir build/phase5a-web-player \
+    --package build/reports/spatial-phase5a/web-persistence.ntpkg --profile-persistence
+```
+
+The actual browser run exited zero: normal reload restored the acknowledged
+6,582-byte Quicksave and durable Profile; after Quickload and continuation,
+`starts=2`, `visits=1`, `resumes=1`, `unlocked=[ending]`. Outbound
+acknowledgements per browser instance were 7 and 5. All package startup
+phases completed. This is a functional Web/WASM reload witness, not the
+excluded long-duration storage endurance test.
+
+| Current repaired-code check | Result | Report |
+| --- | --- | --- |
+| Web Debug incremental configure/build | Passed | `w6-title-web-configure.log`, `w6-title-web-build.log` |
+| Browser Profile persistence | Passed, exit 0 | `w6-web-title-final.log` |
+| Native Title regression | 36 assertions, 1 case passed | `w6-title-native-retry.log` |
+| Native host complete executable | 17,902 assertions, 202 cases passed | `w6-title-host-regression.log` |
+| Native Lua complete executable | 8,367 assertions, 255 cases passed | `w6-title-script_lua-regression.log` |
+| Native presentation complete executable | 65,655 assertions, 269 cases passed | `w6-title-presentation-regression.log` |
+
+Repaired native test binaries (host, Lua, presentation respectively):
+`0f780c99bc753d217eb4b8b2f564d72482f6c219a846ba428840e9537f29b281`,
+`cf2411a5da75b1544d40865b43c9a91a13b56e4892f1731c9a35d174015c7e4a`,
+`03849c065ed41d79453082f8d91b99794754e5755e793ff7688303414e99b2d8`.
+Full native CTest, cold Lab and the matched historical rendering measurement
+are not implied by these passes. The native rebuild is bound to development
+identity `dev:phase5a-68903b2b913a45a7e7863e60168d18fbe0eb88e2`.
+
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
 the native CLI and all test targets for the exact candidate, run full CTest,
@@ -527,6 +586,6 @@ Standards review: source classification uses the existing reviewed/generated
 metadata and shared-schema mechanisms; formatting and lint pass; fixture uses
 canonical YAML, not a new playback protocol. Spec review: W1–W4 functional witnesses pass with the causal-barrier
 qualification above; W5 history passes but matched renderer parity is open;
-W6 partial. No independent parallel review agents were available. Do not
+W6 browser persistence passes; final native/cold consolidation remains open. No independent parallel review agents were available. Do not
 close #767 or accept ADR 0011 until the required witnesses are green or the
 maintainer explicitly changes the gate.
