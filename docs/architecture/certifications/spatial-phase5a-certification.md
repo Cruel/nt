@@ -40,7 +40,7 @@ a substitute for the report itself.
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
 | W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Matched #653 timing and renderer counter gate blocked: original raw baseline missing, pinned historical source available but no binaries; build and run fresh clean historical and candidate measurements. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Full native CTest and final cold qualification remain open. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. The 1,804-case runtime/graphics CTest shard passes; remaining authoring/CLI CTest and final cold qualification remain open. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -536,6 +536,77 @@ Repaired native test binaries (host, Lua, presentation respectively):
 Full native CTest, cold Lab and the matched historical rendering measurement
 are not implied by these passes. The native rebuild is bound to development
 identity `dev:phase5a-68903b2b913a45a7e7863e60168d18fbe0eb88e2`.
+
+### W6 repaired-revision native regression and clean benchmark preparation (2026-12-11)
+
+The repaired runtime revision is `68903b2b913a45a7e7863e60168d18fbe0eb88e2`;
+`2eaef4d50` changes only this ledger. The development CLI identity was rebound
+to `dev:phase5a-68903b2b913a45a7e7863e60168d18fbe0eb88e2` and the CLI/worker
+were rebuilt. SHA-256 respectively:
+`1b5bca39937ce0b65f44535bf4b236aa36bd070fbe3194f5b304081d316f0c6a`,
+`ccf2c88afb40296a9888a6a788c0254fbaabb37e52d03e261f43e4207a1b378b`.
+The only remaining native all-target build actions are the schema-certification
+translation unit and its link. The compile is active, not a passing build yet.
+
+The CTest inventory contains 1,910 registrations. To avoid repeating already
+completed runtime/graphics tests while the remaining schema executable builds,
+run the two disjoint selections by the original inventory:
+
+```sh
+NOVELTEA_FFMPEG="$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg" \
+  xvfb-run -a ctest --test-dir build/issue-762-debug \
+  -I 107,1910 -j 4 --output-on-failure
+```
+
+All **1,804/1,804** registrations in this selection pass, zero failures,
+zero skips, 287.32 seconds elapsed. Includes full registered native runtime,
+host, Lua, domain, content, presentation, asset, tooling, UI, rendering and
+native player/graphics readback smoke cases. Raw output:
+`final-native-runtime-ctest.log`; original numbered inventory:
+`final-native-inventory.log`. The first 106 authoring/CLI registrations are
+not certified by that selection. The next invocation selects the first 53
+registrations *after* excluding `native_authoring_contracts` (missing pending
+executable); CTest renumbers after filtering, so this includes original
+registration 54, `native_focused_preview_preparation`. Preserve the exact
+selection from `final-authoring-ctest-inventory.json` when determining the
+remaining tests. That authoring invocation is not yet complete.
+
+Source-level runtime, JSON boundary, module boundary and schema version policy
+checks and their checker self-tests all returned zero. Full clang-format
+18.1.8 check passes all 863 files. `ldd` of the rebuilt native CLI shows only
+standard system libraries, no graphics/SDL/RmlUi dependencies. Dependency
+compiler-policy check verifies 353 first-party, 386 dependency and 240 fetched
+RmlUi compile commands for Linux. Reports `final-source-policy.log`,
+`final-dependency-policy.log`, `final-native-configure.log`. The previously
+passed public-header probes and module dependency inventory must be confirmed
+against the completed native build; no claim of a new complete policy target
+run yet.
+
+Matched benchmark reconstruction: the exact historical source remains clean
+at `c1c7a9667812106ca9ae496bea812ad50d6c01b7` in
+`/home/dev/.devspace/worktrees/nt-d8640301`. A historical Linux Debug configure
+initially failed because the historical CLI was absent; historical authoring
+Release configure then required the pinned Node dependencies. `pnpm install
+--frozen-lockfile --offline` passed, and the historical authoring Release
+configuration now succeeds. Its native CLI is building with an explicit
+revision-bound development identity; the historical Debug benchmark still
+requires that executable for its shader preparation. No historical timing or
+renderer gate result yet.
+
+The direct checkout has concurrent, unrelated tracked roadmap edits and an
+untracked model-format research document. To preserve clean benchmark source
+provenance without touching that work, a separate detached candidate benchmark
+checkout was prepared at `68903b2b9`:
+`/home/dev/.devspace/worktrees/nt-phase5a-benchmark-68903b2b9`. Linux Debug
+configuration with devtools enabled, host tools/player/sandbox/tests disabled,
+and `NOVELTEA_BUILD_BENCHMARK_APP=ON` passed, using the exact-revision rebuilt
+CLI for shader preparation. The benchmark target is compiling. Both legs
+must complete before running the matched timing trials without build/test
+contention. Reports `historical-configure.log`, `historical-pnpm-install.log`,
+`historical-cli-configure.log`, `historical-cli-build.log`,
+`candidate-benchmark-configure.log`, `candidate-benchmark-build.log`.
+Neither the initial configure failures nor the running builds are evidence
+of passing matched parity. The original acceptance thresholds are unchanged.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
