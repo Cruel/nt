@@ -5,6 +5,8 @@ import { featureRefSchema, type FeatureRefData } from './authoring-features';
 import { parseInteractableData } from './authoring-interactables';
 import { layoutPersistableValueSchema } from './authoring-layouts';
 import { parseRoomData } from './authoring-rooms';
+import { parseDialogueData } from './authoring-dialogues';
+import { parseSceneData } from './authoring-scenes';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { parseVerbData } from './authoring-verbs';
 import { withSchemaDocumentation } from './schema-documentation';
@@ -67,12 +69,37 @@ export type TestExpectationType = (typeof testExpectationTypeValues)[number];
 export type TestExpectationOperator = (typeof testExpectationOperatorValues)[number];
 
 export const testSeenTargetSchema = z.union([
-  z.object({ kind: z.literal('dialogue-line'), recordId: entityIdSchema, itemId: entityIdSchema }).strict(),
-  z.object({ kind: z.literal('dialogue-line'), recordId: entityIdSchema, seenKey: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal('dialogue-choice'), recordId: entityIdSchema, itemId: entityIdSchema }).strict(),
-  z.object({ kind: z.literal('scene-text'), recordId: entityIdSchema, itemId: entityIdSchema }).strict(),
-  z.object({ kind: z.literal('scene-text'), recordId: entityIdSchema, seenKey: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal('scene-choice'), recordId: entityIdSchema, stepId: entityIdSchema, optionId: entityIdSchema }).strict(),
+  z
+    .object({ kind: z.literal('dialogue-line'), recordId: entityIdSchema, itemId: entityIdSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('dialogue-line'),
+      recordId: entityIdSchema,
+      seenKey: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('dialogue-choice'),
+      recordId: entityIdSchema,
+      itemId: entityIdSchema,
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('scene-text'), recordId: entityIdSchema, itemId: entityIdSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('scene-text'), recordId: entityIdSchema, seenKey: z.string().min(1) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('scene-choice'),
+      recordId: entityIdSchema,
+      stepId: entityIdSchema,
+      optionId: entityIdSchema,
+    })
+    .strict(),
 ]);
 
 export const testExpectationDataSchema = z
@@ -214,7 +241,10 @@ export const testExpectationDataSchema = z
     seenContent: z
       .object({ target: testSeenTargetSchema, seen: z.boolean().default(true) })
       .strict()
-      .default({ target: { kind: 'dialogue-line', recordId: 'dialogue', itemId: 'line' }, seen: true }),
+      .default({
+        target: { kind: 'dialogue-line', recordId: 'dialogue', itemId: 'line' },
+        seen: true,
+      }),
   })
   .strict();
 
@@ -544,6 +574,57 @@ function validateInteractionSubject(
     );
 }
 
+function validateSeenTarget(
+  project: AuthoringProject,
+  target: z.infer<typeof testSeenTargetSchema>,
+  path: string,
+  diagnostics: TestSchemaDiagnostic[],
+) {
+  const tracked = (item: { seenTracking?: string }) => item.seenTracking !== 'never';
+  const matches = (item: { id: string; seenTracking?: string; seenKey?: string }) =>
+    tracked(item) &&
+    ('seenKey' in target
+      ? item.seenKey === target.seenKey
+      : 'itemId' in target && item.id === target.itemId);
+  let found = false;
+  if (target.kind === 'dialogue-line' || target.kind === 'dialogue-choice') {
+    const dialogue = parseDialogueData(project.dialogues[target.recordId]?.data);
+    if (!dialogue) {
+      diagnostics.push(diagnostic(`${path}/recordId`, `Missing Dialogue '${target.recordId}'.`));
+      return;
+    }
+    if (target.kind === 'dialogue-line')
+      found = dialogue.blocks.some(
+        (block) =>
+          block.type === 'sequence' &&
+          block.segments.some((segment) => segment.type === 'line' && matches(segment)),
+      );
+    else found = dialogue.edges.some((edge) => edge.kind === 'choice' && matches(edge));
+  } else {
+    const scene = parseSceneData(project.scenes[target.recordId]?.data);
+    if (!scene) {
+      diagnostics.push(diagnostic(`${path}/recordId`, `Missing Scene '${target.recordId}'.`));
+      return;
+    }
+    if (target.kind === 'scene-text')
+      found = scene.events.some(
+        (event) => event.type === 'show-text' && event.enabled && matches(event),
+      );
+    else
+      found = scene.events.some(
+        (event) =>
+          event.type === 'choice' &&
+          event.enabled &&
+          event.id === target.stepId &&
+          event.options.some((option) => option.id === target.optionId && tracked(option)),
+      );
+  }
+  if (!found)
+    diagnostics.push(
+      diagnostic(path, 'Seen target is missing or is not tracked by its authored record.'),
+    );
+}
+
 function validateExpectation(
   project: AuthoringProject,
   expectation: TestExpectationData,
@@ -554,12 +635,35 @@ function validateExpectation(
   const presence = new Set<TestExpectationOperator>(['present', 'absent']);
   const equality = new Set<TestExpectationOperator>(['eq', 'ne']);
   if (expectation.type === 'expect-rollback-available' && expectation.operator !== 'eq')
-    diagnostics.push(diagnostic(`${path}/operator`, 'Rollback availability expectations require eq.'));
+    diagnostics.push(
+      diagnostic(`${path}/operator`, 'Rollback availability expectations require eq.'),
+    );
   if (
-    ['expect-profile-unlocked', 'expect-profile-property', 'expect-seen'].includes(expectation.type) &&
+    ['expect-profile-unlocked', 'expect-profile-property', 'expect-seen'].includes(
+      expectation.type,
+    ) &&
     expectation.operator !== 'eq'
   )
     diagnostics.push(diagnostic(`${path}/operator`, 'Profile expectations require eq.'));
+  if (
+    expectation.type === 'expect-profile-unlocked' &&
+    expectation.profileUnlocked &&
+    !project.unlocks?.[expectation.profileUnlocked.id]
+  )
+    diagnostics.push(diagnostic(`${path}/profileUnlocked/id`, 'Missing Profile Unlock.'));
+  if (
+    expectation.type === 'expect-profile-property' &&
+    expectation.profileProperty &&
+    !project.profileProperties?.[expectation.profileProperty.id]
+  )
+    diagnostics.push(diagnostic(`${path}/profileProperty/id`, 'Missing Profile Property.'));
+  if (expectation.type === 'expect-seen' && expectation.seenContent)
+    validateSeenTarget(
+      project,
+      expectation.seenContent.target,
+      `${path}/seenContent/target`,
+      diagnostics,
+    );
   if (expectation.type === 'spatial-clickable') {
     const { targetKind, targetId, roomId } = expectation.spatialClickable;
     if (expectation.operator !== 'present')
@@ -837,6 +941,22 @@ function validateStep(
     validateExpectation(project, expectation, `${path}/expectations/${index}`, diagnostics),
   );
   if (!step.enabled) return;
+  if (step.input === 'set-profile-state' && step.setProfileState) {
+    step.setProfileState.unlocks?.forEach((id, index) => {
+      if (!project.unlocks?.[id])
+        diagnostics.push(
+          diagnostic(`${path}/setProfileState/unlocks/${index}`, 'Missing Profile Unlock.'),
+        );
+    });
+    for (const id of Object.keys(step.setProfileState.properties ?? {}))
+      if (!project.profileProperties?.[id])
+        diagnostics.push(
+          diagnostic(`${path}/setProfileState/properties/${id}`, 'Missing Profile Property.'),
+        );
+    step.setProfileState.seen?.forEach((target, index) =>
+      validateSeenTarget(project, target, `${path}/setProfileState/seen/${index}`, diagnostics),
+    );
+  }
   if (step.input === 'set-voice-locale' && !step.setVoiceLocale)
     diagnostics.push(diagnostic(`${path}/setVoiceLocale`, 'Voice locale payload is required.'));
   if (step.verifyClickable && step.input !== 'primary-activate' && step.input !== 'open-verb-menu')

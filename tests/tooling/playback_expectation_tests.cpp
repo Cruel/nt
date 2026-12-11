@@ -349,6 +349,72 @@ TEST_CASE("headless player-loop replays a seeded New Game Plus branch and scoped
     CHECK(fresh["passed"] == true);
 }
 
+TEST_CASE("headless player-loop resolves Dialogue line aliases and choice identities atomically",
+          "[player-loop]")
+{
+    auto project = load_minimal_compiled_project();
+    project["entrypoint"] = {{"kind", "dialogue"},
+                             {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
+    project["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    project["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+      "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+      "settings":{"logMode":"everything","showDisabledChoices":true},
+      "completion":{"kind":"room","room":{"kind":"room","id":"start"}},
+      "includeChoicesInWindow":true,
+      "program":{"entryBlockId":"start","edges":[
+        {"id":"yes","kind":"choice","fromBlockId":"start","toBlockId":"next",
+         "label":{"markup":"plain","source":{"kind":"inline","text":"Yes"}},
+         "effects":[],"logged":true,"autosaveSafePoint":false}],
+        "blocks":[{"id":"start","kind":"choice"},
+          {"id":"next","kind":"sequence","defaultSpeaker":null,"segments":[
+            {"id":"line","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+             "logged":true,"showOnce":false,"speaker":null,"seenKey":"shared",
+             "text":{"markup":"plain","source":{"kind":"inline","text":"Next"}}},
+            {"id":"other","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+             "logged":true,"showOnce":false,"speaker":null,
+             "text":{"markup":"plain","source":{"kind":"inline","text":"Other"}}},
+            {"id":"never","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+             "logged":true,"showOnce":false,"speaker":null,"seenTracking":"never",
+             "text":{"markup":"plain","source":{"kind":"inline","text":"Never"}}}
+          ]}]}
+    }])json");
+    const auto steps = nlohmann::json::parse(R"json([
+      {"index":0,"input":{"type":"set-profile-state","seen":[
+        {"kind":"dialogue-line","recordId":"opening","seenKey":"shared"}]},
+       "expectations":[
+         {"id":"alias","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-line","recordId":"opening","itemId":"line"}},
+         {"id":"choice","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-choice","recordId":"opening","itemId":"yes"},"seen":false}]},
+      {"index":1,"input":{"type":"set-profile-state","unlocks":["ending"],"seen":[
+        {"kind":"dialogue-line","recordId":"opening","itemId":"other"},
+        {"kind":"dialogue-line","recordId":"opening","itemId":"never"}]},
+       "expectations":[
+         {"id":"locked","type":"expect-profile-unlocked","operator":"eq","unlockId":"ending","unlocked":false},
+         {"id":"unseen","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-line","recordId":"opening","itemId":"other"},"seen":false}]},
+      {"index":2,"input":{"type":"advance-time","microseconds":0},"expectations":[]},
+      {"index":3,"input":{"type":"set-profile-state","seen":[
+        {"kind":"dialogue-choice","recordId":"opening","itemId":"yes"},
+        {"kind":"dialogue-line","recordId":"opening","itemId":"other"}]},
+       "expectations":[
+         {"id":"choice","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-choice","recordId":"opening","itemId":"yes"}},
+         {"id":"other","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-line","recordId":"opening","itemId":"other"}}]},
+      {"index":4,"input":{"type":"dialogue-choice","edge":"yes"},"expectations":[
+         {"id":"alias","type":"expect-seen","operator":"eq","target":{"kind":"dialogue-line","recordId":"opening","seenKey":"shared"}}]}
+    ])json");
+    const auto report = run_playback_steps(project, steps);
+    INFO(report.dump());
+    CHECK(report["passed"] == false);
+    REQUIRE(report["steps"].size() == 5);
+    CHECK(report["steps"][0]["handled"] == true);
+    CHECK(report["steps"][1]["handled"] == false);
+    CHECK(report["steps"][1]["diagnostics"][0]["code"] == "profile.invalid_seen_target");
+    CHECK(report["steps"][3]["handled"] == true);
+    CHECK(report["steps"][4]["handled"] == true);
+    for (const auto& step : report["steps"])
+        for (const auto& expectation : step["expectations"])
+            CHECK(expectation["passed"] == true);
+}
+
 TEST_CASE("native semantic playback evaluates typed expectations after a settled step")
 {
     const auto report = run_playback(nlohmann::json::array(

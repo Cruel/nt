@@ -334,6 +334,11 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
         return {std::string(target) + "/@identity"};
     if (role == "test-feature")
         return {std::string(target) + "/data/features"};
+    if (role == "test-seen-target")
+        return {std::string(target) + "/@identity", std::string(target) + "/data/events",
+                std::string(target) + "/data/blocks", std::string(target) + "/data/edges"};
+    if (role == "test-profile-declaration")
+        return {std::string(target)};
     if (role == "test-verb-bindings")
         return {std::string(target) + "/data/bindingOrder"};
     if (role == "flow-call-scene")
@@ -515,6 +520,43 @@ struct Builder {
     }
 };
 
+void test_seen_edge(const Json& target, const std::string& path, const Json& owner, Builder& graph)
+{
+    const auto kind = member_string(target, "kind");
+    const auto id = member_string(target, "recordId");
+    if (id.empty())
+        return;
+    const auto family =
+        kind == "dialogue-line" || kind == "dialogue-choice" ? "dialogues" : "scenes";
+    graph.edge(owner, record_key(family, id), path + "/recordId",
+               "/" + std::string(family) + "/" + escape_pointer(id), "test-seen-target");
+}
+
+void test_profile_edge(std::string_view family, const std::string& path, const Json& owner,
+                       Builder& graph)
+{
+    const auto target = "/" + std::string(family);
+    graph.edge(owner, project_key(target), path, target, "test-profile-declaration");
+}
+
+void test_seed_edges(const Json& step, const std::string& path, const Json& owner, Builder& graph)
+{
+    if (member_string(step, "input") != "set-profile-state" ||
+        (step.contains("enabled") && step.at("enabled") == false) ||
+        !step.contains("setProfileState"))
+        return;
+    const auto& seed = step.at("setProfileState");
+    const auto base = path + "/setProfileState";
+    if (seed.contains("unlocks"))
+        test_profile_edge("unlocks", base + "/unlocks", owner, graph);
+    if (seed.contains("properties"))
+        test_profile_edge("profileProperties", base + "/properties", owner, graph);
+    if (seed.contains("seen") && seed.at("seen").is_array())
+        for (std::size_t i = 0; i < seed.at("seen").size(); ++i)
+            test_seen_edge(seed.at("seen").at(i), base + "/seen/" + std::to_string(i), owner,
+                           graph);
+}
+
 // The Test validator interprets the discriminant and operator of each
 // expectation before checking its scalar reference IDs. Mirror those typed
 // positions here: scanning arbitrary strings (or all fields of inactive
@@ -537,7 +579,14 @@ void test_expectation_edges(const Json& value, const std::string& path, const Js
         graph.edge(owner, record_key(family, id), path + std::string(source_suffix), target,
                    "test-identity");
     };
-    if (type == "current-room" && equality) {
+    if (type == "expect-seen") {
+        if (const auto* data = field("seenContent"); data && data->contains("target"))
+            test_seen_edge(data->at("target"), path + "/seenContent/target", owner, graph);
+    } else if (type == "expect-profile-unlocked") {
+        test_profile_edge("unlocks", path + "/profileUnlocked/id", owner, graph);
+    } else if (type == "expect-profile-property") {
+        test_profile_edge("profileProperties", path + "/profileProperty/id", owner, graph);
+    } else if (type == "current-room" && equality) {
         if (const auto* data = field("currentRoom"))
             add("rooms", member_string(*data, "roomId"), "/currentRoom/roomId");
     } else if (type == "active-flow" && equality) {
@@ -701,6 +750,9 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
              path.find("/expectations/") != std::string::npos ||
          path.find("/data/finalExpectations/") != std::string::npos))
         test_expectation_edges(value, path, owner, graph);
+    if (member_string(owner, "collection") == "tests" && value.contains("input") &&
+        path.find("/data/steps/") != std::string::npos)
+        test_seed_edges(value, path, owner, graph);
     // Both Test and Interaction validators read a feature's existence from
     // the normalized Room data, in addition to the typed Room $ref.
     if ((member_string(owner, "collection") == "tests" ||

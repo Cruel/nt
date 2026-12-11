@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultSceneData, defaultSceneStep } from '../../shared/project-schema/authoring-scenes';
 import {
   defaultTestData,
   defaultTestExpectation,
@@ -64,6 +65,32 @@ describe('authoring tests schema', () => {
         ],
       }),
     ).toBeNull();
+  });
+
+  it('validates exact seen targets and invalidates non-tracked content', () => {
+    const project = createAuthoringProject();
+    const scene = defaultSceneData('Opening');
+    const line = { ...defaultSceneStep('show-text'), id: 'line', seenKey: 'shared' };
+    scene.events = [line];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: scene };
+    const data = defaultTestData('Seen');
+    const target = { kind: 'scene-text' as const, recordId: 'opening', seenKey: 'shared' };
+    const seed = defaultTestStep('set-profile-state');
+    seed.setProfileState = { seen: [target] };
+    const seen = defaultTestExpectation('expect-seen');
+    seen.seenContent = { target, seen: true };
+    seed.expectations = [seen];
+    data.steps = [seed];
+    data.preview.selectedStepId = seed.id;
+    const record = { id: 'seen', label: 'Seen', data };
+    expect(validateTestData(project, 'seen', record)).toEqual([]);
+    scene.events = [{ ...line, seenTracking: 'never' }];
+    expect(validateTestData(project, 'seen', record)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/tests/seen/data/steps/0/setProfileState/seen/0' }),
+        expect.objectContaining({ path: '/tests/seen/data/steps/0/expectations/0/seenContent/target' }),
+      ]),
+    );
   });
 
   it('provides semantic playback defaults', () => {

@@ -3855,10 +3855,16 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
     // static subject/Feature lookup closure. Do not traverse every authored
     // Interaction for those high-frequency Inventory edits.
     bool changed_subjects = false;
+    bool changed_profile_declarations = false;
     if (manifest_dirty && !state.normalized_json.empty() &&
         !state.normalized_baseline_json.empty()) {
         const auto current_manifest = Json::parse(state.normalized_json);
         const auto baseline_manifest = Json::parse(state.normalized_baseline_json);
+        for (const auto* key : {"unlocks", "profileProperties"})
+            changed_profile_declarations |=
+                current_manifest.contains(key) != baseline_manifest.contains(key) ||
+                (current_manifest.contains(key) &&
+                 current_manifest.at(key) != baseline_manifest.at(key));
         const auto current = current_manifest.contains("interactableInstances")
                                  ? current_manifest.at("interactableInstances")
                                  : Json::object();
@@ -4025,7 +4031,7 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
     // A dirty referenced record can invalidate an unopened Test. Preserve the
     // full dependency answer without admitting those Tests as editable owners.
     const bool inspect_test_dependents =
-        changed_subjects || changed_features ||
+        changed_subjects || changed_features || changed_profile_declarations ||
         std::any_of(records_.begin(), records_.end(), [](const auto& entry) {
             if (!entry.second->snapshot().dirty)
                 return false;
