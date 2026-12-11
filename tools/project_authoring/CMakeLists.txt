@@ -195,8 +195,17 @@ foreach(input IN LISTS _ledger_native_inputs _ledger_tool_inputs _ledger_embedde
 endforeach()
 list(REMOVE_DUPLICATES NOVELTEA_NATIVE_VALIDATION_SOURCES)
 list(SORT NOVELTEA_NATIVE_VALIDATION_SOURCES)
+# Normalize host processor aliases (e.g. MSVC AMD64 vs MinGW x86_64) and omit
+# compiler ID/version so the production CLI and Electron addon share saved
+# validation evidence even when built with distinct ABI-floor toolchains.
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _noveltea_validation_arch)
+if(_noveltea_validation_arch STREQUAL "amd64")
+    set(_noveltea_validation_arch "x86_64")
+elseif(_noveltea_validation_arch STREQUAL "aarch64")
+    set(_noveltea_validation_arch "arm64")
+endif()
 set(NOVELTEA_NATIVE_VALIDATION_SOURCE_IDENTITIES
-    "${CMAKE_SYSTEM_NAME};${CMAKE_SYSTEM_PROCESSOR};${CMAKE_CXX_COMPILER_ID};${CMAKE_CXX_COMPILER_VERSION};")
+    "${CMAKE_SYSTEM_NAME};${_noveltea_validation_arch};")
 foreach(input IN LISTS NOVELTEA_NATIVE_VALIDATION_SOURCES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
     file(SHA256 "${input}" digest)
