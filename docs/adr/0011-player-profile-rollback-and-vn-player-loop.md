@@ -1,6 +1,6 @@
 # Multi-Profile Isolation, In-Memory Rollback, Dialogue Windows, and VN Player Loop Contracts
 
-Status: proposed (Phase 5A commercial VN player loop; follows Phase 4 Stage Controllers & Activities in ADR `0010`).
+Status: accepted (2026-12-11, Phase 5A V2 certification #767; certified implementation `68903b2b9`). See the [certification ledger](../architecture/certifications/spatial-phase5a-certification.md). Follows Phase 4 Stage Controllers & Activities in ADR `0010`.
 
 ## Decision
 

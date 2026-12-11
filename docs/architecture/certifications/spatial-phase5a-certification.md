@@ -1,10 +1,12 @@
 # Spatial Phase 5A V2 integration certification — #767
 
-Status: **in progress; not certified** (2026-12-11).
+Status: **V2 accepted** (2026-12-11), certified implementation revision
+`68903b2b913a45a7e7863e60168d18fbe0eb88e2` on `refactor/spatial-presentation`.
 
 This ledger tracks the six mandatory cross-feature witnesses in #767, the final
-convergence gate for #758. ADR 0011 remains proposed. Neither the roadmap nor
-the release branch is promoted by this partial run.
+convergence gate for #758. ADR 0011 is accepted and the roadmap records the
+certified revision. This does not promote the integration branch to `master`.
+Subsequent Phase 5B changes are not part of this certificate.
 
 ## Revision and host provenance
 
@@ -27,20 +29,24 @@ the release branch is promoted by this partial run.
   Workspace HEAD and binary hash alone do not establish a sealed compiler
   identity; this is exploratory evidence only.
 
-Raw local reports: `build/reports/spatial-phase5a/`. Retain the raw reports
-outside disposable build directories before cleaning them. A report path is not
-a substitute for the report itself.
+Raw local reports: `build/reports/spatial-phase5a/`. The complete evidence
+was also copied outside disposable build directories to
+`/home/dev/certification-reports/noveltea/phase5a-68903b2b9/` on the measured host.
+All 5,089 files in `SHA256SUMS` were verified; the manifest SHA-256 is
+`8801090941f88ed8e9a3f675df82f3a85dae05617d3fb2ece602083cba3c1c3c`.
+This preserves the raw reports and matched packages for later reuse, without
+committing build artifacts. A report path is not a substitute for its contents.
 
 ## Witness matrix
 
 | Witness | Evidence so far | Status / outstanding work |
 | --- | --- | --- |
-| W1 Profile switch safety and flush recovery | Current Debug host witness exercises cancellation, failed flush/load, retained history and save checkpoint identity, stale input/thumbnail rejection and pending autosave isolation during an active Stage Activity. Repository tests cover registry recovery, deletion publication ordering and restart/retry. Shell confirmation and RuntimeUI Profile projection also pass. | Functional witness passed; clean final V2 consolidation remains outstanding. |
-| W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Functional witness passed at typed runtime, real host/controller and public headless CLI boundaries; final V2 consolidation remains outstanding. |
-| W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
-| W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
+| W1 Profile switch safety and flush recovery | Current Debug host witness exercises cancellation, failed flush/load, retained history and save checkpoint identity, stale input/thumbnail rejection and pending autosave isolation during an active Stage Activity. Repository tests cover registry recovery, deletion publication ordering and restart/retry. Shell confirmation and RuntimeUI Profile projection also pass. | Pass — W1, including the final native regression. |
+| W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Pass — W2 at typed runtime, real host/controller and public headless CLI boundaries. |
+| W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Pass — W3, including physical package export and real host Voice playback for missing/explicit Source mappings. |
+| W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Pass — W4 under the existing causal barrier contract: actual Voice during locale/load/profile transitions, active-Voice Rollback rejection preserving state, and stale generation rejection after settled Rollback. See qualification below. |
 | W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Matched #653 gate passed: all counters and static timing passed in the full run; the independently observed compilation overlap invalidated active timing. Uncontended exact-profile retry passed the unchanged comparator. W5 complete. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Full relocated cold Feature Lab and all 44 authored tests pass, including native player startup, complete package/readback and failed-output preservation. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9. Native regression has 1,905/1,910 unique registrations passed; focused-render timeout resolved, all ordinary CLI regressions pass. Five exhaustive CLI certifications remain. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Pass — W6: 44/44 Feature Lab, full relocated cold package/player qualification, Web/WASM reload persistence, full Editor regression, all 1,910 native registrations and policy/link-closure gates pass. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -910,34 +916,56 @@ and authoring CLI command certifications. They are selected by
 `pinned-final-five.txt` and running serially under original test timeouts;
 see `final-native-exhaustive-cli.log`. Do not count pending checks as passes.
 
-Use a freshly configured build directory (or restore the original verified
-dependency-cache environment); do not bypass the fingerprint check. Rebuild
-the native CLI and all test targets for the exact candidate, run full CTest,
-the 44-test cold Lab and ordinary/headless-disabled capture witnesses, native
-format/module/schema policies, public header probes, module dependency
-inventory and graphics-free CLI link closure. Rebuild Web/WASM and run the
-player smoke including outbound IDBFS acknowledgement and a normal browser
-reload/reopen. Skipped cases are not passes.
+### W6 final exhaustive native certification — PASS (2026-12-11)
 
-The required matched-host command remains:
+All five remaining registrations passed on the same repaired native artifacts
+and exact pinned source inputs. Original registered names and timeout policies
+were retained. Command (report directory is under the main checkout):
 
 ```sh
-xvfb-run -a python3 scripts/spatial-2d-baseline.py \
-  --cli build/cli/linux/noveltea \
-  --benchmark build/linux-debug/apps/benchmark/noveltea-benchmark-app \
-  --revision HEAD --workload all --frames 300 --repeats 3 \
-  --require-clean --check-phase4-gates \
-  --matched-baseline <historical-report-dir> \
-  --output build/reports/spatial-phase5a-candidate
+NOVELTEA_FFMPEG="$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg" \
+  xvfb-run -a ctest --test-dir build/reports/spatial-phase5a/pinned-ctest \
+  --tests-from-file "$PWD/build/reports/spatial-phase5a/pinned-final-five.txt" \
+  -j 1 --verbose --output-on-failure
 ```
 
-Raw #653 matched baseline reports were lost during prior build-directory
-cleanup (see Phase 4 ledger). The Phase 4 reduced-scope approval is not a
-waiver of #767. Require <=4 spatial passes, zero depth allocations, <=1 color
-allocation, zero unchanged static rebuilds, zero idle controller callbacks,
-and matched p50 <=+5% / p95 <=+10%. The Linux Release history witness
-has passed; the timings, peak bytes, deterministic eviction and coalescing
-evidence are recorded above. The matched #653 gate passed; see the final W5 evidence above.
+| Registration | Result | Wall time (s) |
+| --- | --- | ---: |
+| `native_cli_shader_validation_cache` | Pass | 90.40 |
+| `native_cli_portable_validation_cache` | Pass | 334.96 |
+| `native_cli_incremental_validation_certification` | Pass — Feature Lab and 1/101/501-record fixtures; fresh/warm/cold parity, recovery, diagnostics, export | 347.40 |
+| `native_cli_dependency_mutation_certification` | Pass — 2/4/101/501-room and Feature Lab fixtures, 756 assertions, zero failures | 381.46 |
+| `native_authoring_cli_commands` | Pass | 560.05 |
+
+Full verbose command output `final-native-exhaustive-cli.log`: 5/5, zero
+failures, 1,714.28 s total. `final-native-coverage.json` independently maps
+all 1,910 distinct names in `final-native-full-inventory.json` to their
+passing evidence, including the exact-input localization rerun. The
+1,804 runtime/graphics registrations and all 106 authoring/CLI/policy
+registrations are accounted for. Replayed authoring overlaps are not counted
+twice; the earlier mixed-revision failure and focused-render/cold timeouts
+were resolved by their passing pinned-input retries. No native registration
+is skipped or waived. Editor has 2,746 passing tests and 286 declared skips;
+no Editor failure. These skips are not counted as passes.
+
+### Final V2 acceptance
+
+| Gate | Final outcome |
+| --- | --- |
+| W1 Profile safety & flush recovery | Pass |
+| W2 repeated occurrence / Activity / durable Profile rollback | Pass |
+| W3 localized/frozen-Lua Window and purpose-aware Voice | Pass |
+| W4 input arbitration and active Voice lifecycle | Pass with the existing causal-barrier admission rule documented above |
+| W5 matched 2D parity and 32 MiB long-history/eviction/coalescing | Pass |
+| W6 Feature Lab, native, Editor, Web/WASM, and policies | Pass |
+
+Exact certified native and Web implementation revision `68903b2b913a45a7e7863e60168d18fbe0eb88e2`.
+The earlier Editor and optimized history witnesses are reused on their
+recorded source-equivalence basis; Phase 5B production changes are excluded.
+The native runtime settings integration `df7f7968a` (#761) and its focused
+verification `2bb89cf54` are ancestors of this revision. Its open tracker
+state was a bookkeeping omission; V1 integration and the V2 checks are
+complete. All other Phase 5A implementation tickets are already closed.
 
 ## Reuse and closure
 
@@ -957,9 +985,10 @@ and Phase 5C combined Fixture G, not #767.
 
 Standards review: source classification uses the existing reviewed/generated
 metadata and shared-schema mechanisms; formatting and lint pass; fixture uses
-canonical YAML, not a new playback protocol. Spec review: W1–W4 functional witnesses pass with the causal-barrier
-qualification above; W5 history and matched renderer parity pass;
-W6 browser persistence, full cold Feature Lab and all ordinary native tests pass;
-only the five exhaustive native CLI registrations remain. No independent parallel review agents were available. Do not
-close #767 or accept ADR 0011 until the required witnesses are green or the
-maintainer explicitly changes the gate.
+canonical YAML, not a new playback protocol. Spec review: W1–W6 pass with
+the existing causal-barrier qualification above. The final inventory matches
+all required native registrations and no acceptance threshold was relaxed.
+Independent parallel review agents were not available; standards and spec
+review were performed directly. This is V2 integration acceptance, not V3
+release qualification. ADR 0011 and the Phase 5A roadmap entry record the
+accepted revision. Keep `master` promotion a separate explicit decision.
