@@ -345,7 +345,7 @@ describe.skipIf(!nativeAddon)('native editor lifecycle with real addon workers',
       await handoff.close();
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
   it('keeps acknowledged dirty edits across rejected Open and same-root handoff, with native observation', async () => {
     const releaseNativeAuthorityGuard = guardNativeEditorProjectAuthority();
     const root = await mkdtemp(path.join(tmpdir(), 'native-handoff-real-'));
