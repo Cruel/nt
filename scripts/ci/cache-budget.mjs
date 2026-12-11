@@ -44,8 +44,7 @@ export function shouldRefreshCompilerCache(statsText, restored) {
 
 export function canPublishCompilerCache(event, ref, repository) {
   return event === 'push' && repository === 'Cruel/nt' &&
-    (ref === 'refs/heads/master' || ref === 'refs/heads/ci/build-release-refactor-641' ||
-      /^refs\/tags\/v[0-9]/.test(ref));
+    (ref === 'refs/heads/master' || /^refs\/tags\/v[0-9]/.test(ref));
 }
 
 function family(key) {

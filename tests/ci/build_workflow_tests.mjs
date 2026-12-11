@@ -59,62 +59,11 @@ test('both downloaded Linux CLI candidates require focused rendering qualificati
   }
 });
 
-test('Extended Build authorization polls only pending states and rejects all terminal failures', () => {
+test('Extended Build authorization requires a trusted master Build run', () => {
   const source = extendedSourceJob();
-  const first = source.indexOf('for poll in $(seq 1 190); do');
-  assert.notEqual(first, -1);
-  const ending = '\n              done';
-  const last = source.indexOf(ending, first);
-  assert.notEqual(last, -1);
-  const poll = source.slice(first, last + ending.length);
-  const root = mkdtempSync(path.join(tmpdir(), 'noveltea-extended-build-gate-'));
-  try {
-    const gh = path.join(root, 'gh');
-    const sleep = path.join(root, 'sleep');
-    writeFileSync(gh, '#!/bin/sh\nprintf "%s\\n" "$MOCK_BUILD_STATE"\n');
-    writeFileSync(sleep, '#!/bin/sh\nprintf "STILL_PENDING\\n"\nexit 77\n');
-    chmodSync(gh, 0o755);
-    chmodSync(sleep, 0o755);
-    const run = (status, conclusion) =>
-      spawnSync(
-        'bash',
-        [
-          '-c',
-          [
-            'set -euo pipefail',
-            "GITHUB_REPOSITORY='Cruel/nt'",
-            `REQUESTED_SHA='${'a'.repeat(40)}'`,
-            "source_branch='ci/build-release-refactor-641'",
-            "run_id=''",
-            poll,
-            'echo "SELECTED:${run_id}"',
-          ].join('\n'),
-        ],
-        {
-          env: {
-            ...process.env,
-            PATH: `${root}${path.delimiter}${process.env.PATH}`,
-            MOCK_BUILD_STATE: `12345\t${status}\t${conclusion}`,
-          },
-          encoding: 'utf8',
-          timeout: 4000,
-        },
-      );
-    const successful = run('completed', 'success');
-    assert.equal(successful.status, 0, successful.stderr);
-    assert.match(successful.stdout, /SELECTED:12345/);
-    for (const conclusion of ['failure', 'cancelled', 'timed_out', 'action_required', 'skipped']) {
-      const rejected = run('completed', conclusion);
-      assert.equal(rejected.status, 1, conclusion);
-      assert.match(rejected.stderr, new RegExp(`completed with ${conclusion}`));
-      assert.doesNotMatch(rejected.stdout, /STILL_PENDING/);
-    }
-    const pending = run('in_progress', '');
-    assert.equal(pending.status, 77, pending.stderr);
-    assert.match(pending.stdout, /STILL_PENDING/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  assert.match(source, /github\.repository == 'Cruel\/nt' && github\.ref == 'refs\/heads\/master'/);
+  assert.doesNotMatch(source, /build-release-refactor-641/);
+  assert.doesNotMatch(source, /PREVIEW_BUILD_RUN_ID/);
 });
 
 test('Android metadata-only update fixtures preserve gameplay while changing the app version', () => {

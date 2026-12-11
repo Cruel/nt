@@ -156,8 +156,8 @@ test('Extended authorizes only the exact successful Windows Build producer attem
       head_repository_id: 123,
     },
   };
-  const select = (r = run, j = jobs, a = [artifact], preview = false) =>
-    selectWindowsTestArtifact(r, j, a, sha, id, preview, now);
+  const select = (r = run, j = jobs, a = [artifact]) =>
+    selectWindowsTestArtifact(r, j, a, sha, id, now);
   assert.deepEqual(
     select(run, jobs, [
       { ...artifact, id: 776, name: 'noveltea-windows-native-test-build-1' },
@@ -194,12 +194,4 @@ test('Extended authorizes only the exact successful Windows Build producer attem
     assert.throws(() => select(run, jobs, [{ ...artifact, ...update }]));
   assert.throws(() => select(run, jobs, []));
   assert.throws(() => select(run, jobs, [artifact, { ...artifact, id: 888 }]));
-  const branch = 'ci/build-release-refactor-641';
-  const previewRun = { ...run, head_branch: branch, event: 'workflow_dispatch' };
-  const previewArtifact = {
-    ...artifact,
-    workflow_run: { ...artifact.workflow_run, head_branch: branch },
-  };
-  assert.deepEqual(select(previewRun, jobs, [previewArtifact], true), { id: 777, attempt: 2 });
-  assert.throws(() => select(previewRun, jobs, [previewArtifact]));
 });

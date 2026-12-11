@@ -25,11 +25,8 @@ export function makeReceipt(context, needs, expected = contract.jobs) {
   qualifyResults(needs, expected);
   assert.equal(context.repository, 'Cruel/nt', 'Extended producer repository must be Cruel/nt');
   assert.equal(context.workflow, 'Extended Qualification', 'Unexpected Extended workflow identity');
-  const previewRef = 'refs/heads/ci/build-release-refactor-641';
-  const preview = context.ref === previewRef;
-  assert.ok(context.ref === 'refs/heads/master' || (preview && ['workflow_dispatch', 'push'].includes(context.event)),
-    'Extended source must be master, except explicit nonpublishing integration-branch preview');
-  assert.ok(['schedule', 'workflow_dispatch', ...(preview ? ['push'] : [])].includes(context.event), 'Unexpected Extended trigger');
+  assert.equal(context.ref, 'refs/heads/master', 'Extended source must be master');
+  assert.ok(['schedule', 'workflow_dispatch'].includes(context.event), 'Unexpected Extended trigger');
   for (const key of ['sourceSha', 'workflowSha']) {
     assert.ok(shaPattern.test(context[key]), `Invalid ${key}`);
   }
@@ -46,7 +43,6 @@ export function makeReceipt(context, needs, expected = contract.jobs) {
     trustedBuildRunId: context.buildRunId,
     contractSha256: createHash('sha256').update(readFileSync(path.join(root, 'scripts/ci/extended-qualification-contract.json'))).digest('hex'),
     jobs: qualified,
-    ...(preview ? { mode: 'preview' } : {}),
   };
 }
 
@@ -97,7 +93,7 @@ export function verifyTrustedQualificationRun(receipt, run, sourceSha) {
 
 // Resolve the exact artifact of the successful MSVC producer, not the
 // newest similarly named artifact or the consumer's own run attempt.
-export function selectWindowsTestArtifact(run, jobs, artifacts, sourceSha, runId, preview, now = Date.now()) {
+export function selectWindowsTestArtifact(run, jobs, artifacts, sourceSha, runId, now = Date.now()) {
   assert.ok(shaPattern.test(sourceSha));
   assert.ok(Number.isSafeInteger(runId) && runId > 0);
   assert.equal(run.id, runId);
@@ -108,8 +104,8 @@ export function selectWindowsTestArtifact(run, jobs, artifacts, sourceSha, runId
   assert.ok(Number.isSafeInteger(run.repository.id) && run.repository.id > 0);
   assert.equal(run.head_repository.id, run.repository.id);
   assert.ok(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0);
-  assert.equal(run.head_branch, preview ? 'ci/build-release-refactor-641' : 'master');
-  assert.ok((preview ? ['push', 'workflow_dispatch'] : ['push']).includes(run.event));
+  assert.equal(run.head_branch, 'master');
+  assert.equal(run.event, 'push');
   assert.equal(run.head_sha, sourceSha);
   assert.equal(run.status, 'completed');
   assert.equal(run.conclusion, 'success');
@@ -149,16 +145,15 @@ function apiRows(endpoint, collection) {
 }
 
 function main(argv) {
-  if (argv[0] === 'windows-test-artifact' && argv.length === 4) {
-    const [, sha, id, mode] = argv;
+  if (argv[0] === 'windows-test-artifact' && argv.length === 3) {
+    const [, sha, id] = argv;
     const runId = Number(id);
     assert.ok(Number.isSafeInteger(runId) && runId > 0);
-    assert.ok(mode === 'true' || mode === 'false');
     const endpoint = `repos/Cruel/nt/actions/runs/${runId}`;
     const artifact = selectWindowsTestArtifact(api(endpoint),
       apiRows(`${endpoint}/jobs?filter=latest&per_page=100`, 'jobs'),
       apiRows(`${endpoint}/artifacts?per_page=100`, 'artifacts'),
-      sha, runId, mode === 'true');
+      sha, runId);
     appendFileSync(process.env.GITHUB_OUTPUT, `artifact_id=${artifact.id}\nattempt=${artifact.attempt}\n`);
     console.log(`Authorized exact Build MSVC test artifact ${artifact.id} (producer attempt ${artifact.attempt}).`);
   } else if (argv[0] === 'receipt' && argv.length === 1) {
@@ -186,7 +181,7 @@ function main(argv) {
     verifyReceipt(report, argv[2], argv[3]);
     process.stdout.write(`Verified Extended receipt for ${argv[2]}. Check the enclosing Actions workflow run's successful conclusion independently.\n`);
   } else {
-    throw new Error('Usage: extended-qualification.mjs receipt | verify <receipt.json> <source-sha> [run-id] | windows-test-artifact <sha> <run-id> <preview>');
+    throw new Error('Usage: extended-qualification.mjs receipt | verify <receipt.json> <source-sha> [run-id] | windows-test-artifact <sha> <run-id>');
   }
 }
 

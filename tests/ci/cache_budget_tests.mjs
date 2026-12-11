@@ -46,7 +46,7 @@ test('compiler cache refresh reflects actual job misses and does not publish emp
 
 test('only trusted pushes publish shared compiler caches', () => {
   assert.equal(canPublishCompilerCache('push', 'refs/heads/master', 'Cruel/nt'), true);
-  assert.equal(canPublishCompilerCache('push', 'refs/heads/ci/build-release-refactor-641', 'Cruel/nt'), true);
+  assert.equal(canPublishCompilerCache('push', 'refs/heads/ci/build-release-refactor-641', 'Cruel/nt'), false);
   assert.equal(canPublishCompilerCache('push', 'refs/tags/v1.2.0', 'Cruel/nt'), true);
   assert.equal(canPublishCompilerCache('pull_request', 'refs/heads/master', 'Cruel/nt'), false);
   assert.equal(canPublishCompilerCache('push', 'refs/heads/master', 'someone/nt'), false);

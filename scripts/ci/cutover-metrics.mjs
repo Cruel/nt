@@ -122,7 +122,7 @@ async function main() {
     options[key] = val;
   }
   const branch = options['--branch'] ?? 'master';
-  assert.ok(['master', 'ci/build-release-refactor-641'].includes(branch));
+  assert.equal(branch, 'master');
   const idsFor = (key) => (options[key] ?? '').split(',').filter(Boolean).map((v) => {
     assert.match(v, /^[1-9][0-9]*$/);
     return Number(v);

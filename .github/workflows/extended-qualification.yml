@@ -3,20 +3,10 @@ name: Extended Qualification
 on:
   schedule:
     - cron: "43 5 * * *"
-  # GitHub registers workflow_dispatch only for workflows already on the default
-  # branch. This exact path-scoped push enables one premerge campaign without
-  # deploying an unqualified workflow definition to master.
-  push:
-    branches: [ci/build-release-refactor-641]
-    paths: [docs/build/ATOMIC_CUTOVER_ACCEPTANCE.md]
   workflow_dispatch:
     inputs:
       sha:
-        description: Exact selected commit (master in production; integration-branch HEAD in nonpublishing preview)
-        required: false
-        type: string
-      preview_build_run_id:
-        description: Exact completed Build run ID, only for branch-only nonpublishing cutover acceptance
+        description: Exact selected master commit (defaults to master HEAD)
         required: false
         type: string
 
@@ -45,16 +35,13 @@ env:
 
 jobs:
   source:
-    name: Authorize source and eligible Build (trusted master or nonpublishing cutover preview)
-    if: github.repository == 'Cruel/nt' && (github.ref == 'refs/heads/master' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/ci/build-release-refactor-641'))
+    name: Authorize source and eligible master Build
+    if: github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
-    # Linux cold Build qualification may run for 150 minutes; permit queue
-    # headroom but fail immediately on any terminal unsuccessful Build.
-    timeout-minutes: 210
+    timeout-minutes: 30
     outputs:
       source_sha: ${{ steps.select.outputs.source_sha }}
       build_run_id: ${{ steps.select.outputs.build_run_id }}
-      preview: ${{ steps.select.outputs.preview }}
       windows_test_artifact_id: ${{ steps.windows-test-artifact.outputs.artifact_id }}
       windows_test_attempt: ${{ steps.windows-test-artifact.outputs.attempt }}
     steps:
@@ -66,74 +53,30 @@ jobs:
         shell: bash
         env:
           REQUESTED_SHA: ${{ inputs.sha || github.sha }}
-          PREVIEW_BUILD_RUN_ID: ${{ inputs.preview_build_run_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "An exact 40-character commit SHA is required." >&2; exit 1; }
-          if [[ "$GITHUB_REF" == refs/heads/master ]]; then
-            [[ -z "$PREVIEW_BUILD_RUN_ID" ]] || { echo 'Preview run not permitted on master.' >&2; exit 1; }
-            git fetch --no-tags origin master
-            git cat-file -e "$REQUESTED_SHA^{commit}"
-            git merge-base --is-ancestor "$REQUESTED_SHA" origin/master || {
-              echo 'Selected SHA is not a trusted master ancestor.' >&2; exit 1;
-            }
-            run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
-              --commit "$REQUESTED_SHA" --branch master --event push \
-              --status success --limit 20 --json databaseId --jq '.[0].databaseId // empty')"
-            source_branch=master
-            permitted_events='push'
-            echo 'preview=false' >> "$GITHUB_OUTPUT"
-          else
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_EVENT_NAME" == push ]] || exit 1
-            [[ "$GITHUB_REF" == refs/heads/ci/build-release-refactor-641 ]] || exit 1
-            [[ "$REQUESTED_SHA" == "$GITHUB_SHA" ]] || { echo 'Preview must qualify the exact workflow branch HEAD.' >&2; exit 1; }
-            source_branch=ci/build-release-refactor-641
-            permitted_events='push|workflow_dispatch'
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-              [[ "$PREVIEW_BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Explicit Build run ID is required for manual preview.' >&2; exit 1; }
-              run_id="$PREVIEW_BUILD_RUN_ID"
-            else
-              [[ -z "$PREVIEW_BUILD_RUN_ID" ]] || exit 1
-              run_id=''
-              for poll in $(seq 1 190); do
-                # Inspect the newest exact-commit Build, not just success/failure
-                # filters: a cancelled or timed-out Build is terminal too.
-                # Re-runs of the same SHA remain pending while in progress.
-                build_state="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
-                  --commit "$REQUESTED_SHA" --branch "$source_branch" --event push \
-                  --limit 20 --json databaseId,status,conclusion \
-                  --jq 'if length > 0 then .[0] | [.databaseId,.status,.conclusion] | @tsv else "" end')"
-                if [[ -n "$build_state" ]]; then
-                  IFS=$'\t' read -r latest_build latest_status latest_conclusion <<< "$build_state"
-                  if [[ "$latest_status" == completed ]]; then
-                    if [[ "$latest_conclusion" == success ]]; then
-                      run_id="$latest_build"
-                      break
-                    fi
-                    echo "Premerge Build $latest_build completed with $latest_conclusion; no Extended authorization." >&2
-                    exit 1
-                  fi
-                fi
-                echo "Waiting for exact premerge Build at $REQUESTED_SHA (poll $poll)."
-                sleep 60
-              done
-            fi
-            echo 'preview=true' >> "$GITHUB_OUTPUT"
-          fi
+          git fetch --no-tags origin master
+          git cat-file -e "$REQUESTED_SHA^{commit}"
+          git merge-base --is-ancestor "$REQUESTED_SHA" origin/master || {
+            echo 'Selected SHA is not a trusted master ancestor.' >&2; exit 1;
+          }
+          run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml \
+            --commit "$REQUESTED_SHA" --branch master --event push \
+            --status success --limit 20 --json databaseId --jq '.[0].databaseId // empty')"
           [[ "$run_id" =~ ^[0-9]+$ ]] || { echo "No completed Build run for $REQUESTED_SHA." >&2; exit 1; }
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" \
             --jq '[.event, .head_branch, .head_sha, .path, .status, .conclusion, .head_repository.full_name] | @tsv' |
-          awk -F '\t' -v sha="$REQUESTED_SHA" -v repo="$GITHUB_REPOSITORY" \
-            -v branch="$source_branch" -v events="$permitted_events" '
-            $1 ~ "^("events")$" && $2 == branch && $3 == sha &&
+          awk -F '\t' -v sha="$REQUESTED_SHA" -v repo="$GITHUB_REPOSITORY" '
+            $1 == "push" && $2 == "master" && $3 == sha &&
             $4 == ".github/workflows/build.yml" && $5 == "completed" &&
             $6 == "success" && $7 == repo { ok=1 }
             END { if (!ok) exit 1 }
           ' || { echo 'Build run provenance mismatch.' >&2; exit 1; }
           echo "source_sha=$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
           echo "build_run_id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "Selected $source_branch Build $run_id qualifies $REQUESTED_SHA."
+          echo "Selected master Build $run_id qualifies $REQUESTED_SHA."
 
       - name: Set up Node.js for Build artifact authorization
         uses: actions/setup-node@v6
@@ -145,8 +88,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.select.outputs.source_sha }}
           BUILD_RUN_ID: ${{ steps.select.outputs.build_run_id }}
-          PREVIEW: ${{ steps.select.outputs.preview }}
-        run: node scripts/ci/extended-qualification.mjs windows-test-artifact "$SOURCE_SHA" "$BUILD_RUN_ID" "$PREVIEW"
+        run: node scripts/ci/extended-qualification.mjs windows-test-artifact "$SOURCE_SHA" "$BUILD_RUN_ID"
 
   shader-assets:
     name: Shader assets
@@ -289,7 +231,7 @@ jobs:
         if: >-
           success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          needs.source.outputs.source_sha == github.sha &&
           steps.ccache.outputs.snapshot-name != ''
         continue-on-error: true
         uses: ./.github/actions/publish-compiler-snapshot
@@ -449,7 +391,7 @@ jobs:
         if: >-
           success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          needs.source.outputs.source_sha == github.sha &&
           steps.ccache.outputs.snapshot-name != ''
         continue-on-error: true
         uses: ./.github/actions/publish-compiler-snapshot
@@ -593,12 +535,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
           NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
-          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
         run: |
           gh run download "$env:NOVELTEA_BUILD_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name noveltea-candidate-windows-gnu-cli-x64 --dir build/cli/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $stage = if ($env:PREVIEW_QUALIFICATION -eq 'true') { 'preview' } else { 'promote' }
-          node scripts/ci/release-candidate.mjs verify --candidate windows-release-cli-x64 --stage $stage
+          node scripts/ci/release-candidate.mjs verify --candidate windows-release-cli-x64 --stage promote
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Qualify Windows GNU CLI focused rendering subjects and deterministic pixels
@@ -849,7 +789,7 @@ jobs:
         if: >-
           success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          needs.source.outputs.source_sha == github.sha &&
           steps.ccache.outputs.snapshot-name != ''
         continue-on-error: true
         uses: ./.github/actions/publish-compiler-snapshot
@@ -937,7 +877,7 @@ jobs:
         if: >-
           success() && github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' &&
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
-          needs.source.outputs.preview == 'false' && needs.source.outputs.source_sha == github.sha &&
+          needs.source.outputs.source_sha == github.sha &&
           steps.ccache.outputs.snapshot-name != ''
         continue-on-error: true
         uses: ./.github/actions/publish-compiler-snapshot
@@ -1016,13 +956,10 @@ jobs:
           # The dispatch workflow SHA may differ for an older master commit.
           GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
           NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
-          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
         run: |
           gh run download "${{ needs.source.outputs.build_run_id }}" --repo "$GITHUB_REPOSITORY" --name noveltea-host-cli-linux-x64 --dir build/cli/linux
           chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
-          stage=promote
-          if [[ "$PREVIEW_QUALIFICATION" == 'true' ]]; then stage=preview; fi
-          node scripts/ci/release-candidate.mjs verify --candidate linux-host-cli-x64 --stage "$stage"
+          node scripts/ci/release-candidate.mjs verify --candidate linux-host-cli-x64 --stage promote
       - name: Benchmark native CLI Project admission and warm source revisions
         run: node editor/scripts/certify-native-cli-performance.mjs "$PWD/build/cli/linux/noveltea"
 
@@ -1091,13 +1028,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
           NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
-          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
         run: |
           gh run download "$NOVELTEA_BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --name noveltea-candidate-macos-cli-arm64 --dir build/cli/macos
           chmod +x build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker build/cli/macos/tools/ffmpeg/bin/ffmpeg
-          stage=promote
-          if [[ "$PREVIEW_QUALIFICATION" == 'true' ]]; then stage=preview; fi
-          node scripts/ci/release-candidate.mjs verify --candidate macos-release-cli-arm64 --stage "$stage"
+          node scripts/ci/release-candidate.mjs verify --candidate macos-release-cli-arm64 --stage promote
       - name: Qualify macOS Metal subjects, media, process supervision and publication
         if: runner.os == 'macOS'
         shell: bash
@@ -1133,17 +1067,9 @@ jobs:
           BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
         run: node scripts/ci/extended-qualification.mjs receipt
       - name: Upload exact-SHA trusted master qualification evidence
-        if: needs.source.outputs.preview != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: noveltea-extended-qualification
-          path: build/reports/extended-qualification/receipt.json
-          if-no-files-found: error
-      - name: Upload explicitly nonpublishing integration-branch qualification evidence
-        if: needs.source.outputs.preview == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: noveltea-extended-qualification-preview
           path: build/reports/extended-qualification/receipt.json
           if-no-files-found: error
       - name: Summarize exact qualified revision
