@@ -9,7 +9,6 @@
 #include "../../tools/project_authoring/source_authority.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 
 #include <chrono>
@@ -126,8 +125,6 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
     write(project.root / "scripts/helper.lua", helper);
     Json revisions{{"scripts/helper.lua", noveltea::authoring::exact_source_revision(helper)}};
     const auto reader = noveltea::cli::pinned_controller_source_reader(project.root, revisions);
-    CHECK_THROWS_WITH(noveltea::cli::infer_stage_controller_resources(document, scripts, reader),
-                      Catch::Matchers::ContainsSubstring("Unknown Input Action 'move_left'"));
     const Json actions{{"move_left", {{"keyboard", {"left"}}}}};
     noveltea::cli::infer_stage_controller_resources(document, scripts, reader, actions);
     const auto& controller = document["stages"].back()["nodes"][0]["controller"];
@@ -147,6 +144,39 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
     CHECK_FALSE(controller.contains("requiresSpatial3D"));
     CHECK(controller.at("inferredDependencies") ==
           Json::parse(R"({"assets":[{"kind":"asset","id":"entry-image"}]})"));
+}
+
+TEST_CASE("native project validation rejects unknown Controller action literals",
+          "[stage][controller][input-actions]")
+{
+    Copy project("tests/projects/spatial-reference-f");
+    const auto script = project.root / "scripts/compass.lua";
+    const auto manifest = project.root / "project.yaml";
+    const auto source = read(script);
+    const auto original_manifest = read(manifest);
+    write(script, "local function probe(ctx)\n"
+                  "  return ctx.input:is_action_down('move_left')\n"
+                  "end\n" +
+                      source);
+    const auto validate = [&] {
+        return disk_validate(project.root, "project-validate",
+                             {{"includeFontCoverageInputs", true},
+                              {"compactValidationResponse", true},
+                              {"finalizeSourceGenerationProof", true}});
+    };
+    const auto unknown = validate();
+    REQUIRE(unknown.value("ok", false));
+    CHECK(unknown["valid"] == false);
+    REQUIRE(unknown.contains("downstreamDiagnostics"));
+    CHECK(unknown["downstreamDiagnostics"].dump().find("Unknown Input Action 'move_left'") !=
+          std::string::npos);
+    write(manifest, original_manifest + "\ninputActions:\n  move_left:\n    keyboard: [left]\n");
+    const auto declared = validate();
+    REQUIRE(declared.value("ok", false));
+    REQUIRE(declared.contains("downstreamDiagnostics"));
+    CHECK(declared["downstreamDiagnostics"].dump().find("Unknown Input Action 'move_left'") ==
+          std::string::npos);
+    CHECK(declared["valid"] == true);
 }
 
 TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[working-validation]")
