@@ -694,7 +694,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
         decoder.object(value, pointer,
                        {"autosaveSafePoint", "condition", "cues", "effects", "id", "kind", "logged",
                         "showOnce", "speaker", "text", "presentationMode", "windowPolicy", "meta",
-                        "clearWindow", "seenTracking", "seenKey"});
+                        "clearWindow", "seenTracking", "seenKey", "blockRollback"});
         const auto* safe_value = decoder.member(value, "autosaveSafePoint", pointer);
         const auto* cues_value = decoder.member(value, "cues", pointer);
         const auto* effects_value = decoder.member(value, "effects", pointer);
@@ -749,6 +749,12 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
             }
             if (!decode_seen_fields(decoder, value, pointer, line))
                 return std::nullopt;
+            if (const auto it = value.find("blockRollback"); it != value.end()) {
+                auto block = decoder.boolean(*it, pointer_child(pointer, "blockRollback"));
+                if (!block)
+                    return std::nullopt;
+                line.block_rollback = *block;
+            }
             return line;
         }
         return std::nullopt;

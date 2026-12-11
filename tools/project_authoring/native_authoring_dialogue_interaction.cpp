@@ -203,7 +203,7 @@ Json sequence_segments(const Json& project, const NativeMessageProjection& messa
             } else if (kind == "line") {
                 result["kind"] = "line";
                 for (const auto* field : {"presentationMode", "windowPolicy", "meta", "clearWindow",
-                                          "seenTracking", "seenKey"})
+                                          "seenTracking", "seenKey", "blockRollback"})
                     if (segment.contains(field))
                         result[field] = segment.at(field);
                 result["speaker"] = reference(optional(segment, "speaker"), "character");

@@ -1065,6 +1065,7 @@ export function lowerSceneAndRoomPrograms(
             id: step.id,
             timeline: { ...step.timeline },
             completionDependencies: [...step.completionDependencies],
+            ...(step.blockRollback === undefined ? {} : { blockRollback: step.blockRollback }),
             instruction: compileSceneStep(project, scene.id, step),
           })),
       },

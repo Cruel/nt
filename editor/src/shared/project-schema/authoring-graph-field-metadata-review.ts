@@ -474,11 +474,12 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   ],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/(?:presentationMode|windowPolicy|meta)(?:\/|$)/, OWNER],
   [
-    /^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/(?:presentationMode|windowPolicy|meta|clearWindow|seenTracking|seenKey)(?:\/|$)/,
+    /^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/(?:presentationMode|windowPolicy|meta|clearWindow|seenTracking|seenKey|blockRollback)(?:\/|$)/,
     OWNER,
   ],
   [/^\/dialogues\/\*\/data\/edges\/\*\/(?:seenTracking|seenKey)(?:\/|$)/, OWNER],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:options\/\*\/)?(?:seenTracking|seenKey)$/, OWNER],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/blockRollback$/, OWNER],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues(?:\/|$)/, OWNER],
   // #98 adds Dialogue child-Scene bindings/UI policy and Handoff payload at the preserved authoring
   // schema version. These leaves alter the owning Dialogue runtime program but do not introduce a
@@ -1885,7 +1886,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
     compositions: '4f39132b',
-    dialogues: '41795470',
+    dialogues: 'd3193b46',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     interactableInstances: '991618e4',
@@ -1902,7 +1903,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'f83ad39d',
-    scenes: '4bc49962',
+    scenes: '0465657d',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

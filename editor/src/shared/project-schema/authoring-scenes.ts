@@ -175,6 +175,7 @@ const sceneRuntimeWorldOperationSchema = z.discriminatedUnion('kind', [
 ]);
 
 const commonRuntimeStep = {
+  blockRollback: z.boolean().optional(),
   ...narrativeRefsField,
   id: entityIdSchema,
   label: z.string().min(1),

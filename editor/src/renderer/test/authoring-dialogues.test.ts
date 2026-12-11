@@ -23,6 +23,17 @@ import {
 } from '../../shared/project-schema/dialogue-project';
 
 describe('authoring dialogues schema', () => {
+  it('admits an optional boolean rollback barrier on lines only', () => {
+    const data = defaultDialogueData('Intro');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected a Line.');
+    block.segments[0].blockRollback = true;
+    expect(dialogueDataSchema.safeParse(data).success).toBe(true);
+    block.segments[0].blockRollback = 'true' as never;
+    expect(dialogueDataSchema.safeParse(data).success).toBe(false);
+  });
+
   it('validates merged Dialogue Window metadata and clear-window segments', () => {
     const project = createAuthoringProject();
     project.settings.dialogueLineMetaShape = {

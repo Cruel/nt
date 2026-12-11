@@ -17,6 +17,18 @@ import { defaultInteractableInstanceData } from '../../shared/project-schema/aut
 import { buildScenePreviewDocumentData } from '../../shared/project-schema/scene-project';
 
 describe('authoring scenes', () => {
+  it('admits a rollback barrier on runtime steps but not comments', () => {
+    for (const type of ['show-text', 'wait', 'gameplay-effect-batch'] as const) {
+      const step = defaultSceneStep(type);
+      expect(sceneStepDataSchema.safeParse({ ...step, blockRollback: true }).success).toBe(true);
+      expect(sceneStepDataSchema.safeParse({ ...step, blockRollback: 'true' }).success).toBe(false);
+    }
+    expect(
+      sceneStepDataSchema.safeParse({ ...defaultSceneStep('comment'), blockRollback: true })
+        .success,
+    ).toBe(false);
+  });
+
   it('creates a strict scene with editor state excluded', () => {
     const data = defaultSceneData('Opening');
     expect(data).toEqual(

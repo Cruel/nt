@@ -3701,6 +3701,73 @@ TEST_CASE("Gameplay Lua rollback barrier clears history at the next settled wait
     CHECK(history.backward_depth() == 0);
 }
 
+TEST_CASE("authored Dialogue rollback barriers apply only to presented lines", "[rollback]")
+{
+    const bool condition = GENERATE(true, false);
+    CAPTURE(condition);
+    Fixture fixture("dialogue-program.json", {}, [condition](nlohmann::json& document) {
+        for (auto& dialogue : document["definitions"]["dialogues"]) {
+            if (dialogue["id"] != "intro")
+                continue;
+            auto& segments = dialogue["program"]["blocks"][0]["segments"];
+            segments[1]["blockRollback"] = true;
+            segments[1]["condition"] =
+                condition ? nlohmann::json{{"kind", "always"}}
+                          : nlohmann::json{{"kind", "global-property-comparison"},
+                                           {"operator", "less"},
+                                           {"property", {{"kind", "property"}, {"id", "count"}}},
+                                           {"value", -1}};
+            segments[1]["effects"] = nlohmann::json::array();
+            segments[2]["condition"] = {{"kind", "always"}};
+            segments[2]["text"] = segments[0]["text"];
+        }
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    const auto& history = fixture.session->checkpoint_service().rollback_history();
+    REQUIRE(history.find(1));
+    REQUIRE(dispatch_settled(*fixture.session, core::ContinueInput{}).diagnostics.empty());
+    REQUIRE(history.find(2));
+    CHECK(static_cast<bool>(history.find(1)) == !condition);
+    CHECK(history.backward_depth() == (condition ? 0 : 1));
+}
+
+TEST_CASE("authored Scene event rollback barrier cuts history even on an immediate step",
+          "[rollback]")
+{
+    const bool condition = GENERATE(true, false);
+    CAPTURE(condition);
+    Fixture fixture("scene-program.json", {}, [condition](nlohmann::json& document) {
+        auto& opening = document["definitions"]["scenes"][1];
+        auto text = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"speaker", nullptr},
+                {"autosaveSafePoint", false},
+                {"wait", "input"}};
+        };
+        auto barrier = set_global_property_instruction("barrier", "count", 7);
+        if (!condition)
+            barrier["condition"] = {{"kind", "global-property-comparison"},
+                                    {"operator", "less"},
+                                    {"property", {{"kind", "property"}, {"id", "count"}}},
+                                    {"value", -1}};
+        auto events = scene_events(nlohmann::json::array({text("first"), barrier, text("second")}));
+        events[1]["blockRollback"] = true;
+        opening["program"]["events"] = std::move(events);
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    const auto& history = fixture.session->checkpoint_service().rollback_history();
+    REQUIRE(history.find(1));
+    REQUIRE(dispatch_settled(*fixture.session, core::ContinueInput{}).diagnostics.empty());
+    REQUIRE(history.find(2));
+    CHECK(static_cast<bool>(history.find(1)) == !condition);
+    CHECK(history.backward_depth() == (condition ? 0 : 1));
+}
+
 TEST_CASE("rollback room policy retains only the destination when crossing is prohibited",
           "[rollback]")
 {

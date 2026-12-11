@@ -2054,6 +2054,7 @@ struct SceneEventMetadata {
     SceneStepId id;
     SceneEventTimeline timeline;
     std::vector<SceneStepId> completion_dependencies;
+    bool block_rollback = false;
 };
 struct SceneProgram {
     std::vector<SceneInstruction> instructions;
@@ -2279,6 +2280,7 @@ struct DialogueLineSegment {
     bool clear_window = false;
     bool seen_tracking = true;
     std::optional<std::string> seen_key = std::nullopt;
+    bool block_rollback = false;
 };
 struct DialogueRunLuaSegment {
     DialogueSegmentId id;

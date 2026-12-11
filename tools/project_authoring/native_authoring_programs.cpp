@@ -789,6 +789,8 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
                                   {"completionDependencies", step.at("completionDependencies")},
                                   {"instruction", scene_step(project, messages, material_interfaces,
                                                              step, path)}});
+                if (step.contains("blockRollback"))
+                    events.back()["blockRollback"] = step.at("blockRollback");
             } catch (const std::exception& error) {
                 if (std::string_view(error.what()).starts_with("at /"))
                     throw;

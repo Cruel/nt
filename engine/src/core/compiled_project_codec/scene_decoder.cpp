@@ -2647,9 +2647,9 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
                       *events_value, pointer_child(program_pointer, "events"),
                       [&](const nlohmann::json& event,
                           const std::string& event_pointer) -> std::optional<DecodedEvent> {
-                          if (!decoder.object(
-                                  event, event_pointer,
-                                  {"completionDependencies", "id", "instruction", "timeline"}))
+                          if (!decoder.object(event, event_pointer,
+                                              {"completionDependencies", "id", "instruction",
+                                               "timeline", "blockRollback"}))
                               return std::nullopt;
                           const auto* id_value = decoder.member(event, "id", event_pointer);
                           const auto* timeline_value =
@@ -2720,10 +2720,19 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
                                             pointer_child(event_pointer, "instruction/id"));
                               return std::nullopt;
                           }
-                          return DecodedEvent{SceneEventMetadata{std::move(*event_id),
-                                                                 std::move(*timeline),
-                                                                 std::move(*dependencies)},
-                                              std::move(*instruction)};
+                          bool block_rollback = false;
+                          if (const auto field = event.find("blockRollback");
+                              field != event.end()) {
+                              const auto parsed = decoder.boolean(
+                                  *field, pointer_child(event_pointer, "blockRollback"));
+                              if (!parsed)
+                                  return std::nullopt;
+                              block_rollback = *parsed;
+                          }
+                          return DecodedEvent{
+                              SceneEventMetadata{std::move(*event_id), std::move(*timeline),
+                                                 std::move(*dependencies), block_rollback},
+                              std::move(*instruction)};
                       })
                 : std::nullopt;
         if (events) {

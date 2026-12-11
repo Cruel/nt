@@ -190,6 +190,12 @@ compiled Projects. A disallowed crossing clears earlier entries; disabling
 rollback does not disable the reserved Quicksave slot. Gameplay Lua can also
 request a barrier with `noveltea.rollback.block()`.
 
+Authors can also set `blockRollback: true` on a Dialogue Line or a runtime
+Scene step. When the Line is presented or the Scene step executes, earlier
+history is cleared; the next settled checkpoint becomes the new earliest
+rollback target. A conditionally skipped step or a skipped show-once Line
+does not execute its barrier. Omission and `false` have identical behavior.
+
 The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
 is distinct from autosave and every numbered manual slot. Typed save/load inputs
 can target it directly. Like manual saves, quicksave writes the latest retained

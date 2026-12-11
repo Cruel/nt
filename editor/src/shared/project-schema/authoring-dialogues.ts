@@ -30,7 +30,12 @@ import { validateVariableRuntimeValue } from './authoring-variable-usage';
 import { validateCondition as validateSharedCondition } from './authoring-condition-validation';
 import { withSchemaDocumentation } from './schema-documentation';
 import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
-import { layoutPersistableValueSchema, layoutStateShapeSchema, parseLayoutData, stateValueMatchesShape } from './authoring-layouts';
+import {
+  layoutPersistableValueSchema,
+  layoutStateShapeSchema,
+  parseLayoutData,
+  stateValueMatchesShape,
+} from './authoring-layouts';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -258,6 +263,7 @@ const dialogueSeenFields = {
 };
 
 const lineSegmentSchema = strict({
+  blockRollback: z.boolean().optional(),
   ...dialogueWindowFields,
   ...dialogueSeenFields,
   clearWindow: z.boolean().optional(),
@@ -632,21 +638,46 @@ export function validateDialogueData(
   if (data.layout) {
     requireRecord('layouts', data.layout.$ref.id, `${base}/layout`);
     const layout = parseLayoutData(project.layouts[data.layout.$ref.id]?.data);
-    if (layout && (Object.keys(layout.contract.inputs).length || Object.keys(layout.contract.signals).length || layout.contract.state))
-      diagnostics.push(diagnostic(`${base}/layout`, 'Dialogue Layout overrides use the fixed Dialogue Layout contract.'));
+    if (
+      layout &&
+      (Object.keys(layout.contract.inputs).length ||
+        Object.keys(layout.contract.signals).length ||
+        layout.contract.state)
+    )
+      diagnostics.push(
+        diagnostic(
+          `${base}/layout`,
+          'Dialogue Layout overrides use the fixed Dialogue Layout contract.',
+        ),
+      );
   }
   const shape = layoutStateShapeSchema.safeParse(project.settings.dialogueLineMetaShape);
   if (shape.success) {
     for (const [index, block] of data.blocks.entries()) {
       if (block.type === 'sequence') {
         for (const [segmentIndex, segment] of block.segments.entries()) {
-          if (segment.type === 'line' &&
-              !stateValueMatchesShape(shape.data, { ...data.meta, ...block.meta, ...segment.meta }))
-            diagnostics.push(diagnostic(`${base}/blocks/${index}/segments/${segmentIndex}/meta`, 'Inherited Dialogue Window metadata does not match dialogueLineMetaShape.'));
+          if (
+            segment.type === 'line' &&
+            !stateValueMatchesShape(shape.data, { ...data.meta, ...block.meta, ...segment.meta })
+          )
+            diagnostics.push(
+              diagnostic(
+                `${base}/blocks/${index}/segments/${segmentIndex}/meta`,
+                'Inherited Dialogue Window metadata does not match dialogueLineMetaShape.',
+              ),
+            );
         }
-      } else if (block.type === 'choice' && data.includeChoicesInWindow &&
-                 !stateValueMatchesShape(shape.data, { ...data.meta, ...block.meta })) {
-        diagnostics.push(diagnostic(`${base}/blocks/${index}/meta`, 'Inherited Dialogue Window metadata does not match dialogueLineMetaShape.'));
+      } else if (
+        block.type === 'choice' &&
+        data.includeChoicesInWindow &&
+        !stateValueMatchesShape(shape.data, { ...data.meta, ...block.meta })
+      ) {
+        diagnostics.push(
+          diagnostic(
+            `${base}/blocks/${index}/meta`,
+            'Inherited Dialogue Window metadata does not match dialogueLineMetaShape.',
+          ),
+        );
       }
     }
   }

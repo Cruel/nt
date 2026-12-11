@@ -493,6 +493,8 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             }
             if (auto failed = mark_wait(effects))
                 return failed;
+            if (line->block_rollback)
+                m_gateway.request_rollback_barrier();
             return core::FlowBlockedOutcome{blocked->blocker};
         }
 

@@ -519,6 +519,7 @@ export function lowerDialogueAndInteractionPrograms(
             windowPolicy: segment.windowPolicy,
             meta: segment.meta,
             clearWindow: segment.clearWindow,
+            blockRollback: segment.blockRollback,
             seenTracking: segment.seenTracking,
             seenKey: segment.seenKey,
             speaker: segment.speaker ? { kind: 'character', id: segment.speaker.$ref.id } : null,

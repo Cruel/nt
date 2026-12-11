@@ -2094,6 +2094,11 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
                 }
 
+                const auto event = std::ranges::find(scene->program.events, step,
+                                                     &core::compiled::SceneEventMetadata::id);
+                if (event != scene->program.events.end() && event->block_rollback)
+                    m_gateway.request_rollback_barrier();
+
                 if constexpr (std::is_same_v<T, core::compiled::RunStageActivityInstruction>) {
                     if (auto failed = commit(frame->scene, step,
                                              {step, core::SceneActivityPreEntryPosition{}}))

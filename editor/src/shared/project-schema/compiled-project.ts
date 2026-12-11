@@ -2051,6 +2051,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 const sceneEventSchema = strict({
+  blockRollback: z.boolean().optional(),
   id,
   timeline: strict({
     trackId: id,
@@ -2248,6 +2249,7 @@ const dialogueSegmentSchema = z.discriminatedUnion('kind', [
   strict({
     ...dialogueWindowFields,
     ...dialogueSeenFields,
+    blockRollback: z.boolean().optional(),
     clearWindow: z.boolean().optional(),
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
