@@ -184,6 +184,60 @@ RuntimePresentationBridge::seek_audio(const core::AudioSeekOperation& operation)
     return m_audio.seek(operation);
 }
 
+void RuntimePresentationBridge::set_audio_replay(bool active)
+{
+    m_audio_replay = active;
+    if (!active) {
+        m_backend_facts.insert(m_backend_facts.end(),
+                               std::make_move_iterator(m_held_audio_replay_facts.begin()),
+                               std::make_move_iterator(m_held_audio_replay_facts.end()));
+        m_held_audio_replay_facts.clear();
+    }
+}
+
+core::Result<void, core::Diagnostics>
+RuntimePresentationBridge::settle_audio_replay(core::AudioOperationId operation,
+                                               core::AudioBoundaryOutcome outcome)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto found = std::ranges::find_if(m_coordinator.lifecycles(), [&](const auto& lifecycle) {
+        return lifecycle.metadata.operation == core::PresentationOperationRef{operation};
+    });
+    if (!m_audio_replay || found == m_coordinator.lifecycles().end() ||
+        found->metadata.checkpoint_class != core::CheckpointClass::CausalBarrier)
+        return Result::failure(
+            {{.code = "runtime.audio_replay_order",
+              .message = "Recorded audio boundary has no matching causal presentation operation"}});
+    const bool completed = outcome != core::AudioBoundaryOutcome::Cancelled;
+    if (!live_lifecycle(*found)) {
+        // Semantic Skip can have settled the matching operation before its
+        // recorded input is dispatched. Do not acknowledge it a second time.
+        if (!completed ||
+            !std::holds_alternative<core::PresentationOperationCompleted>(found->state))
+            return Result::failure(
+                {{.code = "runtime.audio_replay_order",
+                  .message = "Recorded audio boundary names a replaced or cancelled operation"}});
+    } else {
+        const auto fact = completed ? core::BackendOperationFact{core::BackendOperationCompleted{}}
+                                    : core::BackendOperationFact{core::BackendOperationFailed{
+                                          core::PresentationFailureDomain::AudioPresentation,
+                                          {.code = "runtime.audio_replayed_cancel",
+                                           .message = "Recorded audio cancellation"}}};
+        auto acknowledged = m_coordinator.acknowledge(
+            {found->metadata.operation, found->metadata.sequence, found->metadata.owner, fact});
+        if (!acknowledged)
+            return acknowledged;
+    }
+    m_audio.retire_operation(operation);
+    std::erase_if(m_held_audio_replay_facts, [&](const auto& fact) {
+        return fact.operation == core::PresentationOperationRef{operation};
+    });
+    std::erase_if(m_backend_facts, [&](const auto& fact) {
+        return fact.operation == core::PresentationOperationRef{operation};
+    });
+    return Result::success();
+}
+
 RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
 {
     RuntimePresentationDispatchResult result;
@@ -428,6 +482,15 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
         if (found == m_coordinator.lifecycles().end())
             continue;
         const auto lifecycle = *found;
+        if (!live_lifecycle(lifecycle) &&
+            std::holds_alternative<core::AudioOperationId>(fact.operation))
+            continue;
+        if (m_audio_replay && std::holds_alternative<core::AudioOperationId>(fact.operation) &&
+            lifecycle.metadata.checkpoint_class == core::CheckpointClass::CausalBarrier &&
+            !std::holds_alternative<core::BackendOperationRunning>(fact.fact)) {
+            m_held_audio_replay_facts.push_back(fact);
+            continue;
+        }
         const bool completed = std::holds_alternative<core::BackendOperationCompleted>(fact.fact);
         const bool failed = std::holds_alternative<core::BackendOperationFailed>(fact.fact);
         auto acknowledged = m_coordinator.acknowledge(fact);
@@ -483,6 +546,11 @@ RuntimePresentationBridge::terminal_input(const core::PresentationOperationLifec
                                  : core::RuntimeInputMessage{
                                        core::CancelAudioInput{operation, target.owner, completion}};
             }
+            if (const auto* audio =
+                    std::get_if<core::AudioOperationId>(&lifecycle.metadata.operation);
+                audio &&
+                lifecycle.metadata.checkpoint_class == core::CheckpointClass::CausalBarrier)
+                return core::RuntimeInputMessage{core::AcknowledgeAudioTerminationInput{*audio}};
             return std::nullopt;
         },
         lifecycle.metadata.completion);
@@ -500,8 +568,15 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::poll_audio()
                              return lifecycle.metadata.operation ==
                                     core::PresentationOperationRef{completion.operation};
                          });
-        if (found == m_coordinator.lifecycles().end())
+        if (found == m_coordinator.lifecycles().end() || !live_lifecycle(*found))
             continue;
+        if (m_audio_replay &&
+            found->metadata.checkpoint_class == core::CheckpointClass::CausalBarrier) {
+            m_held_audio_replay_facts.push_back({found->metadata.operation,
+                                                 found->metadata.sequence, found->metadata.owner,
+                                                 core::BackendOperationCompleted{}});
+            continue;
+        }
         auto acknowledged =
             m_coordinator.acknowledge({found->metadata.operation, found->metadata.sequence,
                                        found->metadata.owner, core::BackendOperationCompleted{}});
@@ -518,6 +593,15 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::poll_audio()
                                     core::PresentationOperationRef{termination.operation};
                          });
         if (found != m_coordinator.lifecycles().end()) {
+            if (!live_lifecycle(*found))
+                continue;
+            if (m_audio_replay &&
+                found->metadata.checkpoint_class == core::CheckpointClass::CausalBarrier) {
+                m_held_audio_replay_facts.push_back(
+                    {found->metadata.operation, found->metadata.sequence, found->metadata.owner,
+                     core::BackendOperationCompleted{}});
+                continue;
+            }
             auto acknowledged = m_coordinator.acknowledge(
                 {found->metadata.operation, found->metadata.sequence, found->metadata.owner,
                  core::BackendOperationCompleted{}});
@@ -539,7 +623,7 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
             core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation;
         return result;
     }
-    auto advanced = m_coordinator.fast_forward_one();
+    auto advanced = m_coordinator.fast_forward_one(m_audio_replay);
     if (!advanced) {
         result.diagnostics = std::move(advanced).error();
         return result;
@@ -562,7 +646,7 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     snap_audio_filters();
     const auto operation = *advanced_value->operation;
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
-        m_audio.snap_operation(*audio);
+        m_audio.retire_operation(*audio);
     if (m_world_transition_backend) {
         m_world_transition_backend->skip_operation(operation);
         // Another operation's earlier Skip may have deferred crossings for
@@ -608,8 +692,16 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
              .message = "Skipped presentation operation has no coordinator lifecycle"});
         return result;
     }
-    if (auto input = terminal_input(*lifecycle, true))
+    if (m_audio_replay && std::holds_alternative<core::AudioOperationId>(operation) &&
+        lifecycle->metadata.checkpoint_class == core::CheckpointClass::CausalBarrier) {
+        std::erase_if(m_held_audio_replay_facts,
+                      [&](const auto& fact) { return fact.operation == operation; });
+        m_held_audio_replay_facts.push_back({operation, lifecycle->metadata.sequence,
+                                             lifecycle->metadata.owner,
+                                             core::BackendOperationCompleted{}});
+    } else if (auto input = terminal_input(*lifecycle, true)) {
         result.inputs.push_back(std::move(*input));
+    }
     return result;
 }
 
@@ -989,6 +1081,8 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
     m_primed_predecessor_snapshot.reset();
     m_active_text_phase = core::ActiveTextPresentationPhase::Stable;
     m_backend_facts.clear();
+    m_held_audio_replay_facts.clear();
+    m_audio_replay = false;
     m_deferred_motion_markers.clear();
     m_pending_composition_markers.clear();
 }
@@ -999,6 +1093,7 @@ void RuntimePresentationBridge::reset(core::PresentationCancellationReason reaso
     m_admission_layout_deliveries.clear();
     m_deferred_motion_markers.clear();
     m_pending_composition_markers.clear();
+    m_held_audio_replay_facts.clear();
     m_audio.reset(reason);
     if (m_world_transition_backend)
         m_world_transition_backend->reset(reason);

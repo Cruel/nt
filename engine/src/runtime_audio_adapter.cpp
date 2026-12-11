@@ -1489,6 +1489,20 @@ void RuntimeAudioAdapter::snap_operation(core::AudioOperationId operation) noexc
     }
 }
 
+void RuntimeAudioAdapter::retire_operation(core::AudioOperationId operation) noexcept
+{
+    snap_operation(operation);
+    std::erase_if(m_active, [&](const auto& active) {
+        return active.operation == operation || active.termination == operation;
+    });
+    std::erase_if(m_pending,
+                  [&](const auto& pending) { return pending.input.operation == operation; });
+    std::erase_if(m_terminated, [&](const auto& ended) { return ended.operation == operation; });
+    std::erase_if(m_preparation_failures,
+                  [&](const auto& failed) { return failed.operation == operation; });
+    refresh_mix_and_pause();
+}
+
 void RuntimeAudioAdapter::snap_filters() noexcept
 {
     if (!m_has_filter_state)

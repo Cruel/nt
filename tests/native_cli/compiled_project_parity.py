@@ -127,7 +127,7 @@ def main():
             case_names = [
                 n for n in ("feature-lab", "prediction-hints", "extended-locales",
                             "unicode-label", "ordering", "duplicate-text",
-                            "metadata-edge",
+                            "metadata-edge", "audio-loop-plain", "audio-loop-marked",
                             "source-drift", "lua-spacing", "rml-arguments", "selector-order",
                             "scene-control-flow",
                             "missing-entrypoint", "invalid-asset", "invalid-message",
@@ -144,7 +144,7 @@ def main():
             case_names = [
                 "feature-lab", "prediction-hints", "extended-locales",
                 "unicode-label", "ordering", "duplicate-text",
-                "metadata-edge",
+                "metadata-edge", "audio-loop-plain", "audio-loop-marked",
                 "feature-lab-variants", "lua-spacing",
                 "missing-entrypoint", "invalid-asset", "invalid-message",
                 "invalid-locale", "invalid-lua-arguments",
@@ -189,6 +189,16 @@ def main():
                 copy_project(target)
             else:
                 create_small(target, with_entrypoint=name != "missing-entrypoint")
+            if name in ("audio-loop-plain", "audio-loop-marked"):
+                asset_path = target / "records/assets/pilot-voice-audio.yaml"
+                asset_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(fixture / "records/assets/pilot-voice-audio.yaml", asset_path)
+                physical_path = target / "assets/audio/you_did_it.mp3"
+                physical_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(fixture / "assets/audio/you_did_it.mp3", physical_path)
+                if name == "audio-loop-marked":
+                    with asset_path.open("a", encoding="utf-8") as output:
+                        output.write("  audioLoop:\n    startMs: 125\n    endMs: 1500\n")
             if name == "unicode-label":
                 variable = target / "records/variables/alpha.yaml"
                 edit(variable, "label: Variable alpha", 'label: "Unicode ☕ 漢字 😀"')
@@ -609,6 +619,15 @@ def main():
             verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
             assert verified["verified"], (name, verified.get("diagnostics"))
             compare(name, "saveContract", wire["saveContract"], verified["saveContract"])
+            if name in ("audio-loop-plain", "audio-loop-marked"):
+                audio = next(asset for asset in wire["resources"]["assets"]
+                             if asset["id"] == "pilot-voice-audio")
+                if name == "audio-loop-marked":
+                    assert audio["audioLoop"] == {"startMs": 125, "endMs": 1500}, audio
+                    if "audio-loop-plain" in references:
+                        assert wire["saveContract"] != references["audio-loop-plain"]["project"]["saveContract"]
+                else:
+                    assert "audioLoop" not in audio, audio
             if name == "feature-lab":
                 malformed_wire = {**wire, "schemaVersion": -1}
                 rejected = invoke(binary, "--verify-compiled-stdin",

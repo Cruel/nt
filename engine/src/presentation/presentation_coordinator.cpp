@@ -767,7 +767,8 @@ Result<void, Diagnostics> PresentationCoordinator::skip(PresentationOperationRef
     return transition_terminal(*record, PresentationOperationCompleted{});
 }
 
-Result<PresentationFastForwardResult, Diagnostics> PresentationCoordinator::fast_forward_one()
+Result<PresentationFastForwardResult, Diagnostics>
+PresentationCoordinator::fast_forward_one(bool defer_causal_audio_settlement)
 {
     for (auto& record : m_records) {
         if (terminal(record.lifecycle.state))
@@ -779,6 +780,10 @@ Result<PresentationFastForwardResult, Diagnostics> PresentationCoordinator::fast
         if (!*skippable)
             return Result<PresentationFastForwardResult, Diagnostics>::success(
                 {PresentationFastForwardDisposition::StoppedAtNonSkippableOperation, operation});
+        if (defer_causal_audio_settlement && std::holds_alternative<AudioOperationId>(operation) &&
+            record.lifecycle.metadata.checkpoint_class == CheckpointClass::CausalBarrier)
+            return Result<PresentationFastForwardResult, Diagnostics>::success(
+                {PresentationFastForwardDisposition::CompletedSkippableOperation, operation});
         auto skipped = transition_terminal(record, PresentationOperationCompleted{});
         if (!skipped)
             return Result<PresentationFastForwardResult, Diagnostics>::failure(

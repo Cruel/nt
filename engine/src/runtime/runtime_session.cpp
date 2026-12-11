@@ -3061,6 +3061,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, core::StartRuntimeInput>) {
                     m_running = true;
+                    m_presentation.set_audio_replay(m_audio_replay_active);
                     m_force_publication = true;
                     result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::StopRuntimeInput>) {
@@ -3092,6 +3093,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
                     m_pending_presentation.reset();
                     m_pending_audio.reset();
+                    m_audio_replay_lineage.clear();
                     m_dialogue_presentation_wait.reset();
                     m_dialogue_audio_wait.reset();
                     m_dialogue_filter_resume.reset();
@@ -4373,7 +4375,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_recorded_controller_batches.clear();
                     m_recorded_stage_activity_outcomes.clear();
                     m_recorded_audio_seek_receipts.clear();
+                    m_recorded_audio_boundaries.clear();
                     m_audio_seek_replay_position = 0;
+                    reset_audio_replay_lineage();
+                    m_audio_replay_active = false;
+                    m_presentation.set_audio_replay(false);
                     m_activity_replay_position = 0;
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
@@ -4381,13 +4387,20 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_profile.end_replay();
                     m_playback = false;
                     m_controller_replay = false;
+                    m_audio_replay_active = false;
+                    m_presentation.set_audio_replay(false);
+                    reset_audio_replay_lineage();
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::ClearPlaybackInput>) {
                     m_profile.end_replay();
                     m_recorded_controller_batches.clear();
                     m_recorded_stage_activity_outcomes.clear();
                     m_recorded_audio_seek_receipts.clear();
+                    m_recorded_audio_boundaries.clear();
                     m_audio_seek_replay_position = 0;
+                    reset_audio_replay_lineage();
+                    m_audio_replay_active = false;
+                    m_presentation.set_audio_replay(false);
                     m_activity_replay_position = 0;
                     m_controller_replay = false;
                     m_controller_replay_position = 0;
@@ -4398,7 +4411,16 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_profile.begin_replay();
                     m_playback = false;
                     m_controller_replay = true;
+                    if (value.audio_seek_receipts)
+                        m_recorded_audio_seek_receipts = *value.audio_seek_receipts;
                     m_audio_seek_replay_position = 0;
+                    reset_audio_replay_lineage();
+                    // Controller/Activity-only recordings have no audio
+                    // boundary stream. They retain ordinary playback behavior.
+                    m_audio_replay_active = value.audio_seek_receipts.has_value() ||
+                                            !m_recorded_audio_boundaries.empty() ||
+                                            !m_recorded_audio_seek_receipts.empty();
+                    m_presentation.set_audio_replay(m_audio_replay_active);
                     m_controller_replay_position = 0;
                     m_activity_replay_position = 0;
                     m_controller_replay_lineage = {};
@@ -4489,12 +4511,34 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::CompleteAudioInput> ||
                                      std::is_same_v<T, core::CancelAudioInput>) {
+                    if (m_audio_replay_active) {
+                        result.diagnostics = {
+                            diagnostic("runtime.audio_replay_order",
+                                       "Live audio completion cannot settle a replay invocation")};
+                        return;
+                    }
                     result.diagnostics =
                         complete_audio(value.operation, value.owner, value.completion,
                                        std::is_same_v<T, core::CancelAudioInput>);
+                    if (result.diagnostics.empty()) {
+                        record_audio_boundary(value.operation,
+                                              std::is_same_v<T, core::CancelAudioInput>
+                                                  ? core::AudioBoundaryOutcome::Cancelled
+                                                  : core::AudioBoundaryOutcome::Completed);
+                        result.diagnostics = run_kernel(result.events, result.observations);
+                    }
+                } else if constexpr (std::is_same_v<T, core::ReplayAudioBoundaryInput>) {
+                    result.diagnostics = replay_audio_boundary(value);
                     if (result.diagnostics.empty())
                         result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::AcknowledgeAudioTerminationInput>) {
+                    if (m_audio_replay_active) {
+                        result.diagnostics = {
+                            diagnostic("runtime.audio_replay_order",
+                                       "Live audio termination cannot settle a replay operation")};
+                        return;
+                    }
+                    record_audio_boundary(value.operation, core::AudioBoundaryOutcome::Terminated);
                     std::erase_if(m_scene_event_audio_operations,
                                   [&](const SceneEventAudioOperation& candidate) {
                                       return candidate.operation == value.operation;

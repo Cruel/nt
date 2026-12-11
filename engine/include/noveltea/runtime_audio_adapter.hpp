@@ -97,6 +97,7 @@ public:
     [[nodiscard]] std::vector<core::CompleteAudioInput> take_completions();
     [[nodiscard]] std::vector<core::AcknowledgeAudioTerminationInput> take_terminations();
     void snap_operation(core::AudioOperationId operation) noexcept;
+    void retire_operation(core::AudioOperationId operation) noexcept;
     void reset(core::PresentationCancellationReason reason =
                    core::PresentationCancellationReason::OwnerEnded) noexcept;
 

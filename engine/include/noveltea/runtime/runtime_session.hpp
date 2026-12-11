@@ -160,6 +160,7 @@ public:
     [[nodiscard]] bool controller_snapshot_settled() const noexcept;
     [[nodiscard]] std::uint64_t presentation_rollback_serial() const noexcept;
     [[nodiscard]] bool controller_replay_active() const noexcept { return m_controller_replay; }
+    [[nodiscard]] bool audio_replay_active() const noexcept { return m_audio_replay_active; }
     [[nodiscard]] const std::vector<core::RecordedControllerBatch>&
     recorded_controller_batches() const noexcept
     {
@@ -173,6 +174,16 @@ public:
     recorded_stage_activity_outcomes() const noexcept
     {
         return m_recorded_stage_activity_outcomes;
+    }
+    [[nodiscard]] const std::vector<core::RecordedAudioSeekReceipt>&
+    recorded_audio_seek_receipts() const noexcept
+    {
+        return m_recorded_audio_seek_receipts;
+    }
+    [[nodiscard]] const std::vector<core::RecordedAudioBoundary>&
+    recorded_audio_boundaries() const noexcept
+    {
+        return m_recorded_audio_boundaries;
     }
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
@@ -491,7 +502,22 @@ private:
     std::uint64_t m_next_presentation_id = 1;
     std::uint64_t m_next_audio_id = 1;
     std::uint64_t m_next_audio_seek_generation = 1;
-    std::vector<core::Result<std::size_t, core::Diagnostics>> m_recorded_audio_seek_receipts;
+    std::vector<core::RecordedAudioSeekReceipt> m_recorded_audio_seek_receipts;
+    struct AudioReplayLineage {
+        core::AudioReplayOperationKey key;
+        core::AudioOperationId operation;
+    };
+    void reset_audio_replay_lineage();
+    void track_audio_replay_operation(const core::AudioOperation& operation);
+    void record_audio_boundary(core::AudioOperationId operation,
+                               core::AudioBoundaryOutcome outcome);
+    [[nodiscard]] core::Diagnostics
+    replay_audio_boundary(const core::ReplayAudioBoundaryInput& input);
+    std::vector<AudioReplayLineage> m_audio_replay_lineage;
+    std::vector<core::RecordedAudioBoundary> m_recorded_audio_boundaries;
+    std::size_t m_next_audio_replay_ordinal = 0;
+    std::size_t m_audio_boundary_replay_position = 0;
+    bool m_audio_replay_active = false;
     std::size_t m_audio_seek_replay_position = 0;
     std::optional<core::CheckpointRuntimeObservation> m_last_checkpoint_observation;
     std::thread::id m_owner_thread;

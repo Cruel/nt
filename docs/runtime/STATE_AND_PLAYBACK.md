@@ -482,6 +482,17 @@ filter changes reach their target immediately without resetting filter histories
 candidate does not mutate the published DSP state. The VN playback controller uses semantic
 Skip inputs rather than ordinary Continue when Skip is admitted.
 
+Semantic Replay records the acceptance receipts of Disposable seek requests and the typed
+causal audio terminal boundaries. The in-process replay driver supplies the recorded receipts
+when replaying in a new session and submits the recorded audio boundaries in order. Each
+boundary identifies its causal operation by acceptance ordinal and semantic signature (action,
+Purpose, Asset, Owner kind and authored identity, and completion kind). Runtime binds it to the
+current session's operation and exact waiter; old backend handles and physical cursors never
+enter the recording. Replay does not issue physical seeks again. Live audio terminal facts
+remain held until the recorded boundary settles the causal barrier, so a naturally finishing
+voice cannot resume a replay invocation early. Recorded cancellation cancels rather than resumes
+the invocation. The recording is separate from Save File V1 and Rollback state.
+
 For deterministic audio tests, the cooperative device-free backend can pump a bounded number of
 resource-manager jobs and render interleaved stereo floating-point PCM at 48 kHz. Paused reads
 produce silence without advancing playback. This seam exercises the same backend graph as device

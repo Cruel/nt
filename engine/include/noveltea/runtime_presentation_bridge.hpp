@@ -92,6 +92,10 @@ public:
     accept(const core::AudioOperation& operation) override;
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
     seek_audio(const core::AudioSeekOperation& operation) override;
+    void set_audio_replay(bool active) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    settle_audio_replay(core::AudioOperationId operation,
+                        core::AudioBoundaryOutcome outcome) override;
     [[nodiscard]] RuntimePresentationDispatchResult flush();
     [[nodiscard]] core::Diagnostics set_active_text_phase(core::ActiveTextPresentationPhase phase);
     [[nodiscard]] core::Diagnostics
@@ -172,6 +176,8 @@ private:
     RuntimeAudioAdapter& m_audio;
     std::function<core::DropMaskLookup(const core::StageSnapshot&)> m_drop_mask_source;
     core::PresentationCoordinator m_coordinator;
+    bool m_audio_replay = false;
+    std::vector<core::BackendOperationAcknowledgement> m_held_audio_replay_facts;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
     std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;
     std::map<std::pair<core::PresentationOperationId, std::size_t>, core::MountedCompositionSignal>

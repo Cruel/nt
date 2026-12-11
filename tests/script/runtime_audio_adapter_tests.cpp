@@ -1093,6 +1093,36 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
     REQUIRE(bridge.accept(operation));
     REQUIRE(bridge.flush().diagnostics.empty());
 
+    SECTION("semantic replay keeps the causal barrier until the recorded boundary")
+    {
+        bridge.set_audio_replay(true);
+        backend_ptr->finish_all();
+        const auto early = bridge.poll_audio();
+        CHECK(early.diagnostics.empty());
+        CHECK(early.inputs.empty());
+        REQUIRE(bridge.checkpoint_status().active_barriers.size() == 1);
+        REQUIRE(bridge.settle_audio_replay(operation.id, core::AudioBoundaryOutcome::Cancelled));
+        CHECK(bridge.poll_audio().inputs.empty());
+        bridge.set_audio_replay(false);
+        CHECK(bridge.flush().inputs.empty());
+    }
+    SECTION("semantic replay Skip preserves the recorded causal boundary")
+    {
+        bridge.set_audio_replay(true);
+        REQUIRE(bridge.settle_audio_replay(operation.id, core::AudioBoundaryOutcome::Completed));
+        auto skippable = operation;
+        skippable.id = core::AudioOperationId::from_number(94);
+        skippable.skip_behavior = core::compiled::AudioSkipBehavior::Stop;
+        REQUIRE(bridge.accept(skippable));
+        REQUIRE(bridge.flush().diagnostics.empty());
+        auto skipped = bridge.fast_forward_one();
+        CHECK(skipped.disposition ==
+              core::PresentationFastForwardDisposition::CompletedSkippableOperation);
+        CHECK(skipped.inputs.empty());
+        REQUIRE(bridge.checkpoint_status().active_barriers.size() == 1);
+        REQUIRE(bridge.settle_audio_replay(skippable.id, core::AudioBoundaryOutcome::Completed));
+        CHECK(bridge.poll_audio().inputs.empty());
+    }
     SECTION("natural completion")
     {
         backend_ptr->finish_all();

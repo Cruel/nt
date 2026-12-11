@@ -492,8 +492,16 @@ struct ClearPlaybackInput {
 struct UndoPlaybackStepInput {
     auto operator<=>(const UndoPlaybackStepInput&) const = default;
 };
+// Receipts contain no physical cursor or backend identity. A replay driver can
+// supply them when replaying a recording in a newly constructed session.
+struct RecordedAudioSeekReceipt {
+    std::optional<std::size_t> matched;
+    Diagnostics diagnostics;
+    bool operator==(const RecordedAudioSeekReceipt&) const = default;
+};
 struct ReplayPlaybackInput {
-    auto operator<=>(const ReplayPlaybackInput&) const = default;
+    std::optional<std::vector<RecordedAudioSeekReceipt>> audio_seek_receipts = std::nullopt;
+    bool operator==(const ReplayPlaybackInput&) const = default;
 };
 struct CompletePresentationInput {
     PresentationOperationId operation;
@@ -518,6 +526,34 @@ struct CancelAudioInput {
     FlowFrameId owner;
     AudioCompletionHandle completion;
     auto operator<=>(const CancelAudioInput&) const = default;
+};
+enum class AudioBoundaryOutcome : std::uint8_t {
+    Completed,
+    Cancelled,
+    Terminated
+};
+struct AudioReplayOperationKey {
+    std::size_t ordinal;
+    compiled::AudioAction action;
+    compiled::AudioPurpose purpose;
+    std::optional<AssetId> asset;
+    std::size_t owner_kind;
+    std::string owner_key;
+    std::optional<std::size_t> completion_kind;
+    bool operator==(const AudioReplayOperationKey&) const = default;
+};
+// In-process semantic replay input: identities are rebound to the current
+// accepted operation and exact waiter, never copied from the old session.
+struct ReplayAudioBoundaryInput {
+    std::size_t ordinal;
+    AudioReplayOperationKey operation;
+    AudioBoundaryOutcome outcome;
+    bool operator==(const ReplayAudioBoundaryInput&) const = default;
+};
+struct RecordedAudioBoundary {
+    std::size_t step_index;
+    ReplayAudioBoundaryInput input;
+    bool operator==(const RecordedAudioBoundary&) const = default;
 };
 struct AcknowledgeAudioTerminationInput {
     AudioOperationId operation;
@@ -582,9 +618,10 @@ using RuntimeInputMessage = std::variant<
     ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
     BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
-    CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput,
-    CompleteStageActivityInput, MockStageActivityOutcomeInput, ReplayStageActivityOutcomeInput,
-    LayoutProfileEventInput, RollbackInput, RollforwardInput, TextLogJumpInput>;
+    CancelAudioInput, AcknowledgeAudioTerminationInput, ReplayAudioBoundaryInput,
+    ControllerCommandBatchInput, CompleteStageActivityInput, MockStageActivityOutcomeInput,
+    ReplayStageActivityOutcomeInput, LayoutProfileEventInput, RollbackInput, RollforwardInput,
+    TextLogJumpInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

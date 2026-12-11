@@ -147,12 +147,16 @@ RuntimeSession::seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms)
         if (m_audio_seek_replay_position >= m_recorded_audio_seek_receipts.size())
             return Result::failure({diagnostic("runtime.audio_seek_replay_receipt_missing",
                                                "Replay has no recorded receipt for audio seek")});
-        return m_recorded_audio_seek_receipts[m_audio_seek_replay_position++];
+        const auto& receipt = m_recorded_audio_seek_receipts[m_audio_seek_replay_position++];
+        return receipt.matched ? Result::success(*receipt.matched)
+                               : Result::failure(receipt.diagnostics);
     }
     auto result =
         m_presentation.seek_audio({m_next_audio_seek_generation++, std::move(target), time_ms});
     if (m_playback)
-        m_recorded_audio_seek_receipts.push_back(result);
+        m_recorded_audio_seek_receipts.push_back(
+            result ? core::RecordedAudioSeekReceipt{result.value(), {}}
+                   : core::RecordedAudioSeekReceipt{std::nullopt, result.error()});
     return result;
 }
 
@@ -167,6 +171,9 @@ RuntimeSession::accept_audio(const core::AudioOperation& operation)
             {diagnostic("runtime.audio_rejected",
                         "Presentation service rejected the audio operation")});
     }
+    // Keep enough semantic identity for recordings begun while a causal
+    // voice is already playing. The live lineage is never saved.
+    track_audio_replay_operation(operation);
     if (operation.purpose == core::compiled::AudioPurpose::Voice &&
         (operation.action == core::compiled::AudioAction::Play ||
          operation.action == core::compiled::AudioAction::FadeIn)) {
@@ -193,6 +200,119 @@ RuntimeSession::accept_audio(const core::AudioOperation& operation)
         }
     }
     return accepted;
+}
+
+void RuntimeSession::reset_audio_replay_lineage()
+{
+    const auto& barriers = m_presentation.checkpoint_status().active_barriers;
+    std::erase_if(m_audio_replay_lineage, [&](const auto& entry) {
+        if (m_pending_audio && m_pending_audio->id == entry.operation)
+            return false;
+        return !std::ranges::any_of(barriers, [&](const auto& barrier) {
+            const auto* source =
+                std::get_if<core::PresentationCheckpointBarrierSource>(&barrier.source);
+            return source && source->operation == core::PresentationOperationRef{entry.operation};
+        });
+    });
+    m_next_audio_replay_ordinal = 0;
+    m_audio_boundary_replay_position = 0;
+    for (auto& entry : m_audio_replay_lineage)
+        entry.key.ordinal = m_next_audio_replay_ordinal++;
+    if (m_pending_audio && !std::ranges::any_of(m_audio_replay_lineage, [&](const auto& entry) {
+            return entry.operation == m_pending_audio->id;
+        }))
+        track_audio_replay_operation(*m_pending_audio);
+}
+
+void RuntimeSession::track_audio_replay_operation(const core::AudioOperation& operation)
+{
+    if (operation.causality != core::compiled::AudioCausality::Causal || !operation.audio_owner)
+        return;
+    if (!m_playback && !m_controller_replay) {
+        const auto& barriers = m_presentation.checkpoint_status().active_barriers;
+        std::erase_if(m_audio_replay_lineage, [&](const auto& entry) {
+            if (m_pending_audio && m_pending_audio->id == entry.operation)
+                return false;
+            return !std::ranges::any_of(barriers, [&](const auto& barrier) {
+                const auto* source =
+                    std::get_if<core::PresentationCheckpointBarrierSource>(&barrier.source);
+                return source &&
+                       source->operation == core::PresentationOperationRef{entry.operation};
+            });
+        });
+    }
+    const auto& owner = *operation.audio_owner;
+    auto owner_key = std::visit(
+        [](const auto& value) -> std::string {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, core::ScenePresentationOwner>)
+                return std::string(value.scene.text());
+            else if constexpr (std::is_same_v<T, core::DialoguePresentationOwner>)
+                return std::string(value.dialogue.text());
+            else if constexpr (std::is_same_v<T, core::CurrentRoomPresentationOwner> ||
+                               std::is_same_v<T, core::RoomPresentationOwner>)
+                return std::string(value.room.text());
+            else if constexpr (std::is_same_v<T, core::ContinuousStagePresentationOwner>)
+                return std::string(value.stage.text());
+            else
+                return {};
+        },
+        owner);
+    m_audio_replay_lineage.push_back(
+        {{m_next_audio_replay_ordinal++, operation.action, operation.purpose, operation.asset,
+          owner.index(), std::move(owner_key),
+          operation.completion ? std::optional{operation.completion->index()} : std::nullopt},
+         operation.id});
+}
+
+void RuntimeSession::record_audio_boundary(core::AudioOperationId operation,
+                                           core::AudioBoundaryOutcome outcome)
+{
+    const auto found = std::ranges::find_if(
+        m_audio_replay_lineage, [&](const auto& entry) { return entry.operation == operation; });
+    if (found == m_audio_replay_lineage.end())
+        return;
+    if (m_playback)
+        m_recorded_audio_boundaries.push_back(
+            {m_playback_step, {m_recorded_audio_boundaries.size(), found->key, outcome}});
+    m_audio_replay_lineage.erase(found);
+}
+
+core::Diagnostics RuntimeSession::replay_audio_boundary(const core::ReplayAudioBoundaryInput& input)
+{
+    const auto mismatch = [this] {
+        return core::Diagnostics{
+            diagnostic("runtime.audio_replay_order",
+                       "Recorded audio boundary does not match the active replay operation")};
+    };
+    if (!m_audio_replay_active || input.ordinal != m_audio_boundary_replay_position ||
+        input.outcome > core::AudioBoundaryOutcome::Terminated)
+        return mismatch();
+    const auto found = std::ranges::find_if(
+        m_audio_replay_lineage, [&](const auto& entry) { return entry.key == input.operation; });
+    if (found == m_audio_replay_lineage.end())
+        return mismatch();
+    const auto id = found->operation;
+    const bool terminated = input.outcome == core::AudioBoundaryOutcome::Terminated;
+    if (terminated != !input.operation.completion_kind)
+        return mismatch();
+    if (!terminated && (!m_pending_audio || m_pending_audio->id != id ||
+                        !m_pending_audio->completion_owner || !m_pending_audio->completion))
+        return mismatch();
+    auto settled = m_presentation.settle_audio_replay(id, input.outcome);
+    if (!settled)
+        return std::move(settled).error();
+    m_audio_replay_lineage.erase(found);
+    ++m_audio_boundary_replay_position;
+    if (terminated) {
+        std::erase_if(m_scene_event_audio_operations,
+                      [&](const auto& operation) { return operation.operation == id; });
+        return {};
+    }
+    const auto owner = *m_pending_audio->completion_owner;
+    const auto completion = *m_pending_audio->completion;
+    return complete_audio(id, owner, completion,
+                          input.outcome == core::AudioBoundaryOutcome::Cancelled);
 }
 
 std::span<const core::AudioOperationId> RuntimeSession::current_line_voice_operations() const

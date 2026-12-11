@@ -103,7 +103,8 @@ public:
     [[nodiscard]] Result<void, Diagnostics> replace(PresentationOperationRef operation,
                                                     PresentationOperationRef replacement);
     [[nodiscard]] Result<void, Diagnostics> skip(PresentationOperationRef operation);
-    [[nodiscard]] Result<PresentationFastForwardResult, Diagnostics> fast_forward_one();
+    [[nodiscard]] Result<PresentationFastForwardResult, Diagnostics>
+    fast_forward_one(bool defer_causal_audio_settlement = false);
     void cancel_all(PresentationCancellationReason reason);
 
     [[nodiscard]] Result<void, Diagnostics>

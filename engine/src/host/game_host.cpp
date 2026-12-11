@@ -238,6 +238,23 @@ public:
               .message = "Desired audio has not been admitted to live presentation"}});
     }
 
+    void set_audio_replay(bool active) override
+    {
+        m_audio_replay = active;
+        if (m_delegate)
+            m_delegate->set_audio_replay(active);
+    }
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    settle_audio_replay(core::AudioOperationId operation,
+                        core::AudioBoundaryOutcome outcome) override
+    {
+        return m_delegate ? m_delegate->settle_audio_replay(operation, outcome)
+                          : core::Result<void, core::Diagnostics>::failure(
+                                {{.code = "runtime.audio_replay_order",
+                                  .message = "Replay audio presentation has not been admitted"}});
+    }
+
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
     {
@@ -321,6 +338,7 @@ public:
     activate(runtime::PresentationRuntimePort& delegate)
     {
         m_delegate = &delegate;
+        m_delegate->set_audio_replay(m_audio_replay);
         if (m_snapshot) {
             auto reconciled = m_staged_snapshot_operation
                                   ? m_delegate->reconcile_operation_snapshot(
@@ -377,6 +395,7 @@ public:
     void attach_empty(runtime::PresentationRuntimePort& delegate) noexcept
     {
         m_delegate = &delegate;
+        m_delegate->set_audio_replay(m_audio_replay);
         m_active = true;
     }
 
@@ -405,6 +424,7 @@ private:
     std::optional<core::PresentationOperationId> m_staged_snapshot_operation;
     std::optional<StagedCursor> m_staged_cursor;
     bool m_active = false;
+    bool m_audio_replay = false;
     core::PresentationCheckpointStatus m_staged_checkpoint_status{
         core::CheckpointStatusRevision::from_number(1), {}, std::nullopt};
 };
@@ -1917,10 +1937,17 @@ void GameHost::finalize_runtime_dispatch(
 
     if (result.accepted() && !runtime_replaced) {
         if (std::holds_alternative<core::ReplayPlaybackInput>(input)) {
-            std::erase_if(m_pending_runtime_inputs, [](const PendingGameHostInput& pending) {
+            const bool replay_audio = m_running_game->session().audio_replay_active();
+            std::erase_if(m_pending_runtime_inputs, [replay_audio](
+                                                        const PendingGameHostInput& pending) {
                 const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&pending.input);
                 return (batch && !batch->replay_ordinal) ||
-                       std::holds_alternative<core::CompleteStageActivityInput>(pending.input);
+                       std::holds_alternative<core::CompleteStageActivityInput>(pending.input) ||
+                       (replay_audio &&
+                        (std::holds_alternative<core::CompleteAudioInput>(pending.input) ||
+                         std::holds_alternative<core::CancelAudioInput>(pending.input) ||
+                         std::holds_alternative<core::AcknowledgeAudioTerminationInput>(
+                             pending.input)));
             });
             clear_stage_controller_input();
         }
@@ -2224,6 +2251,11 @@ bool GameHost::dispatch_pending_runtime_inputs()
             continue;
         if (std::holds_alternative<core::CompleteStageActivityInput>(pending_input.input) &&
             m_running_game->session().controller_replay_active())
+            continue;
+        if (m_running_game->session().audio_replay_active() &&
+            (std::holds_alternative<core::CompleteAudioInput>(pending_input.input) ||
+             std::holds_alternative<core::CancelAudioInput>(pending_input.input) ||
+             std::holds_alternative<core::AcknowledgeAudioTerminationInput>(pending_input.input)))
             continue;
         // Unscaled finite operations can cross markers while a Composition
         // cut awaits mandatory resources. Preserve their FIFO order and

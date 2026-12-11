@@ -317,6 +317,12 @@ public:
         return core::Result<std::size_t, core::Diagnostics>::failure(
             {{.code = "audio.seek_unavailable", .message = "Audio seek is not available"}});
     }
+    virtual void set_audio_replay(bool) {}
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    settle_audio_replay(core::AudioOperationId, core::AudioBoundaryOutcome)
+    {
+        return core::Result<void, core::Diagnostics>::success();
+    }
     [[nodiscard]] virtual const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept = 0;
     [[nodiscard]] virtual bool

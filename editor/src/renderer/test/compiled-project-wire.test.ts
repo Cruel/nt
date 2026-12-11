@@ -31,9 +31,9 @@ it('preserves absent Audio Asset loop metadata and hashes explicit markers', () 
     ...audio,
     audioLoop: { startMs: 125, endMs: 1500 },
   });
-  expect(computeCompiledProjectSaveContract(marked)).not.toBe(
-    computeCompiledProjectSaveContract(plain),
-  );
+  // The native compiler projects these exact normalized wires to the same hashes.
+  expect(computeCompiledProjectSaveContract(plain)).toBe('sc2:6b1ba5dd4481208b48e97dededc444ef');
+  expect(computeCompiledProjectSaveContract(marked)).toBe('sc2:5bb32acbd5c6f9b5092de37be97d98c9');
   expect(() =>
     projectWith({ ...audio, kind: 'video', audioLoop: { startMs: 125, endMs: 1500 } }),
   ).toThrow();

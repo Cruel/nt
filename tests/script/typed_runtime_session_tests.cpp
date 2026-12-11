@@ -790,6 +790,18 @@ public:
             std::holds_alternative<core::DesiredAudioOperationTarget>(operation.target) ? 1 : 2);
     }
 
+    void set_audio_replay(bool active) override { audio_replay = active; }
+    core::Result<void, core::Diagnostics>
+    settle_audio_replay(core::AudioOperationId operation,
+                        core::AudioBoundaryOutcome outcome) override
+    {
+        if (!audio_replay)
+            return core::Result<void, core::Diagnostics>::failure(
+                {{.code = "test.replay_inactive", .message = "Replay is not active"}});
+        replayed_audio.emplace_back(operation, outcome);
+        return core::Result<void, core::Diagnostics>::success();
+    }
+
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
     {
@@ -846,6 +858,8 @@ public:
     std::vector<core::PresentationOperationId> active_presentation_operations;
     std::vector<core::AudioOperation> audio_operations;
     std::vector<core::AudioSeekOperation> audio_seeks;
+    bool audio_replay = false;
+    std::vector<std::pair<core::AudioOperationId, core::AudioBoundaryOutcome>> replayed_audio;
     std::vector<core::PresentationCancellationReason> terminations;
     std::optional<std::string> cursor_name;
     std::optional<core::AssetId> cursor_asset;
@@ -8424,6 +8438,70 @@ TEST_CASE("runtime audio seek replay returns a recorded receipt without touching
         "receipt, err = audio.seek('voice', 500); assert(receipt == nil and err ~= nil)",
         "audio-seek-replay"));
     CHECK(fixture.presentation.audio_seeks.size() == 1);
+}
+
+TEST_CASE("semantic audio replay rebinds recorded completion and cancellation to the new waiter",
+          "[audio-seek]")
+{
+    const bool cancel = GENERATE(false, true);
+    const auto amend = [](nlohmann::json& document) {
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["program"]["events"] = scene_events(nlohmann::json::array(
+            {{{"id", "lua"},
+              {"kind", "run-lua"},
+              {"autosaveSafePoint", false},
+              {"mayYield", true},
+              {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice'); "
+                         "assert(ok and err == nil); Game.set_prop('count', 50)"}}}));
+    };
+    const auto count = make_id<core::PropertyIdTag>("count");
+    Fixture live("scene-program.json", {}, amend);
+    REQUIRE(live.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+    REQUIRE(live.session->dispatch(core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(live.presentation.audio_operations.size() == 1);
+    const auto awaited = live.presentation.audio_operations.front();
+    REQUIRE(awaited.completion_owner);
+    REQUIRE(awaited.completion);
+    const auto live_input = cancel
+                                ? core::RuntimeInputMessage{core::CancelAudioInput{
+                                      awaited.id, *awaited.completion_owner, *awaited.completion}}
+                                : core::RuntimeInputMessage{core::CompleteAudioInput{
+                                      awaited.id, *awaited.completion_owner, *awaited.completion}};
+    REQUIRE(live.session->dispatch(live_input).diagnostics.empty());
+    const auto after = live.session->gateway().global_property(count).value();
+    CHECK(after == core::RuntimeValue{std::int64_t{cancel ? 2 : 50}});
+    REQUIRE(live.session->recorded_audio_boundaries().size() == 1);
+    const auto recorded = live.session->recorded_audio_boundaries().front().input;
+    CHECK(recorded.outcome ==
+          (cancel ? core::AudioBoundaryOutcome::Cancelled : core::AudioBoundaryOutcome::Completed));
+
+    Fixture replay("scene-program.json", {}, amend);
+    // Consume an unrelated disposable operation ID before Replay; the
+    // semantic recording must not contain or depend on old session handles.
+    REQUIRE(execute_session_lua(replay, "assert(audio.play_ui('audio-voice'))", "unrelated-audio"));
+    REQUIRE(replay.session
+                ->dispatch(core::ReplayPlaybackInput{live.session->recorded_audio_seek_receipts()})
+                .diagnostics.empty());
+    REQUIRE(replay.session->dispatch(core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(replay.presentation.audio_operations.size() == 2);
+    const auto rebound = replay.presentation.audio_operations.back();
+    REQUIRE(rebound.id != awaited.id);
+    REQUIRE(rebound.completion_owner);
+    REQUIRE(rebound.completion);
+    CHECK_FALSE(replay.session->dispatch(live_input).accepted());
+    const auto early_live =
+        core::CompleteAudioInput{rebound.id, *rebound.completion_owner, *rebound.completion};
+    CHECK_FALSE(replay.session->dispatch(early_live).accepted());
+    auto wrong = recorded;
+    ++wrong.operation.ordinal;
+    CHECK_FALSE(replay.session->dispatch(wrong).accepted());
+    REQUIRE(replay.presentation.replayed_audio.empty());
+    REQUIRE(replay.session->dispatch(recorded).diagnostics.empty());
+    CHECK(replay.session->gateway().global_property(count).value() == after);
+    REQUIRE(replay.presentation.replayed_audio.size() == 1);
+    CHECK(replay.presentation.replayed_audio.front().first == rebound.id);
+    CHECK(replay.presentation.replayed_audio.front().second == recorded.outcome);
+    CHECK_FALSE(replay.session->dispatch(recorded).accepted());
 }
 
 TEST_CASE(
