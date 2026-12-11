@@ -13,6 +13,7 @@
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "host/project_audio_asset_resolver.hpp"
+#include "host/vn_playback_controller.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -1088,8 +1089,10 @@ TEST_CASE("locale media transition rebinds pending playback preparation before d
     REQUIRE(executor.shutdown_complete());
 }
 
-TEST_CASE("voice locale selection preserves the current cue and resolves later audio by purpose")
+TEST_CASE("voice locale selection preserves the current cue and resolves later audio by purpose",
+          "[phase5a][voice-locale][input]")
 {
+    using namespace std::chrono_literals;
     const auto project = load_project(true);
     auto state = core::SessionState::create(project);
     REQUIRE(state);
@@ -1123,8 +1126,24 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     REQUIRE(bridge.flush().diagnostics.empty());
     REQUIRE(backend_ptr->active_voice_count() == 1);
     backend_ptr->normalized_positions[1] = 0.42;
+    host::VnPlaybackController playback;
+    core::RuntimePlayerPreferences preferences;
+    preferences.auto_advance_delay_ms = 500;
+    preferences.auto_wait_for_voice = true;
+    host::VnPlaybackFrame frame{.context = host::VnPlaybackContext::Text,
+                                .generation = 1,
+                                .line = host::VnLineOccurrence{1, 190, "en"},
+                                .seen = true,
+                                .voice_pending = adapter.voice_operation_pending(cue.id)};
+    playback.observe(frame, preferences);
+    playback.toggle_auto();
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
 
     resolver.install(project, "en", "es");
+    preferences.voice_locale = "es";
+    playback.observe(frame, preferences);
+    CHECK(playback.auto_active());
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
     CHECK(adapter.voice_operation_pending(cue.id));
     CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::Voice) ==
           "project:/assets/audio/voice-es.ogg");
@@ -1140,6 +1159,11 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     REQUIRE(completed.inputs.size() == 1);
     CHECK(std::get<core::CompleteAudioInput>(completed.inputs.front()) ==
           core::CompleteAudioInput{cue.id, owner, *cue.completion});
+    frame.voice_pending = adapter.voice_operation_pending(cue.id);
+    CHECK_FALSE(frame.voice_pending);
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 499ms));
+    CHECK(playback.should_continue(frame, preferences, true, 1ms));
 
     cue.id = core::AudioOperationId::from_number(191);
     cue.completion_owner.reset();
@@ -1154,6 +1178,11 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     CHECK(backend_ptr->last_request->path == "project:/assets/audio/voice-es.ogg");
     CHECK(backend_ptr->last_request->kind == AudioClipKind::Voice);
     CHECK(backend_ptr->active_voice_count() == 1);
+    frame.line->wait = 191;
+    frame.voice_pending = adapter.voice_operation_pending(cue.id);
+    playback.observe(frame, preferences);
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    const auto retired = frame;
     cue.id = core::AudioOperationId::from_number(192);
     cue.purpose = core::compiled::AudioPurpose::SoundEffect;
     REQUIRE(bridge.accept(cue));
@@ -1164,6 +1193,17 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     CHECK_FALSE(adapter.voice_operation_pending(cue.id));
     bridge.terminate(core::PresentationCancellationReason::ExplicitRequest);
     CHECK_FALSE(adapter.voice_operation_pending(core::AudioOperationId::from_number(191)));
+    CHECK(bridge.poll_audio().inputs.empty());
+    frame.generation = 2;
+    frame.line->generation = 2;
+    frame.voice_pending = false;
+    playback.observe(frame, preferences);
+    auto stale_completed = retired;
+    stale_completed.voice_pending = false;
+    CHECK_FALSE(playback.should_continue(stale_completed, preferences, true, 1s));
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 499ms));
+    CHECK(playback.should_continue(frame, preferences, true, 1ms));
 }
 
 TEST_CASE("locale media replacement preserves active audio operation progress and completion")

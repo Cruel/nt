@@ -3099,7 +3099,8 @@ TEST_CASE("checkpoint restore re-realizes captured Lua Message text in the curre
     CHECK(unchanged_runs.value());
 }
 
-TEST_CASE("Dialogue Window reconstructs mixed entries during a child Scene and restores its Layout")
+TEST_CASE("Dialogue Window reconstructs mixed entries during a child Scene and restores its Layout",
+          "[phase5a][dialogue-window]")
 {
     for (const bool preserve : {true, false}) {
         CAPTURE(preserve);
@@ -3185,6 +3186,61 @@ TEST_CASE("Dialogue Window reconstructs mixed entries during a child Scene and r
         REQUIRE(spanish.diagnostics.empty());
         if (preserve)
             check_window(spanish, "Elige Ada");
+        const auto profile = session->profile_state();
+        const auto dialogue = core::DialogueId::create("intro").value();
+        CHECK(profile.seen().contains(core::SeenDialogueLine{
+            dialogue, core::DialogueSegmentId::create("localized").value()}));
+        CHECK(profile.seen().contains(
+            core::SeenDialogueLine{dialogue, core::DialogueSegmentId::create("frozen").value()}));
+        CHECK(profile.seen().contains(
+            core::SeenDialogueChoice{dialogue, core::DialogueEdgeId::create("pick").value()}));
+        const auto& log = published_view(spanish).text_log.entries;
+        const auto frozen_log =
+            std::ranges::find_if(log, [](const auto& entry) { return entry.text == "Frozen Lua"; });
+        REQUIRE(frozen_log != log.end());
+        const auto* target =
+            session->rollback_target(core::TextLogJumpInput{frozen_log->occurrence_id});
+        REQUIRE(target);
+        ScriptRuntime rollback_runtime;
+        REQUIRE(rollback_runtime.initialize({&sources}));
+        prepare_project_scripts(rollback_runtime, project);
+        RecordingScriptPort rollback_scripts{rollback_runtime};
+        FakePresentationRuntime rollback_presentation;
+        auto rewound = session->prepare_rollback_candidate(target->id, rollback_scripts,
+                                                           rollback_presentation, saves);
+        REQUIRE(rewound);
+        const auto rewind_view = rewound.value()->publish_initial_state();
+        REQUIRE(rewind_view.diagnostics.empty());
+        CHECK(rewound.value()->profile_state() == profile);
+        REQUIRE(published_view(rewind_view).dialogue);
+        const auto& rewind_entries = published_view(rewind_view).dialogue->window_entries;
+        REQUIRE(rewind_entries.size() == 2);
+        CHECK(rewind_entries[0].text == "Elige Ada");
+        CHECK(rewind_entries[1].text == "Frozen Lua");
+        CHECK(rewind_entries[1].is_current);
+        auto not_rerun = rollback_runtime.evaluate_bool(
+            "window_localized_runs == nil and window_frozen_runs == nil",
+            "dialogue-window-rewind-does-not-rerun-lua");
+        REQUIRE(not_rerun);
+        CHECK(not_rerun.value());
+        const auto* future = rewound.value()->rollback_target(core::RollforwardInput{100});
+        REQUIRE(future);
+        ScriptRuntime forward_runtime;
+        REQUIRE(forward_runtime.initialize({&sources}));
+        prepare_project_scripts(forward_runtime, project);
+        RecordingScriptPort forward_scripts{forward_runtime};
+        FakePresentationRuntime forward_presentation;
+        auto forwarded = rewound.value()->prepare_rollback_candidate(future->id, forward_scripts,
+                                                                     forward_presentation, saves);
+        REQUIRE(forwarded);
+        const auto forward_view = forwarded.value()->publish_initial_state();
+        REQUIRE(forward_view.diagnostics.empty());
+        REQUIRE(published_view(forward_view).scene);
+        CHECK(forwarded.value()->profile_state() == profile);
+        if (preserve)
+            check_window(forward_view, "Elige Ada");
+        else
+            CHECK_FALSE(published_view(forward_view).dialogue);
         auto restored =
             runtime::RuntimeSession::restore(project, runtime, test_support::presentation_model(),
                                              presentation, saves, slot, "es", {});
@@ -8653,6 +8709,245 @@ TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal po
     auto repeated = session->dispatch(core::RuntimeInputMessage{reveal});
     REQUIRE(repeated.diagnostics.empty());
     CHECK(presentation.presentation_operations.size() == 1);
+}
+
+TEST_CASE("Repeated Dialogue visits and completed Activity share a non-rewinding Profile timeline",
+          "[phase5a][rollback]")
+{
+    using Json = nlohmann::json;
+    Fixture fixture("dialogue-program.json", {}, [](Json& document) {
+        document["flowPrediction"] = nullptr;
+        document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+        document["profileProperties"] = Json::parse(R"({
+            "visits":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0}
+        })");
+        document["resources"]["scripts"].push_back(
+            {{"id", "activity-controller"},
+             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        document["stages"].push_back(Json::parse(R"({
+          "id":"activity","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"controller","controller":{"script":{"kind":"script","id":"activity-controller"},
+              "activityContract":{"inputs":{"count":{"type":"integer"}},
+              "outcomes":{"done":{"payload":{"type":"integer"}}},"allowCancel":true}}}
+          ]
+        })"));
+        auto& dialogues = document["definitions"]["dialogues"];
+        auto found =
+            std::ranges::find_if(dialogues, [](const auto& item) { return item["id"] == "intro"; });
+        REQUIRE(found != dialogues.end());
+        auto& dialogue = *found;
+        auto line = dialogue["program"]["blocks"][0]["segments"][0];
+        line["id"] = "repeat";
+        line["showOnce"] = false;
+        line["autosaveSafePoint"] = false;
+        line["effects"] = Json::array();
+        line["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Repeat"}}}};
+        auto done = line;
+        done["id"] = "done";
+        done["text"]["source"]["text"] = "Done";
+        dialogue["program"] = {
+            {"entryBlockId", "start"},
+            {"blocks",
+             Json::array(
+                 {{{"id", "start"},
+                   {"kind", "sequence"},
+                   {"defaultSpeaker", nullptr},
+                   {"segments", Json::array({line})}},
+                  {{"id", "choice"}, {"kind", "choice"}},
+                  {{"id", "finish"},
+                   {"kind", "sequence"},
+                   {"defaultSpeaker", nullptr},
+                   {"segments", Json::array({{{"id", "child"},
+                                              {"kind", "call-scene"},
+                                              {"scene", {{"kind", "scene"}, {"id", "opening"}}},
+                                              {"inputs", Json::array()},
+                                              {"uiPolicy", "conceal"}},
+                                             done})}}})},
+            {"edges", Json::array({{{"id", "next"},
+                                    {"kind", "next"},
+                                    {"fromBlockId", "start"},
+                                    {"toBlockId", "choice"}}})}};
+        for (const auto* edge : {"again", "finish"}) {
+            dialogue["program"]["edges"].push_back(
+                {{"id", edge},
+                 {"kind", "choice"},
+                 {"fromBlockId", "choice"},
+                 {"toBlockId", std::string_view(edge) == "again" ? "start" : "finish"},
+                 {"autosaveSafePoint", false},
+                 {"condition", {{"kind", "always"}}},
+                 {"logged", false},
+                 {"label", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", edge}}}}},
+                 {"effects",
+                  Json::array(
+                      {{{"id", "progress"},
+                        {"kind", "run-lua"},
+                        {"source",
+                         "assert(Game.profile.set('visits', Game.profile.get('visits') + 1)); "
+                         "assert(Game.profile.unlock('ending'))"}}})}});
+        }
+        dialogue["completion"] = {{"kind", "end"}};
+        auto& opening = document["definitions"]["scenes"][0];
+        REQUIRE(opening["id"] == "opening");
+        opening["program"]["events"] = scene_events(
+            Json::array({set_global_property_instruction("before", "count", 7),
+                         Json::parse(R"({
+              "id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
+              "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
+              "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
+              "onCancel":"finished","onFault":"finished"
+            })"),
+                         {{"id", "finished"},
+                          {"kind", "show-text"},
+                          {"text",
+                           {{"markup", "plain"},
+                            {"source", {{"kind", "inline"}, {"text", "Activity completed"}}}}},
+                          {"speaker", nullptr},
+                          {"autosaveSafePoint", false},
+                          {"wait", "input"}}}));
+        opening["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+    });
+    const auto visits = core::ProfilePropertyId::create("visits").value();
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto count = core::PropertyId::create("count").value();
+    const auto again = core::DialogueEdgeId::create("again").value();
+    const auto finish = core::DialogueEdgeId::create("finish").value();
+    const auto run = [&](TypedRuntimeSession& session, core::RuntimeInputMessage input) {
+        auto result = session.dispatch(input);
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+        return result;
+    };
+    auto& live = *fixture.session;
+    const auto first = run(live, core::StartRuntimeInput{});
+    REQUIRE(published_view(first).text_log.entries.size() == 1);
+    const auto first_occurrence = published_view(first).text_log.entries.front().occurrence_id;
+    run(live, core::BeginPlaybackInput{});
+    run(live, core::ContinueInput{});
+    const auto second = run(live, core::SelectDialogueChoiceInput{again});
+    const auto& repeated = published_view(second).text_log.entries;
+    REQUIRE(repeated.size() == 2);
+    CHECK(repeated.front().text == repeated.back().text);
+    CHECK(repeated.front().occurrence_id == first_occurrence);
+    CHECK(repeated.back().occurrence_id != first_occurrence);
+    run(live, core::ContinueInput{});
+    run(live, core::SelectDialogueChoiceInput{finish});
+    run(live, core::AdvanceTimeInput{});
+    REQUIRE(live.presentation_state().blocker());
+    REQUIRE(std::holds_alternative<core::StageActivityFlowBlocker>(
+        *live.presentation_state().blocker()));
+    const auto& active =
+        std::get<core::StageActivityFlowBlocker>(*live.presentation_state().blocker());
+    run(live, core::CompleteStageActivityInput{live.presentation_state().presentation_session_id(),
+                                               active.owner,
+                                               active.handle,
+                                               core::StageActivitySettlement::Finished,
+                                               "done",
+                                               core::CompositionValue{std::int64_t{9}},
+                                               {}});
+    REQUIRE(live.recorded_stage_activity_outcomes().size() == 1);
+    const auto recorded = live.recorded_stage_activity_outcomes().front().input;
+    const auto profile = live.profile_state();
+    CHECK(profile.properties().at(visits) == core::PersistableValue{std::int64_t{2}});
+    CHECK(profile.unlocked().contains(ending));
+    CHECK(live.gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{9}});
+    const auto& history = live.checkpoint_service().rollback_history();
+    const auto* pre_entry = history.backward_target(1);
+    REQUIRE(pre_entry);
+    REQUIRE(std::holds_alternative<core::SavedSceneFrame>(pre_entry->state->flow_stack.back()));
+    CHECK(std::holds_alternative<core::SceneActivityPreEntryPosition>(
+        std::get<core::SavedSceneFrame>(pre_entry->state->flow_stack.back()).position.substate));
+    const auto bytes = history.retained_bytes();
+    const auto depth = history.backward_depth();
+    const auto pre_entry_id = pre_entry->id;
+
+    ScriptRuntime candidate_runtime;
+    REQUIRE(candidate_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(candidate_runtime, fixture.project);
+    RecordingScriptPort candidate_scripts{candidate_runtime};
+    FakePresentationRuntime candidate_presentation;
+    candidate_scripts.fail_next_ready = true;
+    CHECK_FALSE(live.prepare_rollback_candidate(pre_entry_id, candidate_scripts,
+                                                candidate_presentation, fixture.saves));
+    CHECK(history.retained_bytes() == bytes);
+    CHECK(history.backward_depth() == depth);
+    CHECK(live.profile_state() == profile);
+
+    auto candidate = live.prepare_rollback_candidate(pre_entry_id, candidate_scripts,
+                                                     candidate_presentation, fixture.saves);
+    REQUIRE(candidate);
+    auto& held = *candidate.value();
+    REQUIRE(held.publish_initial_state().diagnostics.empty());
+    run(held, core::AdvanceTimeInput{std::chrono::seconds{2}});
+    CHECK_FALSE(held.presentation_state().blocker());
+    CHECK(held.profile_state() == profile);
+    CHECK(held.gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
+    const auto* visit = held.rollback_target(core::TextLogJumpInput{first_occurrence});
+    REQUIRE(visit);
+    ScriptRuntime jump_runtime;
+    REQUIRE(jump_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(jump_runtime, fixture.project);
+    RecordingScriptPort jump_scripts{jump_runtime};
+    FakePresentationRuntime jump_presentation;
+    auto jumped =
+        held.prepare_rollback_candidate(visit->id, jump_scripts, jump_presentation, fixture.saves);
+    REQUIRE(jumped);
+    const auto initial = jumped.value()->publish_initial_state();
+    REQUIRE(initial.diagnostics.empty());
+    REQUIRE(published_view(initial).text_log.entries.size() == 1);
+    CHECK(published_view(initial).text_log.entries.front().occurrence_id == first_occurrence);
+    CHECK(jumped.value()->profile_state() == profile);
+    const auto* future = jumped.value()->rollback_target(core::RollforwardInput{100});
+    REQUIRE(future);
+    ScriptRuntime forward_runtime;
+    REQUIRE(forward_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(forward_runtime, fixture.project);
+    RecordingScriptPort forward_scripts{forward_runtime};
+    FakePresentationRuntime forward_presentation;
+    auto forwarded = jumped.value()->prepare_rollback_candidate(
+        future->id, forward_scripts, forward_presentation, fixture.saves);
+    REQUIRE(forwarded);
+    CHECK(forwarded.value()->profile_state() == profile);
+    CHECK(forwarded.value()->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    run(*jumped.value(), core::ContinueInput{});
+    CHECK_FALSE(jumped.value()->rollback_target(core::RollforwardInput{}));
+    CHECK(jumped.value()->profile_state() == profile);
+    CHECK(history.retained_bytes() == bytes);
+
+    // Replay the recorded branch from visit one with the recording's initial
+    // Profile, not the durable progress accumulated by the live session.
+    ScriptRuntime replay_runtime;
+    REQUIRE(replay_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(replay_runtime, fixture.project);
+    RecordingScriptPort replay_scripts{replay_runtime};
+    FakePresentationRuntime replay_presentation;
+    core::TypedMemorySaveSlotStore replay_saves;
+    auto replayed = held.prepare_rollback_candidate(visit->id, replay_scripts, replay_presentation,
+                                                    replay_saves);
+    REQUIRE(replayed);
+    auto& replay = *replayed.value();
+    REQUIRE(replay.publish_initial_state().diagnostics.empty());
+    REQUIRE(replay
+                .seed_profile_state(
+                    {.properties = {{visits, core::PersistableValue{std::int64_t{10}}}}})
+                .empty());
+    const auto before_replay = replay.profile_state();
+    run(replay, core::ReplayPlaybackInput{});
+    CHECK(replay.profile_state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    run(replay, core::ContinueInput{});
+    run(replay, core::SelectDialogueChoiceInput{again});
+    run(replay, core::ContinueInput{});
+    run(replay, core::SelectDialogueChoiceInput{finish});
+    run(replay, core::AdvanceTimeInput{});
+    run(replay, recorded);
+    CHECK(replay.gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{9}});
+    CHECK(replay.profile_state() == profile);
+    run(replay, core::EndPlaybackInput{});
+    CHECK(replay.profile_state() == before_replay);
+    CHECK(live.profile_state() == profile);
 }
 
 TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed mock outcomes",

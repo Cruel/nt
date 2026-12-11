@@ -3327,7 +3327,8 @@ TEST_CASE("RuntimeUI projects accepted profile flags and recursive properties", 
     CHECK(inner("seen") == "4");
 }
 
-TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous line")
+TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous line",
+          "[phase5a][dialogue-window]")
 {
     using namespace noveltea;
     test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
@@ -3506,7 +3507,8 @@ TEST_CASE("RuntimeUI Hide UI suppresses gameplay documents without lifecycle eve
     CHECK(driver->element("shell", "hidden")->GetInnerRML() == "visible");
 }
 
-TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layout fallback")
+TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layout fallback",
+          "[phase5a][playback]")
 {
     using namespace noveltea;
     using Role = core::compiled::SystemLayoutRole;

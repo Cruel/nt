@@ -843,7 +843,7 @@ TEST_CASE("Devtools touch gestures require enabled Android routing and near-simu
 }
 
 TEST_CASE("HostInputRouter dispatches remapped semantic actions once per physical sequence",
-          "[input-actions]")
+          "[input-actions][phase5a][input]")
 {
     using Key = core::StageControllerKey;
     const auto catalog = core::builtin_input_actions();
@@ -888,7 +888,7 @@ TEST_CASE("HostInputRouter dispatches remapped semantic actions once per physica
 }
 
 TEST_CASE("HostInputRouter gives Hide UI Shell and Modal Back priority over RuntimeUI",
-          "[input-actions]")
+          "[input-actions][phase5a][input]")
 {
     const auto catalog = core::builtin_input_actions();
     const auto settings = core::RuntimeUserSettings::defaults();
@@ -928,7 +928,7 @@ TEST_CASE("HostInputRouter gives Hide UI Shell and Modal Back priority over Runt
 }
 
 TEST_CASE("HostInputRouter consumes the entire input sequence that restores hidden gameplay UI",
-          "[input-actions]")
+          "[input-actions][phase5a][input]")
 {
     using Kind = NormalizedHostEventKind;
     const auto catalog = core::builtin_input_actions();
@@ -975,7 +975,8 @@ TEST_CASE("HostInputRouter consumes the entire input sequence that restores hidd
     CHECK(ui_calls == 0);
 }
 
-TEST_CASE("VN auto advance waits for the current occurrence's reveal and voice", "[vn-playback]")
+TEST_CASE("VN auto advance waits for the current occurrence's reveal and voice",
+          "[vn-playback][phase5a][input]")
 {
     using namespace std::chrono_literals;
     VnPlaybackController controller;
@@ -1040,7 +1041,7 @@ TEST_CASE("VN auto advance waits for the current occurrence's reveal and voice",
 }
 
 TEST_CASE("VN skip respects seen policy, held release, and accepted choice selection",
-          "[vn-playback]")
+          "[vn-playback][phase5a][input]")
 {
     using namespace std::chrono_literals;
     VnPlaybackController controller;
@@ -1123,7 +1124,7 @@ TEST_CASE("HostInputRouter binding capture consumes keys before Shell navigation
 }
 
 TEST_CASE("HostInputRouter defers VN touch actions until an unclaimed sequence ends",
-          "[input-actions]")
+          "[input-actions][phase5a][input]")
 {
     using Kind = NormalizedHostEventKind;
     const auto catalog = core::builtin_input_actions();
@@ -1245,7 +1246,7 @@ TEST_CASE("HostInputRouter defers VN touch actions until an unclaimed sequence e
 }
 
 TEST_CASE("HostInputRouter prioritizes VN bindings before shared Controller actions",
-          "[input-actions]")
+          "[input-actions][phase5a][input]")
 {
     using Key = core::StageControllerKey;
     auto catalog = core::builtin_input_actions();
@@ -1280,6 +1281,27 @@ TEST_CASE("HostInputRouter prioritizes VN bindings before shared Controller acti
     context.actions.mode = HostActionMode::Exploration;
     CHECK(send(Key::Space, down).input_actions ==
           std::vector<HostInputActionEvent>{{"move", true, HostActionMode::Exploration}});
+    (void)send(Key::Space, up);
+    catalog.push_back(
+        {.id = "inspect",
+         .contexts = core::InputActionContext::Controller | core::InputActionContext::Modal,
+         .defaults = {.keyboard = std::vector<core::DesktopInputBinding>{Key::E},
+                      .gamepad = std::vector<Key>{}}});
+    const auto remapped = core::rebind_input_action(
+        settings, catalog, "move",
+        {.keyboard = std::vector<core::DesktopInputBinding>{Key::Space, Key::E}});
+    REQUIRE(remapped);
+    CHECK(core::effective_input_binding(remapped.value(), catalog, "inspect").keyboard->empty());
+    context.actions.catalog = catalog;
+    context.actions.settings = &remapped.value();
+    CHECK(send(Key::E, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"move", true, HostActionMode::Exploration}});
+    (void)send(Key::E, up);
+    CHECK(send(Key::W, down).input_actions.empty());
+    (void)send(Key::W, up);
+    context.actions.mode = HostActionMode::VN;
+    CHECK(send(Key::Space, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"continue", true, HostActionMode::VN}});
 }
 
 TEST_CASE("HostInputRouter offers wheel bindings only after scrollable UI admission",

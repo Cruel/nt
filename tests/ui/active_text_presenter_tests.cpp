@@ -286,7 +286,8 @@ TEST_CASE("ActiveTextPresenter restores a locked cursor after combining marks")
     CHECK(restored.advance(&view, 0.5f));
 }
 
-TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary")
+TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary",
+          "[phase5a][playback]")
 {
     using namespace noveltea;
     core::Diagnostics diagnostics;
@@ -318,6 +319,27 @@ TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary"
     CHECK(restored.render_snapshot().visible_text.empty());
     CHECK_FALSE(restored.activate_continue(&view).input);
     CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+    SECTION("Skip on an unseen later page honors the remaining lock")
+    {
+        CHECK_FALSE(restored.advance(&view, 0.4f, true, false));
+        restored.refresh_layout(&view, surface());
+        CHECK(restored.render_snapshot().visible_text.empty());
+        const auto reveal = restored.advance(&view, 0.6f, true, false);
+        REQUIRE(reveal);
+        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+        REQUIRE(advance);
+        CHECK(advance->progress == 1.0);
+        CHECK(advance->page == 1);
+    }
+    SECTION("Skip on a seen later page bypasses the lock")
+    {
+        const auto reveal = restored.advance(&view, 0.0f, true, true);
+        REQUIRE(reveal);
+        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+        REQUIRE(advance);
+        CHECK(advance->progress == 1.0);
+        CHECK(advance->page == 1);
+    }
 }
 
 TEST_CASE(
