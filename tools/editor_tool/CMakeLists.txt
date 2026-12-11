@@ -106,8 +106,10 @@ foreach(_source IN LISTS _NOVELTEA_TOOLING_RUNTIME_SOURCES)
     endif()
 endforeach()
 if(MSVC)
-    # The protocol is also compiled here, outside the engine's source-property scope.
-    set_property(SOURCE "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
+    # Tooling native and the protocol exceed the standard COFF section limit in MSVC builds.
+    set_property(SOURCE
+        tooling_native.cpp
+        "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
         APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 endif()
 set_target_properties(noveltea_tooling_native PROPERTIES POSITION_INDEPENDENT_CODE ON)
