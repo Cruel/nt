@@ -37,12 +37,18 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
   };
   const snapshot = () => page.evaluate(() => globalThis.__novelteaProfileWitness.snapshot());
   const awaitProgression = async (expected) => {
-    await page.waitForFunction((values) => {
-      const state = globalThis.__novelteaProfileWitness.snapshot().progression;
-      if (state && Object.entries(values).some(([key, value]) => state.properties[key] > value))
-        throw new Error('Unexpected Profile progression: ' + JSON.stringify(state.properties));
-      return state && Object.entries(values).every(([key, value]) => state.properties[key] === value);
-    }, expected, { timeout: timeoutMs });
+    try {
+      await page.waitForFunction((values) => {
+        const state = globalThis.__novelteaProfileWitness.snapshot().progression;
+        if (state && Object.entries(values).some(([key, value]) => state.properties[key] > value))
+          throw new Error('Unexpected Profile progression: ' + JSON.stringify(state.properties));
+        return state && Object.entries(values).every(([key, value]) => state.properties[key] === value);
+      }, expected, { timeout: Math.min(timeoutMs, 15000) });
+    } catch (error) {
+      const state = await snapshot();
+      throw new Error('Expected Profile progression ' + JSON.stringify(expected) +
+        ', observed ' + JSON.stringify(state.progression), { cause: error });
+    }
   };
   const awaitOutbound = async (expected, needsSave) => {
     await page.waitForFunction(({ expected, needsSave }) => {
@@ -66,10 +72,46 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
     assert.equal(state.settings?.schemaVersion, 1);
   };
   const startViaTitle = async (expected) => {
-    // Same stock title layout/viewport as web-player-package-smoke's video
-    // path. The authored start counter is an admission oracle for the click.
+    // Locate the first stock title action in the actual rendered frame.
+    // Title height changes with the project name and UI scaling; a fixed
+    // coordinate can silently hit Load or empty space instead of Start.
     await page.waitForTimeout(1500);
-    await page.mouse.click(480, 248);
+    const image = (await page.screenshot()).toString('base64');
+    const button = await page.evaluate(async (encoded) => {
+      const bitmap = await createImageBitmap(
+        await (await fetch('data:image/png;base64,' + encoded)).blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      const { width, height } = canvas;
+      const colors = [[36, 51, 60], [47, 70, 82], [27, 39, 46]];
+      const runs = [];
+      for (let y = 0; y < height; y++) {
+        let matching = 0;
+        for (let x = Math.floor(width * 0.35); x < width * 0.65; x++) {
+          const offset = (y * width + x) * 4;
+          if (colors.some((rgb) => rgb.every((value, i) => Math.abs(data[offset + i] - value) <= 6)))
+            matching++;
+        }
+        if (matching < width * 0.055) continue;
+        const last = runs.at(-1);
+        if (last && last.end === y - 1) last.end = y;
+        else runs.push({ start: y, end: y });
+      }
+      const first = runs.find((run) => run.end - run.start >= 6);
+      bitmap.close();
+      return first ? { x: width / 2, y: (first.start + first.end) / 2, runs }
+        : { runs };
+    }, image);
+    assert(Number.isFinite(button.y), 'No stock title Start button found: ' + JSON.stringify(button));
+    console.log('[web-player-profile-witness] title button: ' + JSON.stringify(button));
+    await page.locator('#canvas').focus();
+    await page.mouse.move(button.x, button.y);
+    await page.waitForTimeout(150);
+    await page.mouse.click(button.x, button.y, { delay: 150 });
     await awaitProgression(expected);
     await page.locator('#canvas').focus();
     // Short fixture lines fit one page and finish at the default reveal speed.
@@ -81,6 +123,7 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
   assertRegistry(initial);
   assert.deepEqual(initial.progression.unlocked, []);
   assert.equal(initial.quicksave, null, 'Fresh browser already has a Quicksave');
+  console.log('[web-player-profile-witness] fresh default Profile admitted');
   await startViaTitle({ starts: 1, visits: 0, resumes: 0 });
   await page.keyboard.press('Space');
   await awaitProgression({ starts: 1, visits: 1, resumes: 0 });
@@ -94,6 +137,7 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
     !error && submitted.quicksave?.length === saved.quicksave.length &&
     submitted.quicksave.every((byte, index) => byte === saved.quicksave[index])),
   'No successful outbound acknowledgement covered the exact Quicksave bytes');
+  console.log('[web-player-profile-witness] outbound unlock and Quicksave acknowledged');
 
   // A normal same-origin page reload recreates the runtime and mounts IDBFS
   // afresh. No test-side flush, storage seeding, or direct runtime dispatch.
@@ -105,6 +149,7 @@ export async function certifyProfilePersistence(page, { waitForStartup, timeoutM
   assert.deepEqual(reloaded.progression, saved.progression);
   assert.deepEqual(reloaded.quicksave, saved.quicksave);
   assert(reloaded.progression.unlocked.includes('ending'));
+  console.log('[web-player-profile-witness] normal reload restored Profile and Quicksave bytes');
 
   // Start a new session on the first line, then use the normal Quicksave
   // binding. Continuing from the restored second line increments resumes,

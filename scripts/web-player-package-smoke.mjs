@@ -263,10 +263,26 @@ try {
     await waitForStartup();
 
     if (options.profilePersistence) {
-      const evidence = await certifyProfilePersistence(page, {
-        waitForStartup, timeoutMs: startupTimeoutMs,
-      });
-      console.log('[web-player-profile-witness] ' + JSON.stringify(evidence));
+      try {
+        const evidence = await certifyProfilePersistence(page, {
+          waitForStartup, timeoutMs: startupTimeoutMs,
+        });
+        console.log('[web-player-profile-witness] ' + JSON.stringify(evidence));
+      } catch (error) {
+        const screenshot = process.env.NOVELTEA_WEB_PROFILE_FAILURE_SCREENSHOT;
+        if (screenshot) {
+          try {
+            await page.screenshot({ path: screenshot });
+          } catch (captureError) {
+            console.error('Could not capture profile witness failure: ' + String(captureError));
+          }
+        }
+        throw new Error(
+          `Profile persistence witness failed: ${String(error)}; page errors: ${pageErrors.join(' | ')}; ` +
+          `console errors: ${consoleErrors.join(' | ')}; requests: ${JSON.stringify([...requests])}`,
+          { cause: error },
+        );
+      }
     }
 
     if (options.imgui) {
