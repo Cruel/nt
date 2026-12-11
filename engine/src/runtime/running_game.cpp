@@ -416,8 +416,10 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
-    auto initial =
-        (*session.value_if())->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    // Returning to Title must leave the entrypoint unexecuted, just as a
+    // Profile switch does. Start will execute it once when the player accepts.
+    auto initial = reset.show_title ? (*session.value_if())->publish_initial_state()
+                                    : (*session.value_if())->dispatch(core::StartRuntimeInput{});
     if (!initial.diagnostics.empty() || initial.disposition == RuntimeInputDisposition::Failed ||
         !initial.publication) {
         auto diagnostics = std::move(initial.diagnostics);
@@ -428,30 +430,6 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
         }
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(diagnostics));
-    }
-
-    if (reset.show_title) {
-        auto stopped =
-            (*session.value_if())->dispatch(core::RuntimeInputMessage{core::StopRuntimeInput{}});
-        if (!stopped.diagnostics.empty() ||
-            stopped.disposition == RuntimeInputDisposition::Failed) {
-            auto diagnostics = std::move(stopped.diagnostics);
-            if (diagnostics.empty()) {
-                diagnostics.push_back(
-                    {.code = "runtime.reset_candidate_stop_failed",
-                     .message = "Reset candidate could not enter title-screen lifecycle"});
-            }
-            return core::Result<std::unique_ptr<RuntimeSessionCandidate>,
-                                core::Diagnostics>::failure(std::move(diagnostics));
-        }
-        initial.events.insert(initial.events.end(), std::make_move_iterator(stopped.events.begin()),
-                              std::make_move_iterator(stopped.events.end()));
-        if (stopped.presentation_predecessor)
-            initial.presentation_predecessor = std::move(stopped.presentation_predecessor);
-        if (stopped.publication)
-            initial.publication = std::move(stopped.publication);
-        // A prepared Title runtime is not an accepted playthrough.
-        (void)(*session.value_if())->settle_profile_host_transaction(false);
     }
 
     return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(

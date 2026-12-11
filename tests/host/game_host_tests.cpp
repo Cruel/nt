@@ -1694,6 +1694,132 @@ TEST_CASE("GameHost active Voice remains occurrence-bound across player replacem
     fixture.assets().bind_audio_loader(nullptr);
 }
 
+TEST_CASE("GameHost Title starts exactly one accepted Profile playthrough",
+          "[phase5a][profile][title]")
+{
+    using Json = nlohmann::json;
+    auto project = Json::parse(lua_counter_compiled_project_fixture());
+    project["profileProperties"] = {
+        {"starts",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    // Room hooks intentionally cannot write Profile progression; run both
+    // writes in a foreground Scene instruction instead.
+    const auto event = [](Json instruction) {
+        return Json{{"id", instruction.at("id")},
+                    {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
+                    {"completionDependencies", Json::array()},
+                    {"instruction", std::move(instruction)}};
+    };
+    project["definitions"]["scenes"] = Json::array(
+        {{{"id", "title-witness"},
+          {"displayName",
+           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Title witness"}}}}},
+          {"inputs", Json::array()},
+          {"outcomes", Json::array()},
+          {"stage", {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
+          {"program",
+           {{"events",
+             Json::array(
+                 {event({{"id", "started"},
+                         {"kind", "run-lua"},
+                         {"mayYield", true},
+                         {"autosaveSafePoint", false},
+                         {"source",
+                          "assert(Game.set_prop('hook-count', 1)); "
+                          "assert(Game.profile.set('starts', Game.profile.get('starts') + 1))"}}),
+                  event({{"id", "line"},
+                         {"kind", "show-text"},
+                         {"autosaveSafePoint", false},
+                         {"speaker", nullptr},
+                         {"wait", "input"},
+                         {"text",
+                          {{"markup", "plain"},
+                           {"source", {{"kind", "inline"}, {"text", "Started"}}}}}})})}}},
+          {"terminal", {{"kind", "complete-game"}}}}});
+    project["entrypoint"] = {{"kind", "scene"},
+                             {"scene", {{"kind", "scene"}, {"id", "title-witness"}}}};
+    const auto encoded = project.dump();
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("title.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "phase5a-title-start");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeRuntimeUiHost ui;
+    FakeLayoutRealizer layout;
+    FakeSystemLayoutHost shell;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = shell,
+                   .script_certifier = scripts});
+    shell.dispatch_runtime_input = [&](core::RuntimeInputMessage input) {
+        const auto result = host.submit_runtime_input(std::move(input));
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        return result.accepted();
+    };
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/title.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = true,
+                                        .stop_runtime_after_load = true},
+                                       {}));
+    const auto starts = core::ProfilePropertyId::create("starts").value();
+    const auto hook_count = core::PropertyId::create("hook-count").value();
+    const auto check_counts = [&](std::int64_t durable, std::int64_t session) {
+        REQUIRE(host.profile_repository());
+        CHECK(host.profile_repository()->state().properties().at(starts) ==
+              core::PersistableValue{durable});
+        CHECK(host.running_game()->session().gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{session});
+    };
+    const auto title_pause = [&](bool suspended) {
+        core::EffectiveGameplayPause pause{
+            .paused = true,
+            .active_sources = {{.kind = core::GameplayPauseSourceKind::MountedLayout,
+                                .layout_instance = core::MountedLayoutInstanceId::from_number(1)}}};
+        if (suspended)
+            pause.active_sources.push_back(
+                {.kind = core::GameplayPauseSourceKind::PlatformSuspension});
+        host.running_game()->session().set_effective_gameplay_pause(std::move(pause));
+    };
+    REQUIRE(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    REQUIRE_FALSE(host.system_layouts().game_active());
+    check_counts(0, 0);
+    title_pause(true);
+    REQUIRE_FALSE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    CHECK_FALSE(host.system_layouts().game_active());
+    check_counts(0, 0);
+    title_pause(false);
+    REQUIRE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    REQUIRE(host.lifecycle_state() == LoadedGameLifecycleState::Running);
+    REQUIRE(host.system_layouts().game_active());
+    check_counts(1, 1);
+    REQUIRE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    check_counts(1, 1);
+    REQUIRE(host.system_layouts().complete_game());
+    REQUIRE(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    CHECK_FALSE(host.system_layouts().game_active());
+    check_counts(1, 0);
+    title_pause(false);
+    REQUIRE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    check_counts(2, 1);
+    host.shutdown();
+}
+
 TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")
 {
     assets::AssetManager assets;

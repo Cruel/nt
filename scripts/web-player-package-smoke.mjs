@@ -159,13 +159,25 @@ try {
     });
     const pageErrors = [];
     const consoleErrors = [];
+    const profileErrors = [];
     page.on('pageerror', (error) => pageErrors.push(String(error)));
     page.on('crash', () => pageErrors.push('Browser page crashed'));
     page.on('console', (message) => {
-      if (message.type() === 'error' ||
-          (options.profilePersistence &&
-            /(?:^|\n)(?:ERROR|CRITICAL|FATAL):|player\.web_storage_sync_failed/.test(message.text())))
-        consoleErrors.push(message.text());
+      const line = message.text();
+      const nativeFailure = /(?:^|\n)(?:ERROR|CRITICAL|FATAL):|player\.web_storage_sync_failed|Aborted\(|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed/i.test(line);
+      if (message.type() === 'error' || (options.profilePersistence && nativeFailure))
+        consoleErrors.push(line);
+      if (options.profilePersistence) {
+        // Emscripten routes ordinary native stderr logs through console.error.
+        // Judge those by native severity, but still reject actual JS errors.
+        // The unfinalized template deliberately has no target license index.
+        const optional404 = /404 \(Not Found\)/.test(line) &&
+          /\/(?:assets\/system\/licenses\/index\.json|favicon\.ico)(?:$|[?#])/.test(message.location().url);
+        const nativeLog = /^(?:\[[^\]\n]+\]|(?:DEBUG|INFO|WARNING):)/.test(line);
+        if (nativeFailure || (message.type() === 'error' && !optional404 && !nativeLog &&
+            !line.includes('AudioContext was not allowed')))
+          profileErrors.push(line);
+      }
     });
     await page.addInitScript(({ videoSmoke, startViaTitle, alphaSmoke, fixtureDTextures }) => {
       globalThis.__novelteaStartViaTitle = startViaTitle;
@@ -510,11 +522,10 @@ try {
       throw new Error(`game.ntpkg request count was ${requests.get('/game.ntpkg') || 0}`);
     }
     if (pageErrors.length > 0) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
-    const relevantConsoleErrors = consoleErrors.filter((line) =>
+    const relevantConsoleErrors = options.profilePersistence ? profileErrors : consoleErrors.filter((line) =>
       !line.includes('favicon.ico') &&
       !line.includes('AudioContext was not allowed') &&
-      (options.profilePersistence ||
-        /(?:Aborted|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed)/i.test(line)));
+      /(?:Aborted|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed)/i.test(line));
     if (relevantConsoleErrors.length > 0) {
       throw new Error(`console errors: ${relevantConsoleErrors.join(' | ')}`);
     }

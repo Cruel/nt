@@ -2965,12 +2965,17 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
     }
-    const bool externally_paused =
-        std::any_of(m_effective_gameplay_pause.active_sources.begin(),
-                    m_effective_gameplay_pause.active_sources.end(),
-                    [](const core::GameplayPauseSource& source) {
-                        return source.kind != core::GameplayPauseSourceKind::ExplicitSession;
-                    });
+    // The stopped Title's modal layout is removed only after Start succeeds.
+    // Do not let that layout pause deadlock the lifecycle transition. Host
+    // suspension, explicit pause and ordinary gameplay inputs still gate.
+    const bool starting = !m_running && std::holds_alternative<core::StartRuntimeInput>(input);
+    const bool externally_paused = std::any_of(
+        m_effective_gameplay_pause.active_sources.begin(),
+        m_effective_gameplay_pause.active_sources.end(),
+        [starting](const core::GameplayPauseSource& source) {
+            return source.kind != core::GameplayPauseSourceKind::ExplicitSession &&
+                   !(starting && source.kind == core::GameplayPauseSourceKind::MountedLayout);
+        });
     if ((m_kernel->state().gameplay_paused() || externally_paused) &&
         is_gameplay_advancement(input)) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;

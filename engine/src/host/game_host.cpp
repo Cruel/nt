@@ -710,14 +710,29 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         return core::Result<void, core::Diagnostics>::success();
     };
 
-    auto started = dispatch_candidate(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    // Title is not a speculative playthrough. Advancing the entrypoint here
+    // would consume gameplay effects and mandatory presentation work even
+    // though the prepared Profile transaction is subsequently discarded.
+    const bool title_only = request.load_title_screen && request.stop_runtime_after_load;
+    auto started = [&]() -> core::Result<void, core::Diagnostics> {
+        if (!title_only)
+            return dispatch_candidate(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+        auto initial = candidate->session().publish_initial_state();
+        if (!initial.diagnostics.empty() ||
+            initial.disposition == runtime::RuntimeInputDisposition::Failed)
+            return core::Result<void, core::Diagnostics>::failure(std::move(initial.diagnostics));
+        candidate_presentation_predecessor = std::move(initial.presentation_predecessor);
+        *candidate_publication = std::move(initial.publication);
+        candidate_events = std::move(initial.events);
+        return core::Result<void, core::Diagnostics>::success();
+    }();
     if (!started) {
         candidate.reset();
         candidate_presentation.reset();
         restore_project_mounts();
         return started;
     }
-    if (request.stop_runtime_after_load) {
+    if (request.stop_runtime_after_load && !title_only) {
         auto stopped = dispatch_candidate(core::RuntimeInputMessage{core::StopRuntimeInput{}});
         if (!stopped) {
             candidate.reset();
@@ -1626,6 +1641,7 @@ runtime::RuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGenerat
         result.diagnostics = one(
             {.code = "host.runtime_input_blocked_by_mandatory_assets",
              .message = "Runtime input is blocked until mandatory publication assets are ready"});
+        retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, result.diagnostics);
         return result;
     }
     if (!m_running_game) {
@@ -1698,6 +1714,13 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
     auto& session = m_running_game->session();
     const auto before_rollback = session.presentation_rollback_serial();
     auto runtime_result = session.dispatch(input);
+    if (is_start_input(input) &&
+        runtime_result.disposition == runtime::RuntimeInputDisposition::Unhandled) {
+        runtime_result.disposition = runtime::RuntimeInputDisposition::Failed;
+        runtime_result.diagnostics.push_back(
+            {.code = "host.runtime_start_unhandled",
+             .message = "The stopped runtime cannot start while gameplay admission is blocked."});
+    }
     const bool discard_controllers =
         session.presentation_rollback_serial() != before_rollback && bool(m_stage_controllers);
     if (discard_controllers)

@@ -259,7 +259,8 @@ TEST_CASE("system Layout workflow supports nested pause settings confirmation an
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::RequestReturnToTitleShellCommand{}}));
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::ConfirmShellCommand{}}));
     CHECK(host.dispatched<core::ResetRuntimeInput>());
-    CHECK(host.dispatched<core::StopRuntimeInput>());
+    CHECK(std::get<core::ResetRuntimeInput>(host.inputs.back()).show_title);
+    CHECK_FALSE(host.dispatched<core::StopRuntimeInput>());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::Title);
     CHECK_FALSE(layouts.game_active());
 }
@@ -336,7 +337,8 @@ TEST_CASE("completed game returns directly to title without confirmation")
 
     REQUIRE(layouts.complete_game());
     CHECK(host.dispatched<core::ResetRuntimeInput>());
-    CHECK(host.dispatched<core::StopRuntimeInput>());
+    CHECK(std::get<core::ResetRuntimeInput>(host.inputs.back()).show_title);
+    CHECK_FALSE(host.dispatched<core::StopRuntimeInput>());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::Title);
     CHECK_FALSE(layouts.game_active());
 }

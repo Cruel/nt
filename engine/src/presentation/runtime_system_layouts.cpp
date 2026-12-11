@@ -343,8 +343,7 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::return_to_title()
     if (!cleared)
         return cleared;
     if (!m_host.dispatch_shell_runtime_input(
-            core::RuntimeInputMessage{core::ResetRuntimeInput{}}) ||
-        !m_host.dispatch_shell_runtime_input(core::RuntimeInputMessage{core::StopRuntimeInput{}}))
+            core::RuntimeInputMessage{core::ResetRuntimeInput{.show_title = true}}))
         return core::Result<void, core::Diagnostics>::failure(shell_diagnostic(
             "runtime_shell.return_to_title_failed", "Runtime rejected the return-to-title reset"));
     if (m_command_builder) {
