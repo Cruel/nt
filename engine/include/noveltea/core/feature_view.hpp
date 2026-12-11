@@ -166,6 +166,9 @@ struct InventoryView {
 
 struct TextLogView {
     std::vector<TextLogEntry> entries;
+    std::vector<std::uint64_t> jumpable_occurrences = {};
+    bool can_rollback = false;
+    bool can_rollforward = false;
 };
 
 struct MapLocationView {

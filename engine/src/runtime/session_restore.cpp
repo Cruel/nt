@@ -322,6 +322,14 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
     for (const auto& history : save.dialogue_choice_history)
         state->m_dialogue_choice_history.emplace_back(history.key, history.count);
     state->m_text_log = save.text_log;
+    // Legacy/disk checkpoints have no session-local identities. Structured
+    // timeline snapshots retain them, including gaps caused by clear().
+    for (auto& entry : state->m_text_log) {
+        if (entry.occurrence_id == 0)
+            entry.occurrence_id = state->m_next_text_log_occurrence_id++;
+        else
+            state->reserve_text_log_occurrence_ids(entry.occurrence_id + 1);
+    }
     state->m_play_time = save.play_time;
     state->m_random_state = save.random_state;
     state->m_gameplay_paused = false;

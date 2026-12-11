@@ -1,6 +1,7 @@
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -898,6 +899,41 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
         core::RuntimeShellCommand{core::RequestLoadShellSlotCommand{slot}});
 }
 
+bool RuntimeUiActionGateway::action_rollback(bool forward)
+{
+    if (!require_view() ||
+        !(forward ? view()->text_log.can_rollforward : view()->text_log.can_rollback))
+        return invalid("rollback.target_unavailable", "Rollback target is unavailable.");
+    return dispatch_input(forward ? core::RuntimeInputMessage{core::RollforwardInput{}}
+                                  : core::RuntimeInputMessage{core::RollbackInput{}});
+}
+
+bool RuntimeUiActionGateway::action_text_log_jump(std::string occurrence)
+{
+    std::uint64_t id = 0;
+    const auto parsed =
+        std::from_chars(occurrence.data(), occurrence.data() + occurrence.size(), id);
+    if (!require_view() || parsed.ec != std::errc{} ||
+        parsed.ptr != occurrence.data() + occurrence.size() || id == 0 ||
+        std::ranges::find(view()->text_log.jumpable_occurrences, id) ==
+            view()->text_log.jumpable_occurrences.end())
+        return invalid("rollback.target_unavailable", "Text Log visit is not jumpable.");
+    return dispatch_input(core::TextLogJumpInput{id});
+}
+
+bool RuntimeUiActionGateway::action_quicksave()
+{
+    return dispatch_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()});
+}
+
+bool RuntimeUiActionGateway::action_quickload()
+{
+    const auto* slot = shell_slot(core::TypedSaveSlotId::quicksave());
+    if (!slot || !slot->occupied)
+        return invalid("runtime_ui.invalid_load_slot", "Quicksave slot is not occupied");
+    return dispatch_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()});
+}
+
 void RuntimeUiActionGateway::install_lua_api()
 {
     if (!m_lua_state || (!m_input_sink && !m_static_initialization_failure))
@@ -915,6 +951,12 @@ void RuntimeUiActionGateway::install_lua_api()
     sol::table ui = lua.create_table();
 
     ui.set_function("continue", [this]() { return action_continue(); });
+    ui.set_function("rollback", [this]() { return action_rollback(); });
+    ui.set_function("rollforward", [this]() { return action_rollback(true); });
+    ui.set_function("text_log_jump",
+                    [this](std::string id) { return action_text_log_jump(std::move(id)); });
+    ui.set_function("quicksave", [this]() { return action_quicksave(); });
+    ui.set_function("quickload", [this]() { return action_quickload(); });
     ui.set_function("choose_scene",
                     [this](std::string text) { return action_choose("scene", std::move(text)); });
     ui.set_function("choose_dialogue", [this](std::string text) {

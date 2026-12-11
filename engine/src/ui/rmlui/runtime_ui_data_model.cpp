@@ -514,12 +514,16 @@ struct TextLogEntryProjection {
     std::string speaker_id;
     std::string text;
     std::string body_rml;
+    std::string occurrence_id;
+    bool jumpable = false;
     std::uint64_t get_sequence() { return sequence; }
     std::string get_kind() { return kind; }
     bool get_has_speaker() { return has_speaker; }
     std::string get_speaker_id() { return speaker_id; }
     std::string get_text() { return text; }
     std::string get_body_rml() { return body_rml; }
+    std::string get_occurrence_id() { return occurrence_id; }
+    bool get_jumpable() { return jumpable; }
 };
 
 // RmlUi data variables resolve the recursive PersistableValue at access time.
@@ -777,7 +781,11 @@ struct CommandBuilderProjection {
 
 struct TextLogProjection {
     std::vector<TextLogEntryProjection> entries;
+    bool can_rollback = false;
+    bool can_rollforward = false;
     std::vector<TextLogEntryProjection>& get_entries() { return entries; }
+    bool get_can_rollback() { return can_rollback; }
+    bool get_can_rollforward() { return can_rollforward; }
 };
 
 struct GameplayProjection {
@@ -1148,7 +1156,9 @@ struct RuntimeUiDataModel::Impl {
             c, NT_MEMBER(TextLogEntryProjection, sequence), NT_MEMBER(TextLogEntryProjection, kind),
             NT_MEMBER(TextLogEntryProjection, has_speaker),
             NT_MEMBER(TextLogEntryProjection, speaker_id), NT_MEMBER(TextLogEntryProjection, text),
-            NT_MEMBER(TextLogEntryProjection, body_rml));
+            NT_MEMBER(TextLogEntryProjection, body_rml),
+            NT_MEMBER(TextLogEntryProjection, occurrence_id),
+            NT_MEMBER(TextLogEntryProjection, jumpable));
         ok &= c.RegisterCustomDataVariableDefinition<core::PersistableValue>(
             Rml::MakeUnique<DialogueMetaDefinition>(Rml::DataVariableType::Struct));
         ok &= register_struct<DialogueWindowEntryProjection>(
@@ -1235,7 +1245,9 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(CommandBuilderProjection, focused_slot),
             NT_MEMBER(CommandBuilderProjection, complete),
             NT_MEMBER(CommandBuilderProjection, watched));
-        ok &= register_struct<TextLogProjection>(c, NT_MEMBER(TextLogProjection, entries));
+        ok &= register_struct<TextLogProjection>(c, NT_MEMBER(TextLogProjection, entries),
+                                                 NT_MEMBER(TextLogProjection, can_rollback),
+                                                 NT_MEMBER(TextLogProjection, can_rollforward));
         ok &= register_struct<DialogueProjection>(
             c, NT_MEMBER(DialogueProjection, available), NT_MEMBER(DialogueProjection, id),
             NT_MEMBER(DialogueProjection, foreground),
@@ -1509,6 +1521,21 @@ struct RuntimeUiDataModel::Impl {
             c.BindEventCallback("shell_save_slot", callback([this](const auto& args) {
                                     return gateway.action_save_slot(event_slot_number_arg(args, 0));
                                 }));
+        ok &= c.BindEventCallback(
+            "shell_rollback", callback([this](const auto&) { return gateway.action_rollback(); }));
+        ok &= c.BindEventCallback("shell_rollforward", callback([this](const auto&) {
+                                      return gateway.action_rollback(true);
+                                  }));
+        ok &= c.BindEventCallback("shell_text_log_jump", callback([this](const auto& args) {
+                                      return gateway.action_text_log_jump(
+                                          event_arg<std::string>(args, 0));
+                                  }));
+        ok &= c.BindEventCallback("shell_quicksave", callback([this](const auto&) {
+                                      return gateway.action_quicksave();
+                                  }));
+        ok &= c.BindEventCallback("shell_quickload", callback([this](const auto&) {
+                                      return gateway.action_quickload();
+                                  }));
         ok &=
             c.BindEventCallback("shell_load_slot", callback([this](const auto& args) {
                                     return gateway.action_load_slot(event_arg<std::string>(args, 0),
@@ -1961,12 +1988,17 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
             projected.offers.push_back(offer.verb.text());
         out.command_builder.watched.push_back(std::move(projected));
     }
+    out.text_log.can_rollback = view.text_log.can_rollback;
+    out.text_log.can_rollforward = view.text_log.can_rollforward;
     for (std::size_t i = 0; i < view.text_log.entries.size(); ++i) {
         const auto& entry = view.text_log.entries[i];
         out.text_log.entries.push_back(
             {static_cast<std::uint64_t>(i), text_log_kind(entry.kind), entry.speaker.has_value(),
              entry.speaker ? entry.speaker->text() : std::string{}, entry.text,
-             static_text_body_rml(entry.markup, entry.text, m_impl->license_assets)});
+             static_text_body_rml(entry.markup, entry.text, m_impl->license_assets),
+             std::to_string(entry.occurrence_id),
+             std::ranges::find(view.text_log.jumpable_occurrences, entry.occurrence_id) !=
+                 view.text_log.jumpable_occurrences.end()});
     }
     m_impl->dirty_all();
 }

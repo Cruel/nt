@@ -82,6 +82,10 @@ public:
     prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocationPort& scripts,
                            PresentationRuntimePort& presentation);
     [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+    prepare_rollback_candidate(const core::RuntimeInputMessage& input,
+                               ScriptInvocationPort& scripts,
+                               PresentationRuntimePort& presentation);
+    [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
     prepare_profile_title_candidate(ScriptInvocationPort& scripts,
                                     PresentationRuntimePort& presentation,
                                     core::TypedSaveSlotStore& saves, RuntimeProfileContext profile);

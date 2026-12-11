@@ -3,6 +3,8 @@
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 
+#include <algorithm>
+
 namespace noveltea::runtime {
 namespace {
 
@@ -245,6 +247,9 @@ RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocat
     if (!restored)
         return restored;
     auto& candidate = *restored.value();
+    // IDs from discarded future branches must never be reused.
+    candidate.m_kernel->state().reserve_text_log_occurrence_ids(
+        m_kernel->state().next_text_log_occurrence_id());
     const auto& state = candidate.presentation_state();
     if (!state.flow_stack().empty()) {
         const auto* frame = std::get_if<core::SceneFrame>(&state.flow_stack().back());
@@ -254,6 +259,41 @@ RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocat
     }
     candidate.m_checkpoint_service.adopt_rollback_history(std::move(*timeline), state);
     return restored;
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeSession::rollback_target(const core::RuntimeInputMessage& input) const noexcept
+{
+    if (!m_running || !m_checkpoint_service.readiness().can_capture() ||
+        m_pending_operation_publication || m_kernel->room_precommit_active() ||
+        m_kernel->pending_presentation_operation())
+        return nullptr;
+    const auto& history = m_checkpoint_service.rollback_history();
+    if (const auto* back = std::get_if<core::RollbackInput>(&input))
+        return history.backward_target(back->steps);
+    if (const auto* forward = std::get_if<core::RollforwardInput>(&input))
+        return history.forward_target(forward->steps);
+    if (const auto* jump = std::get_if<core::TextLogJumpInput>(&input)) {
+        if (!std::ranges::any_of(m_kernel->state().text_log(), [&](const auto& entry) {
+                return entry.occurrence_id == jump->occurrence_id;
+            }))
+            return nullptr;
+        return history.text_log_target(jump->occurrence_id);
+    }
+    return nullptr;
+}
+
+void RuntimeSession::project_rollback_availability(core::TypedRuntimeUIViewState& view) const
+{
+    view.text_log.can_rollback = rollback_target(core::RollbackInput{}) != nullptr;
+    view.text_log.can_rollforward = rollback_target(core::RollforwardInput{}) != nullptr;
+    view.text_log.jumpable_occurrences.clear();
+    if (!view.text_log.can_rollback)
+        return;
+    const auto& history = m_checkpoint_service.rollback_history();
+    for (const auto& row : view.text_log.entries)
+        if (history.text_log_target(row.occurrence_id))
+            view.text_log.jumpable_occurrences.push_back(row.occurrence_id);
 }
 
 } // namespace noveltea::runtime

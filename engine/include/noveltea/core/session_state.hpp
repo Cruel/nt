@@ -192,6 +192,7 @@ protected:
     std::vector<std::pair<DialogueLineHistoryKey, std::uint64_t>> m_dialogue_line_history;
     std::vector<std::pair<DialogueChoiceHistoryKey, std::uint64_t>> m_dialogue_choice_history;
     std::vector<TextLogEntry> m_text_log;
+    std::uint64_t m_next_text_log_occurrence_id = 1;
 };
 
 class TimeState {
@@ -517,6 +518,15 @@ public:
     [[nodiscard]] Result<void, Diagnostics> append_text_log(const CompiledProject& project,
                                                             TextLogEntry entry);
     void clear_text_log() noexcept { m_text_log.clear(); }
+    [[nodiscard]] std::uint64_t next_text_log_occurrence_id() const noexcept
+    {
+        return m_next_text_log_occurrence_id;
+    }
+    void reserve_text_log_occurrence_ids(std::uint64_t next) noexcept
+    {
+        if (next > m_next_text_log_occurrence_id)
+            m_next_text_log_occurrence_id = next;
+    }
 
     [[nodiscard]] const std::vector<DesiredMountedStage>& desired_mounted_stages() const noexcept
     {

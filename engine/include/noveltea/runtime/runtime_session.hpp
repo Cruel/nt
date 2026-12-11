@@ -56,6 +56,9 @@ public:
     prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
                                PresentationRuntimePort& presentation,
                                core::TypedSaveSlotStore& saves) const;
+    [[nodiscard]] const RuntimeRollbackHistory::Entry*
+    rollback_target(const core::RuntimeInputMessage& input) const noexcept;
+    void project_rollback_availability(core::TypedRuntimeUIViewState& view) const;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
     [[nodiscard]] const core::PlayerProfileState& profile_state() const noexcept

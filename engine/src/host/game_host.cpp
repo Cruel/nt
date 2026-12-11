@@ -33,10 +33,17 @@ bool is_stop_input(const core::RuntimeInputMessage& input) noexcept
     return std::holds_alternative<core::StopRuntimeInput>(input);
 }
 
+bool is_rollback_request(const core::RuntimeInputMessage& input) noexcept
+{
+    return std::holds_alternative<core::RollbackInput>(input) ||
+           std::holds_alternative<core::RollforwardInput>(input) ||
+           std::holds_alternative<core::TextLogJumpInput>(input);
+}
+
 bool replaces_runtime_generation(const core::RuntimeInputMessage& input) noexcept
 {
     return std::holds_alternative<core::ResetRuntimeInput>(input) ||
-           std::holds_alternative<core::LoadRuntimeInput>(input);
+           std::holds_alternative<core::LoadRuntimeInput>(input) || is_rollback_request(input);
 }
 
 runtime::RuntimeDispatchResult failed_runtime_replacement(core::Diagnostics diagnostics)
@@ -386,7 +393,8 @@ public:
     {
         // Pointer refresh and playback callbacks without an outer SDL capture
         // cannot replace documents inside the RmlUi context traversal.
-        if (std::holds_alternative<core::LayoutProfileEventInput>(input)) {
+        if (std::holds_alternative<core::LayoutProfileEventInput>(input) ||
+            is_rollback_request(input)) {
             if (!m_host.accepts(m_generation))
                 return false;
             m_host.enqueue_runtime_input(m_generation, m_host.backend_generation(),
@@ -962,6 +970,9 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
     if (reset)
         return m_running_game->prepare_reset_candidate(*reset, candidate_scripts,
                                                        candidate_presentation);
+    if (is_rollback_request(input))
+        return m_running_game->prepare_rollback_candidate(input, candidate_scripts,
+                                                          candidate_presentation);
     return m_running_game->prepare_load_candidate(std::get<core::LoadRuntimeInput>(input).slot,
                                                   candidate_scripts, candidate_presentation);
 }
@@ -975,6 +986,9 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
             one({.code = "host.runtime_replacement_without_game",
                  .message = "Runtime replacement requires an active running game"}));
     }
+    if (is_rollback_request(input) && !m_running_game->session().rollback_target(input))
+        return failed_runtime_replacement(one(
+            {.code = "rollback.target_unavailable", .message = "Rollback target is unavailable."}));
 
     CandidateScriptDebugBuffer candidate_debug(m_dependencies.script_debug_sink,
                                                m_dependencies.candidate_script_debug_sink);
@@ -2080,6 +2094,27 @@ void GameHost::enqueue_runtime_input(GameSessionGeneration session_generation,
                                      BackendGeneration backend_generation,
                                      core::RuntimeInputMessage input)
 {
+    if (!m_pending_runtime_inputs.empty()) {
+        auto& previous = m_pending_runtime_inputs.back();
+        if (previous.session_generation == session_generation &&
+            previous.backend_generation == backend_generation) {
+            const auto combine = [&]<class T>() {
+                auto* queued = std::get_if<T>(&previous.input);
+                const auto* next = std::get_if<T>(&input);
+                if (!queued || !next)
+                    return false;
+                // No request can traverse more than the engine history cap.
+                constexpr auto cap = core::compiled::RollbackSettings::max_steps_cap;
+                queued->steps =
+                    std::min<std::size_t>(cap, std::min<std::size_t>(cap, queued->steps) +
+                                                   std::min<std::size_t>(cap, next->steps));
+                return true;
+            };
+            if (combine.template operator()<core::RollbackInput>() ||
+                combine.template operator()<core::RollforwardInput>())
+                return;
+        }
+    }
     m_pending_runtime_inputs.push_back({session_generation, backend_generation, std::move(input)});
 }
 

@@ -2845,6 +2845,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     const bool checkpoint_observation_changed =
         !m_last_checkpoint_observation || *m_last_checkpoint_observation != checkpoint_observation;
     if (result.publication) {
+        project_rollback_availability(result.publication->gameplay_ui);
         result.publication->observations.values.emplace_back(checkpoint_observation);
         m_current_publication = *result.publication;
     }
@@ -2909,6 +2910,7 @@ RuntimeDispatchResult RuntimeSession::publish_initial_state()
     const bool checkpoint_observation_changed =
         !m_last_checkpoint_observation || *m_last_checkpoint_observation != checkpoint_observation;
     if (result.publication) {
+        project_rollback_availability(result.publication->gameplay_ui);
         result.publication->observations.values.emplace_back(checkpoint_observation);
         m_current_publication = *result.publication;
     }
@@ -4233,6 +4235,14 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                 } else if constexpr (std::is_same_v<T, core::LoadRuntimeInput>) {
                     m_command_builder.reset();
                     m_session_replacement_request = core::RuntimeInputMessage{value};
+                } else if constexpr (std::is_same_v<T, core::RollbackInput> ||
+                                     std::is_same_v<T, core::RollforwardInput> ||
+                                     std::is_same_v<T, core::TextLogJumpInput>) {
+                    if (rollback_target(input))
+                        m_session_replacement_request = input;
+                    else
+                        result.diagnostics.push_back(diagnostic("rollback.target_unavailable",
+                                                                "Rollback target is unavailable."));
                 } else if constexpr (std::is_same_v<T, core::BeginPlaybackInput>) {
                     m_profile.begin_recording();
                     m_playback = true;

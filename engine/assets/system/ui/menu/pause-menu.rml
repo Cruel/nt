@@ -12,6 +12,10 @@
                 <button id="nt-pause-resume" data-event-click="shell_resume()"><nt-tr key="noveltea.shell.resume"/></button>
                 <button id="nt-pause-save" data-event-click="shell_open_save()"><nt-tr key="noveltea.shell.save"/></button>
                 <button id="nt-pause-load" data-event-click="shell_open_load()"><nt-tr key="noveltea.shell.load"/></button>
+                <button data-event-click="shell_quicksave()"><nt-tr key="noveltea.shell.quicksave"/></button>
+                <button data-for="slot : shell.save_slots" data-if="slot.kind == 'quicksave' &amp;&amp; slot.occupied" data-event-click="shell_quickload()"><nt-tr key="noveltea.shell.quickload"/></button>
+                <button data-if="gameplay.text_log.can_rollback" data-event-click="shell_rollback()"><nt-tr key="noveltea.shell.rollback"/></button>
+                <button data-if="gameplay.text_log.can_rollforward" data-event-click="shell_rollforward()"><nt-tr key="noveltea.shell.rollforward"/></button>
                 <button id="nt-pause-text-log" data-event-click="shell_open_text_log()"><nt-tr key="noveltea.shell.text_log"/></button>
                 <button id="nt-pause-settings" data-event-click="shell_open_settings()"><nt-tr key="noveltea.shell.settings"/></button>
                 <button id="nt-pause-licenses" data-event-click="shell_open_licenses()"><nt-tr key="noveltea.shell.licenses"/></button>

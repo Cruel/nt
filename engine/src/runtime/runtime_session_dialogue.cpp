@@ -524,9 +524,11 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
         project_publication(work, result);
     core::append_diagnostics(result.diagnostics, settle_transaction());
     result.events = std::move(work.events);
-    if (result.publication)
+    if (result.publication) {
+        project_rollback_availability(result.publication->gameplay_ui);
         result.publication->observations.values.emplace_back(
             m_checkpoint_service.observation(m_kernel->state()));
+    }
     if (!result.diagnostics.empty()) {
         m_runtime_locale = previous_locale;
         m_scripts.set_runtime_locale(m_runtime_locale);

@@ -3209,6 +3209,76 @@ TEST_CASE("Stage Controller cursor authority is disposable and subordinate to Ru
     CHECK(inspect().source != "stage-controller");
 }
 
+TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidate timeline",
+          "[rollback]")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    const auto fixture = navigable_compiled_project_fixture();
+    project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-rollback");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = nullptr,
+                   .script_certifier = scripts,
+                   .diagnostic_sink = {}});
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/navigable.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    const auto north = core::RoomExitId::create("north-exit");
+    const auto south = core::RoomExitId::create("south-exit");
+    REQUIRE(north);
+    REQUIRE(south);
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{north.value()}).accepted());
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{south.value()}).accepted());
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{north.value()}).accepted());
+    const auto generation = host.session_generation();
+    REQUIRE(
+        host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+        3);
+    system_layout_host.fail_next_mount = true;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{2}).accepted());
+    CHECK(host.session_generation() == generation);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          3);
+    host.enqueue_runtime_input(core::RollbackInput{});
+    host.enqueue_runtime_input(core::RollbackInput{});
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK(host.session_generation().number() == generation.number() + 1);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          2);
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    REQUIRE(host.submit_runtime_input(core::RollforwardInput{100}).accepted());
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          0);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+    REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          0);
+}
+
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")
 {
     assets::AssetManager assets;

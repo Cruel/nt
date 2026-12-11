@@ -492,6 +492,36 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
 }
 
 core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+RunningGame::prepare_rollback_candidate(const core::RuntimeInputMessage& input,
+                                        ScriptInvocationPort& scripts,
+                                        PresentationRuntimePort& presentation)
+{
+    const auto* target = m_session->rollback_target(input);
+    if (!target || !m_saves)
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            {{.code = "rollback.target_unavailable",
+              .message = "Rollback target is unavailable at the current runtime boundary."}});
+    auto session =
+        m_session->prepare_rollback_candidate(target->id, scripts, presentation, *m_saves);
+    if (!session)
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            std::move(session).error());
+    auto initial = (*session.value_if())->publish_initial_state();
+    if (initial.disposition == RuntimeInputDisposition::Failed || !initial.publication) {
+        auto diagnostics = std::move(initial.diagnostics);
+        if (diagnostics.empty())
+            diagnostics.push_back(
+                {.code = "rollback.candidate_publication_failed",
+                 .message = "Rollback candidate did not publish restored state."});
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            std::move(diagnostics));
+    }
+    return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
+        std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
+            &scripts, std::move(*session.value_if()), std::move(initial), m_startup_context)));
+}
+
+core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
 RunningGame::prepare_profile_title_candidate(ScriptInvocationPort& scripts,
                                              PresentationRuntimePort& presentation,
                                              core::TypedSaveSlotStore& saves,

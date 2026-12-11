@@ -2718,6 +2718,10 @@ Result<void, Diagnostics> SessionState::append_text_log(const CompiledProject& p
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.invalid_text_log_entry",
                           "Text-log entry contains an invalid typed reference"));
+    if (m_next_text_log_occurrence_id == std::numeric_limits<std::uint64_t>::max())
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.text_log_occurrence_overflow", "Text log identity exhausted"));
+    entry.occurrence_id = m_next_text_log_occurrence_id++;
     m_text_log.push_back(std::move(entry));
     return Result<void, Diagnostics>::success();
 }

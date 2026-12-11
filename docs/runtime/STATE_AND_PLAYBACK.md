@@ -170,8 +170,11 @@ a target clamps the requested distance to the available depth. Candidate hydrati
 forks the timeline without changing the source session, so rejection cannot consume
 history. Admitting a new branch drops the forward entries. The timeline uses an
 entry-count limit and a combined accounted-byte limit, with oldest-first eviction.
-The initial accounting uses four times the encoded checkpoint size plus fixed
-snapshot overhead as a deterministic proxy, not a measurement of heap residency.
+Accounting walks structured snapshot allocations, including vector and string
+capacity, map nodes, nested values and the entry's ownership overhead. It
+conservatively charges inline string capacity and estimated allocator/node
+overhead rather than measuring whole-process heap residency. Capture shares
+the ordinary retained save projection when both are promoted together.
 It skips an individually oversized entry and reports a warning.
 
 Rollback capture reuses checkpoint readiness and admits settled dialogue/scene
@@ -195,6 +198,15 @@ Scene step. When the Line is presented or the Scene step executes, earlier
 history is cleared; the next settled checkpoint becomes the new earliest
 rollback target. A conditionally skipped step or a skipped show-once Line
 does not execute its barrier. Omission and `false` have identical behavior.
+
+Text Log rows have monotonic, session-local occurrence IDs, preserved in
+structured timeline snapshots and never reused after divergence. Disk Load
+creates a new timeline and reassigns IDs to its loaded log. A row is jumpable
+only when its exact interactive line checkpoint remains behind the live
+cursor; immediate text, notifications and rows without a retained visit do
+not alias unrelated checkpoints. The runtime UI exposes rollback/rollforward
+availability and exact visit jumps, and the host combines adjacent queued
+requests in the same direction before candidate Hydration.
 
 The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
 is distinct from autosave and every numbered manual slot. Typed save/load inputs

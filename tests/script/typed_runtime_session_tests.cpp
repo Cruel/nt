@@ -3678,6 +3678,74 @@ TEST_CASE("disabled rollback does not disable the quicksave slot", "[rollback]")
     CHECK_FALSE(fixture.session->checkpoint_service().rollback_history().find(1));
 }
 
+TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted or divergent IDs",
+          "[rollback]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        document["settings"]["rollback"] = {{"maxSteps", 2}};
+        auto& opening = document["definitions"]["scenes"][1];
+        auto text = nlohmann::json{
+            {"id", "repeat"},
+            {"kind", "show-text"},
+            {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Repeat"}}}}},
+            {"speaker", nullptr},
+            {"autosaveSafePoint", false},
+            {"wait", "input"}};
+        auto branch = nlohmann::json{
+            {"id", "loop"},
+            {"kind", "conditional-branch"},
+            {"branches", nlohmann::json::array({{{"id", "again"},
+                                                 {"condition", {{"kind", "always"}}},
+                                                 {"targetInstructionId", "repeat"}}})},
+            {"fallbackInstructionId", "repeat"}};
+        opening["program"]["events"] = scene_events(nlohmann::json::array({text, branch}));
+        document["flowPrediction"] = nullptr;
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(dispatch_settled(*fixture.session, core::ContinueInput{}).diagnostics.empty());
+    const auto third = dispatch_settled(*fixture.session, core::ContinueInput{});
+    REQUIRE(third.diagnostics.empty());
+    REQUIRE(third.publication);
+    const auto& log = third.publication->gameplay_ui.text_log;
+    REQUIRE(log.entries.size() == 3);
+    CHECK(log.entries[0].text == log.entries[1].text);
+    CHECK(log.entries[0].occurrence_id == 1);
+    CHECK(log.entries[1].occurrence_id == 2);
+    CHECK(log.entries[2].occurrence_id == 3);
+    CHECK(log.jumpable_occurrences == std::vector<std::uint64_t>{2});
+    CHECK(log.can_rollback);
+    CHECK_FALSE(log.can_rollforward);
+    CHECK_FALSE(fixture.session->rollback_target(core::TextLogJumpInput{1}));
+    CHECK_FALSE(fixture.session->rollback_target(core::TextLogJumpInput{3}));
+    const auto* target = fixture.session->rollback_target(core::TextLogJumpInput{2});
+    REQUIRE(target);
+    CHECK(target->id == 2);
+    ScriptRuntime candidate_runtime;
+    REQUIRE(candidate_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(candidate_runtime, fixture.project);
+    RecordingScriptPort candidate_scripts{candidate_runtime};
+    FakePresentationRuntime candidate_presentation;
+    auto candidate = fixture.session->prepare_rollback_candidate(
+        target->id, candidate_scripts, candidate_presentation, fixture.saves);
+    REQUIRE(candidate);
+    const auto initial = candidate.value()->publish_initial_state();
+    REQUIRE(initial.diagnostics.empty());
+    REQUIRE(initial.publication);
+    const auto& restored = initial.publication->gameplay_ui.text_log;
+    REQUIRE(restored.entries.size() == 2);
+    CHECK(restored.entries.back().occurrence_id == 2);
+    CHECK(restored.can_rollforward);
+    REQUIRE(candidate.value()->rollback_target(core::RollforwardInput{100}));
+    CHECK(candidate.value()->rollback_target(core::RollforwardInput{100})->id == 3);
+    const auto diverged = dispatch_settled(*candidate.value(), core::ContinueInput{});
+    REQUIRE(diverged.diagnostics.empty());
+    REQUIRE(diverged.publication);
+    CHECK(diverged.publication->gameplay_ui.text_log.entries.back().occurrence_id == 4);
+    CHECK_FALSE(diverged.publication->gameplay_ui.text_log.can_rollforward);
+    CHECK_FALSE(candidate.value()->checkpoint_service().rollback_history().find(3));
+    CHECK(fixture.session->checkpoint_service().rollback_history().find(3));
+}
+
 TEST_CASE("Gameplay Lua rollback barrier clears history at the next settled wait", "[rollback]")
 {
     Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {

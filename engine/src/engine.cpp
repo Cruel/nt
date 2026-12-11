@@ -3777,6 +3777,12 @@ void Engine::Impl::handle_events()
                 m_preview_host.route_focused_runtime_input(input);
                 continue;
             }
+            if (std::holds_alternative<core::RollbackInput>(input) ||
+                std::holds_alternative<core::RollforwardInput>(input) ||
+                std::holds_alternative<core::TextLogJumpInput>(input)) {
+                m_game_host.enqueue_runtime_input(input);
+                continue;
+            }
             auto dispatched = m_game_host.submit_runtime_input(input);
             if (!dispatched.accepted()) {
                 const std::string input_name = std::visit(

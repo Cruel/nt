@@ -611,6 +611,8 @@ struct TextLogEntry {
     std::string text;
     TextMarkup markup = TextMarkup::Plain;
     std::optional<CapturedMessageOccurrence> localized_message;
+    // Session-local identity; disk saves deliberately omit it.
+    std::uint64_t occurrence_id = 0;
 };
 
 struct PresentedTextState {

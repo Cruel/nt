@@ -14,8 +14,11 @@
                      data-attr-data-sequence="entry.sequence" data-attr-data-kind="entry.kind">
                     <span class="nt-text-log__speaker" data-if="entry.has_speaker">{{ entry.speaker_id }}</span>
                     <div class="nt-text-log__body" data-rml="entry.body_rml"></div>
+                    <button data-if="entry.jumpable" data-event-click="shell_text_log_jump(entry.occurrence_id)"><nt-tr key="noveltea.text_log.jump"/></button>
                 </div>
             </div>
+            <button data-if="gameplay.text_log.can_rollback" data-event-click="shell_rollback()"><nt-tr key="noveltea.shell.rollback"/></button>
+            <button data-if="gameplay.text_log.can_rollforward" data-event-click="shell_rollforward()"><nt-tr key="noveltea.shell.rollforward"/></button>
             <button data-event-click="shell_close()"><nt-tr key="noveltea.shell.back"/></button>
             <p id="nt-shell-status">{{ shell.status }}</p>
         </section>

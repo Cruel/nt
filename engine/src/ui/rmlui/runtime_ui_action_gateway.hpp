@@ -92,6 +92,10 @@ public:
     [[nodiscard]] CommandBuilderDraftSnapshot command_builder_draft() const;
     [[nodiscard]] bool action_save_slot(std::uint64_t number);
     [[nodiscard]] bool action_load_slot(std::string kind, std::uint64_t number);
+    [[nodiscard]] bool action_rollback(bool forward = false);
+    [[nodiscard]] bool action_text_log_jump(std::string occurrence);
+    [[nodiscard]] bool action_quicksave();
+    [[nodiscard]] bool action_quickload();
 
     void begin_event_capture() noexcept;
     [[nodiscard]] RuntimeUiEventResult finish_event_capture() noexcept;

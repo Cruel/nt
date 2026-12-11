@@ -300,6 +300,35 @@ TEST_CASE("RuntimeUiActionGateway validates save and load actions against curren
     CHECK(sink.shell_commands == 4);
 }
 
+TEST_CASE("RuntimeUiActionGateway routes exact Text Log jumps and quick slots", "[rollback]")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    ui::rmlui::RuntimeUiActionGateway gateway(diagnostics);
+    RecordingRuntimeUiInputSink sink;
+    gateway.bind_input_sink(&sink);
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.text_log.can_rollback = true;
+    values.view.text_log.jumpable_occurrences = {9007199254740993ULL};
+    REQUIRE(gateway.apply(values));
+    CHECK(gateway.action_rollback());
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::holds_alternative<core::RollbackInput>(*sink.last_gameplay_input));
+    CHECK_FALSE(gateway.action_rollback(true));
+    CHECK_FALSE(gateway.action_text_log_jump("1"));
+    CHECK(gateway.action_text_log_jump("9007199254740993"));
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::get<core::TextLogJumpInput>(*sink.last_gameplay_input).occurrence_id ==
+          9007199254740993ULL);
+    CHECK(gateway.action_quicksave());
+    CHECK(std::get<core::SaveRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
+    CHECK_FALSE(gateway.action_quickload());
+    gateway.set_shell_slots({{.slot = core::TypedSaveSlotId::quicksave(), .occupied = true}});
+    CHECK(gateway.action_quickload());
+    CHECK(std::get<core::LoadRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
+}
+
 TEST_CASE("RuntimeUiActionGateway does not expose Hotspot geometry as a Lua gameplay action")
 {
     noveltea::core::Diagnostics diagnostics;

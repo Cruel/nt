@@ -467,6 +467,16 @@ struct LoadRuntimeInput {
     TypedSaveSlotId slot;
     auto operator<=>(const LoadRuntimeInput&) const = default;
 };
+
+struct RollbackInput {
+    std::size_t steps = 1;
+};
+struct RollforwardInput {
+    std::size_t steps = 1;
+};
+struct TextLogJumpInput {
+    std::uint64_t occurrence_id;
+};
 struct BeginPlaybackInput {
     auto operator<=>(const BeginPlaybackInput&) const = default;
 };
@@ -571,7 +581,7 @@ using RuntimeInputMessage = std::variant<
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
     CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput,
     CompleteStageActivityInput, MockStageActivityOutcomeInput, ReplayStageActivityOutcomeInput,
-    LayoutProfileEventInput>;
+    LayoutProfileEventInput, RollbackInput, RollforwardInput, TextLogJumpInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

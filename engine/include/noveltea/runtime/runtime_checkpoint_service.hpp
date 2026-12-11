@@ -56,18 +56,21 @@ public:
         std::uint64_t id;
         std::shared_ptr<const core::SaveState> state;
         std::size_t accounted_bytes;
+        std::uint64_t text_log_occurrence_id = 0;
     };
 
     explicit RuntimeRollbackHistory(RollbackHistoryLimits limits = {}) noexcept : m_limits(limits)
     {
     }
-    [[nodiscard]] bool capture(core::SaveState state, std::size_t accounted_bytes);
+    [[nodiscard]] bool capture(core::SaveState state, std::size_t accounted_bytes,
+                               std::uint64_t text_log_occurrence_id = 0);
     [[nodiscard]] std::size_t backward_depth() const noexcept;
     [[nodiscard]] std::size_t forward_depth() const noexcept;
     [[nodiscard]] std::size_t retained_bytes() const noexcept { return m_retained_bytes; }
     [[nodiscard]] const Entry* backward_target(std::size_t steps) const noexcept;
     [[nodiscard]] const Entry* forward_target(std::size_t steps) const noexcept;
     [[nodiscard]] const Entry* find(std::uint64_t id) const noexcept;
+    [[nodiscard]] const Entry* text_log_target(std::uint64_t occurrence_id) const noexcept;
     // Prepare a candidate-local timeline. The source remains unchanged until
     // the caller admits the entire restored session.
     [[nodiscard]] std::optional<RuntimeRollbackHistory> fork_at(std::uint64_t id) const;
@@ -136,7 +139,8 @@ public:
     // this service never takes ownership of mutable runtime state or presentation backends.
     [[nodiscard]] core::Result<void, core::Diagnostics> publish_candidate(
         const core::SessionState& session,
-        std::optional<core::PresentationSnapshotRevision> presentation_revision = std::nullopt);
+        std::optional<core::PresentationSnapshotRevision> presentation_revision = std::nullopt,
+        std::optional<core::SaveState>* rollback_projection = nullptr);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     settle(const core::SessionState& session, const RuntimeCheckpointFacts& facts,
            RuntimeTransactionMutations mutations);
@@ -186,7 +190,8 @@ private:
     };
     [[nodiscard]] std::optional<RollbackBoundary>
     rollback_boundary(const core::SessionState& session) const;
-    void capture_rollback(const core::SessionState& session);
+    void capture_rollback(const core::SessionState& session,
+                          std::optional<core::SaveState> projection = std::nullopt);
     [[nodiscard]] core::Diagnostics
     validate_reconstructibility(const RuntimeCheckpointFacts& facts) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -226,6 +231,8 @@ private:
     std::optional<RollbackBoundary> m_last_rollback_boundary;
     std::optional<std::uint64_t> m_rollback_room_sequence;
     bool m_rollback_activity_active = false;
+    std::uint64_t m_last_log_occurrence = 0;
+    bool m_seed_loaded_rollback = false;
     core::Diagnostics m_rollback_diagnostics;
 };
 

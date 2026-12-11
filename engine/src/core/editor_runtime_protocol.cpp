@@ -1358,6 +1358,26 @@ decode_input_object(const nlohmann::json& document, const EditorRuntimeProtocolL
     auto success = [](RuntimeInputMessage message) {
         return Result<RuntimeInputMessage, Diagnostics>::success(std::move(message));
     };
+    if (*type == "rollback" || *type == "rollforward" || *type == "text-log-jump") {
+        const bool jump = *type == "text-log-jump";
+        const auto* field = jump ? "occurrenceId" : "steps";
+        exact_fields(*input, {"type", field}, diagnostics, path);
+        const auto found = input->find(field);
+        const auto number = found == input->end() ? (jump ? std::optional<std::uint64_t>{}
+                                                          : std::optional<std::uint64_t>{1})
+                                                  : nonnegative_integer(*found);
+        if (!number || *number == 0 || (!jump && *number > std::numeric_limits<std::size_t>::max()))
+            diagnostics.push_back(error("editor_protocol.invalid_rollback_target",
+                                        "Rollback target must be a positive integer.",
+                                        std::string(path) + "/" + field));
+        if (!diagnostics.empty())
+            return Result<RuntimeInputMessage, Diagnostics>::failure(std::move(diagnostics));
+        if (jump)
+            return success(TextLogJumpInput{*number});
+        if (*type == "rollback")
+            return success(RollbackInput{static_cast<std::size_t>(*number)});
+        return success(RollforwardInput{static_cast<std::size_t>(*number)});
+    }
     if (*type == "start" || *type == "stop" || *type == "reset" || *type == "continue" ||
         *type == "fast-forward" || *type == "clear-selection" || *type == "begin-playback" ||
         *type == "end-playback" || *type == "clear-playback" || *type == "undo-playback-step" ||
