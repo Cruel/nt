@@ -72,6 +72,59 @@ TEST_CASE("ActiveTextPresenter completion phase is independent of arbitrary RmlU
     CHECK(presenter.presentation_phase() == noveltea::core::ActiveTextPresentationPhase::Fade);
 }
 
+TEST_CASE("Live ActiveText attributes speech, honors pacing and clears replaced lines",
+          "[speech-signal]")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    const auto hero = core::CharacterId::create("hero").value();
+    const auto other = core::CharacterId::create("other").value();
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .line = core::PresentedTextState{.speaker = hero,
+                                         .text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                                         .markup = core::TextMarkup::ActiveText}};
+    view.can_continue = true;
+    const auto sample = [&](bool paused = false) {
+        core::SpeechSignalFrame frame;
+        presenter.append_speech_signal(frame, &view, paused);
+        return frame;
+    };
+    (void)presenter.advance(&view, .05F);
+    CHECK(sample().sample(hero).text_activity == 0); // Appearing, not Revealing.
+    (void)presenter.advance(&view, .15F);
+    auto frame = sample();
+    CHECK(frame.sample(hero).text_activity > 0);
+    CHECK(frame.sample(other).text_activity == 0);
+    CHECK(frame.sample().text_activity == frame.sample(hero).text_activity);
+    CHECK(sample(true).sample(hero).text_activity == 0);
+    // The semantic publication can change after the UI's last pacing tick.
+    view.dialogue->segment = core::DialogueSegmentId::create("next").value();
+    view.dialogue->line->speaker = other;
+    frame = sample();
+    CHECK(frame.sample(hero).hard_reset);
+    CHECK(frame.sample(other).hard_reset);
+    CHECK(frame.sample().text_activity == 0);
+    (void)presenter.advance(&view, .05F);
+    frame = sample();
+    CHECK(frame.sample(hero).hard_reset);
+    CHECK(frame.sample(other).hard_reset);
+    (void)presenter.advance(&view, .15F);
+    CHECK(sample().sample(other).text_activity > 0);
+    presenter.set_reveal_speed(core::InstantTextReveal{});
+    (void)presenter.advance(&view, 0);
+    CHECK(sample().sample(other).text_activity == 0);
+    presenter.reset_playback();
+    frame = sample();
+    CHECK(frame.sample(other).hard_reset);
+    CHECK_FALSE(sample().sample(other).hard_reset);
+}
+
 TEST_CASE("ActiveTextPresenter occurrence shader time freezes with the gameplay clock")
 {
     noveltea::core::Diagnostics diagnostics;

@@ -4,6 +4,7 @@ import {
   defaultSceneData,
   defaultSceneStep,
   sceneAssetRef,
+  sceneCharacterRef,
   sceneDataSchema,
   sceneDialogueRef,
   sceneStepDataSchema,
@@ -16,8 +17,68 @@ import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
 import { defaultInteractableInstanceData } from '../../shared/project-schema/authoring-interactables';
 import { buildScenePreviewDocumentData } from '../../shared/project-schema/scene-project';
 import { compileAudioFilterTarget } from '../../shared/project-schema/authoring-audio';
+import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
+import { assetDataFromImportMetadata } from '../../shared/project-schema/authoring-assets';
+import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
+import { sceneRecordSchema } from '../../shared/project-schema/authoring-records';
 
 describe('authoring scenes', () => {
+  it('preserves Voice speaker and opt-out through YAML and compiled lowering', () => {
+    const project = createAuthoringProject();
+    project.characters.hero = { id: 'hero', label: 'Hero', data: defaultCharacterData('Hero') };
+    project.assets.voice = {
+      id: 'voice',
+      label: 'Voice',
+      data: assetDataFromImportMetadata({
+        kind: 'audio',
+        projectRelativePath: 'assets/audio/voice.ogg',
+        extension: '.ogg',
+        byteSize: 10,
+        contentHash: 'voice-hash',
+        importedAt: '2026-01-01T00:00:00.000Z',
+        originalName: 'voice.ogg',
+        originalPath: '/tmp/voice.ogg',
+        imageMetadata: null,
+      }),
+    };
+    const data = defaultSceneData('Speech');
+    const cue = sceneStepDataSchema.parse({
+      ...defaultSceneStep('audio-cue'),
+      id: 'voice',
+      purpose: 'voice',
+      asset: sceneAssetRef('voice'),
+      causality: 'causal',
+      speaker: sceneCharacterRef('hero'),
+      speechSync: false,
+    });
+    data.events = [cue];
+    project.scenes.speech = { id: 'speech', label: 'Speech', data };
+    project.entrypoint = { kind: 'scene', id: 'speech' };
+    const record = project.scenes.speech;
+    expect(
+      sceneRecordSchema.parse(
+        decodeSparseRecordYaml('scenes', encodeSparseRecordYaml('scenes', record)),
+      ),
+    ).toEqual(record);
+    expect(validateSceneData(project, 'speech', record)).toEqual([]);
+    const result = compileAuthoringProjectValue(project);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.definitions.scenes[0]?.program.events[0]?.instruction).toMatchObject({
+      kind: 'audio-cue',
+      speaker: { kind: 'character', id: 'hero' },
+      speechSync: false,
+    });
+    record.data.events = [sceneStepDataSchema.parse({ ...cue, purpose: 'sound-effect' })];
+    expect(validateSceneData(project, 'speech', record)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ message: 'Speech options require Voice playback.' }),
+      ]),
+    );
+  });
   it('validates owner-qualified audio filters and canonical transition parameters', () => {
     const step = defaultSceneStep('audio-filter');
     const filter = { ...step, params: { cutoffHz: 800 }, fadeMs: 120 };

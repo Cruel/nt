@@ -97,7 +97,10 @@ speaker even when no Stage Slot currently contains that Character. Stage occurre
 derived from the resolved line speaker and `speakerSync`; configured Character speaking animation then
 uses the ordinary Character presentation machinery from `CHARACTER.md`.
 
-Voice is always a causal Dialogue-associated one-shot. Voice cues accept an optional nonnegative
+Voice is always a causal Dialogue-associated one-shot. Voice cues inherit the resolved line
+speaker (including a block's default speaker). Set `speechSync: false` on a bark or grunt to
+exclude it from Voice-based speaking and speech-reactive presentation; the cue's playback and
+completion policy are unchanged. Voice cues accept an optional nonnegative
 integer `startMs` initial playback offset; Sound Effect cues do not accept that field.
 Sound Effect cues choose causal or disposable
 one-shot behavior explicitly; awaited, synchronized, and play-on-skip Sound Effects must be causal.

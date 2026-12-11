@@ -228,6 +228,7 @@ describe('authoring dialogues schema', () => {
         gain: 0.8,
         pan: -0.2,
         waitForCompletion: true,
+        speechSync: false,
         skipBehavior: 'stop',
       },
       {

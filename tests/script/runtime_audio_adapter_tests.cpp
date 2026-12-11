@@ -490,6 +490,27 @@ TEST_CASE("Runtime speech signal selects eligible voices by speaker and clock", 
     CHECK_FALSE(frame.sample(alice).hard_reset);
     fake->stop(AudioVoiceHandle{third});
     CHECK_FALSE(adapter.take_speech_frame().sample().voice_active);
+
+    // Explicit stop is distinct from natural EOF. A fading/stale generation
+    // must immediately cease contributing to the sampled speech signal.
+    const auto retired = start(5, alice, Pause::Gameplay, true, .8F);
+    const auto remaining = start(6, bob, Pause::Unscaled, true, .2F);
+    REQUIRE(adapter.apply(core::AudioOperation{
+        .id = core::AudioOperationId::from_number(7),
+        .action = core::compiled::AudioAction::FadeOut,
+        .purpose = core::compiled::AudioPurpose::Voice,
+        .audio_owner = session_audio_owner(),
+        .fade = std::chrono::milliseconds{100},
+        .target = core::AudioPlaybackOperationTarget{core::AudioOperationId::from_number(5)}}));
+    fake->speech_levels[retired] = 1;
+    frame = adapter.take_speech_frame();
+    CHECK_FALSE(frame.sample(alice).voice_active);
+    CHECK(frame.sample(alice).hard_reset);
+    CHECK(frame.sample().hard_reset);
+    CHECK_FALSE(frame.sample(bob).hard_reset);
+    CHECK(frame.sample(bob).voice_rms == Catch::Approx(.2));
+    CHECK_FALSE(adapter.take_speech_frame().sample(alice).hard_reset);
+    fake->stop(AudioVoiceHandle{remaining});
     adapter.reset();
     frame = adapter.take_speech_frame();
     CHECK_FALSE(frame.sample().voice_active);

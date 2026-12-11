@@ -1941,6 +1941,11 @@ TEST_CASE("Speech-reactive Stage output holds gameplay clock and never changes p
          {},
          LayoutClockDomain::Gameplay,
          SpeechReactive{SpeechSyncMode::Auto, speaker, 0, 1, 0, 100, Vec3{20, 0, 0}}});
+    node.reactive_drivers.push_back(
+        {ReactiveProperty::Position,
+         {},
+         LayoutClockDomain::UnscaledPresentation,
+         SpeechReactive{SpeechSyncMode::Voice, {}, 0, 1, 0, 100, Vec3{0, 10, 0}}});
     const auto stage_id = id<StageId>("canvas");
     SpatialDefinitions definitions;
     definitions.stages.emplace(stage_id, Stage{stage_id,
@@ -1957,24 +1962,34 @@ TEST_CASE("Speech-reactive Stage output holds gameplay clock and never changes p
     const auto base_hit = backend.pick({20, 20});
     REQUIRE(base_hit);
     const auto base = backend.frame()->outputs.front().geometry.sprites.front().corners;
-    auto sample = [&](std::chrono::microseconds time, const SpeechSignalFrame& speech) {
+    auto sample = [&](std::chrono::microseconds gameplay, std::chrono::microseconds unscaled,
+                      const SpeechSignalFrame& speech) {
         core::RuntimeClockUpdate clock;
-        clock.gameplay_time = time;
-        clock.unscaled_presentation_time = time;
+        clock.gameplay_time = gameplay;
+        clock.unscaled_presentation_time = unscaled;
         const auto visual =
             backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, {}, speech);
         REQUIRE(visual);
-        return visual->outputs.front().geometry.sprites.front().corners[0].x - base[0].x;
+        const auto corner = visual->outputs.front().geometry.sprites.front().corners[0];
+        return Vec2{corner.x - base[0].x, corner.y - base[0].y};
     };
     SpeechSignalFrame speech;
     speech.include_voice(speaker, 1);
-    CHECK(sample(0ms, speech) == 0);
-    CHECK(sample(100ms, speech) == Catch::Approx(20));
-    CHECK(sample(100ms, {}) == Catch::Approx(20));
-    CHECK(sample(200ms, {}) == Catch::Approx(20 * std::exp(-1.0)));
+    CHECK(sample(0ms, 0ms, speech) == Vec2{});
+    const auto active = sample(100ms, 100ms, speech);
+    CHECK(active.x == Catch::Approx(20));
+    CHECK(active.y == Catch::Approx(10));
+    SpeechSignalFrame unscaled_voice;
+    unscaled_voice.include_voice(id<CharacterId>("bob"), .5);
+    const auto paused = sample(100ms, 200ms, unscaled_voice);
+    CHECK(paused.x == Catch::Approx(20));
+    CHECK(paused.y == Catch::Approx(5 + 5 * std::exp(-1.0)));
+    const auto eof = sample(200ms, 300ms, {});
+    CHECK(eof.x == Catch::Approx(20 * std::exp(-1.0)));
+    CHECK(eof.y == Catch::Approx(paused.y * std::exp(-1.0)));
     SpeechSignalFrame reset;
     reset.reset_speaker(speaker);
-    CHECK(sample(200ms, reset) == 0);
+    CHECK(sample(200ms, 300ms, reset) == Vec2{});
     CHECK(backend.pick({20, 20}) == base_hit);
     CHECK_FALSE(backend.pick({40, 20}));
     CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base);

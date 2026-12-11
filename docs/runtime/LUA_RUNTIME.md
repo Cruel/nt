@@ -553,7 +553,13 @@ this contract. Computed dynamic code and generated RML remain explicit unsupport
 Lua audio always uses compiled audio Asset IDs. Audio Purpose is independent from lifetime,
 ownership, pause policy, causality, and skip policy; the closed Purpose set is `music`, `ambience`,
 `voice`, `sound-effect`, and `ui-sound`. Transient playback options include `gain`, stereo `pan`,
-`fade_ms`, `pause_policy`, and `skip_behavior`. Persistent loops are desired state rather than a
+`fade_ms`, `pause_policy`, and `skip_behavior`. Voice playback also accepts `speaker`
+(an optional Character ID) and `speech_sync` (default true). For example,
+`audio.play("greeting", "voice", {speaker="hero"})` drives the hero's Voice-based speaking
+animation, and `speech_sync=false` excludes a bark or grunt from the speech meter without
+changing playback or its completion semantics. Unattributed Voice playback contributes only
+to global speech reactivity. The same options apply to `audio.play_and_wait`.
+Persistent loops are desired state rather than a
 transient `loop` option. Missing IDs, non-audio Assets, invalid Purpose/options, or unavailable
 backend execution return an explicit diagnostic and do not silently succeed.
 

@@ -18,6 +18,7 @@ import {
   roomStageSlotId,
   stageDataSchema,
   compositionDataSchema,
+  reactiveDriverSchema,
 } from '../../shared/project-schema/authoring-spatial';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -46,6 +47,58 @@ data:
 `;
 
 describe('spatial authoring source', () => {
+  it('round-trips speech reactivity and rejects invalid scalar and vector operands', () => {
+    const source = `id: speaking
+label: Speaking
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: portrait
+      reactiveDrivers:
+        - type: speech-reactive
+          property: position
+          source: auto
+          speaker: hero
+          threshold: 0.1
+          gain: 2
+          attackMs: 0
+          releaseMs: 200
+          amplitude: [4, -2, 0]
+`;
+    const record = stageRecordSchema.parse(decodeSparseRecordYaml('stages', source));
+    const driver = record.data.nodes[1]!.reactiveDrivers![0]!;
+    expect(driver).toMatchObject({
+      type: 'speech-reactive',
+      speaker: 'hero',
+      amplitude: [4, -2, 0],
+    });
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', record)),
+      ),
+    ).toEqual(record);
+    for (const fields of [
+      { source: 'always' },
+      { threshold: 0.951 },
+      { gain: 0 },
+      { gain: 17 },
+      { attackMs: 1001 },
+      { releaseMs: 2001 },
+      { amplitude: 1 },
+    ]) {
+      expect(reactiveDriverSchema.safeParse({ ...driver, ...fields }).success).toBe(false);
+    }
+    const scalar = {
+      ...driver,
+      property: 'materialParameter',
+      parameter: 'u_strength',
+      amplitude: -0.5,
+    };
+    expect(reactiveDriverSchema.safeParse(scalar).success).toBe(true);
+    expect(reactiveDriverSchema.safeParse({ ...scalar, amplitude: [1, 2, 3] }).success).toBe(false);
+  });
   it('round-trips Controller declarations and enforces activity ownership', () => {
     const record = stageRecordSchema.parse(
       decodeSparseRecordYaml(

@@ -371,7 +371,8 @@ void configure_scene_fast_forward_flow(nlohmann::json& document)
 }
 
 core::CompiledProject make_dialogue_cue_project(nlohmann::json cues, std::string source_name,
-                                                std::optional<std::string> active_text = {})
+                                                std::optional<std::string> active_text = {},
+                                                std::optional<std::string> default_speaker = {})
 {
     auto document = load_document("dialogue-program.json");
     for (auto& dialogue : document["definitions"]["dialogues"]) {
@@ -384,7 +385,9 @@ core::CompiledProject make_dialogue_cue_project(nlohmann::json cues, std::string
              nlohmann::json::array(
                  {{{"id", "start"},
                    {"kind", "sequence"},
-                   {"defaultSpeaker", nullptr},
+                   {"defaultSpeaker", default_speaker ? nlohmann::json{{"kind", "character"},
+                                                                       {"id", *default_speaker}}
+                                                      : nlohmann::json(nullptr)},
                    {"segments",
                     nlohmann::json::array({{{"id", "line"},
                                             {"kind", "line"},
@@ -8505,7 +8508,8 @@ TEST_CASE("semantic audio replay rebinds recorded completion and cancellation to
 }
 
 TEST_CASE(
-    "runtime Lua audio emits typed operations and awaited completion resumes exact invocation")
+    "runtime Lua audio emits typed operations and awaited completion resumes exact invocation",
+    "[speech-signal]")
 {
     Fixture immediate;
     REQUIRE(execute_session_lua(
@@ -8514,7 +8518,7 @@ TEST_CASE(
         "{fade_in_ms=10, fade_out_ms=20, gain=0.6, start_ms=120, "
         "loop_range={startMs=200,endMs=900}}); assert(ok and err == nil)\n"
         "ok, err = audio.play('audio-voice', 'voice', "
-        "{fade_ms=25, gain=0.5, start_ms=75}); assert(ok and err == nil)\n"
+        "{fade_ms=25, gain=0.5, start_ms=75, speaker='hero', speech_sync=false}); assert(ok and err == nil)\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=-1}))\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=1.5}))\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=math.huge}))\n"
@@ -8522,6 +8526,14 @@ TEST_CASE(
         "assert(not audio.set_music('audio-voice', {loop_range={startMs=900,endMs=200}}))\n"
         "assert(not audio.set_music('audio-voice', "
         "{loop_range={startMs=200,endMs=900,extra=true}}))\n"
+        "ok, err = audio.play('audio-voice', 'voice', {speaker='missing'}); assert(not ok and err "
+        "~= nil)\n"
+        "ok, err = audio.play('audio-voice', 'voice', {speaker=42}); assert(not ok and err ~= "
+        "nil)\n"
+        "ok, err = audio.play('audio-voice', 'voice', {speech_sync='false'}); assert(not ok and "
+        "err ~= nil)\n"
+        "ok, err = audio.play('audio-voice', 'sound-effect', {speaker='hero'}); assert(not ok and "
+        "err ~= nil)\n"
         "ok, err = audio.play('missing', 'voice'); assert(not ok and err ~= nil)\n"
         "ok, err = audio.play('image-main', 'voice'); assert(not ok and err ~= nil)\n"
         "ok, err = audio.play_ui('audio-voice'); assert(ok and err == nil)",
@@ -8572,6 +8584,8 @@ TEST_CASE(
     CHECK(immediate_operation->causality == core::compiled::AudioCausality::Causal);
     CHECK(immediate_operation->pause_policy == core::compiled::AudioPausePolicy::Gameplay);
     CHECK(immediate_operation->start_ms == 75);
+    CHECK(immediate_operation->speaker == make_id<core::CharacterIdTag>("hero"));
+    CHECK_FALSE(immediate_operation->speech_sync);
     CHECK_FALSE(immediate_operation->completion_owner);
     CHECK_FALSE(immediate_operation->completion);
     CHECK(std::holds_alternative<core::NewAudioPlaybackTarget>(immediate_operation->target));
@@ -8594,7 +8608,7 @@ TEST_CASE(
           {"autosaveSafePoint", false},
           {"mayYield", true},
           {"source",
-           "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, start_ms=50}); "
+           "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, start_ms=50, speaker='hero'}); "
            "assert(ok and err == nil); Game.set_prop('count', 50); "
            "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
            "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
@@ -8615,6 +8629,8 @@ TEST_CASE(
     REQUIRE(presentation.audio_operations.size() == 1);
     const auto* awaited = &presentation.audio_operations.front();
     CHECK(awaited->start_ms == 50);
+    CHECK(awaited->speaker == make_id<core::CharacterIdTag>("hero"));
+    CHECK(awaited->speech_sync);
     REQUIRE(awaited->completion_owner);
     REQUIRE(awaited->completion);
     REQUIRE(std::holds_alternative<core::ScriptInvocationHandle>(*awaited->completion));
@@ -8648,6 +8664,35 @@ TEST_CASE(
     REQUIRE(stopped.diagnostics.empty());
     CHECK(session->gateway().global_property(make_id<core::PropertyIdTag>("count")).value() ==
           core::RuntimeValue{std::int64_t{77}});
+}
+
+TEST_CASE("Scene-only Voice emits an attributed speech operation", "[speech-signal]")
+{
+    const bool speech_sync = GENERATE(true, false);
+    auto document = load_document("scene-program.json");
+    auto& events = document["definitions"]["scenes"][1]["program"]["events"];
+    auto cue = events[6]["instruction"];
+    cue["speaker"] = {{"kind", "character"}, {"id", "hero"}};
+    cue["speechSync"] = speech_sync;
+    events = scene_events(nlohmann::json::array({std::move(cue)}));
+    auto project = decode_document(std::move(document), "scene-speech-attribution.json");
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&sources}));
+    prepare_project_scripts(runtime, project);
+    FakePresentationRuntime presentation;
+    core::TypedMemorySaveSlotStore saves;
+    auto created =
+        test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    const auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(presentation.audio_operations.size() == 1);
+    const auto& operation = presentation.audio_operations.front();
+    CHECK(operation.purpose == core::compiled::AudioPurpose::Voice);
+    CHECK(operation.speaker == make_id<core::CharacterIdTag>("hero"));
+    CHECK(operation.speech_sync == speech_sync);
 }
 
 TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
@@ -8834,8 +8879,10 @@ TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a
                                [](const auto& snapshot) { return snapshot.snap_audio_filters; }));
 }
 
-TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after cancellation")
+TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after cancellation",
+          "[speech-signal]")
 {
+    const bool speech_sync = GENERATE(true, false);
     auto project = make_dialogue_cue_project(
         nlohmann::json::array({{{"id", "sfx-before"},
                                 {"kind", "sound-effect"},
@@ -8856,6 +8903,7 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
                                 {"gain", 0.75},
                                 {"pan", -0.25},
                                 {"waitForCompletion", true},
+                                {"speechSync", speech_sync},
                                 {"skipBehavior", "stop"}},
                                {{"id", "sfx-after"},
                                 {"kind", "sound-effect"},
@@ -8868,7 +8916,7 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
                                 {"causality", "causal"},
                                 {"synchronized", false},
                                 {"skipBehavior", "suppress"}}}),
-        "dialogue-cue-audio.json");
+        "dialogue-cue-audio.json", {}, "hero");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
     REQUIRE(runtime.initialize({&sources}));
@@ -8916,6 +8964,8 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
     REQUIRE(presentation.audio_operations.size() == 2);
     const auto awaited = presentation.audio_operations.back();
     CHECK(awaited.purpose == core::compiled::AudioPurpose::Voice);
+    CHECK(awaited.speaker == make_id<core::CharacterIdTag>("hero"));
+    CHECK(awaited.speech_sync == speech_sync);
     REQUIRE(session->current_line_voice_operations().size() == 1);
     CHECK(session->current_line_voice_operations().front() == awaited.id);
     CHECK(awaited.gain == Catch::Approx(0.75));
