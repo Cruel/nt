@@ -20,11 +20,14 @@
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -3756,6 +3759,173 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
     REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{south.value()}).accepted());
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
           1);
+}
+
+TEST_CASE("GameHost bounds populated Dialogue history and coalesces 100-step traversal",
+          "[phase5a][history-budget][rollback]")
+{
+    using Clock = std::chrono::steady_clock;
+    using Json = nlohmann::json;
+    constexpr std::size_t window_entries = 100;
+    constexpr std::size_t history_entries = 101;
+    // After eviction, even the oldest retained checkpoint has a completely
+    // populated 100-entry Window, so deep rewind/forward exercises that cost.
+    constexpr std::size_t line_count = 220;
+    constexpr std::size_t byte_budget = 32u * 1024u * 1024u;
+    const bool byte_eviction = GENERATE(false, true);
+    CAPTURE(byte_eviction);
+    // Retain 101 checkpoints for a full 100-step traversal. The separate
+    // tighter-budget run forces byte eviction before the count limit.
+    const std::size_t limit = byte_eviction ? 1024u * 1024u : byte_budget;
+    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    project["settings"]["rollback"] = {{"maxSteps", history_entries}, {"memoryBudgetBytes", limit}};
+    auto& dialogue = project["definitions"]["dialogues"][0];
+    dialogue["presentationMode"] = "nvl";
+    dialogue["windowPolicy"] = "append";
+    dialogue["maxWindowEntries"] = window_entries;
+    auto& segments = dialogue["program"]["blocks"][0]["segments"];
+    auto line = segments[0];
+    line["cues"] = Json::array();
+    segments = Json::array();
+    for (std::size_t index = 1; index <= line_count; ++index) {
+        line["id"] = "line-" + std::to_string(index);
+        line["text"] = {
+            {"markup", "plain"},
+            {"source",
+             {{"kind", "inline"},
+              {"text", "Visit " + std::to_string(index) + ": " + std::string(96, 'x')}}}};
+        segments.push_back(line);
+    }
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            entry.erase("dialogueCues");
+    const auto encoded = project.dump();
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("history.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "game-host-history-budget");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues host_values;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/history.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    const auto history = [&]() -> const runtime::RuntimeRollbackHistory& {
+        return host.running_game()->session().checkpoint_service().rollback_history();
+    };
+    const auto view = [&]() -> const core::DialogueView& {
+        REQUIRE(host.runtime_publication());
+        REQUIRE(host.runtime_publication()->gameplay_ui.dialogue);
+        return *host.runtime_publication()->gameplay_ui.dialogue;
+    };
+    const auto check_line = [&](std::size_t index) {
+        REQUIRE(view().segment);
+        CHECK(view().segment->text() == "line-" + std::to_string(index));
+        CHECK(view().window_entries.size() == std::min(index, window_entries));
+        REQUIRE_FALSE(view().window_entries.empty());
+        CHECK(view().window_entries.back().is_current);
+        CHECK(view().window_entries.front().text.starts_with(
+            "Visit " + std::to_string(index - std::min(index, window_entries) + 1) + ": "));
+    };
+    std::vector<double> captures, rewinds, forwards;
+    std::size_t peak = 0;
+    std::uint64_t first_retained = 1;
+    std::size_t retained_bytes = 0;
+    std::vector<std::size_t> sizes;
+    for (std::size_t index = 1; index <= line_count; ++index) {
+        if (index > 1) {
+            const auto started = Clock::now();
+            REQUIRE(host.submit_runtime_input(core::ContinueInput{}).accepted());
+            captures.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - started).count());
+        }
+        check_line(index);
+        const auto* latest = history().find(index);
+        REQUIRE(latest);
+        sizes.push_back(latest->accounted_bytes);
+        retained_bytes += latest->accounted_bytes;
+        // Independently reconstruct the expected FIFO eviction from each
+        // actual checkpoint size, rather than infer it from the cursor.
+        while (index - first_retained + 1 > history_entries || retained_bytes > limit) {
+            retained_bytes -= sizes[first_retained - 1];
+            ++first_retained;
+        }
+        CHECK(history().retained_bytes() == retained_bytes);
+        CHECK(retained_bytes <= limit);
+        CHECK(history().backward_depth() == index - first_retained);
+        REQUIRE(history().find(first_retained));
+        if (first_retained > 1)
+            CHECK_FALSE(history().find(first_retained - 1));
+        peak = std::max(peak, retained_bytes);
+    }
+    if (byte_eviction) {
+        CHECK(first_retained > line_count - history_entries + 1);
+        CHECK(history().backward_depth() < 100);
+    } else {
+        REQUIRE(history().backward_depth() == 100);
+        CHECK(first_retained == line_count - history_entries + 1);
+        const auto last_id = line_count;
+        for (int trial = 0; trial < 10; ++trial) {
+            const auto generation = host.session_generation().number();
+            // Ten queued requests must perform one replacement, not ten
+            // consecutive full save-state hydrations.
+            const auto rewind_started = Clock::now();
+            for (int step = 0; step < 10; ++step)
+                host.enqueue_runtime_input(core::RollbackInput{10});
+            REQUIRE(host.dispatch_pending_runtime_inputs());
+            rewinds.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - rewind_started).count());
+            CHECK(host.session_generation().number() == generation + 1);
+            CHECK(history().forward_depth() == 100);
+            CHECK(history().retained_bytes() == retained_bytes);
+            check_line(first_retained);
+            const auto forward_started = Clock::now();
+            for (int step = 0; step < 10; ++step)
+                host.enqueue_runtime_input(core::RollforwardInput{10});
+            REQUIRE(host.dispatch_pending_runtime_inputs());
+            forwards.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - forward_started).count());
+            CHECK(host.session_generation().number() == generation + 2);
+            CHECK(history().backward_depth() == 100);
+            CHECK(history().forward_depth() == 0);
+            CHECK(history().retained_bytes() == retained_bytes);
+            REQUIRE(history().find(last_id));
+            check_line(line_count);
+        }
+    }
+    const auto percentile = [](std::vector<double> samples, std::size_t percent) {
+        if (samples.empty())
+            return 0.0;
+        std::ranges::sort(samples);
+        return samples[(samples.size() * percent + 99) / 100 - 1];
+    };
+    std::printf(
+        "phase5a-history: budget=%zu peak=%zu oldest=%llu capture_n=%zu capture_p50_ms=%.3f "
+        "capture_p95_ms=%.3f rewind_n=%zu rewind_p50_ms=%.3f rewind_p95_ms=%.3f "
+        "forward_n=%zu forward_p50_ms=%.3f forward_p95_ms=%.3f\n",
+        limit, peak, static_cast<unsigned long long>(first_retained), captures.size(),
+        percentile(captures, 50), percentile(captures, 95), rewinds.size(), percentile(rewinds, 50),
+        percentile(rewinds, 95), forwards.size(), percentile(forwards, 50),
+        percentile(forwards, 95));
 }
 
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")
