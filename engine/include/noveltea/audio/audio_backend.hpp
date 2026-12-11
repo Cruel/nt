@@ -1,13 +1,16 @@
 #pragma once
 
 #include "noveltea/assets/typed_assets.hpp"
+#include "noveltea/audio/audio_filter.hpp"
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/jobs/job_types.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace noveltea::assets {
 class AssetManager;
@@ -59,6 +62,19 @@ public:
         (void)pan;
     }
     virtual void set_bus_volume(AudioBus bus, float volume) = 0;
+    [[nodiscard]] virtual bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update)
+    {
+        (void)bus;
+        (void)update;
+        return false;
+    }
+    [[nodiscard]] virtual bool set_voice_filter(AudioVoiceHandle voice,
+                                                const AudioFilterUpdate& update)
+    {
+        (void)voice;
+        (void)update;
+        return false;
+    }
     virtual void pause() = 0;
     virtual void resume() = 0;
     [[nodiscard]] virtual bool voice_active(AudioVoiceHandle voice) const = 0;
@@ -70,6 +86,22 @@ public:
     }
     [[nodiscard]] virtual AudioBackendStats stats() const = 0;
     virtual void collect_finished_voices() = 0;
+
+    // Owner-thread oracle for cooperative, device-free backends only.
+    // Returns jobs processed (up to max_jobs), or nullopt on unsupported mode/error.
+    [[nodiscard]] virtual std::optional<std::size_t>
+    pump_headless_resource_jobs(std::size_t max_jobs)
+    {
+        (void)max_jobs;
+        return std::nullopt;
+    }
+    // Interleaved stereo f32 at 48 kHz. An empty span is a valid zero-frame read.
+    // Paused backends return silence without advancing the playback clock.
+    [[nodiscard]] virtual bool read_headless_pcm(std::span<float> samples)
+    {
+        (void)samples;
+        return false;
+    }
 };
 
 struct MiniaudioBackendConfig {

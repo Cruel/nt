@@ -465,6 +465,7 @@ void GameHost::set_runtime_user_settings(core::RuntimeUserSettings settings) noe
     audio.set_bus_volume(AudioBus::Ambience, static_cast<float>(volumes.ambience));
     audio.set_bus_volume(AudioBus::Voice, static_cast<float>(volumes.voice));
     audio.set_bus_volume(AudioBus::Sfx, static_cast<float>(volumes.sfx));
+    audio.set_bus_volume(AudioBus::UiSound, static_cast<float>(volumes.sfx));
     if (voice_changed && m_running_game) {
         m_project_audio_assets.install(m_running_game->package().project(),
                                        m_running_game->runtime_locale(), preferences.voice_locale);

@@ -346,8 +346,10 @@ explicit Audio Purpose; the mandatory readiness gate and structured Flow prefetc
 same physical Asset before generating their typed request/cache keys. A live voice-locale change
 rebuilds the dependency index and speculative plan at a settled publication boundary. It does not
 replace active tracks, discard the current mandatory leases, or invoke text/font realization.
-Player bus gains are applied through the five AudioSystem buses, separately from Project mix and
-voice-ducking track gains. Typed Shell preference commands change one validated preference at a
+Player bus gains are applied separately from Project mix and voice-ducking track gains.
+The five player volume preferences control six AudioSystem buses: UiSound has a dedicated
+backend group but uses the same player volume preference as SoundEffect.
+Typed Shell preference commands change one validated preference at a
 time, persist it through the active profile repository, and republish the resulting settings
 value. Failed saves reject the command without applying new bus gains or playback preferences;
 Voice locale preparation is restored if saving fails. Text locale changes persist after semantic
@@ -441,6 +443,19 @@ coherent publication instead of synchronously loading the source. Editor preview
 runtime track identity and uses asynchronous Demand requests before handing leases to `AudioSystem`.
 Music and Ambience desired instances reconstruct from their declared beginning/loop entry after load;
 save state retains semantic configuration rather than decoder position, sample cursor, or fade phase.
+
+The miniaudio backend has fixed high-pass, low-pass and reverb stages on Music, Ambience,
+Voice and SoundEffect buses. Looping voices can lazily acquire the same chain before their bus;
+the bus filter output applies the user volume before reaching the master output. UiSound bypasses
+gameplay filters. Filter commands are handed off from the owner thread to the audio callback
+without allocating or waiting in that callback. The backend supports ramp, snap and reconstruct
+updates; reconstruction clears filter histories. Owner-scoped authoring and persistence of filter
+intent are separate runtime responsibilities.
+
+For deterministic audio tests, the cooperative device-free backend can pump a bounded number of
+resource-manager jobs and render interleaved stereo floating-point PCM at 48 kHz. Paused reads
+produce silence without advancing playback. This seam exercises the same backend graph as device
+playback and requires neither an audio device nor wall-clock sleeps.
 
 Runtime locale changes deliberately exclude already-playing streaming audio from the atomic
 commit-critical Asset set. After the catalog/font/visible-presentation locale commit succeeds,

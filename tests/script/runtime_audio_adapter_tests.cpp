@@ -544,6 +544,8 @@ TEST_CASE("runtime audio applies semantic gain pan pause mix and owner lifetime"
                              .asset = asset,
                              .causality = core::compiled::AudioCausality::Disposable}));
     const auto ui_voice = backend_ptr->next_voice - 1;
+    REQUIRE(backend_ptr->last_playback);
+    CHECK(backend_ptr->last_playback->bus == AudioBus::UiSound);
     CHECK_FALSE(backend_ptr->paused_voices[ui_voice]);
 
     adapter.cancel_inactive_owners({});

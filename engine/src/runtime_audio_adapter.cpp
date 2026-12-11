@@ -28,7 +28,7 @@ AudioBus audio_bus(core::compiled::AudioPurpose purpose) noexcept
     case core::compiled::AudioPurpose::Ambience:
         return AudioBus::Ambience;
     case core::compiled::AudioPurpose::UiSound:
-        return AudioBus::Sfx;
+        return AudioBus::UiSound;
     }
     return AudioBus::Sfx;
 }

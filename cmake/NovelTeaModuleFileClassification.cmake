@@ -271,6 +271,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/assets/structured_prefetch.hpp
     engine/include/noveltea/assets/typed_assets.hpp
     engine/include/noveltea/audio/audio_backend.hpp
+    engine/include/noveltea/audio/audio_filter.hpp
     engine/include/noveltea/audio/audio_system.hpp
     engine/include/noveltea/audio/audio_types.hpp
     engine/include/noveltea/boundary/running_game_loader.hpp
@@ -343,6 +344,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/assets/structured_prefetch.cpp
     engine/src/assets/zip_asset_source.cpp
     engine/src/audio/audio_system.cpp
+    engine/src/audio/miniaudio/audio_filter_chain.hpp
     engine/src/audio/miniaudio/miniaudio_backend.cpp
     engine/src/boundary/running_game_loader.cpp
     engine/src/devtools/debug_ui.hpp

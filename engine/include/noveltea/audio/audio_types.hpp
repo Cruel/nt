@@ -32,6 +32,7 @@ enum class AudioBus {
     Music,
     Ambience,
     Voice,
+    UiSound,
 };
 
 enum class AudioClipKind {
