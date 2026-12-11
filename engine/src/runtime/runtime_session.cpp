@@ -1009,6 +1009,9 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
         ~ScopedFlag() noexcept { flag = false; }
     };
     const ScopedFlag running_guard(m_running_detached_flows);
+    // Detached execution temporarily installs a different Flow stack. Capture
+    // the predecessor in the foreground context for a filter publication cut.
+    auto source_state = m_kernel->state();
     auto summary = m_kernel->flow().run_detached_flows([&]() -> core::DetachedFlowStepResult {
         core::DetachedFlowStepResult step;
         bool can_run = true;
@@ -1041,6 +1044,15 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
         core::append_diagnostics(diagnostics, std::move(summary.diagnostics));
     if (summary.state_changed)
         record_structural_mutation();
+    if (!has_blocking_diagnostic(diagnostics) && !m_kernel->pending_presentation_operation() &&
+        !m_kernel->room_precommit_active() &&
+        source_state.desired_audio_filters() != m_kernel->state().desired_audio_filters()) {
+        std::optional<core::RoomPresentationResolution> source_room;
+        if (m_kernel->room_presentation())
+            source_room = *m_kernel->room_presentation();
+        m_kernel->stage_pending_presentation(PendingSpatialCutOperation{}, std::move(source_state),
+                                             std::move(source_room));
+    }
 }
 
 void RuntimeSession::attach_command_context(core::Diagnostics& diagnostics,
@@ -1254,6 +1266,39 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                     m_kernel->state().remove_desired_audio_purpose(payload.purpose, payload.owner);
                 if (!changed)
                     diagnostics = std::move(changed).error();
+            } else if constexpr (std::is_same_v<T, runtime::UpsertDesiredAudioFilterCommand> ||
+                                 std::is_same_v<T, runtime::RemoveDesiredAudioFilterCommand>) {
+                const auto& pending = m_kernel->pending_presentation_operation();
+                if (pending && !std::holds_alternative<PendingSpatialCutOperation>(*pending)) {
+                    diagnostics.push_back(
+                        diagnostic("runtime.presentation_operation_already_pending",
+                                   "Cannot change an Audio Filter during an unsettled presentation "
+                                   "operation"));
+                    return;
+                }
+                auto source_state = m_kernel->state();
+                auto changed = [&]() {
+                    if constexpr (std::is_same_v<T, runtime::UpsertDesiredAudioFilterCommand>)
+                        return m_kernel->state().upsert_desired_audio_filter(
+                            m_project, payload.value, payload.fade_ms);
+                    else
+                        return m_kernel->state().remove_desired_audio_filter(
+                            m_project, payload.owner, payload.target, payload.kind,
+                            payload.fade_ms);
+                }();
+                if (!changed) {
+                    diagnostics = std::move(changed).error();
+                } else if (!pending && !m_running_detached_flows &&
+                           !m_kernel->room_precommit_active() &&
+                           source_state.desired_audio_filters() !=
+                               m_kernel->state().desired_audio_filters()) {
+                    std::optional<core::RoomPresentationResolution> source_room;
+                    if (m_kernel->room_presentation())
+                        source_room = *m_kernel->room_presentation();
+                    m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
+                                                         std::move(source_state),
+                                                         std::move(source_room));
+                }
             } else if constexpr (std::is_same_v<T, runtime::UpsertMountedStageCommand> ||
                                  std::is_same_v<T, runtime::RemoveMountedStageCommand>) {
                 const auto& pending = m_kernel->pending_presentation_operation();
@@ -1860,11 +1905,13 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         if (pending)
             m_kernel->rollback_pending_presentation();
+        m_dialogue_filter_resume.reset();
         rollback_activity_admission();
         return;
     }
 
     bool continue_cut_navigation = false;
+    m_kernel->state().clear_audio_filter_transitions();
     if (pending) {
         ++m_next_presentation_id;
         auto operation = materialize_operation(
@@ -2243,6 +2290,22 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         commit_logical_stage_sample();
     result.publication = std::move(publication);
     m_force_publication = false;
+    if (!m_pending_operation_publication && m_dialogue_filter_resume) {
+        auto resume = std::exchange(m_dialogue_filter_resume, std::nullopt);
+        auto resumed = apply_input(*resume);
+        core::append_diagnostics(result.diagnostics, std::move(resumed.diagnostics));
+        if (has_blocking_diagnostic(result.diagnostics)) {
+            result.disposition = runtime::RuntimeInputDisposition::Failed;
+            return;
+        }
+        work.events.insert(work.events.end(), std::make_move_iterator(resumed.events.begin()),
+                           std::make_move_iterator(resumed.events.end()));
+        work.observations.insert(work.observations.end(),
+                                 std::make_move_iterator(resumed.observations.begin()),
+                                 std::make_move_iterator(resumed.observations.end()));
+        project_publication(work, result);
+        return;
+    }
     if (continue_cut_navigation) {
         auto continued = run_kernel(work.events, work.observations);
         if (has_blocking_diagnostic(continued)) {
@@ -2450,6 +2513,7 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
     }
 
     finish_controller_recording(false);
+    m_dialogue_filter_resume.reset();
     m_profile.discard();
 
     const auto rejected_completion = m_pending_presentation;
@@ -2884,6 +2948,8 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     }
     if (has_blocking_diagnostic(result.diagnostics)) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+        if (!m_pending_operation_publication)
+            m_dialogue_filter_resume.reset();
         m_session_replacement_request.reset();
         if (m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
             m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
@@ -2960,6 +3026,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                        bool scripted)
 {
     WorkResult result;
+    if (m_dialogue_filter_resume && !m_pending_operation_publication &&
+        is_gameplay_advancement(input)) {
+        auto resume = std::exchange(m_dialogue_filter_resume, std::nullopt);
+        return apply_input(*resume, scripted);
+    }
     if (active_blocker<core::StageActivityFlowBlocker>(*m_kernel) &&
         is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input)) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
@@ -3018,10 +3089,12 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_pending_audio.reset();
                     m_dialogue_presentation_wait.reset();
                     m_dialogue_audio_wait.reset();
+                    m_dialogue_filter_resume.reset();
                 } else if constexpr (std::is_same_v<T, core::ResetRuntimeInput>) {
                     m_command_builder.reset();
                     m_dialogue_presentation_wait.reset();
                     m_dialogue_audio_wait.reset();
+                    m_dialogue_filter_resume.reset();
                     m_session_replacement_request = core::RuntimeInputMessage{value};
                 } else if constexpr (std::is_same_v<T, core::AdvanceTimeInput>) {
                     const auto unscaled = value.unscaled_elapsed.value_or(value.elapsed);
@@ -3099,6 +3172,10 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                     advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
                                         dialogue->frame_id, dialogue->dialogue,
                                         *dialogue->position.segment, 1.0, true});
+                                if (m_dialogue_filter_resume) {
+                                    m_dialogue_filter_resume = core::RuntimeInputMessage{value};
+                                    return;
+                                }
                                 if (!result.diagnostics.empty() || m_dialogue_audio_wait ||
                                     m_dialogue_presentation_wait)
                                     return;
@@ -3168,6 +3245,10 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
                                     dialogue->frame_id, dialogue->dialogue,
                                     *dialogue->position.segment, 1.0, true});
+                            if (m_dialogue_filter_resume) {
+                                m_dialogue_filter_resume = core::RuntimeInputMessage{value};
+                                return;
+                            }
                             if (!result.diagnostics.empty() || m_dialogue_audio_wait ||
                                 m_dialogue_presentation_wait)
                                 return;

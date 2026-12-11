@@ -63,6 +63,9 @@ data:
         documentId: runtime_game
         mountInstanceId: null
         selector: "#target"
+    - id: filter
+      input: continue
+      label: Apply scoped music filter
     - id: replace
       input: continue
       label: Replace music without clearing ambience

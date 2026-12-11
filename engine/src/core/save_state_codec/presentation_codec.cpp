@@ -2438,6 +2438,42 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
                                  {"fadeOutMs", value.fade_out.count()},
                                  {"replacementKey", encode_optional_id(value.replacement_key)}});
 
+    nlohmann::json desired_audio_filters = nlohmann::json::array();
+    for (const auto& value : save.desired_audio_filters) {
+        auto target = std::visit(
+            [](const auto& item) -> nlohmann::json {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, AudioFilterBusTarget>) {
+                    constexpr std::array purposes{"music", "ambience", "voice", "sound-effect"};
+                    return {{"kind", "bus"},
+                            {"purpose", purposes[static_cast<std::size_t>(item.purpose)]}};
+                } else {
+                    return {{"kind", "instance"},
+                            {"instanceOwner", encode_presentation_owner(item.instance_owner)},
+                            {"instanceId", item.instance_id.text()}};
+                }
+            },
+            value.target);
+        auto params = std::visit(
+            [](const auto& item) -> nlohmann::json {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, AudioPassFilter>)
+                    return {{"cutoffHz", item.cutoff_hz}, {"order", item.order}, {"wet", item.wet}};
+                else
+                    return {{"roomSize", item.room_size},
+                            {"damping", item.damping},
+                            {"wet", item.wet},
+                            {"width", item.width}};
+            },
+            value.params);
+        constexpr std::array kinds{"high-pass", "low-pass", "reverb"};
+        desired_audio_filters.push_back(
+            {{"owner", encode_presentation_owner(value.owner)},
+             {"target", std::move(target)},
+             {"filterKind", kinds[static_cast<std::size_t>(value.kind)]},
+             {"params", std::move(params)}});
+    }
+
     return {{"stageNodes", encode_stage_nodes(save)},
             {"motionSelections", std::move(motion_selections)},
             {"materialSelections", std::move(material_selections)},
@@ -2447,6 +2483,7 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
             {"mountedLayouts", std::move(layouts)},
             {"layoutStateSlots", std::move(layout_state_slots)},
             {"desiredAudio", std::move(desired_audio)},
+            {"desiredAudioFilters", std::move(desired_audio_filters)},
             {"presentedText", encode_presented_text(project, save.presented_text)},
             {"activeChoice", encode_choice(project, save.active_choice)}};
 }
@@ -2457,7 +2494,8 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
     if (!d.object(value, pointer,
                   {"stageNodes", "motionSelections", "materialSelections", "materialParameters",
                    "postprocessEffects", "desiredMountedStages", "mountedLayouts",
-                   "layoutStateSlots", "desiredAudio", "presentedText", "activeChoice"}))
+                   "layoutStateSlots", "desiredAudio", "desiredAudioFilters", "presentedText",
+                   "activeChoice"}))
         return std::nullopt;
     const auto* stage_nodes_value = d.member(value, "stageNodes", pointer);
     auto stage_records =
@@ -2471,6 +2509,7 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
     const auto* layouts_value = d.member(value, "mountedLayouts", pointer);
     const auto* layout_state_slots_value = d.member(value, "layoutStateSlots", pointer);
     const auto* desired_audio_value = d.member(value, "desiredAudio", pointer);
+    const auto* desired_audio_filters_value = d.member(value, "desiredAudioFilters", pointer);
     const auto* text_value = d.member(value, "presentedText", pointer);
     const auto* choice_value = d.member(value, "activeChoice", pointer);
 
@@ -2994,6 +3033,126 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                   })
             : std::nullopt;
 
+    auto desired_audio_filters =
+        desired_audio_filters_value
+            ? decode_required_array<SavedDesiredAudioFilter>(
+                  d, *desired_audio_filters_value, child(pointer, "desiredAudioFilters"),
+                  [&d](const nlohmann::json& entry,
+                       const std::string& path) -> std::optional<SavedDesiredAudioFilter> {
+                      if (!d.object(entry, path, {"owner", "target", "filterKind", "params"}))
+                          return std::nullopt;
+                      const auto* owner_value = d.member(entry, "owner", path);
+                      const auto* target_value = d.member(entry, "target", path);
+                      const auto* kind_value = d.member(entry, "filterKind", path);
+                      const auto* params_value = d.member(entry, "params", path);
+                      if (!owner_value || !target_value || !kind_value || !params_value)
+                          return std::nullopt;
+                      auto owner = decode_presentation_owner(d, *owner_value, child(path, "owner"));
+                      const auto kind_text = d.string(*kind_value, child(path, "filterKind"));
+                      std::optional<AudioFilterKind> kind;
+                      if (kind_text == "high-pass")
+                          kind = AudioFilterKind::HighPass;
+                      else if (kind_text == "low-pass")
+                          kind = AudioFilterKind::LowPass;
+                      else if (kind_text == "reverb")
+                          kind = AudioFilterKind::Reverb;
+                      else
+                          d.error(k_variant, "Invalid Audio Filter kind.",
+                                  child(path, "filterKind"));
+                      const auto target_path = child(path, "target");
+                      const auto* target_kind_value = d.member(*target_value, "kind", target_path);
+                      const auto target_kind =
+                          target_kind_value
+                              ? d.string(*target_kind_value, child(target_path, "kind"))
+                              : std::nullopt;
+                      std::optional<SavedAudioFilterTarget> target;
+                      if (target_kind == "bus") {
+                          if (!d.object(*target_value, target_path, {"kind", "purpose"}))
+                              return std::nullopt;
+                          const auto* purpose_value =
+                              d.member(*target_value, "purpose", target_path);
+                          const auto purpose =
+                              purpose_value
+                                  ? d.string(*purpose_value, child(target_path, "purpose"))
+                                  : std::nullopt;
+                          if (purpose == "music")
+                              target = AudioFilterBusTarget{compiled::AudioPurpose::Music};
+                          else if (purpose == "ambience")
+                              target = AudioFilterBusTarget{compiled::AudioPurpose::Ambience};
+                          else if (purpose == "voice")
+                              target = AudioFilterBusTarget{compiled::AudioPurpose::Voice};
+                          else if (purpose == "sound-effect")
+                              target = AudioFilterBusTarget{compiled::AudioPurpose::SoundEffect};
+                          else
+                              d.error(k_variant, "Invalid Audio Filter bus purpose.",
+                                      child(target_path, "purpose"));
+                      } else if (target_kind == "instance") {
+                          if (!d.object(*target_value, target_path,
+                                        {"kind", "instanceOwner", "instanceId"}))
+                              return std::nullopt;
+                          const auto* instance_owner_value =
+                              d.member(*target_value, "instanceOwner", target_path);
+                          const auto* instance_id_value =
+                              d.member(*target_value, "instanceId", target_path);
+                          auto instance_owner =
+                              instance_owner_value
+                                  ? decode_presentation_owner(d, *instance_owner_value,
+                                                              child(target_path, "instanceOwner"))
+                                  : std::nullopt;
+                          auto instance_id =
+                              instance_id_value
+                                  ? d.id<DesiredAudioInstanceId>(*instance_id_value,
+                                                                 child(target_path, "instanceId"))
+                                  : std::nullopt;
+                          if (instance_owner && instance_id)
+                              target = SavedAudioFilterInstanceTarget{std::move(*instance_owner),
+                                                                      std::move(*instance_id)};
+                      } else {
+                          d.error(k_variant, "Invalid Audio Filter target kind.",
+                                  child(target_path, "kind"));
+                      }
+                      if (!owner || !target || !kind)
+                          return std::nullopt;
+                      const auto params_path = child(path, "params");
+                      const auto number = [&](std::string_view name) -> std::optional<double> {
+                          const auto* member = d.member(*params_value, name, params_path);
+                          return member ? decode_number(d, *member, child(params_path, name))
+                                        : std::nullopt;
+                      };
+                      std::optional<AudioFilterParameters> params;
+                      if (*kind == AudioFilterKind::Reverb) {
+                          if (!d.object(*params_value, params_path,
+                                        {"roomSize", "damping", "wet", "width"}))
+                              return std::nullopt;
+                          auto room_size = number("roomSize");
+                          auto damping = number("damping");
+                          auto wet = number("wet");
+                          auto width = number("width");
+                          if (room_size && damping && wet && width)
+                              params = AudioReverbFilter{*room_size, *damping, *wet, *width};
+                      } else {
+                          if (!d.object(*params_value, params_path, {"cutoffHz", "order", "wet"}))
+                              return std::nullopt;
+                          auto cutoff = number("cutoffHz");
+                          auto wet = number("wet");
+                          const auto* order_value = d.member(*params_value, "order", params_path);
+                          auto order = order_value ? d.unsigned_integer<std::uint32_t>(
+                                                         *order_value, child(params_path, "order"))
+                                                   : std::nullopt;
+                          if (cutoff && wet && order)
+                              params = AudioPassFilter{*cutoff, *order, *wet};
+                      }
+                      if (!params)
+                          return std::nullopt;
+                      if (!valid_audio_filter_parameters(*kind, *params)) {
+                          d.error(k_value, "Invalid Audio Filter parameters.", params_path);
+                          return std::nullopt;
+                      }
+                      return SavedDesiredAudioFilter{std::move(*owner), std::move(*target), *kind,
+                                                     std::move(*params)};
+                  })
+            : std::nullopt;
+
     auto presented_text =
         text_value ? decode_presented_text(d, *text_value, child(pointer, "presentedText"))
                    : std::nullopt;
@@ -3003,7 +3162,7 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
 
     if (!stage_records || !motion_selections || !material_selections || !material_parameters ||
         !postprocess_effects || !mounted_stages || !layouts || !layout_state_slots ||
-        !desired_audio || !presented_text || !active_choice)
+        !desired_audio || !desired_audio_filters || !presented_text || !active_choice)
         return std::nullopt;
     return SavedPresentationRecords{
         std::move(stage_records->desired), std::move(stage_records->features),
@@ -3012,7 +3171,8 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
         std::move(*material_parameters),   std::move(*postprocess_effects),
         std::move(*mounted_stages),        std::move(*layouts),
         std::move(*layout_state_slots),    std::move(*desired_audio),
-        std::move(*presented_text),        std::move(*active_choice)};
+        std::move(*desired_audio_filters), std::move(*presented_text),
+        std::move(*active_choice)};
 }
 
 } // namespace noveltea::core::save_state_codec

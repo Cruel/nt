@@ -601,6 +601,15 @@ void canonicalize(PresentationLoweringDraft& result)
                   return std::tie(a.purpose, a.owner, a.instance) <
                          std::tie(b.purpose, b.owner, b.instance);
               });
+    const auto filter_less = [](const auto& a, const auto& b) {
+        return std::tie(a.target, a.kind, a.owner) < std::tie(b.target, b.kind, b.owner);
+    };
+    std::ranges::sort(result.publication.desired_audio_filters, filter_less);
+    std::ranges::sort(result.publication.effective_audio_filters, filter_less);
+    std::ranges::sort(result.publication.audio_filter_transitions,
+                      [](const auto& a, const auto& b) {
+                          return std::tie(a.target, a.kind) < std::tie(b.target, b.kind);
+                      });
 }
 
 RoomPresentationVisualCatalog
@@ -2371,6 +2380,17 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             {audio.instance, audio.owner, audio.purpose, audio.pause_policy, audio.asset,
              audio.gain, *resolved_pan.value_if(), audio.pan_source, audio.fade_in, audio.fade_out,
              audio.replacement_key});
+    }
+
+    result.publication.desired_audio_filters = state.desired_audio_filters();
+    for (const auto& filter : state.desired_audio_filters()) {
+        if (state.effective_audio_filter(filter.target, filter.kind) == &filter)
+            result.publication.effective_audio_filters.push_back(filter);
+    }
+    for (const auto& hint : state.audio_filter_transitions()) {
+        const auto* effective = state.effective_audio_filter(hint.target, hint.kind);
+        if ((!effective && !hint.to) || (effective && hint.to && *effective == *hint.to))
+            result.publication.audio_filter_transitions.push_back(hint);
     }
 
     canonicalize(result);

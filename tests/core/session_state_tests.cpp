@@ -834,6 +834,128 @@ TEST_CASE("desired presentation ownership isolates nested Scene invocations and 
     CHECK_FALSE(state.validate_presentation_owner(child_owner));
 }
 
+TEST_CASE("Audio Filter arbitration uses qualified targets and foreground owner precedence")
+{
+    const auto project = load_fixture("scene-program.json");
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    const PresentationOwner session = state.session_presentation_owner();
+    const auto root = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner scene = ScenePresentationOwner{root.frame_id, root.scene};
+    const auto radio = id<DesiredAudioInstanceId>("radio");
+    const AudioFilterTarget session_radio = AudioFilterInstanceTarget{session, radio};
+    const AudioFilterTarget scene_radio = AudioFilterInstanceTarget{scene, radio};
+    const AudioFilterTarget music = AudioFilterBusTarget{compiled::AudioPurpose::Music};
+    const auto low = AudioFilterKind::LowPass;
+    auto set = [&](const PresentationOwner& owner, const AudioFilterTarget& target, double hz) {
+        REQUIRE(state.upsert_desired_audio_filter(
+            project, {owner, target, low, AudioPassFilter{hz, 2, 1.0}}));
+    };
+    auto effective = [&](const AudioFilterTarget& target, const PresentationOwner& owner,
+                         double hz) {
+        const auto* filter = state.effective_audio_filter(target, low);
+        REQUIRE(filter);
+        CHECK(filter->owner == owner);
+        CHECK(std::get<AudioPassFilter>(filter->params).cutoff_hz == hz);
+    };
+    set(session, session_radio, 900);
+    set(scene, session_radio, 300);
+    set(scene, scene_radio, 1200);
+    CHECK(state.effective_audio_filter(session_radio, low) == nullptr);
+    CHECK(state.desired_audio_filter(scene, session_radio, low) != nullptr);
+    REQUIRE(state.upsert_desired_audio(
+        project, {.instance = radio, .owner = session, .asset = id<AssetId>("audio-voice")}));
+    REQUIRE(state.upsert_desired_audio(
+        project, {.instance = radio, .owner = scene, .asset = id<AssetId>("audio-voice")}));
+    effective(session_radio, scene, 300);
+    effective(scene_radio, scene, 1200);
+
+    set(session, music, 1000);
+    const PresentationOwner named = RoomPresentationOwner{id<RoomId>("start")};
+    set(named, music, 800);
+    effective(music, session, 1000);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    effective(music, named, 800);
+    const auto current = state.current_room_presentation_owner();
+    REQUIRE(current);
+    set(*current, music, 600);
+    effective(music, *current, 600);
+    set(scene, music, 400);
+    effective(music, scene, 400);
+    FlowExecutor flow(project, state);
+    REQUIRE(flow.call_child(root.scene, FlowFramePosition{root.position}));
+    const auto child = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner child_owner = ScenePresentationOwner{child.frame_id, child.scene};
+    set(child_owner, music, 200);
+    effective(music, child_owner, 200);
+    REQUIRE(
+        flow.call_child(id<DialogueId>("intro"), std::nullopt, FlowFramePosition{child.position}));
+    const auto dialogue = std::get<DialogueFrame>(state.flow_stack().back());
+    const PresentationOwner dialogue_owner =
+        DialoguePresentationOwner{dialogue.frame_id, dialogue.dialogue};
+    set(dialogue_owner, music, 100);
+    effective(music, dialogue_owner, 100);
+    REQUIRE(state.remove_desired_audio_filter(project, dialogue_owner, music, std::nullopt));
+    effective(music, child_owner, 200);
+    REQUIRE(flow.return_from_flow());
+    REQUIRE(flow.return_from_flow());
+    effective(music, scene, 400);
+
+    REQUIRE(flow.start_detached(id<SceneId>("closing"),
+                                compiled::DetachedSceneOwner::RuntimeSession, {}));
+    auto detached = flow.run_detached_flows([&]() {
+        const auto branch = std::get<SceneFrame>(state.flow_stack().back());
+        const PresentationOwner branch_owner =
+            ScenePresentationOwner{branch.frame_id, branch.scene};
+        set(branch_owner, music, 30);
+        effective(music, scene, 400);
+        effective(session_radio, scene, 300);
+        CHECK(state.desired_audio_filter(branch_owner, music, low) != nullptr);
+        return DetachedFlowStepResult{};
+    });
+    CHECK(detached.diagnostics.empty());
+    effective(music, scene, 400);
+    flow.discard_all_detached();
+
+    state.clear_audio_filter_transitions();
+    const auto scene_filter = *state.effective_audio_filter(music, low);
+    REQUIRE(state.remove_desired_audio_filter(project, scene, music, low, 150));
+    REQUIRE(state.audio_filter_transitions().size() == 1);
+    const auto& transition = state.audio_filter_transitions().front();
+    CHECK(transition.from == scene_filter);
+    REQUIRE(transition.to);
+    CHECK(transition.to->owner == PresentationOwner{*current});
+    CHECK(transition.fade_ms == 150);
+    effective(music, *current, 600);
+    state.clear_audio_filter_transitions();
+    set(scene, music, 400);
+
+    const auto before = state.desired_audio_filters();
+    CHECK_FALSE(state.upsert_desired_audio_filter(
+        project,
+        {scene, AudioFilterBusTarget{compiled::AudioPurpose::UiSound}, low, AudioPassFilter{}}));
+    CHECK_FALSE(state.upsert_desired_audio_filter(
+        project, {scene, music, low, AudioPassFilter{10.0, 3, 2.0}}));
+    CHECK_FALSE(state.upsert_desired_audio_filter(
+        project, {state.shell_presentation_owner(), music, low, AudioPassFilter{}}));
+    CHECK(state.desired_audio_filters() == before);
+    CHECK_FALSE(state.remove_desired_audio_filter(project, scene, music, low, 30001));
+
+    REQUIRE(state.remove_desired_audio(radio, session));
+    CHECK(state.effective_audio_filter(session_radio, low) == nullptr);
+    REQUIRE(state.upsert_desired_audio(
+        project, {.instance = radio, .owner = session, .asset = id<AssetId>("audio-voice")}));
+    effective(session_radio, scene, 300);
+    state.remove_presentation_owned_by(scene);
+    effective(session_radio, session, 900);
+    CHECK(state.desired_audio_filter(scene, scene_radio, low) == nullptr);
+    effective(music, *current, 600);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("hall"), std::nullopt));
+    effective(music, session, 1000);
+    CHECK(state.desired_audio_filter(named, music, low) != nullptr);
+}
+
 TEST_CASE("current Room presentation cleans up per visit while named Room state reactivates")
 {
     const auto project = load_fixture("comprehensive.json");

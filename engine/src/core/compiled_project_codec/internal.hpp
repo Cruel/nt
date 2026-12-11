@@ -73,6 +73,8 @@ std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const nlohma
 Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
 std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohmann::json&,
                                                          const std::string&);
+std::optional<AudioFilterMutation> decode_audio_filter_mutation(Decoder&, const nlohmann::json&,
+                                                                std::string_view);
 
 template<class T> bool assign(std::optional<T>& source, T& destination)
 {

@@ -5,6 +5,9 @@
 
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
+#undef MINIAUDIO_IMPLEMENTATION
+
+#include "audio_filter_chain.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -614,6 +617,7 @@ public:
                 ma_sound_group_uninit(&group.group);
                 group.initialized = false;
             }
+            group.filters.reset();
         }
 
         if (m_engine_initialized) {
@@ -685,6 +689,8 @@ public:
         voice->sound_initialized = true;
         voice->clip = clip_handle;
         voice->path = clip.path;
+        voice->bus = desc.bus;
+        voice->loop = desc.loop;
         ma_sound_set_volume(&voice->sound, desc.volume);
         ma_sound_set_pitch(&voice->sound, desc.pitch > 0.0f ? desc.pitch : 1.0f);
         ma_sound_set_looping(&voice->sound, desc.loop ? MA_TRUE : MA_FALSE);
@@ -699,7 +705,7 @@ public:
             }
         }
 
-        result = ma_sound_start(&voice->sound);
+        result = desc.start_paused ? MA_SUCCESS : ma_sound_start(&voice->sound);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] sound start failed for '%s': %s (%d)\n",
@@ -707,6 +713,7 @@ public:
             cleanup_voice_source(*voice);
             return {};
         }
+        voice->paused = desc.start_paused;
 
         const AudioVoiceHandle handle{m_next_voice_id++};
         m_voices.emplace(handle.id, std::move(voice));
@@ -759,14 +766,82 @@ public:
 
     void set_bus_volume(AudioBus bus, float volume) override
     {
+        if (!m_initialized)
+            return;
         if (bus == AudioBus::Master) {
             ma_engine_set_volume(&m_engine, volume);
             return;
         }
-        ma_sound_group* group = group_for(bus);
-        if (group) {
-            ma_sound_group_set_volume(group, volume);
+        Group& group = m_groups[index_for(bus)];
+        if (group.filters)
+            (void)ma_node_set_output_bus_volume(group.filters->node(), 0, volume);
+        else if (group.initialized)
+            ma_sound_group_set_volume(&group.group, volume);
+    }
+
+    bool can_filter_bus(AudioBus bus) const noexcept override
+    {
+        return m_initialized && filterable_bus(bus) && m_groups[index_for(bus)].filters != nullptr;
+    }
+
+    bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
+    {
+        if (!can_filter_bus(bus) || !update.valid())
+            return false;
+        auto& filters = m_groups[index_for(bus)].filters;
+        return filters && filters->update(update);
+    }
+
+    bool prepare_voice_filter(AudioVoiceHandle handle) override
+    {
+        if (!m_initialized)
+            return false;
+        auto it = m_voices.find(handle.id);
+        if (it == m_voices.end() || !it->second || !it->second->loop ||
+            !filterable_bus(it->second->bus))
+            return false;
+        auto& voice = *it->second;
+        if (voice.filters)
+            return true;
+
+        auto filters = std::unique_ptr<miniaudio_detail::AudioFilterChain>(
+            new (std::nothrow) miniaudio_detail::AudioFilterChain());
+        if (!filters || filters->initialize(m_engine) != MA_SUCCESS ||
+            ma_node_get_output_channels(&voice.sound, 0) !=
+                ma_node_get_input_channels(filters->node(), 0) ||
+            ma_node_get_output_channels(filters->node(), 0) !=
+                ma_node_get_input_channels(group_for(voice.bus), 0)) {
+            ++m_stats.backend_errors;
+            return false;
         }
+        voice.filters = std::move(filters);
+        return true;
+    }
+
+    bool set_voice_filter(AudioVoiceHandle handle, const AudioFilterUpdate& update) override
+    {
+        if (!m_initialized || !update.valid())
+            return false;
+        const auto it = m_voices.find(handle.id);
+        if (it == m_voices.end() || !it->second || !it->second->loop ||
+            !filterable_bus(it->second->bus))
+            return false;
+        auto& voice = *it->second;
+        if (!voice.filters_attached && !update.parameters)
+            return true;
+        if (!prepare_voice_filter(handle))
+            return false;
+        if (!voice.filters_attached) {
+            if (ma_node_attach_output_bus(voice.filters->node(), 0, group_for(voice.bus), 0) !=
+                    MA_SUCCESS ||
+                ma_node_attach_output_bus(&voice.sound, 0, voice.filters->node(), 0) !=
+                    MA_SUCCESS) {
+                ++m_stats.backend_errors;
+                return false;
+            }
+            voice.filters_attached = true;
+        }
+        return voice.filters->update(update);
     }
 
     void pause() override
@@ -774,7 +849,7 @@ public:
         if (!m_initialized)
             return;
         ++m_pause_depth;
-        if (m_pause_depth == 1) {
+        if (m_pause_depth == 1 && m_config.enable_device) {
             const ma_result result = ma_engine_stop(&m_engine);
             if (result != MA_SUCCESS) {
                 ++m_stats.backend_errors;
@@ -791,7 +866,7 @@ public:
         if (!m_initialized || m_pause_depth == 0)
             return;
         --m_pause_depth;
-        if (m_pause_depth == 0) {
+        if (m_pause_depth == 0 && m_config.enable_device) {
             const ma_result result = ma_engine_start(&m_engine);
             if (result != MA_SUCCESS) {
                 ++m_stats.backend_errors;
@@ -833,6 +908,39 @@ public:
         return snapshot;
     }
 
+    std::optional<std::size_t> pump_headless_resource_jobs(std::size_t max_jobs) override
+    {
+        if (!m_initialized || m_config.enable_device || !m_resource_manager_no_threading)
+            return std::nullopt;
+        std::size_t processed = 0;
+        while (processed < max_jobs) {
+            const auto result = ma_resource_manager_process_next_job(&m_resource_manager);
+            if (result == MA_NO_DATA_AVAILABLE)
+                break;
+            if (result != MA_SUCCESS)
+                return std::nullopt;
+            ++processed;
+        }
+        return processed;
+    }
+
+    bool read_headless_pcm(std::span<float> samples) override
+    {
+        if (!m_initialized || m_config.enable_device || !m_resource_manager_no_threading ||
+            samples.size() % kPreparedAudioPurposes != 0)
+            return false;
+        if (samples.empty())
+            return true;
+        if (m_pause_depth != 0) {
+            std::ranges::fill(samples, 0.0F);
+            return true;
+        }
+        const auto frames = static_cast<ma_uint64>(samples.size() / kPreparedAudioPurposes);
+        ma_uint64 read = 0;
+        return ma_engine_read_pcm_frames(&m_engine, samples.data(), frames, &read) == MA_SUCCESS &&
+               read == frames;
+    }
+
     void collect_finished_voices() override
     {
         for (auto it = m_voices.begin(); it != m_voices.end();) {
@@ -871,6 +979,10 @@ private:
         ma_sound sound{};
         AudioClipHandle clip;
         std::string path;
+        AudioBus bus = AudioBus::Sfx;
+        bool loop = false;
+        std::unique_ptr<miniaudio_detail::AudioFilterChain> filters;
+        bool filters_attached = false;
         bool data_source_initialized = false;
         bool sound_initialized = false;
         bool paused = false;
@@ -1013,6 +1125,7 @@ private:
             ma_sound_uninit(&voice.sound);
             voice.sound_initialized = false;
         }
+        voice.filters.reset();
         if (voice.data_source_initialized) {
             ma_resource_manager_data_source_uninit(&voice.data_source);
             voice.data_source_initialized = false;
@@ -1022,12 +1135,13 @@ private:
     struct Group {
         ma_sound_group group{};
         bool initialized = false;
+        std::unique_ptr<miniaudio_detail::AudioFilterChain> filters;
     };
 
     core::DiagnosticResult<void> init_groups()
     {
-        for (const AudioBus bus :
-             {AudioBus::Sfx, AudioBus::Music, AudioBus::Ambience, AudioBus::Voice}) {
+        for (const AudioBus bus : {AudioBus::Sfx, AudioBus::Music, AudioBus::Ambience,
+                                   AudioBus::Voice, AudioBus::UiSound}) {
             if (auto initialized = init_group(bus, nullptr); !initialized)
                 return initialized;
         }
@@ -1047,7 +1161,31 @@ private:
                                        "Miniaudio sound group initialization failed", result));
         }
         group.initialized = true;
+        if (filterable_bus(bus)) {
+            group.filters = std::unique_ptr<miniaudio_detail::AudioFilterChain>(
+                new (std::nothrow) miniaudio_detail::AudioFilterChain());
+            result = group.filters ? group.filters->initialize(m_engine) : MA_OUT_OF_MEMORY;
+            if (result == MA_SUCCESS) {
+                result = ma_node_attach_output_bus(
+                    group.filters->node(), 0,
+                    ma_node_graph_get_endpoint(ma_engine_get_node_graph(&m_engine)), 0);
+            }
+            if (result == MA_SUCCESS)
+                result = ma_node_attach_output_bus(&group.group, 0, group.filters->node(), 0);
+            if (result != MA_SUCCESS) {
+                ++m_stats.backend_errors;
+                return core::DiagnosticResult<void>::failure(
+                    initialization_failure("audio.filter_chain_initialization_failed",
+                                           "Miniaudio filter chain initialization failed", result));
+            }
+        }
         return core::DiagnosticResult<void>::success();
+    }
+
+    [[nodiscard]] static bool filterable_bus(AudioBus bus) noexcept
+    {
+        return bus == AudioBus::Sfx || bus == AudioBus::Music || bus == AudioBus::Ambience ||
+               bus == AudioBus::Voice;
     }
 
     static std::size_t index_for(AudioBus bus)
@@ -1061,6 +1199,8 @@ private:
             return 2;
         case AudioBus::Voice:
             return 3;
+        case AudioBus::UiSound:
+            return 4;
         case AudioBus::Master:
             return 0;
         }
@@ -1091,7 +1231,7 @@ private:
     AudioBackendStats m_stats{};
     std::unordered_map<uint32_t, Clip> m_clips;
     std::unordered_map<uint32_t, std::unique_ptr<Voice>> m_voices;
-    Group m_groups[4]{};
+    Group m_groups[5]{};
 };
 
 } // namespace

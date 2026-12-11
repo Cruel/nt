@@ -211,6 +211,18 @@ struct RemoveDesiredAudioPurposeCommand {
     core::PresentationOwner owner;
     bool operator==(const RemoveDesiredAudioPurposeCommand&) const = default;
 };
+struct UpsertDesiredAudioFilterCommand {
+    core::DesiredAudioFilter value;
+    std::uint32_t fade_ms = 0;
+    bool operator==(const UpsertDesiredAudioFilterCommand&) const = default;
+};
+struct RemoveDesiredAudioFilterCommand {
+    core::PresentationOwner owner;
+    core::AudioFilterTarget target;
+    std::optional<core::AudioFilterKind> kind;
+    std::uint32_t fade_ms = 0;
+    bool operator==(const RemoveDesiredAudioFilterCommand&) const = default;
+};
 using core::LayoutFadeRequest;
 struct UpsertMountedStageCommand {
     core::DesiredMountedStage value;
@@ -257,7 +269,8 @@ using DeferredRuntimeCommandPayload = std::variant<
     RemoveMaterialSelectionCommand, UpsertMotionSelectionCommand, RemoveMotionSelectionCommand,
     UpsertMaterialParameterCommand, RemoveMaterialParameterCommand, UpsertPostprocessEffectCommand,
     RemovePostprocessEffectCommand, UpsertDesiredAudioCommand, RemoveDesiredAudioCommand,
-    RemoveDesiredAudioPurposeCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
+    RemoveDesiredAudioPurposeCommand, UpsertDesiredAudioFilterCommand,
+    RemoveDesiredAudioFilterCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
     SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
     RemoveMountedStageCommand>;
 

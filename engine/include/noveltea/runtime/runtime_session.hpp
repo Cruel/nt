@@ -479,6 +479,9 @@ private:
     std::optional<core::InputFlowBlockerHandle> m_line_voice_wait;
     std::vector<core::AudioOperationId> m_line_voice_operations;
     std::optional<DialoguePresentationWait> m_dialogue_presentation_wait;
+    // Continue crossing cues (or the original advance/skip) after a filter cut
+    // has been admitted. Rejected cuts restore the cue cursor and discard this.
+    std::optional<core::RuntimeInputMessage> m_dialogue_filter_resume;
     std::vector<RuntimeEvent> m_pending_events;
     std::uint64_t m_next_presentation_id = 1;
     std::uint64_t m_next_audio_id = 1;

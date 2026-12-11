@@ -75,6 +75,14 @@ public:
     void cancel_inactive_owners(std::span<const core::PresentationOwner> owners) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_desired(const std::vector<core::PresentationDesiredAudio>& desired);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    prepare_desired(const std::vector<core::PresentationDesiredAudio>& desired,
+                    const std::vector<core::DesiredAudioFilter>& effective_filters,
+                    bool reconstruct = false,
+                    std::span<const core::AudioFilterTransitionHint> transitions = {});
+    [[nodiscard]] core::Result<void, core::Diagnostics> commit_prepared_desired();
+    void discard_prepared_desired() noexcept;
+    void snap_filters() noexcept;
     void begin_locale_audio_transition(std::uint64_t generation);
     [[nodiscard]] std::vector<core::CompleteAudioInput> take_completions();
     [[nodiscard]] std::vector<core::AcknowledgeAudioTerminationInput> take_terminations();
@@ -112,6 +120,18 @@ private:
         AudioTrackId track;
         std::string physical_path;
         bool locale_suspended = false;
+    };
+
+    struct PreparedFilterUpdate {
+        std::variant<AudioBus, AudioTrackId> target;
+        AudioFilterUpdate update;
+    };
+
+    struct PreparedDesired {
+        std::vector<RealizedDesiredTrack> realized;
+        std::vector<AudioTrackId> started_tracks;
+        std::vector<core::DesiredAudioFilter> filters;
+        std::vector<PreparedFilterUpdate> updates;
     };
 
     struct PendingCompletion {
@@ -163,6 +183,9 @@ private:
     bool m_controller_paused = false;
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;
+    std::vector<core::DesiredAudioFilter> m_effective_filters;
+    bool m_has_filter_state = false;
+    std::optional<PreparedDesired> m_prepared_desired;
     std::vector<PendingCompletion> m_pending;
     std::vector<PendingPreparation> m_preparations;
     std::vector<PendingLocaleReplacement> m_locale_replacements;

@@ -112,6 +112,43 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('authors an Audio Filter cue and preserves it while editing Stage presentation', async () => {
+    loadDialogue();
+    render(<DialogueEditor tab={tab} />);
+    const cues = () => {
+      const document = useProjectStore.getState().document as {
+        dialogues: { intro: { data: ReturnType<typeof defaultDialogueData> } };
+      };
+      const block = document.dialogues.intro.data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues;
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Add Audio Filter' }));
+    await waitFor(() =>
+      expect(cues()).toEqual([
+        expect.objectContaining({ kind: 'audio-filter', filterKind: 'low-pass' }),
+      ]),
+    );
+    const cutoff = screen.getByLabelText('Cutoff (Hz)');
+    fireEvent.change(cutoff, { target: { value: '350' } });
+    fireEvent.blur(cutoff);
+    await waitFor(() => expect(cues()[0]).toMatchObject({ params: { cutoffHz: 350 } }));
+    fireEvent.click(screen.getByText('Add Stage Slot'));
+    await waitFor(() => expect(screen.getByText('Add Stage mutation')).not.toBeDisabled());
+    fireEvent.click(screen.getByText('Add Stage mutation'));
+    await waitFor(() =>
+      expect(cues()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'audio-filter',
+            params: { cutoffHz: 350, order: 2, wet: 1 },
+          }),
+          expect.objectContaining({ kind: 'stage' }),
+        ]),
+      ),
+    );
+  });
   it('authors optional Dialogue Window configuration and line metadata without losing sibling data', async () => {
     const source = createAuthoringProject();
     source.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };

@@ -24,7 +24,7 @@ a narrative Story Event. See [Project narrative traceability](PROJECT.md#optiona
 ## Program
 
 Current Scene authoring is an ordered sequence of stable semantic Events. The Event operation union is
-SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue,
+SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue, AudioFilter,
 SetVariable, GameplayEffectBatch, RuntimeWorldTransaction, DirectedRoomChange, NavigationAttempt,
 CallInteraction, RunLua, Wait, ConditionalBranch, Choice, SetLayout, MaterialParameter,
 PostprocessEffect, TransitionGroup, and Comment. Comment is editor-only and
@@ -32,6 +32,39 @@ removed by compilation. Every runtime Event has a stable ID, an editor-visible t
 explicit start and duration values, and zero or more completion dependencies on earlier enabled
 runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
 and safe-point data where meaningful.
+
+### Audio Filter
+
+An `audio-filter` Event declares or clears one owner-scoped filter on an Audio Purpose bus
+or an owner-qualified desired loop. It is immediate orchestration; `fadeMs` is a nonblocking
+DSP parameter transition, not an Event duration or completion wait. The declaration's owner
+uses the normal Scene presentation ownership selector (`invocation`, `active-room`,
+`runtime-session`). For example, a Scene can temporarily muffle the Session's music:
+
+```yaml
+type: audio-filter
+owner: invocation
+action: upsert
+target:
+  kind: instance
+  instanceId: background-music
+  instanceOwner: session
+filterKind: low-pass
+params:
+  cutoffHz: 400
+  order: 4
+  wet: 1
+fadeMs: 250
+```
+
+Bus targets have `kind: bus` and `purpose: music | ambience | voice | sound-effect`.
+Instance targets accept `scene`, `dialogue`, `current-room`, `session`, or `room`
+(`instanceRoom` required for named Room). Omit `instanceOwner` to target the declaring owner;
+`background-music` defaults to Session. Instance targets may precede the actual playback.
+Use `action: remove`, `filterKind: all` or a specific kind, and omit `params` to clear
+only this owner's declaration. The next active owner's parameters (or dry audio) become effective.
+See [Audio DSP architecture](../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for
+the filter parameters and owner precedence.
 
 ### Stage Activity
 

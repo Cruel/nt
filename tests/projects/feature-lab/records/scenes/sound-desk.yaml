@@ -25,10 +25,59 @@ data:
       text:
         source:
           kind: inline
-          text: "Listen for streamed Music and two synthetic notification Ambience loops, panned left/right. Save here, listen, load: desired loops reconstruct from their beginnings, not the old decoder position. Continue to replace Music at lower gain and clear only right Ambience."
+          text: "Listen for streamed Music and two synthetic notification Ambience loops, panned left/right. Save here, listen, load: desired loops reconstruct from their beginnings, not the old decoder position. Continue to muffle Music with a scoped Audio Filter."
         markup: active-text
       speaker: null
       wait: input
+    - id: filter-music
+      label: Muffle the Session music
+      timeline:
+        trackId: main
+        startMs: 0
+        durationMs: 0
+      type: audio-filter
+      owner: invocation
+      action: upsert
+      target:
+        kind: instance
+        instanceId: background-music
+        instanceOwner: session
+      filterKind: low-pass
+      params:
+        cutoffHz: 400
+        order: 4
+        wet: 1
+      fadeMs: 500
+    - id: filter-listen
+      label: Scoped filter and saved state
+      timeline:
+        trackId: main
+        startMs: 0
+        durationMs: 0
+      autosaveSafePoint: true
+      type: show-text
+      text:
+        source:
+          kind: inline
+          text: Music should sound muffled, while the two Ambience loops remain unchanged. Save and load here to reconstruct the same cutoff immediately. Continue to restore the dry music over half a second.
+        markup: active-text
+      speaker: null
+      wait: input
+    - id: filter-clear
+      label: Restore dry music
+      timeline:
+        trackId: main
+        startMs: 0
+        durationMs: 0
+      type: audio-filter
+      owner: invocation
+      action: remove
+      target:
+        kind: instance
+        instanceId: background-music
+        instanceOwner: session
+      filterKind: all
+      fadeMs: 500
     - id: replace
       label: replace
       timeline:

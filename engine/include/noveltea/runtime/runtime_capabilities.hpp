@@ -36,6 +36,7 @@ enum class RuntimePresentationOwnerScope : std::uint8_t {
     Session,
     CurrentRoom,
     Room,
+    Dialogue,
 };
 
 class RuntimeCursorCommandProvider {
@@ -508,6 +509,15 @@ public:
     [[nodiscard]] core::Result<std::optional<core::DesiredAudioInstance>, core::Diagnostics>
     desired_audio(const core::DesiredAudioInstanceId& instance,
                   const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_desired_audio_filter(core::DesiredAudioFilter value, std::uint32_t fade_ms) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_desired_audio_filter(core::PresentationOwner owner, core::AudioFilterTarget target,
+                                std::optional<core::AudioFilterKind> kind,
+                                std::uint32_t fade_ms) const;
+    [[nodiscard]] core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+    audio_filter_state(const core::PresentationOwner& owner, const core::AudioFilterTarget& target,
+                       std::optional<core::AudioFilterKind> kind, bool effective) const;
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     append_text_log(core::TextLogEntry entry) const;

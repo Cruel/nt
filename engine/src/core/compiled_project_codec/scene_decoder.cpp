@@ -927,6 +927,19 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         }
         return std::nullopt;
     }
+    if (*kind == "audio-filter") {
+        if (!SCENE_FIELDS("owner", "action", "filterKind", "params", "target", "fadeMs"))
+            return std::nullopt;
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        auto filter = decode_audio_filter_mutation(decoder, value, pointer);
+        if (owner && filter)
+            return AudioFilterInstruction{std::move(*id), std::move(condition), *owner,
+                                          std::move(*filter)};
+        return std::nullopt;
+    }
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
                      "owner", "pan", "panSource", "pausePolicy", "purpose", "replacementGroup",

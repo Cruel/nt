@@ -31,6 +31,109 @@ export const audioPanSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type AudioPanSource = z.infer<typeof audioPanSourceSchema>;
 
+export const audioFilterKindValues = ['high-pass', 'low-pass', 'reverb'] as const;
+export const audioFilterOwnerValues = ['scene', 'dialogue', 'current-room', 'session'] as const;
+const filterablePurposeValues = ['music', 'ambience', 'voice', 'sound-effect'] as const;
+const unit = z.number().finite().min(0).max(1);
+const passOrder = z.union([z.literal(2), z.literal(4)]);
+
+// Authored targets omit instanceOwner to select the declaring owner (or Session for BGM).
+// Compiled targets make the resolution policy explicit; runtime frame IDs remain runtime-owned.
+export const audioFilterTargetSchema = z.union([
+  strict({ kind: z.literal('bus'), purpose: z.enum(filterablePurposeValues) }),
+  strict({
+    kind: z.literal('instance'),
+    instanceId: entityIdSchema,
+    instanceOwner: z.enum(audioFilterOwnerValues).optional(),
+  }),
+  strict({
+    kind: z.literal('instance'),
+    instanceId: entityIdSchema,
+    instanceOwner: z.literal('room'),
+    instanceRoom: roomRefSchema,
+  }),
+]);
+
+export const compiledAudioFilterTargetSchema = z.union([
+  strict({ kind: z.literal('bus'), purpose: z.enum(filterablePurposeValues) }),
+  strict({
+    kind: z.literal('instance'),
+    instanceId: entityIdSchema,
+    instanceOwner: z.enum(['declaring', ...audioFilterOwnerValues]),
+  }),
+  strict({
+    kind: z.literal('instance'),
+    instanceId: entityIdSchema,
+    instanceOwner: z.literal('room'),
+    instanceRoom: strict({ kind: z.literal('room'), id: entityIdSchema }),
+  }),
+]);
+
+// Distinct union variants ensure both the generated native schema and Zod reject
+// all on upsert, parameters on remove, and incompatible filter parameter shapes.
+export function audioFilterMutationSchemaFor<Shape extends z.ZodRawShape, Target extends z.ZodType>(
+  base: Shape,
+  target: Target,
+  compiled = false,
+) {
+  const fadeMs = z.number().int().min(0).max(30_000);
+  const common = { ...base, target, fadeMs: compiled ? fadeMs : fadeMs.default(0) };
+  return z.discriminatedUnion('action', [
+    z.discriminatedUnion('filterKind', [
+      strict({
+        ...common,
+        action: z.literal('upsert'),
+        filterKind: z.enum(['high-pass', 'low-pass']),
+        params: strict({
+          cutoffHz: z.number().finite().min(20).max(20_000),
+          order: compiled ? passOrder : passOrder.default(2),
+          wet: compiled ? unit : unit.default(1),
+        }),
+      }),
+      strict({
+        ...common,
+        action: z.literal('upsert'),
+        filterKind: z.literal('reverb'),
+        params: strict({
+          roomSize: unit,
+          damping: unit,
+          wet: compiled ? unit : unit.default(0.35),
+          width: compiled ? unit : unit.default(1),
+        }),
+      }),
+    ]),
+    strict({
+      ...common,
+      action: z.literal('remove'),
+      filterKind: z.enum([...audioFilterKindValues, 'all']),
+      params: compiled ? z.null() : z.null().default(null),
+    }),
+  ]);
+}
+
+export function compileAudioFilterTarget(
+  target: z.infer<typeof audioFilterTargetSchema> | z.infer<typeof compiledAudioFilterTargetSchema>,
+): z.infer<typeof compiledAudioFilterTargetSchema> {
+  if (target.kind === 'bus') return target;
+  if (target.instanceOwner === 'room') {
+    return {
+      ...target,
+      instanceRoom: {
+        kind: 'room',
+        id: '$ref' in target.instanceRoom ? target.instanceRoom.$ref.id : target.instanceRoom.id,
+      },
+    };
+  }
+  return {
+    ...target,
+    instanceOwner:
+      target.instanceOwner ?? (target.instanceId === 'background-music' ? 'session' : 'declaring'),
+  };
+}
+
+const audioFilterFieldsSchema = audioFilterMutationSchemaFor({}, audioFilterTargetSchema);
+export type AudioFilterFieldsData = z.infer<typeof audioFilterFieldsSchema>;
+
 export const audioPurposeMixSchema = strict({
   volume: z.number().finite().min(0).max(1),
   muted: z.boolean(),

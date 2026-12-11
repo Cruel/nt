@@ -6,6 +6,8 @@ import { parseAssetData } from './authoring-assets';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import {
   audioCausalityValues,
+  audioFilterMutationSchemaFor,
+  audioFilterTargetSchema,
   audioLifetimeValues,
   audioPanSourceSchema,
   audioPausePolicyValues,
@@ -61,6 +63,7 @@ export const sceneStepTypeValues = [
   'resume-dialogue',
   'show-text',
   'audio-cue',
+  'audio-filter',
   'set-variable',
   'gameplay-effect-batch',
   'runtime-world-transaction',
@@ -314,6 +317,14 @@ const audioCueStepSchema = strict({
   instanceId: entityIdSchema.nullable(),
   replacementGroup: entityIdSchema.nullable(),
 });
+const audioFilterStepSchema = audioFilterMutationSchemaFor(
+  {
+    ...commonRuntimeStep,
+    type: z.literal('audio-filter'),
+    owner: z.enum(scenePresentationOwnerValues).default('invocation'),
+  },
+  audioFilterTargetSchema,
+);
 const setVariableStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('set-variable'),
@@ -664,6 +675,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   resumeDialogueStepSchema,
   showTextStepSchema,
   audioCueStepSchema,
+  audioFilterStepSchema,
   setVariableStepSchema,
   gameplayEffectBatchStepSchema,
   runtimeWorldTransactionStepSchema,
@@ -853,6 +865,17 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         skipBehavior: 'suppress',
         instanceId: null,
         replacementGroup: null,
+      };
+    case 'audio-filter':
+      return {
+        ...common,
+        type,
+        owner: 'invocation',
+        action: 'upsert',
+        target: { kind: 'bus', purpose: 'music' },
+        filterKind: 'low-pass',
+        params: { cutoffHz: 1000, order: 2, wet: 1 },
+        fadeMs: 0,
       };
     case 'set-variable':
       return { ...common, type, variable: sceneVariableRef('variable'), value: false };

@@ -902,12 +902,13 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     auto adjusted = host.runtime_user_settings().with_preferences(std::move(preferences));
     REQUIRE(adjusted);
     host.set_runtime_user_settings(adjusted.value());
-    REQUIRE(recorded_audio->volumes.size() == 5);
+    REQUIRE(recorded_audio->volumes.size() == 6);
     CHECK(recorded_audio->volumes.at(AudioBus::Master) == static_cast<float>(0.9));
     CHECK(recorded_audio->volumes.at(AudioBus::Music) == static_cast<float>(0.8));
     CHECK(recorded_audio->volumes.at(AudioBus::Ambience) == static_cast<float>(0.7));
     CHECK(recorded_audio->volumes.at(AudioBus::Voice) == static_cast<float>(0.6));
     CHECK(recorded_audio->volumes.at(AudioBus::Sfx) == static_cast<float>(0.5));
+    CHECK(recorded_audio->volumes.at(AudioBus::UiSound) == static_cast<float>(0.5));
     CHECK(host.runtime_publication()->revision == before_revision);
     CHECK(host.running_game()->package().project().save_contract() == save_contract);
     const auto before_failed_locale_load = host.runtime_user_settings();

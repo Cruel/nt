@@ -154,6 +154,7 @@ public:
             return {};
         const AudioVoiceHandle voice{next_voice++};
         active[voice.id] = true;
+        paused_voices[voice.id] = desc.start_paused;
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
         last_playback = desc;
         return voice;
@@ -166,6 +167,28 @@ public:
     }
     void set_pan(AudioVoiceHandle voice, float pan) override { pans[voice.id] = pan; }
     void set_bus_volume(AudioBus, float) override {}
+    bool can_filter_bus(AudioBus bus) const noexcept override
+    {
+        return initialized && bus != AudioBus::Master && bus != AudioBus::UiSound;
+    }
+    bool prepare_voice_filter(AudioVoiceHandle voice) override
+    {
+        return !fail_filter_preparation && voice_active(voice);
+    }
+    bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
+    {
+        if (!can_filter_bus(bus) || !update.valid())
+            return false;
+        bus_filter_updates.emplace_back(bus, update);
+        return true;
+    }
+    bool set_voice_filter(AudioVoiceHandle voice, const AudioFilterUpdate& update) override
+    {
+        if (!voice_active(voice) || !update.valid())
+            return false;
+        voice_filter_updates.emplace_back(voice.id, update);
+        return true;
+    }
     void pause() override {}
     void resume() override {}
     bool voice_active(AudioVoiceHandle voice) const override
@@ -208,6 +231,9 @@ public:
     std::optional<AudioPlaybackDesc> last_playback;
     std::size_t max_active_voices = 0;
     bool fail_preparation = false;
+    bool fail_filter_preparation = false;
+    std::vector<std::pair<AudioBus, AudioFilterUpdate>> bus_filter_updates;
+    std::vector<std::pair<std::uint32_t, AudioFilterUpdate>> voice_filter_updates;
     bool seekable = true;
 };
 
@@ -545,6 +571,8 @@ TEST_CASE("runtime audio applies semantic gain pan pause mix and owner lifetime"
                              .asset = asset,
                              .causality = core::compiled::AudioCausality::Disposable}));
     const auto ui_voice = backend_ptr->next_voice - 1;
+    REQUIRE(backend_ptr->last_playback);
+    CHECK(backend_ptr->last_playback->bus == AudioBus::UiSound);
     CHECK_FALSE(backend_ptr->paused_voices[ui_voice]);
 
     adapter.cancel_inactive_owners({});
@@ -1713,4 +1741,104 @@ TEST_CASE("rejected deferred operation publication also fails companion accepted
     auto subsequent = bridge.flush();
     CHECK(subsequent.diagnostics.empty());
     CHECK(backend_ptr->active_voice_count() == 0);
+}
+
+TEST_CASE("Audio Filter publication admits updates only after successful candidate reconciliation")
+{
+    const auto project = load_project();
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project);
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+    bool reject = false;
+    REQUIRE(bridge.bind_snapshot_backend([&](const core::RuntimePresentationSnapshot&,
+                                             const RuntimePresentationBridge::SnapshotAdmission&,
+                                             const core::CoordinatedOperationDelivery*) {
+        if (reject)
+            return core::Result<void, core::Diagnostics>::failure(
+                {{.code = "test.rejected", .message = "Rejected candidate"}});
+        return core::Result<void, core::Diagnostics>::success();
+    }));
+    const auto owner = session_audio_owner();
+    const auto instance = core::DesiredAudioInstanceId::create("radio").value();
+    const auto asset = core::AssetId::create("audio-voice").value();
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.active_audio_owners = {owner};
+    snapshot.desired_audio = {{.instance = instance,
+                               .owner = owner,
+                               .purpose = core::compiled::AudioPurpose::Music,
+                               .asset = asset,
+                               .fade_out = std::chrono::milliseconds{100}}};
+    snapshot.effective_audio_filters = {
+        {owner, core::AudioFilterBusTarget{core::compiled::AudioPurpose::Music},
+         core::AudioFilterKind::LowPass, core::AudioPassFilter{800.0, 2, 1.0}},
+        {owner, core::AudioFilterInstanceTarget{owner, instance}, core::AudioFilterKind::HighPass,
+         core::AudioPassFilter{200.0, 2, 1.0}}};
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    REQUIRE(fake->bus_filter_updates.size() == 1);
+    REQUIRE(fake->voice_filter_updates.size() == 1);
+    const auto original = fake->voice_filter_updates.back().first;
+    CHECK_FALSE(fake->paused_voices.at(original));
+
+    auto candidate = snapshot;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    candidate.desired_audio.front().purpose = core::compiled::AudioPurpose::Ambience;
+    candidate.effective_audio_filters[0].params = core::AudioPassFilter{400.0, 2, 1.0};
+    candidate.effective_audio_filters[1].params = core::AudioPassFilter{600.0, 4, 1.0};
+    candidate.audio_filter_transitions = {
+        {snapshot.effective_audio_filters[0].target, core::AudioFilterKind::LowPass,
+         snapshot.effective_audio_filters[0], candidate.effective_audio_filters[0], 250}};
+    reject = true;
+    CHECK_FALSE(bridge.reconcile_snapshot(candidate));
+    CHECK(fake->active_voice_count() == 1);
+    CHECK(fake->active.at(original));
+    CHECK_FALSE(fake->paused_voices.at(original));
+    CHECK(fake->bus_filter_updates.size() == 1);
+    REQUIRE(fake->voice_filter_updates.size() == 2);
+    const auto rejected_voice = fake->voice_filter_updates.back().first;
+    CHECK(rejected_voice != original);
+    CHECK_FALSE(fake->active.at(rejected_voice));
+
+    reject = false;
+    REQUIRE(bridge.reconcile_snapshot(candidate));
+    REQUIRE(fake->bus_filter_updates.size() == 2);
+    CHECK(fake->bus_filter_updates.back().second.fade_ms == 250);
+    REQUIRE(fake->voice_filter_updates.size() == 3);
+    const auto replacement = fake->voice_filter_updates.back().first;
+    CHECK(replacement != original);
+    CHECK(replacement != rejected_voice);
+    CHECK_FALSE(fake->paused_voices.at(replacement));
+    CHECK(fake->active.at(original));
+    CHECK(fake->voice_filter_updates.back().second.parameters ==
+          candidate.effective_audio_filters[1].params);
+    audio.update(0.2f);
+    CHECK_FALSE(fake->active.at(original));
+    CHECK(fake->active.at(replacement));
+
+    auto cleared = candidate;
+    cleared.revision = core::PresentationSnapshotRevision::from_number(3);
+    cleared.effective_audio_filters.erase(cleared.effective_audio_filters.begin());
+    cleared.audio_filter_transitions = {{candidate.effective_audio_filters[0].target,
+                                         core::AudioFilterKind::LowPass,
+                                         candidate.effective_audio_filters[0], std::nullopt, 180}};
+    REQUIRE(bridge.reconcile_snapshot(cleared));
+    REQUIRE(fake->bus_filter_updates.size() == 3);
+    CHECK_FALSE(fake->bus_filter_updates.back().second.parameters);
+    CHECK(fake->bus_filter_updates.back().second.fade_ms == 180);
+    (void)bridge.fast_forward_one();
+    CHECK(std::ranges::any_of(fake->bus_filter_updates, [](const auto& entry) {
+        return entry.first == AudioBus::Music &&
+               entry.second.kind == core::AudioFilterKind::LowPass && !entry.second.parameters &&
+               entry.second.transition == AudioFilterTransition::Snap;
+    }));
 }

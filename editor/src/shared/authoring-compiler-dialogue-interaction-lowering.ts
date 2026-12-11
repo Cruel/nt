@@ -11,6 +11,7 @@ import type { InteractionProgram as AuthoringInteractionProgram } from './projec
 import type { AuthoringProject } from './project-schema/authoring-project';
 import { compileSubjectSelector } from './authoring-compiler-shared-lowering';
 import { parseDialogueData } from './project-schema/authoring-dialogues';
+import { compileAudioFilterTarget } from './project-schema/authoring-audio';
 import type {
   DialogueLineCue,
   DialogueMediaContent,
@@ -183,6 +184,19 @@ function compileDialogueSemanticCue(
       synchronized: cue.synchronized,
       skipBehavior: cue.skipBehavior,
     };
+  if (cue.kind === 'audio-filter') {
+    const base = {
+      ...common,
+      kind: cue.kind,
+      target: compileAudioFilterTarget(cue.target),
+      fadeMs: cue.fadeMs,
+    };
+    if (cue.action === 'remove')
+      return { ...base, action: cue.action, filterKind: cue.filterKind, params: null };
+    if (cue.filterKind === 'reverb')
+      return { ...base, action: cue.action, filterKind: cue.filterKind, params: cue.params };
+    return { ...base, action: cue.action, filterKind: cue.filterKind, params: cue.params };
+  }
   return { ...common, kind: cue.kind, emphasis: cue.emphasis };
 }
 

@@ -596,6 +596,40 @@ semantic identity, Owner, Purpose, Pause Policy, gain/pan configuration, and loo
 then reconstruct with fresh backend voices. Decoder state, sample position, backend handles, and fade
 progress are never exposed or persisted.
 
+Audio Filter declarations are independent of playback. Gameplay and Gameplay Layout callbacks
+may use:
+
+- `audio.set_filter(target, filter, options)` to upsert one declaring owner's filter kind.
+- `audio.clear_filter(target, kind_or_nil, options)` to remove one kind or all kinds for that owner.
+- `audio.filter_state(target, kind_or_nil, options)` to query committed state. A specific kind
+  returns a filter table or `nil, nil`; omitting the kind returns a map keyed by kind (empty when
+  no matching filters exist).
+
+The target is `{kind="bus", purpose="music"}` (Music, Ambience, Voice, or SoundEffect;
+UiSound is forbidden), or `{kind="instance", instance_id="radio", instance_owner="session"}`.
+A string target is an instance shorthand. An omitted instance owner defaults to the declaring
+owner, except `background-music` defaults to Session. Use `instance_room` for a named Room target.
+Options select the declaring `owner` (default Session; Scene, Dialogue, current-Room, and
+named-Room scopes are available), `room` for a named Room, and a mutation-only `fade_ms`
+(integer 0–30000, default 0). Queries select `scope="effective"` (default) or `scope="owner"`;
+the latter exposes stored declarations even when the target instance is absent.
+
+Filter tables use `kind="high-pass"` or `"low-pass"` with `cutoff_hz` (20–20000),
+`order` (2 or 4, default 2), and `wet` (0–1, default 1). Reverb uses `kind="reverb"`,
+`room_size`, `damping`, `wet` (default 0.35), and `width` (default 1), all 0–1.
+Unknown fields, invalid values, and non-gameplay targets are rejected. For example:
+
+```lua
+local ok, err = audio.set_filter(
+    {kind="instance", instance_id="radio", instance_owner="session"},
+    {kind="low-pass", cutoff_hz=400, order=4},
+    {owner="scene", fade_ms=250})
+if not ok then error(err) end
+```
+
+Stage Controller callbacks cannot mutate Audio Filters. Changes are deferred through the
+runtime command gateway; queries see committed state, not queued mutations.
+
 Example:
 
 ```lua

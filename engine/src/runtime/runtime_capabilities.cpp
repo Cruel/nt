@@ -1378,6 +1378,44 @@ RuntimeCapabilitySet::desired_audio(const core::DesiredAudioInstanceId& instance
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::upsert_desired_audio_filter(core::DesiredAudioFilter value,
+                                                  std::uint32_t fade_ms) const
+{
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "Audio Filter mutation"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->upsert_desired_audio_filter(std::move(value),
+                                                                          fade_ms);
+                          });
+}
+
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::remove_desired_audio_filter(
+    core::PresentationOwner owner, core::AudioFilterTarget target,
+    std::optional<core::AudioFilterKind> kind, std::uint32_t fade_ms) const
+{
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "Audio Filter clearing"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->remove_desired_audio_filter(
+                                  std::move(owner), std::move(target), kind, fade_ms);
+                          });
+}
+
+core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+RuntimeCapabilitySet::audio_filter_state(const core::PresentationOwner& owner,
+                                         const core::AudioFilterTarget& target,
+                                         std::optional<core::AudioFilterKind> kind,
+                                         bool effective) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient ||
+        m_profile == RuntimeCapabilityProfile::StageControllerActivity)
+        return core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>::failure(
+            denied("Audio Filter query"));
+    return invoke_checked(require_query(RuntimeCapabilityGroup::Audio, "Audio Filter query"),
+                          [&](const RuntimeCommandGateway* gateway) {
+                              return gateway->audio_filter_state(owner, target, kind, effective);
+                          });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::append_text_log(core::TextLogEntry entry) const
 {
     return invoke_checked(

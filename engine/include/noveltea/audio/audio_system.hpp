@@ -38,6 +38,8 @@ public:
     void stop(AudioVoiceHandle voice);
     void set_volume(AudioVoiceHandle voice, float volume);
     void set_bus_volume(AudioBus bus, float volume);
+    [[nodiscard]] bool can_filter_bus(AudioBus bus) const noexcept;
+    [[nodiscard]] bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update);
     void pause();
     void resume();
     [[nodiscard]] bool paused() const noexcept { return m_paused; }
@@ -49,6 +51,9 @@ public:
     void set_track_volume(const AudioTrackId& track_id, float volume);
     void set_track_paused(const AudioTrackId& track_id, bool paused);
     void set_track_pan(const AudioTrackId& track_id, float pan);
+    [[nodiscard]] bool prepare_track_filter(const AudioTrackId& track_id);
+    [[nodiscard]] bool set_track_filter(const AudioTrackId& track_id,
+                                        const AudioFilterUpdate& update);
     [[nodiscard]] bool track_active(const AudioTrackId& track_id) const noexcept;
     [[nodiscard]] std::optional<double>
     track_normalized_position(const AudioTrackId& track_id) const noexcept;
@@ -57,6 +62,8 @@ public:
 
 private:
     [[nodiscard]] AudioVoiceHandle play_clip(AudioClipHandle clip, AudioPlaybackDesc desc);
+    [[nodiscard]] std::optional<AudioVoiceHandle>
+    current_track_voice(const AudioTrackId& track_id) const noexcept;
 
     struct ManagedVoice {
         AudioVoiceHandle voice;

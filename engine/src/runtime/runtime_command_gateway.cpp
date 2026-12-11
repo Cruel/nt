@@ -1691,6 +1691,60 @@ RuntimeCommandGateway::desired_audio(const core::DesiredAudioInstanceId& instanc
         value == nullptr ? std::nullopt : std::optional<core::DesiredAudioInstance>{*value});
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::upsert_desired_audio_filter(core::DesiredAudioFilter value,
+                                                   std::uint32_t fade_ms)
+{
+    auto valid = m_state.validate_audio_filter_target(m_project, value.owner, value.target);
+    if (!valid)
+        return valid;
+    if (fade_ms > 30'000 || !core::valid_audio_filter_parameters(value.kind, value.params))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_audio_filter_parameters",
+                          "Audio Filter parameters or fade are invalid"));
+    return enqueue(UpsertDesiredAudioFilterCommand{std::move(value), fade_ms});
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::remove_desired_audio_filter(
+    core::PresentationOwner owner, core::AudioFilterTarget target,
+    std::optional<core::AudioFilterKind> kind, std::uint32_t fade_ms)
+{
+    auto valid = m_state.validate_audio_filter_target(m_project, owner, target);
+    if (!valid)
+        return valid;
+    if (fade_ms > 30'000 || (kind && *kind > core::AudioFilterKind::Reverb))
+        return core::Result<void, core::Diagnostics>::failure(gateway_error(
+            "runtime.invalid_audio_filter_parameters", "Audio Filter kind or fade is invalid"));
+    return enqueue(
+        RemoveDesiredAudioFilterCommand{std::move(owner), std::move(target), kind, fade_ms});
+}
+
+core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+RuntimeCommandGateway::audio_filter_state(const core::PresentationOwner& owner,
+                                          const core::AudioFilterTarget& target,
+                                          std::optional<core::AudioFilterKind> kind,
+                                          bool effective) const
+{
+    using Result = core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>;
+    auto valid = m_state.validate_audio_filter_target(m_project, owner, target);
+    if (!valid)
+        return Result::failure(std::move(valid).error());
+    if (kind && *kind > core::AudioFilterKind::Reverb)
+        return Result::failure(gateway_error("runtime.invalid_audio_filter_parameters",
+                                             "Audio Filter kind is invalid"));
+    std::vector<core::DesiredAudioFilter> filters;
+    for (const auto k : {core::AudioFilterKind::HighPass, core::AudioFilterKind::LowPass,
+                         core::AudioFilterKind::Reverb}) {
+        if (kind && *kind != k)
+            continue;
+        const auto* filter = effective ? m_state.effective_audio_filter(target, k)
+                                       : m_state.desired_audio_filter(owner, target, k);
+        if (filter)
+            filters.push_back(*filter);
+    }
+    return Result::success(std::move(filters));
+}
+
 core::Result<core::PresentationOwner, core::Diagnostics>
 RuntimeCommandGateway::presentation_owner(RuntimePresentationOwnerScope scope,
                                           std::optional<core::RoomId> room) const
@@ -1707,6 +1761,17 @@ RuntimeCommandGateway::presentation_owner(RuntimePresentationOwnerScope scope,
         return core::Result<core::PresentationOwner, core::Diagnostics>::failure(
             gateway_error("runtime.scene_owner_unavailable",
                           "A Scene presentation owner requires an active Scene frame"));
+    case RuntimePresentationOwnerScope::Dialogue:
+        for (auto frame = m_state.flow_stack().rbegin(); frame != m_state.flow_stack().rend();
+             ++frame) {
+            if (const auto* dialogue = std::get_if<core::DialogueFrame>(&*frame)) {
+                return core::Result<core::PresentationOwner, core::Diagnostics>::success(
+                    core::DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
+            }
+        }
+        return core::Result<core::PresentationOwner, core::Diagnostics>::failure(
+            gateway_error("runtime.dialogue_owner_unavailable",
+                          "A Dialogue presentation owner requires an active Dialogue frame"));
     case RuntimePresentationOwnerScope::Session:
         return core::Result<core::PresentationOwner, core::Diagnostics>::success(
             m_state.session_presentation_owner());

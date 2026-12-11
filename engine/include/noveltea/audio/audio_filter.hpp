@@ -1,0 +1,36 @@
+#pragma once
+
+#include "noveltea/core/audio_filter_parameters.hpp"
+
+#include <cstdint>
+#include <optional>
+
+namespace noveltea {
+
+using core::AudioFilterKind;
+using core::AudioFilterParameters;
+using core::AudioPassFilter;
+using core::AudioReverbFilter;
+
+enum class AudioFilterTransition : std::uint8_t {
+    Ramp,
+    Snap,
+    Reconstruct,
+};
+
+struct AudioFilterUpdate {
+    AudioFilterKind kind = AudioFilterKind::HighPass;
+    std::optional<AudioFilterParameters> parameters;
+    std::uint32_t fade_ms = 0;
+    AudioFilterTransition transition = AudioFilterTransition::Ramp;
+
+    [[nodiscard]] bool valid() const noexcept
+    {
+        if (kind > AudioFilterKind::Reverb || fade_ms > 30'000 ||
+            transition > AudioFilterTransition::Reconstruct)
+            return false;
+        return !parameters || core::valid_audio_filter_parameters(kind, *parameters);
+    }
+};
+
+} // namespace noveltea

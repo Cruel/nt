@@ -2,6 +2,120 @@
 
 namespace noveltea::core::compiled::wire::detail {
 
+std::optional<AudioFilterMutation>
+decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::string_view path)
+{
+    const auto invalid = [&]() -> std::optional<AudioFilterMutation> {
+        d.error("compiled_project.invalid_audio_filter", "Invalid Audio Filter mutation.",
+                std::string(path));
+        return std::nullopt;
+    };
+    const auto* action_value = d.member(value, "action", path);
+    const auto* kind_value = d.member(value, "filterKind", path);
+    const auto* params = d.member(value, "params", path);
+    const auto* target = d.member(value, "target", path);
+    const auto* fade_value = d.member(value, "fadeMs", path);
+    if (!action_value || !kind_value || !params || !target || !fade_value)
+        return std::nullopt;
+    auto action = d.string(*action_value, pointer_child(path, "action"));
+    auto kind = d.string(*kind_value, pointer_child(path, "filterKind"));
+    auto fade = d.unsigned_integer<std::uint32_t>(*fade_value, pointer_child(path, "fadeMs"));
+    if (!action || !kind || !fade || *fade > 30'000 || !target->is_object())
+        return invalid();
+    AudioFilterMutation result{};
+    result.fade_ms = *fade;
+    if (*kind == "high-pass")
+        result.kind = AudioFilterKind::HighPass;
+    else if (*kind == "low-pass")
+        result.kind = AudioFilterKind::LowPass;
+    else if (*kind == "reverb")
+        result.kind = AudioFilterKind::Reverb;
+    else if (*kind != "all")
+        return invalid();
+    if (*action == "remove") {
+        if (!params->is_null())
+            return invalid();
+    } else if (*action == "upsert" && result.kind) {
+        const auto pp = pointer_child(path, "params");
+        const auto number = [&](std::string_view key) -> std::optional<double> {
+            const auto* field = d.member(*params, key, pp);
+            return field ? d.finite_number(*field, pointer_child(pp, key)) : std::nullopt;
+        };
+        if (*result.kind == AudioFilterKind::Reverb) {
+            if (!d.object(*params, pp, {"roomSize", "damping", "wet", "width"}))
+                return std::nullopt;
+            auto room = number("roomSize"), damping = number("damping"), wet = number("wet"),
+                 width = number("width");
+            if (!room || !damping || !wet || !width)
+                return invalid();
+            result.params = AudioReverbFilter{*room, *damping, *wet, *width};
+        } else {
+            if (!d.object(*params, pp, {"cutoffHz", "order", "wet"}))
+                return std::nullopt;
+            auto cutoff = number("cutoffHz"), wet = number("wet");
+            const auto* order_value = d.member(*params, "order", pp);
+            auto order = order_value ? d.unsigned_integer<std::uint32_t>(*order_value,
+                                                                         pointer_child(pp, "order"))
+                                     : std::nullopt;
+            if (!cutoff || !wet || !order)
+                return invalid();
+            result.params = AudioPassFilter{*cutoff, *order, *wet};
+        }
+        if (!valid_audio_filter_parameters(*result.kind, *result.params))
+            return invalid();
+    } else
+        return invalid();
+    const auto tp = pointer_child(path, "target");
+    const auto* tk = d.member(*target, "kind", tp);
+    auto target_kind = tk ? d.string(*tk, pointer_child(tp, "kind")) : std::nullopt;
+    if (!target_kind)
+        return invalid();
+    if (*target_kind == "bus") {
+        if (!d.object(*target, tp, {"kind", "purpose"}))
+            return std::nullopt;
+        const auto* p = d.member(*target, "purpose", tp);
+        auto purpose =
+            p ? d.enumeration<AudioPurpose>(*p, pointer_child(tp, "purpose"),
+                                            {{"music", AudioPurpose::Music},
+                                             {"ambience", AudioPurpose::Ambience},
+                                             {"voice", AudioPurpose::Voice},
+                                             {"sound-effect", AudioPurpose::SoundEffect}})
+              : std::nullopt;
+        if (!purpose)
+            return invalid();
+        result.target = AudioFilterBusSelector{*purpose};
+    } else if (*target_kind == "instance") {
+        const auto* id = d.member(*target, "instanceId", tp);
+        const auto* own = d.member(*target, "instanceOwner", tp);
+        auto instance = id ? d.id<SceneStepId>(*id, pointer_child(tp, "instanceId")) : std::nullopt;
+        auto owner = own ? d.enumeration<AudioFilterOwnerSelector>(
+                               *own, pointer_child(tp, "instanceOwner"),
+                               {{"declaring", AudioFilterOwnerSelector::Declaring},
+                                {"scene", AudioFilterOwnerSelector::Scene},
+                                {"dialogue", AudioFilterOwnerSelector::Dialogue},
+                                {"current-room", AudioFilterOwnerSelector::CurrentRoom},
+                                {"session", AudioFilterOwnerSelector::Session},
+                                {"room", AudioFilterOwnerSelector::Room}})
+                         : std::nullopt;
+        if (!instance || !owner)
+            return invalid();
+        std::optional<RoomId> room;
+        if (*owner == AudioFilterOwnerSelector::Room) {
+            if (!d.object(*target, tp, {"kind", "instanceId", "instanceOwner", "instanceRoom"}))
+                return std::nullopt;
+            const auto* r = d.member(*target, "instanceRoom", tp);
+            room = r ? decode_reference<RoomId>(d, *r, pointer_child(tp, "instanceRoom"), "room")
+                     : std::nullopt;
+            if (!room)
+                return invalid();
+        } else if (!d.object(*target, tp, {"kind", "instanceId", "instanceOwner"}))
+            return std::nullopt;
+        result.target = AudioFilterInstanceSelector{instance->text(), *owner, std::move(room)};
+    } else
+        return invalid();
+    return result;
+}
+
 std::optional<RuntimeValue> decode_runtime_value(Decoder& decoder, const nlohmann::json& value,
                                                  std::string_view pointer, bool allow_null)
 {

@@ -22,6 +22,8 @@ import { parseCharacterData } from './authoring-characters';
 import { parseSceneData } from './authoring-scenes';
 import {
   audioCausalityValues,
+  audioFilterMutationSchemaFor,
+  audioFilterTargetSchema,
   audioPausePolicyValues,
   audioSkipBehaviorValues,
 } from './authoring-audio';
@@ -206,6 +208,14 @@ const dialogueSoundEffectCueSchema = strict({
   synchronized: z.boolean(),
   skipBehavior: z.enum(audioSkipBehaviorValues),
 });
+const dialogueAudioFilterCueSchema = audioFilterMutationSchemaFor(
+  {
+    id: entityIdSchema,
+    kind: z.literal('audio-filter'),
+    position: dialogueCuePositionSchema,
+  },
+  audioFilterTargetSchema,
+);
 const dialogueCameraEmphasisSchema = z.discriminatedUnion('kind', [
   strict({
     kind: z.literal('shake'),
@@ -249,6 +259,7 @@ export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
   dialogueGestureCueSchema,
   dialogueVoiceCueSchema,
   dialogueSoundEffectCueSchema,
+  dialogueAudioFilterCueSchema,
   dialogueCameraCueSchema,
 ]);
 

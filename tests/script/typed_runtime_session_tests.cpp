@@ -1957,6 +1957,8 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
         assert(noveltea.layouts.mount('controller-hud', 'hud-assets', {owner='session'}))
         assert(audio.set_music('audio-voice', {owner='session'}))
         assert(audio.play('audio-voice', 'voice'))
+        assert(not audio.set_filter({kind='bus', purpose='music'}, {kind='low-pass', cutoff_hz=200}))
+        assert(not audio.clear_filter({kind='bus', purpose='music'}, nil))
         assert(Game.prop('count') == before)
         assert(not noveltea.stages.mount('invalid', 'missing-stage', {owner='session'}))
         assert(not noveltea.stages.mount('invalid', 'undeclared-overlay', {owner='session'}))
@@ -8311,6 +8313,86 @@ TEST_CASE("runtime Lua text log validates metadata and survives save restore")
     CHECK(restored_view.text_log.entries.front().text == "[b]Saved[/b]");
 }
 
+TEST_CASE("runtime Lua Audio Filter mutations and queries preserve owner scope and fade intent")
+{
+    Fixture fixture;
+    REQUIRE(execute_session_lua(fixture, R"(
+        local music = {kind='bus', purpose='music'}
+        local ok, err = audio.set_filter(music, {kind='low-pass', cutoff_hz=800})
+        assert(ok and err == nil)
+        assert(audio.set_filter('radio', {kind='high-pass', cutoff_hz=150, order=4}))
+        assert(audio.set_filter(music, {kind='reverb', room_size=0.6, damping=0.2}))
+        assert(not audio.set_filter({kind='bus', purpose='ui-sound'}, {kind='low-pass', cutoff_hz=200}))
+        assert(not audio.set_filter(music, {kind='low-pass', cutoff_hz=19}))
+        assert(not audio.set_filter(music, {kind='low-pass', cutoff_hz=200, order=3}))
+        assert(not audio.set_filter(music, {kind='low-pass', cutoff_hz='200'}))
+        assert(not audio.set_filter(music, {kind='low-pass', cutoff_hz=200, wet=2}))
+        assert(not audio.set_filter(music, {kind='low-pass', cutoff_hz=200, unknown=true}))
+        assert(not audio.set_filter(music, {kind='low-pass', cutoff_hz=200}, {fade_ms=30001}))
+        assert(not audio.clear_filter(music, 'all'))
+        local bad, e = audio.filter_state(music, nil, {scope='bogus'})
+        assert(bad == nil and e ~= nil)
+    )",
+                                "audio-filter-mutation"));
+    auto published = dispatch_settled(
+        *fixture.session,
+        core::SetVariableDebugInput{make_id<core::PropertyIdTag>("count"), std::int64_t{2}});
+    REQUIRE(published.diagnostics.empty());
+    REQUIRE(fixture.session->presentation_state().desired_audio_filters().size() == 3);
+    REQUIRE(execute_session_lua(fixture, R"(
+        local music = {kind='bus', purpose='music'}
+        local filter, err = audio.filter_state(music, 'low-pass')
+        assert(filter and err == nil and filter.cutoff_hz == 800 and filter.order == 2 and filter.wet == 1)
+        local filters, e = audio.filter_state(music)
+        assert(e == nil and filters['low-pass'] and filters.reverb)
+        assert(filters.reverb.wet == 0.35 and filters.reverb.width == 1)
+        local absent, absent_error = audio.filter_state('radio', 'high-pass')
+        assert(absent == nil and absent_error == nil)
+        local empty = audio.filter_state('radio', nil)
+        assert(type(empty) == 'table' and next(empty) == nil)
+        local stored = audio.filter_state('radio', nil, {scope='owner'})
+        assert(stored['high-pass'].cutoff_hz == 150 and stored['high-pass'].order == 4)
+        assert(audio.set_loop('radio', 'audio-voice', 'ambience'))
+        assert(audio.set_filter(music, {kind='low-pass', cutoff_hz=600}))
+        assert(audio.set_filter(music, {kind='low-pass', cutoff_hz=300, wet=0.7}, {fade_ms=180}))
+    )",
+                                "audio-filter-query"));
+    published = dispatch_settled(
+        *fixture.session,
+        core::SetVariableDebugInput{make_id<core::PropertyIdTag>("count"), std::int64_t{3}});
+    REQUIRE(published.diagnostics.empty());
+    CHECK(std::ranges::any_of(fixture.presentation.reconciled_snapshots, [](const auto& snapshot) {
+        return std::ranges::any_of(snapshot.audio_filter_transitions, [](const auto& hint) {
+            return hint.kind == core::AudioFilterKind::LowPass && hint.fade_ms == 180 &&
+                   hint.from && hint.to &&
+                   std::get<core::AudioPassFilter>(hint.from->params).cutoff_hz == 800 &&
+                   std::get<core::AudioPassFilter>(hint.to->params).cutoff_hz == 300;
+        });
+    }));
+    REQUIRE(execute_session_lua(fixture, R"(
+        local filter = audio.filter_state({kind='instance', instance_id='radio', instance_owner='session'}, 'high-pass')
+        assert(filter and filter.cutoff_hz == 150)
+        assert(audio.clear_filter({kind='bus', purpose='music'}, nil, {fade_ms=90}))
+    )",
+                                "audio-filter-clear"));
+    published = dispatch_settled(
+        *fixture.session,
+        core::SetVariableDebugInput{make_id<core::PropertyIdTag>("count"), std::int64_t{4}});
+    REQUIRE(published.diagnostics.empty());
+    REQUIRE(fixture.session->presentation_state().desired_audio_filters().size() == 1);
+    CHECK(std::ranges::any_of(fixture.presentation.reconciled_snapshots, [](const auto& snapshot) {
+        return std::ranges::any_of(snapshot.audio_filter_transitions, [](const auto& hint) {
+            return hint.kind == core::AudioFilterKind::LowPass && hint.fade_ms == 90 && hint.from &&
+                   !hint.to;
+        });
+    }));
+    REQUIRE(execute_session_lua(fixture, R"(
+        local filters, err = audio.filter_state({kind='bus', purpose='music'})
+        assert(err == nil and next(filters) == nil)
+    )",
+                                "audio-filter-cleared"));
+}
+
 TEST_CASE(
     "runtime Lua audio emits typed operations and awaited completion resumes exact invocation")
 {
@@ -8418,6 +8500,134 @@ TEST_CASE(
     REQUIRE(stopped.diagnostics.empty());
     CHECK(session->gateway().global_property(make_id<core::PropertyIdTag>("count")).value() ==
           core::RuntimeValue{std::int64_t{77}});
+}
+
+TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        auto& opening = document["definitions"]["scenes"][1];
+        const nlohmann::json bus = {{"kind", "bus"}, {"purpose", "music"}};
+        auto filter = [&](std::string id, std::string owner, double cutoff) {
+            return nlohmann::json{{"id", id},
+                                  {"kind", "audio-filter"},
+                                  {"owner", owner},
+                                  {"action", "upsert"},
+                                  {"target", bus},
+                                  {"filterKind", "low-pass"},
+                                  {"params", {{"cutoffHz", cutoff}, {"order", 2}, {"wet", 1.0}}},
+                                  {"fadeMs", 120}};
+        };
+        opening["program"]["events"] = scene_events(
+            nlohmann::json::array({filter("session-filter", "runtime-session", 1800),
+                                   filter("scene-filter", "invocation", 400),
+                                   {{"id", "wait"}, {"kind", "wait-input"}, {"skippable", true}},
+                                   {{"id", "clear"},
+                                    {"kind", "audio-filter"},
+                                    {"owner", "invocation"},
+                                    {"action", "remove"},
+                                    {"target", bus},
+                                    {"filterKind", "all"},
+                                    {"params", nullptr},
+                                    {"fadeMs", 250}},
+                                   {{"id", "end"}, {"kind", "wait-input"}, {"skippable", true}}}));
+    });
+    auto result = fixture.session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(result.diagnostics.empty());
+    for (int i = 0; i < 4; ++i) {
+        result = fixture.session->dispatch(core::AdvanceTimeInput{});
+        REQUIRE(result.diagnostics.empty());
+    }
+    const core::AudioFilterTarget target =
+        core::AudioFilterBusTarget{core::compiled::AudioPurpose::Music};
+    const auto& state = fixture.session->presentation_state();
+    REQUIRE(state.desired_audio_filters().size() == 2);
+    const auto* effective = state.effective_audio_filter(target, core::AudioFilterKind::LowPass);
+    REQUIRE(effective);
+    CHECK(std::get<core::AudioPassFilter>(effective->params).cutoff_hz == 400);
+    fixture.presentation.reject_reconcile = true;
+    auto rejected = fixture.session->dispatch(core::ContinueInput{});
+    CHECK_FALSE(rejected.diagnostics.empty());
+    REQUIRE(state.desired_audio_filters().size() == 2);
+    fixture.presentation.reject_reconcile = false;
+    result = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE(result.diagnostics.empty());
+    REQUIRE(state.desired_audio_filters().size() == 1);
+    effective = state.effective_audio_filter(target, core::AudioFilterKind::LowPass);
+    REQUIRE(effective);
+    CHECK(std::get<core::AudioPassFilter>(effective->params).cutoff_hz == 1800);
+    CHECK(std::ranges::any_of(fixture.presentation.reconciled_snapshots, [](const auto& snapshot) {
+        return std::ranges::any_of(snapshot.audio_filter_transitions, [](const auto& hint) {
+            return hint.fade_ms == 250 && hint.from && hint.to &&
+                   std::get<core::AudioPassFilter>(hint.from->params).cutoff_hz == 400 &&
+                   std::get<core::AudioPassFilter>(hint.to->params).cutoff_hz == 1800;
+        });
+    }));
+}
+
+TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a rejected cue")
+{
+    auto project = make_dialogue_cue_project(
+        nlohmann::json::array({{{"id", "muffle"},
+                                {"kind", "audio-filter"},
+                                {"position", {{"offset", 1}, {"order", 0}}},
+                                {"action", "upsert"},
+                                {"filterKind", "low-pass"},
+                                {"target", {{"kind", "bus"}, {"purpose", "voice"}}},
+                                {"params", {{"cutoffHz", 500}, {"order", 2}, {"wet", 1.0}}},
+                                {"fadeMs", 120}},
+                               {{"id", "voice"},
+                                {"kind", "voice"},
+                                {"position", {{"offset", 2}, {"order", 0}}},
+                                {"asset", {{"kind", "asset"}, {"id", "audio-voice"}}},
+                                {"pausePolicy", "gameplay"},
+                                {"gain", 1.0},
+                                {"pan", 0.0},
+                                {"waitForCompletion", false},
+                                {"skipBehavior", "stop"}},
+                               {{"id", "clear"},
+                                {"kind", "audio-filter"},
+                                {"position", {{"offset", 4}, {"order", 0}}},
+                                {"action", "remove"},
+                                {"filterKind", "all"},
+                                {"target", {{"kind", "bus"}, {"purpose", "voice"}}},
+                                {"params", nullptr},
+                                {"fadeMs", 200}}}),
+        "dialogue-cue-filter.json");
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&sources}));
+    prepare_project_scripts(runtime, project);
+    FakePresentationRuntime presentation;
+    core::TypedMemorySaveSlotStore saves;
+    auto created =
+        test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    auto started = session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    const auto& view = published_view(started);
+    REQUIRE(view.dialogue);
+    REQUIRE(view.dialogue->segment);
+    const auto reveal = core::AdvanceDialogueRevealInput{
+        view.dialogue->frame, view.dialogue->dialogue, *view.dialogue->segment, 0.5, false};
+    presentation.reject_reconcile = true;
+    auto rejected = session->dispatch(reveal);
+    CHECK_FALSE(rejected.diagnostics.empty());
+    CHECK(session->presentation_state().desired_audio_filters().empty());
+    CHECK(presentation.audio_operations.empty());
+    presentation.reject_reconcile = false;
+    auto accepted = session->dispatch(reveal);
+    REQUIRE(accepted.diagnostics.empty());
+    REQUIRE(session->presentation_state().desired_audio_filters().size() == 1);
+    CHECK(std::holds_alternative<core::DialoguePresentationOwner>(
+        session->presentation_state().desired_audio_filters().front().owner));
+    CHECK(presentation.audio_operations.size() == 1);
+    auto repeated = session->dispatch(reveal);
+    REQUIRE(repeated.diagnostics.empty());
+    CHECK(presentation.audio_operations.size() == 1);
+    auto cleared = session->dispatch(core::ContinueInput{});
+    REQUIRE(cleared.diagnostics.empty());
+    CHECK(session->presentation_state().desired_audio_filters().empty());
 }
 
 TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after cancellation")

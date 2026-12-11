@@ -32,6 +32,7 @@ enum class AudioBus {
     Music,
     Ambience,
     Voice,
+    UiSound,
 };
 
 enum class AudioClipKind {
@@ -60,6 +61,7 @@ struct AudioPlaybackDesc {
     float pan = 0.0f;
     bool loop = false;
     std::optional<double> start_normalized_position;
+    bool start_paused = false;
 };
 
 struct AudioSfxDesc {
@@ -79,6 +81,7 @@ struct AudioTrackDesc {
     float fade_out_seconds = 0.0f;
     AudioTrackReplaceMode replace_mode = AudioTrackReplaceMode::Replace;
     std::optional<double> start_normalized_position;
+    bool start_paused = false;
 };
 
 } // namespace noveltea

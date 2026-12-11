@@ -4,6 +4,7 @@ import {
   useDialogueEditorFields,
 } from '../scene-dialogue-fields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
+import { AudioFilterFields } from '../AudioFilterFields';
 import { DialogueSettingsFields, DialogueWindowFields } from './DialogueWindowFields';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
@@ -125,6 +126,7 @@ function cuesFromPresentationEditorView(
       cue.kind === 'gesture' ||
       cue.kind === 'voice' ||
       cue.kind === 'sound-effect' ||
+      cue.kind === 'audio-filter' ||
       cue.kind === 'camera',
   );
   const oldStage = segment.cues.filter(
@@ -2184,6 +2186,43 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           size="sm"
                           variant="outline"
                           onClick={() => {
+                            const ids = data.blocks.flatMap((block) =>
+                              block.type === 'sequence'
+                                ? block.segments.flatMap((segment) =>
+                                    segment.type === 'line'
+                                      ? segment.cues.map((cue) => cue.id)
+                                      : [],
+                                  )
+                                : [],
+                            );
+                            replaceLineCues(activeBlock, activeSegment, [
+                              ...activeSegment.cues,
+                              {
+                                id: nextUniqueId(ids, 'audio-filter'),
+                                kind: 'audio-filter',
+                                position: {
+                                  offset: 0,
+                                  order:
+                                    Math.max(
+                                      -1,
+                                      ...activeSegment.cues.map((cue) => cue.position.order),
+                                    ) + 1,
+                                },
+                                action: 'upsert',
+                                target: { kind: 'bus', purpose: 'voice' },
+                                filterKind: 'low-pass',
+                                params: { cutoffHz: 1000, order: 2, wet: 1 },
+                                fadeMs: 0,
+                              },
+                            ]);
+                          }}
+                        >
+                          Add Audio Filter
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
                             const existingIds = data.blocks.flatMap((block) =>
                               block.type === 'sequence'
                                 ? block.segments.flatMap((segment) =>
@@ -2417,6 +2456,53 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             </div>
                           </div>
                         ) : null}
+                        {cue.kind === 'audio-filter' && (
+                          <AudioFilterFields
+                            value={cue}
+                            collection="dialogues"
+                            recordId={activeDialogueId}
+                            pathParts={[
+                              'blocks',
+                              '@' + activeBlock.id,
+                              'segments',
+                              '@' + activeSegment.id,
+                              'cues',
+                              '@' + cue.id,
+                            ]}
+                            rooms={project.rooms}
+                            onChange={(fields) =>
+                              replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                ...cue,
+                                ...fields,
+                              })
+                            }
+                            onCommit={(fields) => {
+                              const { presentation: _, ...line } = activeSegment;
+                              const nextBlock = {
+                                ...activeBlock,
+                                segments: activeBlock.segments.map((segment) =>
+                                  segment.id === line.id
+                                    ? {
+                                        ...line,
+                                        cues: line.cues.map((candidate, index) =>
+                                          index === cueIndex ? { ...cue, ...fields } : candidate,
+                                        ),
+                                      }
+                                    : segment,
+                                ),
+                              };
+                              return commitChecked(
+                                {
+                                  ...data,
+                                  blocks: data.blocks.map((block) =>
+                                    block.id === nextBlock.id ? nextBlock : block,
+                                  ),
+                                },
+                                'Update Dialogue Audio Filter target',
+                              );
+                            }}
+                          />
+                        )}
                         {cue.kind === 'voice' || cue.kind === 'sound-effect' ? (
                           <div className="space-y-2">
                             <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-4">
