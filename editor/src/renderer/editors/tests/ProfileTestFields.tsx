@@ -10,6 +10,8 @@ import { buildJsonPointer } from '@/project/json-pointer';
 import { selectPendingInput, usePendingInputStore } from '@/workbench/pending-input-store';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
+  testAudioFilterSchema,
+  testDesiredAudioSchema,
   testSeenTargetSchema,
   type TestStepData,
   type TestExpectationData,
@@ -401,6 +403,32 @@ export function PlayerLoopStepFields({
         recovery={{ owner, path: path + '/setProfileState' }}
       />
     );
+  if (step.input === 'set-text-locale') {
+    const value = step.setTextLocale?.locale ?? project.localization.defaultLocale;
+    const locales = Object.entries(project.localization.locales)
+      .filter(([, entry]) => entry.supported)
+      .map(([locale]) => locale)
+      .sort();
+    return (
+      <Label>
+        {t('tests.playerLoop.textLocale')}
+        <select
+          className="w-full rounded border bg-background p-1"
+          value={value}
+          onChange={(event) => onChange({ setTextLocale: { locale: event.target.value } })}
+        >
+          {!locales.includes(value) && (
+            <option value={value}>
+              {t('tests.playerLoop.undeclaredLocale', { locale: value })}
+            </option>
+          )}
+          {locales.map((locale) => (
+            <option key={locale}>{locale}</option>
+          ))}
+        </select>
+      </Label>
+    );
+  }
   if (step.input === 'set-voice-locale') {
     const value = step.setVoiceLocale?.locale ?? null;
     const locales = [
@@ -449,6 +477,28 @@ export function PlayerLoopExpectationFields({
   const { t } = useTranslation('workspace');
   const owner = recordSaveUnitId('tests', testId);
   const path = expectationDraftPath(testId, family, value.id);
+  if (value.type === 'expect-audio-filter')
+    return (
+      <JsonValueField
+        owner={owner}
+        path={path + '/audioFilter'}
+        label={t('tests.playerLoop.audioFilterExpectation')}
+        value={value.audioFilter}
+        parse={(raw) => testAudioFilterSchema.parse(raw)}
+        onChange={(audioFilter) => onChange({ audioFilter })}
+      />
+    );
+  if (value.type === 'expect-desired-audio')
+    return (
+      <JsonValueField
+        owner={owner}
+        path={path + '/desiredAudio'}
+        label={t('tests.playerLoop.desiredAudioExpectation')}
+        value={value.desiredAudio}
+        parse={(raw) => testDesiredAudioSchema.parse(raw)}
+        onChange={(desiredAudio) => onChange({ desiredAudio })}
+      />
+    );
   if (value.type === 'expect-rollback-available')
     return (
       <div className="space-y-2">
@@ -609,5 +659,7 @@ export function playerLoopStepPayload(
     setProfileState: input === 'set-profile-state' ? (step.setProfileState ?? {}) : undefined,
     setVoiceLocale:
       input === 'set-voice-locale' ? (step.setVoiceLocale ?? { locale: null }) : undefined,
+    setTextLocale:
+      input === 'set-text-locale' ? (step.setTextLocale ?? { locale: 'en' }) : undefined,
   };
 }

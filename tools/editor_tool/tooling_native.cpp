@@ -241,18 +241,17 @@ private:
         }
     }
 
-    [[nodiscard]] Result<void, Diagnostics>
-    verify_audio_asset(const AssetId& asset, compiled::AudioPurpose purpose) const
+    [[nodiscard]] Result<void, Diagnostics> verify_audio_asset(const AssetId& asset,
+                                                               compiled::AudioPurpose purpose) const
     {
         const auto voice =
             m_voice_locale ? std::optional<std::string_view>{*m_voice_locale} : std::nullopt;
-        const auto* resolved =
-            m_project->resolve_audio_asset(asset, purpose, m_text_locale, voice);
+        const auto* resolved = m_project->resolve_audio_asset(asset, purpose, m_text_locale, voice);
         if (!resolved || resolved->kind != compiled::AssetKind::Audio)
             return Result<void, Diagnostics>::failure(
                 {{.code = "audio.unresolved_asset",
-                  .message = "Audio asset could not be resolved for active locales: " +
-                             asset.text()}});
+                  .message =
+                      "Audio asset could not be resolved for active locales: " + asset.text()}});
         if (m_verify_audio_sources && m_sources) {
             const auto path = resolved->path.starts_with("project:/")
                                   ? resolved->path
@@ -1085,6 +1084,25 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
                                      ? noveltea::runtime::RuntimeInputDisposition::Failed
                                      : noveltea::runtime::RuntimeInputDisposition::Handled;
             skip_settle = true;
+        } else if (const auto* locale =
+                       std::get_if<editor::TypedPlaybackTextLocaleInput>(&step.input)) {
+            // The publication gate must resolve resources in the candidate locale,
+            // not the previous locale. Restore the port when the commit is rejected.
+            presentation->set_text_locale(locale->locale);
+            result = running_game.commit_locale(locale->locale);
+            skip_settle = result.disposition == noveltea::runtime::RuntimeInputDisposition::Failed;
+            presentation->set_text_locale(session().runtime_locale());
+            if (!skip_settle) {
+                auto cues = running_game.reconcile_committed_locale_cues();
+                append_diagnostics(result.diagnostics, std::move(cues.diagnostics));
+                result.events.insert(result.events.end(),
+                                     std::make_move_iterator(cues.events.begin()),
+                                     std::make_move_iterator(cues.events.end()));
+                if (cues.publication)
+                    result.publication = std::move(cues.publication);
+                if (cues.disposition == noveltea::runtime::RuntimeInputDisposition::Failed)
+                    result.disposition = cues.disposition;
+            }
         } else if (unreachable)
             passed = false;
         else if (requested_steps != 0) {

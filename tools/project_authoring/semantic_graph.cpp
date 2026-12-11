@@ -579,6 +579,15 @@ void test_expectation_edges(const Json& value, const std::string& path, const Js
         graph.edge(owner, record_key(family, id), path + std::string(source_suffix), target,
                    "test-identity");
     };
+    const auto audio_owner = [&](const Json& selector, const std::string& suffix) {
+        const auto kind = member_string(selector, "kind");
+        if (kind == "named-room")
+            add("rooms", member_string(selector, "room"), suffix + "/room");
+        else if (kind == "scene")
+            add("scenes", member_string(selector, "scene"), suffix + "/scene");
+        else if (kind == "dialogue")
+            add("dialogues", member_string(selector, "dialogue"), suffix + "/dialogue");
+    };
     if (type == "expect-seen") {
         if (const auto* data = field("seenContent"); data && data->contains("target"))
             test_seen_edge(data->at("target"), path + "/seenContent/target", owner, graph);
@@ -586,6 +595,21 @@ void test_expectation_edges(const Json& value, const std::string& path, const Js
         test_profile_edge("unlocks", path + "/profileUnlocked/id", owner, graph);
     } else if (type == "expect-profile-property") {
         test_profile_edge("profileProperties", path + "/profileProperty/id", owner, graph);
+    } else if (type == "expect-audio-filter") {
+        if (const auto* data = field("audioFilter")) {
+            if (data->contains("target") && data->at("target").is_object() &&
+                data->at("target").contains("instanceOwner"))
+                audio_owner(data->at("target").at("instanceOwner"),
+                            "/audioFilter/target/instanceOwner");
+            if (data->contains("declaringOwner"))
+                audio_owner(data->at("declaringOwner"), "/audioFilter/declaringOwner");
+        }
+    } else if (type == "expect-desired-audio") {
+        if (const auto* data = field("desiredAudio")) {
+            if (data->contains("instanceOwner"))
+                audio_owner(data->at("instanceOwner"), "/desiredAudio/instanceOwner");
+            add("assets", member_string(*data, "asset"), "/desiredAudio/asset");
+        }
     } else if (type == "current-room" && equality) {
         if (const auto* data = field("currentRoom"))
             add("rooms", member_string(*data, "roomId"), "/currentRoom/roomId");

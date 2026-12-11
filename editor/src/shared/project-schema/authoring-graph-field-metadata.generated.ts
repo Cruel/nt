@@ -8634,7 +8634,37 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/tests/*/data/displayName',
   '/tests/*/data/finalExpectations/*/activeFlow/flowId',
   '/tests/*/data/finalExpectations/*/activeFlow/kind',
+  '/tests/*/data/finalExpectations/*/audioFilter/absent',
+  '/tests/*/data/finalExpectations/*/audioFilter/cutoffHz',
+  '/tests/*/data/finalExpectations/*/audioFilter/damping',
+  '/tests/*/data/finalExpectations/*/audioFilter/declaringOwner/dialogue',
+  '/tests/*/data/finalExpectations/*/audioFilter/declaringOwner/kind',
+  '/tests/*/data/finalExpectations/*/audioFilter/declaringOwner/room',
+  '/tests/*/data/finalExpectations/*/audioFilter/declaringOwner/scene',
+  '/tests/*/data/finalExpectations/*/audioFilter/filterKind',
+  '/tests/*/data/finalExpectations/*/audioFilter/order',
+  '/tests/*/data/finalExpectations/*/audioFilter/roomSize',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/instanceId',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/instanceOwner/dialogue',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/instanceOwner/kind',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/instanceOwner/room',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/instanceOwner/scene',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/kind',
+  '/tests/*/data/finalExpectations/*/audioFilter/target/purpose',
+  '/tests/*/data/finalExpectations/*/audioFilter/wet',
+  '/tests/*/data/finalExpectations/*/audioFilter/width',
   '/tests/*/data/finalExpectations/*/currentRoom/roomId',
+  '/tests/*/data/finalExpectations/*/desiredAudio/absent',
+  '/tests/*/data/finalExpectations/*/desiredAudio/asset',
+  '/tests/*/data/finalExpectations/*/desiredAudio/instanceId',
+  '/tests/*/data/finalExpectations/*/desiredAudio/instanceOwner/dialogue',
+  '/tests/*/data/finalExpectations/*/desiredAudio/instanceOwner/kind',
+  '/tests/*/data/finalExpectations/*/desiredAudio/instanceOwner/room',
+  '/tests/*/data/finalExpectations/*/desiredAudio/instanceOwner/scene',
+  '/tests/*/data/finalExpectations/*/desiredAudio/loopRange',
+  '/tests/*/data/finalExpectations/*/desiredAudio/loopRange/endMs',
+  '/tests/*/data/finalExpectations/*/desiredAudio/loopRange/startMs',
+  '/tests/*/data/finalExpectations/*/desiredAudio/purpose',
   '/tests/*/data/finalExpectations/*/diagnostic/code',
   '/tests/*/data/finalExpectations/*/entityState/entityId',
   '/tests/*/data/finalExpectations/*/entityState/entityKind',
@@ -8698,7 +8728,37 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/tests/*/data/steps/*/enabled',
   '/tests/*/data/steps/*/expectations/*/activeFlow/flowId',
   '/tests/*/data/steps/*/expectations/*/activeFlow/kind',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/absent',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/cutoffHz',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/damping',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/declaringOwner/dialogue',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/declaringOwner/kind',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/declaringOwner/room',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/declaringOwner/scene',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/filterKind',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/order',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/roomSize',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/instanceId',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/instanceOwner/dialogue',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/instanceOwner/kind',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/instanceOwner/room',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/instanceOwner/scene',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/kind',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/target/purpose',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/wet',
+  '/tests/*/data/steps/*/expectations/*/audioFilter/width',
   '/tests/*/data/steps/*/expectations/*/currentRoom/roomId',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/absent',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/asset',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/instanceId',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/instanceOwner/dialogue',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/instanceOwner/kind',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/instanceOwner/room',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/instanceOwner/scene',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/loopRange',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/loopRange/endMs',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/loopRange/startMs',
+  '/tests/*/data/steps/*/expectations/*/desiredAudio/purpose',
   '/tests/*/data/steps/*/expectations/*/diagnostic/code',
   '/tests/*/data/steps/*/expectations/*/entityState/entityId',
   '/tests/*/data/steps/*/expectations/*/entityState/entityKind',
@@ -8798,6 +8858,7 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/tests/*/data/steps/*/setProfileState/seen/*/seenKey',
   '/tests/*/data/steps/*/setProfileState/seen/*/stepId',
   '/tests/*/data/steps/*/setProfileState/unlocks/*',
+  '/tests/*/data/steps/*/setTextLocale/locale',
   '/tests/*/data/steps/*/setVoiceLocale/locale',
   '/tests/*/data/steps/*/stageActivityOutcome/expectInputs/*',
   '/tests/*/data/steps/*/stageActivityOutcome/expectInputs/*/$ref/collection',
@@ -9896,16 +9957,17 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnn' +
-  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnn' +
-  'noooooooooonooonnooooooooononnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnoooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooo' +
+  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnnoooooooooonooonnooooooooononnnnnnnnnnnnnnnnnnnooooooooooonn' +
+  'nnnyonnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnooooooooooo' +
-  'ooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonooooooooooooooonooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooonnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'oooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooosoooooo' +
+  'ooooooonooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooosoooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooooooooooooooo' +
+  'ooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooonnnnooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
@@ -9937,7 +9999,7 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   sessionStages: '664fb502',
   settings: 'e60a1a59',
   stages: '55e8be41',
-  tests: '77ef0d14',
+  tests: 'e24b04c2',
   traits: '371bbceb',
   typography: '7fd73b83',
   undefinedInteractionProgram: '7a8863e6',
@@ -9976,7 +10038,7 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   sessionStages: '664fb502',
   settings: 'e60a1a59',
   stages: '55e8be41',
-  tests: '77ef0d14',
+  tests: 'e24b04c2',
   traits: '371bbceb',
   typography: '7fd73b83',
   undefinedInteractionProgram: '7a8863e6',

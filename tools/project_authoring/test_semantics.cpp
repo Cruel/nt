@@ -108,6 +108,14 @@ void expectation_local(ValidationResult& out, const Json& value, const std::stri
          type == "expect-seen") &&
         op != "eq")
         error("Profile expectations require eq.");
+    if ((type == "expect-audio-filter" || type == "expect-desired-audio") && op != "eq")
+        error("Audio expectations require eq.");
+    if (type == "expect-desired-audio") {
+        const auto* audio = field(&value, "desiredAudio");
+        if (!field(audio, "instanceOwner") && str(audio, "instanceId") != "background-music")
+            issue(out, path + "/desiredAudio/instanceOwner", "authoring.test.required",
+                  "Audio instance requires an explicit owner.");
+    }
     if (type == "ui-element") {
         address(out, ui, path + "/uiElement", "UI element expectation");
         if (member(ui, "field", "present") && !is_presence(op))
@@ -334,6 +342,26 @@ struct References {
         if (type == "expect-seen")
             seen_target(field(field(&value, "seenContent"), "target"),
                         path + "/seenContent/target");
+        const auto audio_owner = [&](const Json* owner, const std::string& owner_path) {
+            const auto kind = str(owner, "kind");
+            if (kind == "named-room")
+                record("rooms", str(owner, "room"), owner_path + "/room", "Room");
+            else if (kind == "scene")
+                record("scenes", str(owner, "scene"), owner_path + "/scene", "Scene");
+            else if (kind == "dialogue")
+                record("dialogues", str(owner, "dialogue"), owner_path + "/dialogue", "Dialogue");
+        };
+        if (type == "expect-audio-filter") {
+            const auto* filter = field(&value, "audioFilter");
+            audio_owner(field(field(filter, "target"), "instanceOwner"),
+                        path + "/audioFilter/target/instanceOwner");
+            audio_owner(field(filter, "declaringOwner"), path + "/audioFilter/declaringOwner");
+        } else if (type == "expect-desired-audio") {
+            const auto* audio = field(&value, "desiredAudio");
+            audio_owner(field(audio, "instanceOwner"), path + "/desiredAudio/instanceOwner");
+            if (field(audio, "asset"))
+                record("assets", str(audio, "asset"), path + "/desiredAudio/asset", "Asset");
+        }
         if (type == "current-room" && is_equality(op)) {
             const auto id = str(field(&value, "currentRoom"), "roomId");
             if (id.empty())

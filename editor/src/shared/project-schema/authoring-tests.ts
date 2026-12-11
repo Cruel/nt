@@ -11,6 +11,9 @@ import type { AuthoringProject, AuthoringRecordBase } from './authoring-project'
 import { parseVerbData } from './authoring-verbs';
 import { withSchemaDocumentation } from './schema-documentation';
 import { compositionSchemas } from './authoring-composition-contract';
+import { audioLoopRangeSchema } from './authoring-assets';
+import { audioFilterBounds, audioFilterKindValues } from './authoring-audio';
+import { nativeOperation } from './native-schema-operations';
 
 export const testInputTypeValues = [
   'tick',
@@ -33,6 +36,7 @@ export const testInputTypeValues = [
   'quick-load',
   'set-profile-state',
   'set-voice-locale',
+  'set-text-locale',
   'ui-click',
 ] as const;
 export type TestInputType = (typeof testInputTypeValues)[number];
@@ -54,6 +58,8 @@ export const testExpectationTypeValues = [
   'expect-profile-unlocked',
   'expect-profile-property',
   'expect-seen',
+  'expect-audio-filter',
+  'expect-desired-audio',
 ] as const;
 export const testExpectationOperatorValues = [
   'eq',
@@ -114,6 +120,78 @@ export const testSeenTargetSchema = z.union([
       seenKey: z.string().min(1),
     })
     .strict(),
+]);
+
+const strictAudioTest = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
+const testAudioOwnerSchema = z.union([
+  strictAudioTest({ kind: z.enum(['session', 'current-room']) }),
+  strictAudioTest({ kind: z.literal('named-room'), room: entityIdSchema }),
+  strictAudioTest({ kind: z.literal('scene'), scene: entityIdSchema }),
+  strictAudioTest({ kind: z.literal('dialogue'), dialogue: entityIdSchema }),
+]);
+const testAudioFilterTargetSchema = z.union([
+  strictAudioTest({
+    kind: z.literal('bus'),
+    purpose: z.enum(['music', 'ambience', 'voice', 'sound-effect']),
+  }),
+  strictAudioTest({
+    kind: z.literal('instance'),
+    instanceOwner: testAudioOwnerSchema,
+    instanceId: entityIdSchema,
+  }),
+]);
+const audioTestUnit = z.number().finite().min(0).max(1);
+export const testAudioFilterSchema = z.union([
+  strictAudioTest({
+    target: testAudioFilterTargetSchema,
+    filterKind: z.enum([...audioFilterKindValues, 'any']),
+    absent: z.literal(true),
+  }),
+  strictAudioTest({
+    target: testAudioFilterTargetSchema,
+    filterKind: z.enum(['high-pass', 'low-pass']),
+    absent: z.literal(false),
+    cutoffHz: z
+      .number()
+      .finite()
+      .min(audioFilterBounds.cutoffHz[0])
+      .max(audioFilterBounds.cutoffHz[1]),
+    order: z.union([z.literal(2), z.literal(4)]),
+    wet: audioTestUnit,
+    declaringOwner: testAudioOwnerSchema.optional(),
+  }),
+  strictAudioTest({
+    target: testAudioFilterTargetSchema,
+    filterKind: z.literal('reverb'),
+    absent: z.literal(false),
+    roomSize: audioTestUnit,
+    damping: audioTestUnit,
+    wet: audioTestUnit,
+    width: audioTestUnit,
+    declaringOwner: testAudioOwnerSchema.optional(),
+  }),
+]);
+const testDesiredAudioIdentity = {
+  instanceId: entityIdSchema,
+  instanceOwner: testAudioOwnerSchema.optional(),
+};
+export const testDesiredAudioSchema = z.union([
+  strictAudioTest({ ...testDesiredAudioIdentity, absent: z.literal(true) }),
+  strictAudioTest({
+    ...testDesiredAudioIdentity,
+    absent: z.literal(false),
+    asset: entityIdSchema,
+    purpose: z.enum(['music', 'ambience']),
+    loopRange: z
+      .union([
+        z.literal('full'),
+        nativeOperation(
+          'audio.loop-range',
+          audioLoopRangeSchema.refine((range) => range.startMs < range.endMs),
+        ),
+      ])
+      .optional(),
+  }),
 ]);
 
 export const testExpectationDataSchema = z
@@ -259,6 +337,12 @@ export const testExpectationDataSchema = z
         target: { kind: 'dialogue-line', recordId: 'dialogue', itemId: 'line' },
         seen: true,
       }),
+    audioFilter: testAudioFilterSchema.default({
+      target: { kind: 'bus', purpose: 'music' },
+      filterKind: 'any',
+      absent: true,
+    }),
+    desiredAudio: testDesiredAudioSchema.default({ instanceId: 'background-music', absent: true }),
   })
   .strict();
 
@@ -381,6 +465,10 @@ export const testStepDataSchema = z
       .object({ locale: z.string().min(1).nullable() })
       .strict()
       .optional(),
+    setTextLocale: z
+      .object({ locale: z.string().min(1) })
+      .strict()
+      .optional(),
     uiClick: z
       .object({
         documentId: withSchemaDocumentation(z.string().nullable().default('runtime_game'), {
@@ -491,6 +579,7 @@ export function defaultTestStep(input: TestInputType = 'tick', label?: string): 
       ? { stageActivityOutcome: { outcome: 'complete' } }
       : {}),
     ...(input === 'set-voice-locale' ? { setVoiceLocale: { locale: null } } : {}),
+    ...(input === 'set-text-locale' ? { setTextLocale: { locale: 'en' } } : {}),
   });
 }
 
@@ -661,6 +750,38 @@ function validateExpectation(
     expectation.operator !== 'eq'
   )
     diagnostics.push(diagnostic(`${path}/operator`, 'Profile expectations require eq.'));
+  if (expectation.type === 'expect-audio-filter' || expectation.type === 'expect-desired-audio') {
+    if (expectation.operator !== 'eq')
+      diagnostics.push(diagnostic(`${path}/operator`, 'Audio expectations require eq.'));
+    const validateOwner = (owner: z.infer<typeof testAudioOwnerSchema>, ownerPath: string) => {
+      if (owner.kind === 'named-room' && !project.rooms[owner.room])
+        diagnostics.push(diagnostic(ownerPath, 'Missing Room.'));
+      if (owner.kind === 'scene' && !project.scenes[owner.scene])
+        diagnostics.push(diagnostic(ownerPath, 'Missing Scene.'));
+      if (owner.kind === 'dialogue' && !project.dialogues[owner.dialogue])
+        diagnostics.push(diagnostic(ownerPath, 'Missing Dialogue.'));
+    };
+    if (expectation.type === 'expect-audio-filter') {
+      const filter = expectation.audioFilter;
+      if (filter.target.kind === 'instance')
+        validateOwner(filter.target.instanceOwner, `${path}/audioFilter/target/instanceOwner`);
+      if (!filter.absent && filter.declaringOwner)
+        validateOwner(filter.declaringOwner, `${path}/audioFilter/declaringOwner`);
+    } else {
+      const audio = expectation.desiredAudio;
+      if (audio.instanceOwner)
+        validateOwner(audio.instanceOwner, `${path}/desiredAudio/instanceOwner`);
+      else if (audio.instanceId !== 'background-music')
+        diagnostics.push(
+          diagnostic(
+            `${path}/desiredAudio/instanceOwner`,
+            'Audio instance requires an explicit owner.',
+          ),
+        );
+      if (!audio.absent && !project.assets[audio.asset])
+        diagnostics.push(diagnostic(`${path}/desiredAudio/asset`, 'Missing Asset.'));
+    }
+  }
   if (
     expectation.type === 'expect-profile-unlocked' &&
     expectation.profileUnlocked &&
@@ -975,6 +1096,8 @@ function validateStep(
   }
   if (step.input === 'set-voice-locale' && !step.setVoiceLocale)
     diagnostics.push(diagnostic(`${path}/setVoiceLocale`, 'Voice locale payload is required.'));
+  if (step.input === 'set-text-locale' && !step.setTextLocale)
+    diagnostics.push(diagnostic(`${path}/setTextLocale`, 'Text locale payload is required.'));
   if (step.verifyClickable && step.input !== 'primary-activate' && step.input !== 'open-verb-menu')
     diagnostics.push(
       diagnostic(

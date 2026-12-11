@@ -171,6 +171,7 @@ the native playback runner names.
 | `quick-save` / `quick-load` | same                 | none; reserved quicksave slot                    |
 | `set-profile-state`        | same                 | optional `setProfileState`: unlocks, properties, seen |
 | `set-voice-locale`         | same                 | `setVoiceLocale.locale` (string or null)          |
+| `set-text-locale`          | same                 | `setTextLocale.locale` (supported locale)          |
 | `ui-click`                | `ui-click`           | `uiClick.documentId`, `uiClick.selector`         |
 
 Dialogue and Scene choices never store list indexes. Navigation never stores a direction ordinal or
@@ -240,6 +241,59 @@ presence/state, RuntimeUI element presence/visibility, notification/save outcome
 codes. Operators are deliberately limited to equality/inequality, presence/absence, and numeric
 comparisons where the target supports them. `ui-element` expectations address a named RuntimeUI
 document plus a selector and can distinguish an absent element from one that is present but hidden.
+
+### Semantic audio expectations
+
+Use `operator: eq` with `expect-audio-filter` and its `audioFilter` payload, or
+`expect-desired-audio` and its `desiredAudio` payload. For example:
+
+```yaml
+- id: music-filter
+  type: expect-audio-filter
+  operator: eq
+  audioFilter:
+    target: { kind: bus, purpose: music }
+    filterKind: low-pass
+    absent: false
+    cutoffHz: 500
+    order: 2
+    wet: 1
+    declaringOwner: { kind: session }
+- id: radio-loop
+  type: expect-desired-audio
+  operator: eq
+  desiredAudio:
+    instanceOwner: { kind: named-room, room: lounge }
+    instanceId: radio
+    absent: false
+    asset: radio-audio
+    purpose: ambience
+    loopRange: { startMs: 125, endMs: 1500 }
+```
+
+An instance filter target uses `{ kind: instance, instanceOwner, instanceId }`.
+Owner selectors are `{ kind: session }`, `{ kind: current-room }`,
+`{ kind: named-room, room: ID }`, `{ kind: scene, scene: ID }`, and
+`{ kind: dialogue, dialogue: ID }`. A desired audio expectation may omit
+`instanceOwner` only for the session-owned `background-music` instance.
+Bus targets exclude `ui-sound`. Filter kinds are `high-pass`, `low-pass`, and
+`reverb`; `any` is permitted only with `absent: true`. Absence excludes
+parameter and other presence-only assertions. Reverb presence compares
+`roomSize`, `damping`, `wet`, and `width`; pass filters compare
+`cutoffHz`, `order`, and `wet`. The optional declaring owner observes the
+effective winner rather than a shadowed declaration.
+
+Desired loops compare logical asset and purpose (`music` or `ambience`).
+The optional loop range is `full` or a millisecond interval; it observes the
+explicit cue override, otherwise the active locale's resolved physical asset
+loop declaration, otherwise full looping. Use a `set-text-locale` step with
+`setTextLocale: { locale: ID }` to change the active supported locale in a
+headless Test. Audio expectations are editable as schema-validated JSON payloads in
+the Tests editor. These expectations do not decode
+audio, instantiate voices, or infer decoded duration. In particular, an
+inherited range exceeding a localized binary's duration remains a semantic
+range here. The no-device PCM oracle separately verifies realized
+`audio.loop_range_out_of_bounds` fallback and DSP behavior.
 
 ### Spatial clickability
 

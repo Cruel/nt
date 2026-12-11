@@ -34,6 +34,8 @@ enum class TypedPlaybackExpectationKind : std::uint8_t {
     ProfileUnlocked,
     ProfileProperty,
     Seen,
+    AudioFilter,
+    DesiredAudio,
 };
 
 enum class TypedPlaybackExpectationOperator : std::uint8_t {
@@ -64,8 +66,13 @@ struct TypedPlaybackVoiceLocaleInput {
     std::optional<std::string> locale;
 };
 
-using TypedPlaybackInput = std::variant<RuntimeInputMessage, TypedPlaybackUiClickInput,
-                                        ProfileStateSeed, TypedPlaybackVoiceLocaleInput>;
+struct TypedPlaybackTextLocaleInput {
+    std::string locale;
+};
+
+using TypedPlaybackInput =
+    std::variant<RuntimeInputMessage, TypedPlaybackUiClickInput, ProfileStateSeed,
+                 TypedPlaybackVoiceLocaleInput, TypedPlaybackTextLocaleInput>;
 
 struct TypedPlaybackStep {
     std::uint64_t index = 0;
@@ -89,6 +96,7 @@ struct TypedPlaybackExpectationReport {
     bool passed = false;
     std::string message;
     std::optional<SpatialClickability> spatial = std::nullopt;
+    std::optional<nlohmann::json> details = std::nullopt;
 };
 
 struct TypedPlaybackStepReport {

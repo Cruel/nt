@@ -15,6 +15,7 @@ export const testSourceStepPayloads: Partial<
   'primary-activate': { key: 'subjectAction', fields: ['subject'] },
   'open-verb-menu': { key: 'subjectAction', fields: ['subject'] },
   'set-voice-locale': { key: 'setVoiceLocale', fields: ['locale'] },
+  'set-text-locale': { key: 'setTextLocale', fields: ['locale'] },
 };
 
 export const testSourceExpectationPayloads: Record<
@@ -40,6 +41,8 @@ export const testSourceExpectationPayloads: Record<
   'expect-profile-unlocked': { key: 'profileUnlocked', fields: ['id'] },
   'expect-profile-property': { key: 'profileProperty', fields: ['id', 'value'] },
   'expect-seen': { key: 'seenContent', fields: ['target'] },
+  'expect-audio-filter': { key: 'audioFilter', fields: ['target', 'filterKind', 'absent'] },
+  'expect-desired-audio': { key: 'desiredAudio', fields: ['instanceId', 'absent'] },
 };
 
 export const testSourceComparisonOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'] as const;

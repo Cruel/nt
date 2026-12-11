@@ -5877,6 +5877,10 @@ std::optional<TypedPlaybackExpectationKind> playback_expectation_kind(std::strin
         return TypedPlaybackExpectationKind::ProfileProperty;
     if (value == "expect-seen")
         return TypedPlaybackExpectationKind::Seen;
+    if (value == "expect-audio-filter")
+        return TypedPlaybackExpectationKind::AudioFilter;
+    if (value == "expect-desired-audio")
+        return TypedPlaybackExpectationKind::DesiredAudio;
     return std::nullopt;
 }
 
@@ -6013,6 +6017,151 @@ ProfileStateSeed decode_profile_seed(const nlohmann::json& value, Diagnostics& d
     return seed;
 }
 
+void validate_playback_audio_owner(const nlohmann::json& owner, Diagnostics& diagnostics,
+                                   const std::string& path,
+                                   const EditorRuntimeProtocolLimits& limits)
+{
+    if (!owner.is_object()) {
+        diagnostics.push_back(
+            error("editor_protocol.wrong_type", "Expected audio owner object.", path));
+        return;
+    }
+    const auto kind = string_field(owner, "kind", diagnostics, path, limits);
+    if (!kind)
+        return;
+    if (*kind == "session" || *kind == "current-room") {
+        exact_fields(owner, {"kind"}, diagnostics, path);
+    } else if (*kind == "named-room") {
+        exact_fields(owner, {"kind", "room"}, diagnostics, path);
+        (void)id_field<RoomId>(owner, "room", diagnostics, path, limits);
+    } else if (*kind == "scene") {
+        exact_fields(owner, {"kind", "scene"}, diagnostics, path);
+        (void)id_field<SceneId>(owner, "scene", diagnostics, path, limits);
+    } else if (*kind == "dialogue") {
+        exact_fields(owner, {"kind", "dialogue"}, diagnostics, path);
+        (void)id_field<DialogueId>(owner, "dialogue", diagnostics, path, limits);
+    } else {
+        diagnostics.push_back(error("editor_protocol.invalid_expectation_field",
+                                    "Unsupported audio owner kind.", path + "/kind"));
+    }
+}
+
+void validate_playback_audio_expectation(const nlohmann::json& item, bool filter,
+                                         Diagnostics& diagnostics, const std::string& path,
+                                         const EditorRuntimeProtocolLimits& limits)
+{
+    const auto invalid = [&](std::string_view field, std::string message) {
+        diagnostics.push_back(error("editor_protocol.invalid_expectation_field", std::move(message),
+                                    path + "/" + std::string(field)));
+    };
+    const auto absence = item.find("absent");
+    if (absence == item.end() || !absence->is_boolean()) {
+        invalid("absent", "Audio expectation requires an explicit absent boolean.");
+        return;
+    }
+    const bool absent = *absence == true;
+    const auto validate_instance = [&](const nlohmann::json& value,
+                                       const std::string& instance_path, bool shorthand) {
+        const auto id = id_field<DesiredAudioInstanceId>(value, "instanceId", diagnostics,
+                                                         instance_path, limits);
+        const auto owner = value.find("instanceOwner");
+        if (owner != value.end()) {
+            validate_playback_audio_owner(*owner, diagnostics, instance_path + "/instanceOwner",
+                                          limits);
+        } else if (!shorthand || !id || id->text() != "background-music") {
+            diagnostics.push_back(error("editor_protocol.missing_field",
+                                        "Audio instance requires an explicit owner.",
+                                        instance_path + "/instanceOwner"));
+        }
+    };
+    const auto number = [&](const char* name, double low, double high) {
+        const auto found = item.find(name);
+        const auto value = found == item.end() ? std::nullopt : json_access::get<double>(*found);
+        if (!value || !std::isfinite(*value) || *value < low || *value > high)
+            invalid(name, "Expected a finite audio parameter within its supported range.");
+    };
+    if (filter) {
+        const auto target = item.find("target");
+        if (target == item.end() || !target->is_object()) {
+            invalid("target", "Audio filter target must be an object.");
+        } else {
+            const auto target_path = path + "/target";
+            const auto kind = string_field(*target, "kind", diagnostics, target_path, limits);
+            if (kind == "bus") {
+                exact_fields(*target, {"kind", "purpose"}, diagnostics, target_path);
+                const auto purpose =
+                    string_field(*target, "purpose", diagnostics, target_path, limits);
+                if (purpose != "music" && purpose != "ambience" && purpose != "voice" &&
+                    purpose != "sound-effect")
+                    invalid("target/purpose",
+                            "Audio filter bus must be a filterable audio purpose.");
+            } else if (kind == "instance") {
+                exact_fields(*target, {"kind", "instanceOwner", "instanceId"}, diagnostics,
+                             target_path);
+                validate_instance(*target, target_path, false);
+            } else {
+                invalid("target/kind", "Unknown audio filter target kind.");
+            }
+        }
+        const auto kind = string_field(item, "filterKind", diagnostics, path, limits);
+        if (kind != "high-pass" && kind != "low-pass" && kind != "reverb" &&
+            !(absent && kind == "any"))
+            invalid("filterKind", "Expected a specific filter kind, or any for absence.");
+        if (absent) {
+            exact_fields(item, {"id", "type", "operator", "target", "filterKind", "absent"},
+                         diagnostics, path);
+        } else if (kind == "reverb") {
+            exact_fields(item,
+                         {"id", "type", "operator", "target", "filterKind", "absent", "roomSize",
+                          "damping", "wet", "width", "declaringOwner"},
+                         diagnostics, path);
+            for (const auto* field : {"roomSize", "damping", "wet", "width"})
+                number(field, 0.0, 1.0);
+        } else {
+            exact_fields(item,
+                         {"id", "type", "operator", "target", "filterKind", "absent", "cutoffHz",
+                          "order", "wet", "declaringOwner"},
+                         diagnostics, path);
+            number("cutoffHz", 20.0, 20000.0);
+            number("wet", 0.0, 1.0);
+            const auto order = item.find("order");
+            if (order == item.end() || !nonnegative_integer(*order) || (*order != 2 && *order != 4))
+                invalid("order", "Pass filter order must be 2 or 4.");
+        }
+        if (const auto owner = item.find("declaringOwner"); !absent && owner != item.end())
+            validate_playback_audio_owner(*owner, diagnostics, path + "/declaringOwner", limits);
+        return;
+    }
+
+    validate_instance(item, path, true);
+    if (absent) {
+        exact_fields(item, {"id", "type", "operator", "instanceOwner", "instanceId", "absent"},
+                     diagnostics, path);
+        return;
+    }
+    exact_fields(item,
+                 {"id", "type", "operator", "instanceOwner", "instanceId", "absent", "asset",
+                  "purpose", "loopRange"},
+                 diagnostics, path);
+    (void)id_field<AssetId>(item, "asset", diagnostics, path, limits);
+    const auto purpose = string_field(item, "purpose", diagnostics, path, limits);
+    if (purpose != "music" && purpose != "ambience")
+        invalid("purpose", "Desired audio purpose must be music or ambience.");
+    if (const auto range = item.find("loopRange"); range != item.end() && *range != "full") {
+        if (!range->is_object()) {
+            invalid("loopRange", "Expected full or an explicit loop range.");
+            return;
+        }
+        exact_fields(*range, {"startMs", "endMs"}, diagnostics, path + "/loopRange");
+        const auto start = range->find("startMs");
+        const auto end = range->find("endMs");
+        const auto start_ms = start == range->end() ? std::nullopt : nonnegative_integer(*start);
+        const auto end_ms = end == range->end() ? std::nullopt : nonnegative_integer(*end);
+        if (!start_ms || !end_ms || !compiled::AudioLoopRange{*start_ms, *end_ms}.valid())
+            invalid("loopRange", "Expected an increasing loop range in safe integer milliseconds.");
+    }
+}
+
 void decode_playback_expectations(const nlohmann::json& value, std::string_view path,
                                   const EditorRuntimeProtocolLimits& limits,
                                   std::vector<TypedPlaybackExpectation>& output,
@@ -6086,6 +6235,14 @@ void decode_playback_expectations(const nlohmann::json& value, std::string_view 
         std::optional<SeenContentId> seen_target;
 
         switch (*kind) {
+        case TypedPlaybackExpectationKind::AudioFilter:
+        case TypedPlaybackExpectationKind::DesiredAudio:
+            if (*decoded_op != TypedPlaybackExpectationOperator::Equal)
+                invalid_operator("Audio expectations require the eq operator.");
+            validate_playback_audio_expectation(item,
+                                                *kind == TypedPlaybackExpectationKind::AudioFilter,
+                                                diagnostics, expectation_path, limits);
+            break;
         case TypedPlaybackExpectationKind::ProfileUnlocked:
         case TypedPlaybackExpectationKind::ProfileProperty:
         case TypedPlaybackExpectationKind::Seen: {
@@ -6379,7 +6536,8 @@ bool TypedPlaybackSpec::requires_headless_runner() const noexcept
            std::ranges::any_of(steps, [&](const auto& step) {
                if (profile_expectation(step.expectations) ||
                    std::holds_alternative<ProfileStateSeed>(step.input) ||
-                   std::holds_alternative<TypedPlaybackVoiceLocaleInput>(step.input))
+                   std::holds_alternative<TypedPlaybackVoiceLocaleInput>(step.input) ||
+                   std::holds_alternative<TypedPlaybackTextLocaleInput>(step.input))
                    return true;
                const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
                if (!semantic)
@@ -6477,6 +6635,17 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
                         recognized_ui_click = true;
                         decoded_input =
                             decode_profile_seed(*input, step_diagnostics, path + "/input", limits);
+                    } else if (type != input->end() && *type == "set-text-locale") {
+                        recognized_ui_click = true;
+                        exact_fields(*input, {"type", "locale"}, step_diagnostics, path + "/input");
+                        if (auto tag = string_field(*input, "locale", step_diagnostics,
+                                                    path + "/input", limits);
+                            tag && !tag->empty())
+                            decoded_input = TypedPlaybackTextLocaleInput{std::move(*tag)};
+                        else
+                            step_diagnostics.push_back(error("editor_protocol.invalid_value",
+                                                             "Text locale must be nonempty.",
+                                                             path + "/input/locale"));
                     } else if (type != input->end() && *type == "set-voice-locale") {
                         recognized_ui_click = true;
                         exact_fields(*input, {"type", "locale"}, step_diagnostics, path + "/input");
@@ -6684,6 +6853,8 @@ encode_editor_playback_report(std::string_view id,
                               {"message", expectation.message}};
         if (expectation.spatial)
             result["spatial"] = encode_spatial(*expectation.spatial);
+        if (expectation.details)
+            result["details"] = *expectation.details;
         return result;
     };
     nlohmann::json result = {{"schema", playback_report_schema},

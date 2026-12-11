@@ -253,6 +253,230 @@ bool location_is_present(const CharacterWorldLocation& actual)
     return !std::holds_alternative<compiled::UnplacedLocation>(actual);
 }
 
+using Json = nlohmann::json;
+
+std::optional<PresentationOwner> playback_audio_owner(const Json& selector,
+                                                      const SessionState& state)
+{
+    const auto kind = json_access::value_or(selector, "kind", std::string{});
+    if (kind == "session")
+        return state.session_presentation_owner();
+    if (kind == "current-room")
+        return state.current_room_presentation_owner();
+    if (kind == "named-room") {
+        auto room = RoomId::create(json_access::value_or(selector, "room", std::string{}));
+        if (room)
+            return RoomPresentationOwner{*room.value_if()};
+        return std::nullopt;
+    }
+    for (auto frame = state.flow_stack().rbegin(); frame != state.flow_stack().rend(); ++frame) {
+        if (kind == "scene") {
+            if (const auto* scene = std::get_if<SceneFrame>(&*frame);
+                scene &&
+                scene->scene.text() == json_access::value_or(selector, "scene", std::string{}))
+                return ScenePresentationOwner{scene->frame_id, scene->scene};
+        } else if (kind == "dialogue") {
+            if (const auto* dialogue = std::get_if<DialogueFrame>(&*frame);
+                dialogue && dialogue->dialogue.text() ==
+                                json_access::value_or(selector, "dialogue", std::string{}))
+                return DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue};
+        }
+    }
+    return std::nullopt;
+}
+
+Json describe_audio_owner(const PresentationOwner& owner)
+{
+    return std::visit(
+        [](const auto& value) -> Json {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, ScenePresentationOwner>)
+                return {{"kind", "scene"}, {"scene", value.scene.text()}};
+            else if constexpr (std::is_same_v<T, DialoguePresentationOwner>)
+                return {{"kind", "dialogue"}, {"dialogue", value.dialogue.text()}};
+            else if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner>)
+                return {{"kind", "current-room"}, {"room", value.room.text()}};
+            else if constexpr (std::is_same_v<T, RoomPresentationOwner>)
+                return {{"kind", "named-room"}, {"room", value.room.text()}};
+            else if constexpr (std::is_same_v<T, SessionPresentationOwner>)
+                return {{"kind", "session"}};
+            else
+                return nullptr;
+        },
+        owner);
+}
+
+std::optional<AudioFilterInstanceTarget> playback_audio_instance(const Json& fields,
+                                                                 const SessionState& state)
+{
+    auto id =
+        DesiredAudioInstanceId::create(json_access::value_or(fields, "instanceId", std::string{}));
+    if (!id)
+        return std::nullopt;
+    const auto found = fields.find("instanceOwner");
+    const auto owner = found != fields.end() ? playback_audio_owner(*found, state)
+                       : id.value_if()->text() == "background-music"
+                           ? std::optional<PresentationOwner>{state.session_presentation_owner()}
+                           : std::nullopt;
+    if (!owner)
+        return std::nullopt;
+    return AudioFilterInstanceTarget{*owner, *id.value_if()};
+}
+
+std::string_view audio_purpose_name(compiled::AudioPurpose purpose)
+{
+    switch (purpose) {
+    case compiled::AudioPurpose::Music:
+        return "music";
+    case compiled::AudioPurpose::Ambience:
+        return "ambience";
+    case compiled::AudioPurpose::Voice:
+        return "voice";
+    case compiled::AudioPurpose::SoundEffect:
+        return "sound-effect";
+    case compiled::AudioPurpose::UiSound:
+        return "ui-sound";
+    }
+    return {};
+}
+
+std::string_view audio_filter_name(AudioFilterKind kind)
+{
+    switch (kind) {
+    case AudioFilterKind::HighPass:
+        return "high-pass";
+    case AudioFilterKind::LowPass:
+        return "low-pass";
+    case AudioFilterKind::Reverb:
+        return "reverb";
+    }
+    return {};
+}
+
+Json describe_audio_filter(const DesiredAudioFilter& filter)
+{
+    Json result{{"filterKind", audio_filter_name(filter.kind)},
+                {"declaringOwner", describe_audio_owner(filter.owner)}};
+    if (const auto* pass = std::get_if<AudioPassFilter>(&filter.params)) {
+        result.update(
+            Json{{"cutoffHz", pass->cutoff_hz}, {"order", pass->order}, {"wet", pass->wet}});
+    } else if (const auto* reverb = std::get_if<AudioReverbFilter>(&filter.params)) {
+        result.update(Json{{"roomSize", reverb->room_size},
+                           {"damping", reverb->damping},
+                           {"wet", reverb->wet},
+                           {"width", reverb->width}});
+    }
+    return result;
+}
+
+TypedPlaybackExpectationReport evaluate_audio_filter(const TypedPlaybackExpectation& expectation,
+                                                     const runtime::RuntimeSession& session,
+                                                     const RuntimePresentationSnapshot& snapshot)
+{
+    const auto& fields = expectation.fields;
+    const auto& state = session.presentation_state();
+    const auto target_fields = json_access::value_or(fields, "target", Json::object());
+    const auto kind = json_access::value_or(fields, "filterKind", std::string{});
+    const bool absent = json_access::value_or(fields, "absent", false);
+    std::optional<AudioFilterTarget> target;
+    if (json_access::value_or(target_fields, "kind", std::string{}) == "bus") {
+        const auto purpose = json_access::value_or(target_fields, "purpose", std::string{});
+        for (auto candidate : {compiled::AudioPurpose::Music, compiled::AudioPurpose::Ambience,
+                               compiled::AudioPurpose::Voice, compiled::AudioPurpose::SoundEffect})
+            if (audio_purpose_name(candidate) == purpose)
+                target = AudioFilterBusTarget{candidate};
+    } else if (auto instance = playback_audio_instance(target_fields, state)) {
+        target = *instance;
+    }
+
+    const DesiredAudioFilter* winner = nullptr;
+    Json active = Json::array();
+    if (target) {
+        for (const auto& filter : snapshot.effective_audio_filters) {
+            if (filter.target != *target)
+                continue;
+            if (kind == "any")
+                active.push_back(describe_audio_filter(filter));
+            else if (audio_filter_name(filter.kind) == kind)
+                winner = &filter;
+        }
+    }
+    Json actual = kind == "any" ? std::move(active)
+                  : winner      ? describe_audio_filter(*winner)
+                                : Json(nullptr);
+    Json diff = Json::object();
+    bool passed = absent ? (kind == "any" ? actual.empty() : !winner) : winner != nullptr;
+    if (winner && !absent) {
+        for (const auto* parameter : {"cutoffHz", "order", "wet", "roomSize", "damping", "width"}) {
+            if (const auto expected = fields.find(parameter); expected != fields.end()) {
+                if (!actual.contains(parameter) || actual[parameter] != *expected)
+                    diff[parameter] = {{"expected", *expected},
+                                       {"actual", actual.value(parameter, Json(nullptr))}};
+            }
+        }
+        if (const auto owner = fields.find("declaringOwner");
+            owner != fields.end() && playback_audio_owner(*owner, state) !=
+                                         std::optional<PresentationOwner>{winner->owner}) {
+            diff["declaringOwner"] = {{"expected", *owner}, {"actual", actual["declaringOwner"]}};
+        }
+        passed = diff.empty();
+    }
+    TypedPlaybackExpectationReport report{expectation.id, passed,
+                                          passed ? "Expectation passed."
+                                                 : "Effective desired Audio Filter did not match."};
+    if (!passed)
+        report.details = Json{{"target", target_fields},
+                              {"filterKind", kind},
+                              {"expected", fields},
+                              {"actual", std::move(actual)},
+                              {"parameterDiff", std::move(diff)}};
+    return report;
+}
+
+TypedPlaybackExpectationReport evaluate_desired_audio(const TypedPlaybackExpectation& expectation,
+                                                      const runtime::RuntimeSession& session,
+                                                      const RuntimePresentationSnapshot& snapshot)
+{
+    const auto& fields = expectation.fields;
+    const auto instance = playback_audio_instance(fields, session.presentation_state());
+    const auto found = std::ranges::find_if(snapshot.desired_audio, [&](const auto& audio) {
+        return instance && audio.owner == instance->instance_owner &&
+               audio.instance == instance->instance_id;
+    });
+    const bool absent = json_access::value_or(fields, "absent", false);
+    bool passed = absent ? found == snapshot.desired_audio.end() : false;
+    Json actual = nullptr;
+    const auto locale = session.runtime_locale();
+    if (found != snapshot.desired_audio.end()) {
+        const auto* physical =
+            session.compiled_project().resolve_audio_asset(found->asset, found->purpose, locale);
+        actual = {{"instanceId", found->instance.text()},
+                  {"instanceOwner", describe_audio_owner(found->owner)},
+                  {"asset", found->asset.text()},
+                  {"purpose", audio_purpose_name(found->purpose)},
+                  {"locale", locale},
+                  {"physicalAsset", nullptr},
+                  {"loopRange", nullptr}};
+        if (physical) {
+            actual["physicalAsset"] = physical->id.text();
+            const auto range = compiled::resolve_audio_loop_range(*physical, found->loop_range);
+            actual["loopRange"] =
+                range ? Json{{"startMs", range->start_ms}, {"endMs", range->end_ms}} : Json("full");
+            const auto expected_range = fields.find("loopRange");
+            passed = !absent && actual["asset"] == fields["asset"] &&
+                     actual["purpose"] == fields["purpose"] &&
+                     (expected_range == fields.end() || actual["loopRange"] == *expected_range);
+        }
+    }
+    TypedPlaybackExpectationReport report{
+        expectation.id, passed,
+        passed ? "Expectation passed." : "Locale-resolved semantic desired audio did not match."};
+    if (!passed)
+        report.details =
+            Json{{"expected", fields}, {"actual", std::move(actual)}, {"locale", locale}};
+    return report;
+}
+
 } // namespace
 
 std::optional<SpatialClickability> verify_playback_action(const RuntimeInputMessage& input,
@@ -335,6 +559,10 @@ TypedPlaybackExpectationReport evaluate_playback_expectation(
     const auto& gateway = session.gateway();
 
     switch (expectation.kind) {
+    case TypedPlaybackExpectationKind::AudioFilter:
+        return evaluate_audio_filter(expectation, session, publication.presentation);
+    case TypedPlaybackExpectationKind::DesiredAudio:
+        return evaluate_desired_audio(expectation, session, publication.presentation);
     case TypedPlaybackExpectationKind::ProfileUnlocked:
     case TypedPlaybackExpectationKind::ProfileProperty:
     case TypedPlaybackExpectationKind::Seen:

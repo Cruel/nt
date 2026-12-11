@@ -72,6 +72,8 @@ Json expectation(const Json& value)
                         : type == "expect-profile-unlocked"   ? "profileUnlocked"
                         : type == "expect-profile-property"   ? "profileProperty"
                         : type == "expect-seen"               ? "seenContent"
+                        : type == "expect-audio-filter"       ? "audioFilter"
+                        : type == "expect-desired-audio"      ? "desiredAudio"
                                                               : "diagnostic";
     const auto& nested = object(value, group);
     if (type == "ui-element") {
@@ -132,6 +134,12 @@ std::optional<Json> input(const Json& step)
     }
     if (kind == "quick-save" || kind == "quick-load")
         return Json{{"type", kind}};
+    if (kind == "set-text-locale") {
+        const auto& payload = object(step, "setTextLocale");
+        if (!payload.contains("locale"))
+            return std::nullopt;
+        return Json{{"type", kind}, {"locale", payload["locale"]}};
+    }
     if (kind == "set-profile-state" || kind == "set-voice-locale") {
         Json result{{"type", kind}};
         const auto& payload =

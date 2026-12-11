@@ -127,4 +127,34 @@ describe('TestPlaybackPanel', () => {
     expect(screen.getByText('saved')).toBeInTheDocument();
     expect(screen.getByText('Final publication')).toBeInTheDocument();
   });
+
+  it('shows structured audio mismatch operands without requiring the raw report', () => {
+    useWorkspaceStore.getState().setLastPlaybackReport({
+      id: 'audio',
+      passed: false,
+      steps: [
+        {
+          index: 0,
+          handled: true,
+          expectations: [
+            {
+              id: 'filter',
+              passed: false,
+              details: { parameterDiff: { cutoffHz: { expected: 400, actual: 800 } } },
+            },
+          ],
+        },
+      ],
+      finalExpectations: [
+        {
+          id: 'loop',
+          passed: false,
+          details: { actual: { physicalAsset: 'radio-fr', locale: 'fr' } },
+        },
+      ],
+    });
+    render(<TestPlaybackPanel />);
+    expect(screen.getByText(/"parameterDiff"/)).toHaveTextContent('"actual": 800');
+    expect(screen.getByText(/"physicalAsset"/)).toHaveTextContent('"radio-fr"');
+  });
 });

@@ -374,7 +374,7 @@ if(BUILD_TESTING)
             "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-b")
 endif()
 # Follow the linker graph, including PRIVATE dependencies of static archives.
-# Host shader and texture compilers are valid, while player realizers are not.
+# Host shader and texture compilers are valid, while player realizers and audio devices are not.
 function(noveltea_check_cli_link_closure)
     set(pending noveltea-native-cli)
     set(visited)
@@ -391,9 +391,10 @@ function(noveltea_check_cli_link_closure)
                 foreach(name IN LISTS names)
                     string(TOLOWER "${name}" normalized)
                     if(normalized MATCHES "^(noveltea_engine|noveltea_ui|sdl3|rmlui|imgui)([:._-]|$)"
-                       OR normalized MATCHES "^bgfx(::bgfx)?([._-]|$)")
+                       OR normalized MATCHES "^bgfx(::bgfx)?([._-]|$)"
+                       OR normalized MATCHES "(^|::)(-l)?(lib)?(miniaudio|asound|alsa|pulse|pulseaudio|pipewire|jack|sndio|soundio|portaudio|coreaudio|audiotoolbox|audiounit|wasapi|mmdevapi|dsound|winmm|xaudio2|opensl(es)?|aaudio)([:._-]|$)")
                         message(FATAL_ERROR
-                            "Headless noveltea CLI links player graphics dependency '${library}' via '${target}'")
+                            "Headless noveltea CLI links player graphics or audio dependency '${library}' via '${target}'")
                     endif()
                     list(APPEND pending "${name}")
                 endforeach()

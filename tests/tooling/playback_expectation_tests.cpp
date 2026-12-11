@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/editor_runtime_protocol.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -86,13 +87,41 @@ private:
     std::filesystem::path m_root;
 };
 
+void write_test_audio(const std::filesystem::path& path, std::uint32_t frame_count)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.good());
+    const auto write_uint = [&](std::uint32_t value, int byte_count) {
+        for (int i = 0; i < byte_count; ++i)
+            out.put(static_cast<char>((value >> (8 * i)) & 0xff));
+    };
+    const auto data_size = frame_count * 2;
+    out.write("RIFF", 4);
+    write_uint(36 + data_size, 4);
+    out.write("WAVEfmt ", 8);
+    write_uint(16, 4);
+    write_uint(1, 2);
+    write_uint(1, 2);
+    write_uint(8000, 4);
+    write_uint(16000, 4);
+    write_uint(2, 2);
+    write_uint(16, 2);
+    out.write("data", 4);
+    write_uint(data_size, 4);
+    const std::string samples(data_size, '\0');
+    out.write(samples.data(), static_cast<std::streamsize>(samples.size()));
+    REQUIRE(out.good());
+}
+
 nlohmann::json run_playback_steps(nlohmann::json project, nlohmann::json steps,
-                                  nlohmann::json final_expectations = nlohmann::json::array())
+                                  nlohmann::json final_expectations = nlohmann::json::array(),
+                                  const std::filesystem::path& fixture_root = {})
 {
     ProjectRootFixture project_root;
     const nlohmann::json request = {
         {"project", std::move(project)},
-        {"projectRoot", project_root.root().string()},
+        {"projectRoot", (fixture_root.empty() ? project_root.root() : fixture_root).string()},
         {"spec",
          {{"schema", "noveltea.editor.playback"},
           {"version", 1},
@@ -101,6 +130,7 @@ nlohmann::json run_playback_steps(nlohmann::json project, nlohmann::json steps,
           {"finalExpectations", std::move(final_expectations)}}},
     };
     const auto result = noveltea::tooling::run_headless_test(request.dump());
+    INFO(result.response_json);
     REQUIRE(result.exit_code == 0);
     const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
     REQUIRE_FALSE(response.is_discarded());
@@ -122,6 +152,347 @@ nlohmann::json run_playback(nlohmann::json step_expectations,
 }
 
 } // namespace
+
+TEST_CASE("audio playback protocol rejects malformed assertion operands", "[audio-expectations]")
+{
+    using noveltea::core::editor::decode_editor_playback;
+    const auto invalid = nlohmann::json::parse(R"json([
+      {"id":"bad","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"bus","purpose":"ui-sound"},"filterKind":"any","absent":true},
+      {"id":"bad","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"bus","purpose":"music"},"filterKind":"any","absent":false},
+      {"id":"bad","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"bus","purpose":"music"},"filterKind":"low-pass","absent":true,"wet":1},
+      {"id":"bad","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"instance","instanceId":"radio"},"filterKind":"any","absent":true},
+      {"id":"bad","type":"expect-desired-audio","operator":"eq",
+       "instanceId":"radio","absent":true},
+      {"id":"bad","type":"expect-desired-audio","operator":"eq",
+       "instanceId":"background-music","absent":false,"asset":"track","purpose":"music",
+       "loopRange":{"startMs":100,"endMs":100}},
+      {"id":"bad","type":"expect-desired-audio","operator":"eq",
+       "instanceId":"background-music","absent":true,"asset":"track"}
+    ])json");
+    for (const auto& expectation : invalid) {
+        INFO(expectation.dump());
+        const nlohmann::json spec{{"schema", "noveltea.editor.playback"},
+                                  {"version", 1},
+                                  {"id", "invalid"},
+                                  {"steps", nlohmann::json::array()},
+                                  {"finalExpectations", nlohmann::json::array({expectation})}};
+        CHECK_FALSE(decode_editor_playback(spec));
+    }
+}
+
+TEST_CASE("headless audio expectations observe absent filters and desired loops",
+          "[audio-expectations]")
+{
+    const auto expectations = nlohmann::json::parse(R"json([
+        {"id":"no-filter","type":"expect-audio-filter","operator":"eq",
+         "target":{"kind":"bus","purpose":"music"},"filterKind":"any","absent":true},
+        {"id":"no-loop","type":"expect-desired-audio","operator":"eq",
+         "instanceOwner":{"kind":"session"},"instanceId":"radio","absent":true},
+        {"id":"missing-filter","type":"expect-audio-filter","operator":"eq",
+         "target":{"kind":"bus","purpose":"music"},"filterKind":"low-pass",
+         "absent":false,"cutoffHz":500,"order":2,"wet":1},
+        {"id":"missing-loop","type":"expect-desired-audio","operator":"eq",
+         "instanceId":"background-music","absent":false,"asset":"music","purpose":"music"}
+    ])json");
+    const auto report = run_playback(expectations);
+    const auto& results = report["steps"][0]["expectations"];
+    REQUIRE(results.size() == 4);
+    CHECK(results[0]["passed"] == true);
+    CHECK(results[1]["passed"] == true);
+    CHECK(results[2]["passed"] == false);
+    CHECK(results[2]["details"]["actual"].is_null());
+    CHECK(results[3]["passed"] == false);
+    CHECK(results[3]["details"]["actual"].is_null());
+}
+
+TEST_CASE("headless audio expectations resolve owner-qualified loops and localized markers",
+          "[audio-expectations]")
+{
+    ProjectRootFixture fixture;
+    // The base declaration fits its 2 s PCM asset. The localized declaration
+    // exceeds its 1 ms variant's duration; headless playback does not decode it.
+    write_test_audio(fixture.root() / "assets/base.wav", 16000);
+    write_test_audio(fixture.root() / "assets/localized.wav", 8);
+    auto project = load_minimal_compiled_project();
+    project["flowPrediction"] = nullptr;
+    auto locale = project["localization"]["locales"][0];
+    locale["locale"] = "fr";
+    locale["displayName"] = "French";
+    locale["nativeName"] = "French";
+    locale["parentLocale"] = "en";
+    project["localization"]["locales"].push_back(locale);
+    auto catalog = project["localization"]["catalogs"][0];
+    catalog["locale"] = "fr";
+    project["localization"]["catalogs"].push_back(catalog);
+    project["resources"]["assets"] = nlohmann::json::parse(R"json([
+      {"id":"radio","kind":"audio","path":"assets/base.wav","aliases":[],
+       "audioLoop":{"startMs":125,"endMs":1500},
+       "localized":[{"locale":"fr","state":"variant","asset":{"kind":"asset","id":"radio-fr"}}]},
+      {"id":"radio-fr","kind":"audio","path":"assets/localized.wav","aliases":[],
+       "audioLoop":{"startMs":250,"endMs":2500}}
+    ])json");
+    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    auto event = [](nlohmann::json instruction) {
+        return nlohmann::json{
+            {"id", instruction["id"]},
+            {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
+            {"completionDependencies", nlohmann::json::array()},
+            {"instruction", std::move(instruction)}};
+    };
+    auto loop = nlohmann::json::parse(R"json({
+      "id":"session-loop","kind":"audio-cue","action":"play","purpose":"ambience",
+      "lifetime":"desired-loop","owner":"runtime-session","instanceId":"radio",
+      "replacementGroup":null,"asset":{"kind":"asset","id":"radio"},"fadeMs":0,
+      "gain":1.0,"pan":0.0,"panSource":null,"pausePolicy":"gameplay","causality":"causal",
+      "synchronized":false,"skipBehavior":"stop","waitForCompletion":false
+    })json");
+    auto scoped = loop;
+    scoped["id"] = "scene-loop";
+    scoped["owner"] = "invocation";
+    scoped["loopRange"] = "full";
+    auto filter = nlohmann::json::parse(R"json({
+      "id":"session-filter","kind":"audio-filter","owner":"runtime-session","action":"upsert",
+      "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass",
+      "params":{"cutoffHz":800,"order":2,"wet":1},"fadeMs":0
+    })json");
+    auto overlay = filter;
+    overlay["id"] = "scene-filter";
+    overlay["owner"] = "invocation";
+    overlay["params"]["cutoffHz"] = 400;
+    const auto hold = nlohmann::json::parse(R"json({
+      "id":"hold","kind":"show-text","speaker":null,"autosaveSafePoint":false,"wait":"input",
+      "text":{"markup":"plain","source":{"kind":"inline","text":"Hold"}}
+    })json");
+    auto clear = overlay;
+    clear["id"] = "clear-filter";
+    clear["action"] = "remove";
+    clear["params"] = nullptr;
+    auto hold2 = hold;
+    hold2["id"] = "hold-again";
+    auto scene = nlohmann::json::parse(R"json({
+      "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
+      "program":{"events":[]},"terminal":{"kind":"complete-game"}
+    })json");
+    for (const auto& instruction : {loop, scoped, filter, overlay, hold, clear, hold2})
+        scene["program"]["events"].push_back(event(instruction));
+    project["definitions"]["scenes"] = nlohmann::json::array({scene});
+    auto expectations = nlohmann::json::parse(R"json([
+      {"id":"winner","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass","absent":false,
+       "cutoffHz":400,"order":2,"wet":1,"declaringOwner":{"kind":"scene","scene":"opening"}},
+      {"id":"session","type":"expect-desired-audio","operator":"eq",
+       "instanceOwner":{"kind":"session"},"instanceId":"radio","absent":false,
+       "asset":"radio","purpose":"ambience","loopRange":{"startMs":125,"endMs":1500}},
+      {"id":"scene","type":"expect-desired-audio","operator":"eq",
+       "instanceOwner":{"kind":"scene","scene":"opening"},"instanceId":"radio","absent":false,
+       "asset":"radio","purpose":"ambience","loopRange":"full"}
+    ])json");
+    auto localized = expectations;
+    localized[1]["loopRange"] = {{"startMs", 250}, {"endMs", 2500}};
+    auto fallback = localized;
+    fallback[0]["cutoffHz"] = 800;
+    fallback[0]["declaringOwner"] = {{"kind", "session"}};
+    auto wrong = localized;
+    wrong[0]["cutoffHz"] = 999;
+    wrong[1]["loopRange"] = "full";
+    nlohmann::json steps = nlohmann::json::array();
+    auto step = [&](nlohmann::json input, const nlohmann::json& expected) {
+        steps.push_back(
+            {{"index", steps.size()}, {"input", std::move(input)}, {"expectations", expected}});
+    };
+    step({{"type", "advance-time"}, {"microseconds", 0}}, expectations);
+    step({{"type", "set-text-locale"}, {"locale", "fr"}}, localized);
+    step({{"type", "quick-save"}}, localized);
+    step({{"type", "continue"}}, fallback);
+    step({{"type", "quick-load"}}, localized);
+    step({{"type", "advance-time"}, {"microseconds", 0}}, wrong);
+    const auto report = run_playback_steps(project, steps, localized, fixture.root());
+    INFO(report.dump());
+    REQUIRE(report["steps"].size() == steps.size());
+    for (std::size_t i = 0; i < 5; ++i) {
+        CHECK(report["steps"][i]["handled"] == true);
+        for (const auto& result : report["steps"][i]["expectations"])
+            CHECK(result["passed"] == true);
+    }
+    const auto& mismatch = report["steps"][5]["expectations"];
+    CHECK(mismatch[0]["passed"] == false);
+    CHECK(mismatch[0]["details"]["parameterDiff"]["cutoffHz"]["actual"] == 400);
+    CHECK(mismatch[1]["passed"] == false);
+    CHECK(mismatch[1]["details"]["actual"]["physicalAsset"] == "radio-fr");
+    CHECK(mismatch[1]["details"]["actual"]["loopRange"] == localized[1]["loopRange"]);
+    CHECK(mismatch[1]["details"]["locale"] == "fr");
+}
+
+TEST_CASE("headless audio filter expectations follow foreground owner precedence and teardown",
+          "[audio-expectations]")
+{
+    ProjectRootFixture fixture;
+    write_test_audio(fixture.root() / "assets/radio.wav", 8000);
+    auto project = load_minimal_compiled_project();
+    project["flowPrediction"] = nullptr;
+    project["resources"]["assets"] = nlohmann::json::parse(R"json([
+      {"id":"radio","kind":"audio","path":"assets/radio.wav","aliases":[]}
+    ])json");
+    project["settings"]["rollback"] = {{"enabled", true}};
+    auto& rooms = project["definitions"]["rooms"];
+    auto hall = rooms.front();
+    hall["id"] = "hall";
+    project["roomStageMounts"]["hall"] = nlohmann::json::array();
+    rooms.front()["exits"] = nlohmann::json::parse(R"json([{
+      "id":"north","direction":"north","condition":{"kind":"always"},
+      "label":{"markup":"plain","source":{"kind":"inline","text":"North"}},
+      "onRejected":[],"target":{"kind":"room","id":"hall"},"transition":null
+    }])json");
+    rooms.front()["lifecycle"]["afterEnter"] =
+        nlohmann::json::array({{{"id", "seed"}, {"kind", "run-lua"}, {"source", R"lua(
+            local bus = {kind='bus', purpose='ambience'}
+            assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=1000}, {owner='session'}))
+            assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=800}, {owner='room', room='start'}))
+            assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=600}, {owner='current-room'}))
+            assert(audio.set_loop('radio', 'radio', 'ambience', {owner='session'}))
+            assert(audio.set_loop('radio', 'radio', 'ambience', {owner='room', room='start'}))
+            assert(audio.set_loop('radio', 'radio', 'ambience', {owner='current-room'}))
+            assert(audio.set_filter('radio', {kind='high-pass', cutoff_hz=80, order=4}, {owner='session'}))
+            assert(audio.set_filter('radio', {kind='high-pass', cutoff_hz=160}, {owner='room', room='start'}))
+            assert(audio.set_filter('radio', {kind='reverb', room_size=0.6, damping=0.2, wet=0.5, width=0.8},
+                {owner='current-room'}))
+        )lua"}},
+                               {{"id", "call"},
+                                {"kind", "call-scene"},
+                                {"scene", {{"kind", "scene"}, {"id", "opening"}}}}});
+    rooms.push_back(std::move(hall));
+    auto event = [](nlohmann::json instruction) {
+        return nlohmann::json{
+            {"id", instruction["id"]},
+            {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
+            {"completionDependencies", nlohmann::json::array()},
+            {"instruction", std::move(instruction)}};
+    };
+    auto instructions = nlohmann::json::parse(R"json([
+      {"id":"scene-filter","kind":"audio-filter","owner":"invocation","action":"upsert",
+       "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass",
+       "params":{"cutoffHz":400,"order":2,"wet":1},"fadeMs":0},
+      {"id":"hold","kind":"wait-input","skippable":true},
+      {"id":"call","kind":"call-dialogue","autosaveSafePoint":false,
+       "dialogue":{"kind":"dialogue","id":"intro"},"startBlockId":null},
+      {"id":"after-dialogue","kind":"wait-input","skippable":true},
+      {"id":"clear-scene","kind":"audio-filter","owner":"invocation","action":"remove",
+       "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass","params":null,"fadeMs":0},
+      {"id":"after-scene","kind":"wait-input","skippable":true},
+      {"id":"clear-current","kind":"audio-filter","owner":"active-room","action":"remove",
+       "target":{"kind":"bus","purpose":"ambience"},"filterKind":"low-pass","params":null,"fadeMs":0},
+      {"id":"after-current","kind":"wait-input","skippable":true}
+    ])json");
+    auto scene = nlohmann::json::parse(R"json({
+      "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "inputs":[],"outcomes":[],"stage":{"kind":"inherited"},
+      "program":{"events":[]},"terminal":{"kind":"return","outcome":null}
+    })json");
+    for (const auto& instruction : instructions)
+        scene["program"]["events"].push_back(event(instruction));
+    project["definitions"]["scenes"] = nlohmann::json::array({scene});
+    project["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+      "id":"intro","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+      "settings":{"logMode":"everything","showDisabledChoices":true},
+      "completion":{"kind":"return"},
+      "program":{"entryBlockId":"start","edges":[],"blocks":[{
+        "id":"start","kind":"sequence","defaultSpeaker":null,"segments":[
+          {"id":"first","kind":"line","autosaveSafePoint":false,"effects":[],
+           "cues":[{"id":"dialogue-filter","kind":"audio-filter","position":{"offset":0,"order":0},
+                    "action":"upsert","target":{"kind":"bus","purpose":"ambience"},
+                    "filterKind":"low-pass","params":{"cutoffHz":200,"order":2,"wet":1},"fadeMs":0}],
+           "logged":true,"showOnce":false,"speaker":null,
+           "text":{"markup":"plain","source":{"kind":"inline","text":"First"}}},
+          {"id":"second","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+           "logged":true,"showOnce":false,"speaker":null,
+           "text":{"markup":"plain","source":{"kind":"inline","text":"Second"}}}
+        ]}]}
+    }])json");
+    const auto winner = [](nlohmann::json owner, int cutoff) {
+        return nlohmann::json{{"id", "winner"},
+                              {"type", "expect-audio-filter"},
+                              {"operator", "eq"},
+                              {"target", {{"kind", "bus"}, {"purpose", "ambience"}}},
+                              {"filterKind", "low-pass"},
+                              {"absent", false},
+                              {"cutoffHz", cutoff},
+                              {"order", 2},
+                              {"wet", 1},
+                              {"declaringOwner", std::move(owner)}};
+    };
+    const auto scene_filter = winner({{"kind", "scene"}, {"scene", "opening"}}, 400);
+    const auto dialogue_filter = winner({{"kind", "dialogue"}, {"dialogue", "intro"}}, 200);
+    const auto current_filter = winner({{"kind", "current-room"}}, 600);
+    const auto named_filter = winner({{"kind", "named-room"}, {"room", "start"}}, 800);
+    const auto session_filter = winner({{"kind", "session"}}, 1000);
+    const auto room_audio = nlohmann::json::parse(R"json([
+      {"id":"session-loop","type":"expect-desired-audio","operator":"eq","instanceOwner":{"kind":"session"},
+       "instanceId":"radio","absent":false,"asset":"radio","purpose":"ambience","loopRange":"full"},
+      {"id":"named-loop","type":"expect-desired-audio","operator":"eq","instanceOwner":{"kind":"named-room","room":"start"},
+       "instanceId":"radio","absent":false,"asset":"radio","purpose":"ambience","loopRange":"full"},
+      {"id":"current-loop","type":"expect-desired-audio","operator":"eq","instanceOwner":{"kind":"current-room"},
+       "instanceId":"radio","absent":false,"asset":"radio","purpose":"ambience","loopRange":"full"},
+      {"id":"session-instance","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"instance","instanceOwner":{"kind":"session"},"instanceId":"radio"},
+       "filterKind":"high-pass","absent":false,"cutoffHz":80,"order":4,"wet":1,"declaringOwner":{"kind":"session"}},
+      {"id":"named-instance","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"instance","instanceOwner":{"kind":"named-room","room":"start"},"instanceId":"radio"},
+       "filterKind":"high-pass","absent":false,"cutoffHz":160,"order":2,"wet":1,
+       "declaringOwner":{"kind":"named-room","room":"start"}},
+      {"id":"current-instance","type":"expect-audio-filter","operator":"eq",
+       "target":{"kind":"instance","instanceOwner":{"kind":"current-room"},"instanceId":"radio"},
+       "filterKind":"reverb","absent":false,"roomSize":0.6,"damping":0.2,"wet":0.5,"width":0.8,
+       "declaringOwner":{"kind":"current-room"}}
+    ])json");
+    auto hall_audio = room_audio;
+    for (const auto index : {1, 2}) {
+        auto& loop = hall_audio[index];
+        loop["absent"] = true;
+        for (const auto* field : {"asset", "purpose", "loopRange"})
+            loop.erase(field);
+    }
+    for (const auto index : {4, 5}) {
+        auto& filter = hall_audio[index];
+        filter["absent"] = true;
+        filter["filterKind"] = "any";
+        for (const auto* field :
+             {"cutoffHz", "order", "wet", "roomSize", "damping", "width", "declaringOwner"})
+            filter.erase(field);
+    }
+    nlohmann::json steps = nlohmann::json::array();
+    auto step = [&](nlohmann::json input, const nlohmann::json& expected, bool in_hall = false) {
+        auto observations = in_hall ? hall_audio : room_audio;
+        observations.push_back(expected);
+        steps.push_back({{"index", steps.size()},
+                         {"input", std::move(input)},
+                         {"expectations", std::move(observations)}});
+    };
+    step({{"type", "advance-time"}, {"microseconds", 0}}, scene_filter);
+    step({{"type", "continue"}}, scene_filter);
+    step({{"type", "continue"}}, dialogue_filter);
+    step({{"type", "continue"}}, scene_filter);
+    step({{"type", "continue"}}, current_filter);
+    step({{"type", "continue"}}, named_filter);
+    step({{"type", "continue"}}, named_filter);
+    step({{"type", "navigate"}, {"exit", "north"}}, session_filter, true);
+    step({{"type", "rollback"}}, named_filter);
+    step({{"type", "rollforward"}}, session_filter, true);
+    const auto report = run_playback_steps(project, steps, nlohmann::json::array(), fixture.root());
+    INFO(report.dump());
+    REQUIRE(report["steps"].size() == steps.size());
+    for (const auto& entry : report["steps"]) {
+        CHECK(entry["handled"] == true);
+        for (const auto& expectation : entry["expectations"])
+            CHECK(expectation["passed"] == true);
+    }
+    CHECK(report["passed"] == true);
+}
 
 TEST_CASE("headless player-loop uses isolated profile state and rejects mixed seeds atomically",
           "[player-loop]")

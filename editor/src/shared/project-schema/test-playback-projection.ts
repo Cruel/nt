@@ -100,6 +100,8 @@ function buildTypedExpectation(expectation: TestExpectationData): Record<string,
       value: expectation.profileProperty.value,
     };
   if (expectation.type === 'expect-seen') return { ...base, ...expectation.seenContent };
+  if (expectation.type === 'expect-audio-filter') return { ...base, ...expectation.audioFilter };
+  if (expectation.type === 'expect-desired-audio') return { ...base, ...expectation.desiredAudio };
   return { ...base, ...expectation.diagnostic };
 }
 
@@ -114,6 +116,8 @@ function buildTypedInput(step: TestStepData): Record<string, unknown> | null {
   if (step.input === 'set-profile-state') return { type: step.input, ...step.setProfileState };
   if (step.input === 'set-voice-locale' && step.setVoiceLocale)
     return { type: step.input, ...step.setVoiceLocale };
+  if (step.input === 'set-text-locale' && step.setTextLocale)
+    return { type: step.input, ...step.setTextLocale };
   if (step.input === 'dialogue-choice')
     return { type: 'dialogue-choice', edge: step.dialogueChoice.edgeId };
   if (step.input === 'scene-choice')

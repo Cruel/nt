@@ -510,7 +510,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // Phase 5A Test inputs exercise the admitted runtime and isolated Profile;
   // they do not change the Project dependency graph.
   [
-    /^\/tests\/\*\/data\/steps\/\*\/(?:rollback|rollforward|setProfileState|setVoiceLocale)(?:\/|$)/,
+    /^\/tests\/\*\/data\/steps\/\*\/(?:rollback|rollforward|setProfileState|setVoiceLocale|setTextLocale)(?:\/|$)/,
     NONE,
   ],
   // Semantic custom-Mount UI-test addressing is tooling-only and contributes no Project graph edge.
@@ -1922,7 +1922,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     sessionStages: '664fb502',
     settings: 'e60a1a59',
     stages: '55e8be41',
-    tests: '77ef0d14',
+    tests: 'e24b04c2',
     traits: '371bbceb',
     typography: '7fd73b83',
     undefinedInteractionProgram: '7a8863e6',

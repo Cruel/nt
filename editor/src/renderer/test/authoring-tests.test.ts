@@ -9,11 +9,72 @@ import {
   parseTestData,
   testCharacterSubject,
   testInteractableSubject,
+  testAudioFilterSchema,
+  testDesiredAudioSchema,
   validateTestData,
 } from '../../shared/project-schema/authoring-tests';
 import { buildRuntimePlaybackSpecFromTestData } from '../../shared/project-schema/test-playback-projection';
 
 describe('authoring tests schema', () => {
+  it('lowers strict owner-qualified audio observations and text locale changes', () => {
+    const filter = defaultTestExpectation('expect-audio-filter');
+    filter.audioFilter = {
+      target: { kind: 'instance', instanceOwner: { kind: 'session' }, instanceId: 'radio' },
+      absent: false,
+      filterKind: 'low-pass',
+      cutoffHz: 800,
+      order: 4,
+      wet: 0.5,
+      declaringOwner: { kind: 'scene', scene: 'opening' },
+    };
+    const audio = defaultTestExpectation('expect-desired-audio');
+    audio.desiredAudio = {
+      instanceId: 'background-music',
+      absent: false,
+      asset: 'track',
+      purpose: 'music',
+      loopRange: { startMs: 125, endMs: 1500 },
+    };
+    const step = defaultTestStep('set-text-locale');
+    step.setTextLocale = { locale: 'fr' };
+    step.expectations = [filter, audio];
+    const data = parseTestData({ ...defaultTestData(), steps: [step] });
+    expect(data).not.toBeNull();
+    expect(buildRuntimePlaybackSpecFromTestData('audio', data!).spec).toMatchObject({
+      steps: [
+        {
+          input: { type: 'set-text-locale', locale: 'fr' },
+          expectations: [
+            { type: 'expect-audio-filter', ...filter.audioFilter },
+            { type: 'expect-desired-audio', ...audio.desiredAudio },
+          ],
+        },
+      ],
+    });
+    expect(
+      testAudioFilterSchema.safeParse({
+        target: { kind: 'bus', purpose: 'ui-sound' },
+        filterKind: 'any',
+        absent: true,
+      }).success,
+    ).toBe(false);
+    expect(testAudioFilterSchema.safeParse({ ...filter.audioFilter, absent: true }).success).toBe(
+      false,
+    );
+    expect(testAudioFilterSchema.safeParse({ ...filter.audioFilter, order: 3 }).success).toBe(
+      false,
+    );
+    expect(
+      testDesiredAudioSchema.safeParse({
+        ...audio.desiredAudio,
+        loopRange: { startMs: 100, endMs: 100 },
+      }).success,
+    ).toBe(false);
+    expect(testDesiredAudioSchema.safeParse({ ...audio.desiredAudio, absent: true }).success).toBe(
+      false,
+    );
+  });
+
   it('lowers player-loop operands and preserves composite Scene choice identity', () => {
     const target = {
       kind: 'scene-choice' as const,

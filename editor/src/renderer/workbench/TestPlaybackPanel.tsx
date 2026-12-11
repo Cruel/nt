@@ -228,6 +228,9 @@ export function TestPlaybackPanel() {
                             {getString(expectation.message, 'No expectation message.')}
                           </div>
                           <SpatialWarning value={expectation.spatial} />
+                          {isRecord(expectation.details) && (
+                            <JsonBlock value={expectation.details} />
+                          )}
                         </div>
                       </div>
                     );
@@ -294,6 +297,7 @@ export function TestPlaybackPanel() {
                     {getString(expectation.message, 'No expectation message.')}
                   </div>
                   <SpatialWarning value={expectation.spatial} />
+                  {isRecord(expectation.details) && <JsonBlock value={expectation.details} />}
                 </div>
               </div>
             );
