@@ -486,8 +486,8 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
             return std::nullopt;
         if (*kind == "voice") {
             std::optional<std::uint64_t> start_ms;
-            if (value.contains("startMs")) {
-                start_ms = decode_audio_time_ms(decoder, value.at("startMs"),
+            if (const auto* start_value = json_access::member(value, "startMs")) {
+                start_ms = decode_audio_time_ms(decoder, *start_value,
                                                 pointer_child(pointer, "startMs"), k_code_type);
                 if (!start_ms)
                     return std::nullopt;

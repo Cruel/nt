@@ -179,6 +179,8 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     playback.loop = desc.loop;
     playback.start_normalized_position = desc.start_normalized_position;
     playback.start_paused = desc.start_paused;
+    playback.loop_range = desc.loop_range;
+    playback.start_ms = desc.start_ms;
     const AudioVoiceHandle voice = play(std::move(asset), playback);
     if (!voice)
         return {};
@@ -276,6 +278,18 @@ bool AudioSystem::set_track_filter(const AudioTrackId& track_id, const AudioFilt
 {
     const auto voice = current_track_voice(track_id);
     return voice && m_backend->set_voice_filter(*voice, update);
+}
+
+bool AudioSystem::set_track_loop_range(const AudioTrackId& track_id,
+                                       std::optional<core::compiled::AudioLoopRange> range)
+{
+    const auto voice = current_track_voice(track_id);
+    return voice && m_backend->set_voice_loop_range(*voice, range);
+}
+
+core::Diagnostics AudioSystem::take_diagnostics()
+{
+    return m_backend && m_initialized ? m_backend->take_diagnostics() : core::Diagnostics{};
 }
 
 bool AudioSystem::track_active(const AudioTrackId& track_id) const noexcept

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "noveltea/core/audio_loop_range.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -62,6 +64,8 @@ struct AudioPlaybackDesc {
     bool loop = false;
     std::optional<double> start_normalized_position;
     bool start_paused = false;
+    std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
+    std::optional<std::uint64_t> start_ms = std::nullopt;
 };
 
 struct AudioSfxDesc {
@@ -82,6 +86,8 @@ struct AudioTrackDesc {
     AudioTrackReplaceMode replace_mode = AudioTrackReplaceMode::Replace;
     std::optional<double> start_normalized_position;
     bool start_paused = false;
+    std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
+    std::optional<std::uint64_t> start_ms = std::nullopt;
 };
 
 } // namespace noveltea

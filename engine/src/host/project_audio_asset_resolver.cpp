@@ -17,7 +17,8 @@ void ProjectAudioAssetResolver::install(const core::CompiledProject& project,
                                    Purpose::SoundEffect, Purpose::UiSound}) {
             if (const auto* resolved =
                     project.resolve_audio_asset(resource.id, purpose, active_locale, voice_locale))
-                m_assets.emplace(std::pair{resource.id, purpose}, "project:/" + resolved->path);
+                m_assets.emplace(std::pair{resource.id, purpose},
+                                 PhysicalAudio{"project:/" + resolved->path, resolved->audio_loop});
         }
     }
 }
@@ -27,7 +28,15 @@ ProjectAudioAssetResolver::resolve(const core::AssetId& asset,
                                    core::compiled::AudioPurpose purpose) const
 {
     const auto found = m_assets.find({asset, purpose});
-    return found == m_assets.end() ? std::nullopt : std::optional<std::string>{found->second};
+    return found == m_assets.end() ? std::nullopt : std::optional<std::string>{found->second.path};
+}
+
+std::optional<core::compiled::AudioLoopRange>
+ProjectAudioAssetResolver::physical_loop_range(const core::AssetId& asset,
+                                               core::compiled::AudioPurpose purpose) const
+{
+    const auto found = m_assets.find({asset, purpose});
+    return found == m_assets.end() ? std::nullopt : found->second.loop_range;
 }
 
 } // namespace noveltea::host

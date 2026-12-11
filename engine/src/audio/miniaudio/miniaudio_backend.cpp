@@ -8,6 +8,7 @@
 #undef MINIAUDIO_IMPLEMENTATION
 
 #include "audio_filter_chain.hpp"
+#include "continuous_audio_source.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -31,6 +32,7 @@ constexpr ma_uint32 kPreparedAudioSampleRate = 48'000;
 constexpr std::uint64_t kStreamingPageCount = 2;
 constexpr std::uint64_t kStreamingAudioBytes =
     kStreamingPageCount * kPreparedAudioSampleRate * kPreparedAudioChannels * sizeof(float);
+static_assert(miniaudio_detail::ContinuousAudioSource::cache_bytes == kStreamingAudioBytes);
 
 const char* ma_error_name(ma_result result)
 {
@@ -636,6 +638,7 @@ public:
         m_next_voice_id = 1;
         m_pause_depth = 0;
         m_stats = {};
+        m_diagnostics.clear();
     }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
@@ -650,7 +653,8 @@ public:
 
     AudioVoiceHandle play(AudioClipHandle clip_handle, const AudioPlaybackDesc& desc) override
     {
-        if (!m_initialized || !clip_handle)
+        if (!m_initialized || !clip_handle ||
+            (desc.start_ms && *desc.start_ms > core::compiled::max_audio_time_ms))
             return {};
         auto clip_it = m_clips.find(clip_handle.id);
         if (clip_it == m_clips.end()) {
@@ -661,24 +665,52 @@ public:
 
         auto voice = std::make_unique<Voice>();
         ma_sound_group* group = group_for(desc.bus);
-        ma_uint32 source_flags = MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT;
-        if (clip.storage == ClipStorage::Stream) {
-            source_flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM;
-            if (desc.loop)
-                source_flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_LOOPING;
+        ma_data_source* source = nullptr;
+        ma_result result = MA_SUCCESS;
+        if (desc.loop || desc.start_ms || desc.start_normalized_position) {
+            voice->continuous = std::make_unique<miniaudio_detail::ContinuousAudioSource>();
+            auto& continuous = *voice->continuous;
+            if (clip.storage == ClipStorage::Stream)
+                result = continuous.initialize_stream(m_vfs.handle(), clip.resource_name.c_str());
+            else
+                continuous.initialize_decoded(clip.pcm_frames);
+            if (result == MA_SUCCESS) {
+                bool fallback = false;
+                const auto range =
+                    continuous.frame_range(desc.loop ? desc.loop_range : std::nullopt, fallback);
+                if (fallback)
+                    report_audio_warning("audio.loop_range_out_of_bounds", clip.path,
+                                         "Loop range exceeds decoded duration; using full file");
+                bool clamped = false;
+                const auto frame = continuous.initial_frame(desc, range, clamped);
+                if (clamped && desc.start_ms)
+                    report_audio_warning(desc.loop ? "audio.seek_out_of_range"
+                                                   : "audio.seek_clamped_eof",
+                                         clip.path, "Initial offset exceeds playback bounds");
+                voice->initial_eof = !desc.loop && frame == range.end;
+                result = continuous.start(range, frame, desc.loop);
+                source = continuous.handle();
+            }
+        } else {
+            ma_uint32 source_flags = MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_WAIT_INIT;
+            if (clip.storage == ClipStorage::Stream)
+                source_flags |= MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM;
+            result = ma_resource_manager_data_source_init(&m_resource_manager,
+                                                          clip.resource_name.c_str(), source_flags,
+                                                          nullptr, &voice->data_source);
+            if (result == MA_SUCCESS) {
+                voice->data_source_initialized = true;
+                source = &voice->data_source;
+            }
         }
-        ma_result result =
-            ma_resource_manager_data_source_init(&m_resource_manager, clip.resource_name.c_str(),
-                                                 source_flags, nullptr, &voice->data_source);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] data source init failed for '%s': %s (%d)\n",
                          clip.path.c_str(), ma_error_name(result), result);
             return {};
         }
-        voice->data_source_initialized = true;
-        result = ma_sound_init_from_data_source(
-            &m_engine, &voice->data_source, MA_SOUND_FLAG_NO_SPATIALIZATION, group, &voice->sound);
+        result = ma_sound_init_from_data_source(&m_engine, source, MA_SOUND_FLAG_NO_SPATIALIZATION,
+                                                group, &voice->sound);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] sound init failed for '%s': %s (%d)\n",
@@ -694,18 +726,8 @@ public:
         ma_sound_set_volume(&voice->sound, desc.volume);
         ma_sound_set_pitch(&voice->sound, desc.pitch > 0.0f ? desc.pitch : 1.0f);
         ma_sound_set_looping(&voice->sound, desc.loop ? MA_TRUE : MA_FALSE);
-        if (desc.start_normalized_position) {
-            ma_uint64 length = 0;
-            if (ma_sound_get_length_in_pcm_frames(&voice->sound, &length) == MA_SUCCESS &&
-                length > 0) {
-                const double normalized = std::clamp(*desc.start_normalized_position, 0.0, 1.0);
-                const ma_uint64 frame = (std::min)(
-                    length - 1, static_cast<ma_uint64>(normalized * static_cast<double>(length)));
-                (void)ma_sound_seek_to_pcm_frame(&voice->sound, frame);
-            }
-        }
-
-        result = desc.start_paused ? MA_SUCCESS : ma_sound_start(&voice->sound);
+        result =
+            (desc.start_paused || voice->initial_eof) ? MA_SUCCESS : ma_sound_start(&voice->sound);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] sound start failed for '%s': %s (%d)\n",
@@ -747,7 +769,8 @@ public:
     void set_paused(AudioVoiceHandle voice, bool paused) override
     {
         auto it = m_voices.find(voice.id);
-        if (it == m_voices.end() || !it->second || it->second->paused == paused)
+        if (it == m_voices.end() || !it->second || it->second->initial_eof ||
+            it->second->paused == paused)
             return;
         const ma_result result =
             paused ? ma_sound_stop(&it->second->sound) : ma_sound_start(&it->second->sound);
@@ -883,7 +906,7 @@ public:
         auto it = m_voices.find(voice.id);
         if (it == m_voices.end() || !it->second)
             return false;
-        return ma_sound_at_end(&it->second->sound) == MA_FALSE &&
+        return !it->second->initial_eof && ma_sound_at_end(&it->second->sound) == MA_FALSE &&
                (it->second->paused || ma_sound_is_playing(&it->second->sound) == MA_TRUE);
     }
 
@@ -892,6 +915,13 @@ public:
         auto it = m_voices.find(voice.id);
         if (it == m_voices.end() || !it->second)
             return std::nullopt;
+        if (const auto& source = it->second->continuous) {
+            if (source->length() == 0)
+                return std::nullopt;
+            return std::clamp(static_cast<double>(source->cursor()) /
+                                  static_cast<double>(source->length()),
+                              0.0, 1.0);
+        }
         ma_uint64 cursor = 0;
         ma_uint64 length = 0;
         if (ma_sound_get_cursor_in_pcm_frames(&it->second->sound, &cursor) != MA_SUCCESS ||
@@ -899,6 +929,29 @@ public:
             length == 0)
             return std::nullopt;
         return std::clamp(static_cast<double>(cursor) / static_cast<double>(length), 0.0, 1.0);
+    }
+
+    bool set_voice_loop_range(AudioVoiceHandle handle,
+                              std::optional<core::compiled::AudioLoopRange> range) override
+    {
+        const auto found = m_voices.find(handle.id);
+        if (found == m_voices.end() || !found->second->loop || !found->second->continuous)
+            return false;
+        auto& voice = *found->second;
+        bool fallback = false;
+        const auto frames = voice.continuous->frame_range(range, fallback);
+        if (fallback)
+            report_audio_warning("audio.loop_range_out_of_bounds", voice.path,
+                                 "Loop range exceeds decoded duration; using full file");
+        voice.continuous->request_range(frames);
+        return true;
+    }
+
+    core::Diagnostics take_diagnostics() override
+    {
+        auto output = std::move(m_diagnostics);
+        m_diagnostics.clear();
+        return output;
     }
 
     AudioBackendStats stats() const override
@@ -935,16 +988,30 @@ public:
             std::ranges::fill(samples, 0.0F);
             return true;
         }
-        const auto frames = static_cast<ma_uint64>(samples.size() / kPreparedAudioChannels);
-        ma_uint64 read = 0;
-        return ma_engine_read_pcm_frames(&m_engine, samples.data(), frames, &read) == MA_SUCCESS &&
-               read == frames;
+        // Cooperative noDevice tests may request an arbitrarily large span in a
+        // single call; service physical PCM pages between bounded mixer reads.
+        constexpr std::size_t block_samples = 1024 * kPreparedAudioChannels;
+        while (!samples.empty()) {
+            pump_continuous_sources();
+            const auto count = std::min(samples.size(), block_samples);
+            const auto frames = static_cast<ma_uint64>(count / kPreparedAudioChannels);
+            ma_uint64 read = 0;
+            if (ma_engine_read_pcm_frames(&m_engine, samples.data(), frames, &read) != MA_SUCCESS ||
+                read != frames)
+                return false;
+            samples = samples.subspan(count);
+        }
+        collect_continuous_underruns();
+        return true;
     }
 
     void collect_finished_voices() override
     {
+        pump_continuous_sources();
+        collect_continuous_underruns();
         for (auto it = m_voices.begin(); it != m_voices.end();) {
-            if (!it->second || ma_sound_at_end(&it->second->sound) == MA_TRUE ||
+            if (!it->second || it->second->initial_eof ||
+                ma_sound_at_end(&it->second->sound) == MA_TRUE ||
                 (!it->second->paused && ma_sound_is_playing(&it->second->sound) == MA_FALSE)) {
                 if (it->second)
                     finish_voice(*it->second);
@@ -976,6 +1043,7 @@ private:
 
     struct Voice {
         ma_resource_manager_data_source data_source{};
+        std::unique_ptr<miniaudio_detail::ContinuousAudioSource> continuous;
         ma_sound sound{};
         AudioClipHandle clip;
         std::string path;
@@ -986,6 +1054,7 @@ private:
         bool data_source_initialized = false;
         bool sound_initialized = false;
         bool paused = false;
+        bool initial_eof = false;
     };
 
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>
@@ -1126,10 +1195,44 @@ private:
             voice.sound_initialized = false;
         }
         voice.filters.reset();
+        voice.continuous.reset();
         if (voice.data_source_initialized) {
             ma_resource_manager_data_source_uninit(&voice.data_source);
             voice.data_source_initialized = false;
         }
+    }
+
+    void report_audio_warning(const char* code, const std::string& path, const char* message)
+    {
+        m_diagnostics.push_back({.code = code,
+                                 .message = message,
+                                 .severity = core::ErrorSeverity::Warning,
+                                 .source_path = path});
+    }
+
+    void pump_continuous_sources()
+    {
+        for (auto& [_, voice] : m_voices) {
+            if (!voice->continuous || voice->initial_eof)
+                continue;
+            if (!voice->continuous->pump()) {
+                ++m_stats.backend_errors;
+                report_audio_warning("audio.stream_decode_failed", voice->path,
+                                     "Unable to prepare a PCM page");
+                ma_sound_stop(&voice->sound);
+                voice->paused = false;
+            }
+            if (voice->continuous->take_priming_failure())
+                report_audio_warning("audio.loop_range_update_failed", voice->path,
+                                     "Unable to prime new loop range; continuing prior range");
+        }
+    }
+
+    void collect_continuous_underruns()
+    {
+        for (auto& [_, voice] : m_voices)
+            if (voice->continuous)
+                m_stats.stream_underruns += voice->continuous->take_underruns();
     }
 
     struct Group {
@@ -1229,6 +1332,7 @@ private:
     uint32_t m_next_voice_id = 1;
     uint32_t m_pause_depth = 0;
     AudioBackendStats m_stats{};
+    core::Diagnostics m_diagnostics;
     std::unordered_map<uint32_t, Clip> m_clips;
     std::unordered_map<uint32_t, std::unique_ptr<Voice>> m_voices;
     Group m_groups[5]{};

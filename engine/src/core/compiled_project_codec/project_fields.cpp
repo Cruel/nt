@@ -1670,9 +1670,10 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
                                      *height_value, pointer_child(pointer, "height"))
                                : std::optional<std::uint32_t>{};
     std::optional<AudioLoopRange> audio_loop;
-    if (*kind == AssetKind::Audio && value.contains("audioLoop")) {
-        audio_loop = decode_audio_loop_range(decoder, value.at("audioLoop"),
-                                             pointer_child(pointer, "audioLoop"), k_code_type);
+    if (const auto* loop = json_access::member(value, "audioLoop");
+        *kind == AssetKind::Audio && loop) {
+        audio_loop = decode_audio_loop_range(decoder, *loop, pointer_child(pointer, "audioLoop"),
+                                             k_code_type);
         if (!audio_loop)
             return std::nullopt;
     }

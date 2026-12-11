@@ -14,6 +14,7 @@ set(NOVELTEA_MODULE_CLASSIFICATION_TARGETS
 
 set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/audio_filter_parameters.hpp
+    engine/include/noveltea/core/audio_loop_range.hpp
     engine/include/noveltea/core/compiled_project.hpp
     engine/include/noveltea/core/composition_contract.hpp
     engine/include/noveltea/core/composition_value.hpp
@@ -140,6 +141,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/json_decoder.hpp
     engine/src/core/motion_policy_codec.hpp
     engine/src/core/audio_filter_codec.hpp
+    engine/src/core/audio_loop_codec.hpp
     engine/src/core/editor_protocol.cpp
     engine/src/core/package_export.cpp
     engine/src/core/player_bootstrap.cpp
@@ -347,6 +349,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/assets/zip_asset_source.cpp
     engine/src/audio/audio_system.cpp
     engine/src/audio/miniaudio/audio_filter_chain.hpp
+    engine/src/audio/miniaudio/continuous_audio_source.hpp
     engine/src/audio/miniaudio/miniaudio_backend.cpp
     engine/src/boundary/running_game_loader.cpp
     engine/src/devtools/debug_ui.hpp

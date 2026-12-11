@@ -30,8 +30,16 @@ public:
     [[nodiscard]] std::optional<std::string>
     resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const override;
 
+    [[nodiscard]] std::optional<core::compiled::AudioLoopRange>
+    physical_loop_range(const core::AssetId& asset,
+                        core::compiled::AudioPurpose purpose) const override;
+
 private:
-    std::map<std::pair<core::AssetId, core::compiled::AudioPurpose>, std::string> m_assets;
+    struct PhysicalAudio {
+        std::string path;
+        std::optional<core::compiled::AudioLoopRange> loop_range;
+    };
+    std::map<std::pair<core::AssetId, core::compiled::AudioPurpose>, PhysicalAudio> m_assets;
 };
 
 } // namespace noveltea::host

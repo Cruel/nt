@@ -31,6 +31,7 @@ struct AudioBackendStats {
     uint32_t voices_active = 0;
     uint32_t voices_finished = 0;
     uint32_t backend_errors = 0;
+    uint32_t stream_underruns = 0;
 };
 
 class AudioBackend {
@@ -86,6 +87,17 @@ public:
         (void)update;
         return false;
     }
+    // Apply a resolved physical range on an existing looping voice. The backend retains
+    // the current bounds until the replacement is ready for a callback-boundary swap.
+    [[nodiscard]] virtual bool
+    set_voice_loop_range(AudioVoiceHandle voice,
+                         std::optional<core::compiled::AudioLoopRange> range)
+    {
+        (void)voice;
+        (void)range;
+        return false;
+    }
+    [[nodiscard]] virtual core::Diagnostics take_diagnostics() { return {}; }
     virtual void pause() = 0;
     virtual void resume() = 0;
     [[nodiscard]] virtual bool voice_active(AudioVoiceHandle voice) const = 0;

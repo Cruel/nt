@@ -625,7 +625,7 @@ struct AudioOperation {
     compiled::AudioCausality causality = compiled::AudioCausality::Causal;
     bool synchronized = false;
     compiled::AudioSkipBehavior skip_behavior = compiled::AudioSkipBehavior::Suppress;
-    std::optional<std::uint64_t> start_ms;
+    std::optional<std::uint64_t> start_ms = std::nullopt;
     bool operator==(const AudioOperation&) const = default;
 };
 

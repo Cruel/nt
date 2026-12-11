@@ -167,6 +167,14 @@ public:
         paused_voices[voice.id] = paused;
     }
     void set_pan(AudioVoiceHandle voice, float pan) override { pans[voice.id] = pan; }
+    bool set_voice_loop_range(AudioVoiceHandle voice,
+                              std::optional<core::compiled::AudioLoopRange> range) override
+    {
+        if (!voice_active(voice))
+            return false;
+        loop_updates.emplace_back(voice.id, range);
+        return true;
+    }
     void set_bus_volume(AudioBus, float) override {}
     bool can_filter_bus(AudioBus bus) const noexcept override
     {
@@ -233,6 +241,8 @@ public:
     std::size_t max_active_voices = 0;
     bool fail_preparation = false;
     bool fail_filter_preparation = false;
+    std::vector<std::pair<std::uint32_t, std::optional<core::compiled::AudioLoopRange>>>
+        loop_updates;
     std::vector<std::pair<AudioBus, AudioFilterUpdate>> bus_filter_updates;
     std::vector<std::pair<std::uint32_t, AudioFilterUpdate>> voice_filter_updates;
     bool seekable = true;
@@ -240,10 +250,18 @@ public:
 
 class MutableAudioAssetService final : public RuntimeAudioAssetResolver {
 public:
-    void bind(core::AssetId asset, std::string path)
+    void bind(core::AssetId asset, std::string path,
+              std::optional<core::compiled::AudioLoopRange> range = std::nullopt)
     {
         m_asset = std::move(asset);
         m_path = std::move(path);
+        m_range = range;
+    }
+
+    std::optional<core::compiled::AudioLoopRange>
+    physical_loop_range(const core::AssetId& asset, core::compiled::AudioPurpose) const override
+    {
+        return m_asset && *m_asset == asset ? m_range : std::nullopt;
     }
 
     [[nodiscard]] std::optional<std::string> resolve(const core::AssetId& asset,
@@ -257,6 +275,7 @@ public:
 private:
     std::optional<core::AssetId> m_asset;
     std::string m_path;
+    std::optional<core::compiled::AudioLoopRange> m_range;
 };
 
 class PublishedAudioAssets final {
@@ -1409,7 +1428,8 @@ TEST_CASE("locale media replacement rebinds desired looping audio without a new 
     PublishedAudioAssets published_audio(assets);
     const auto asset = core::AssetId::create("audio-voice").value();
     MutableAudioAssetService resolver;
-    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    resolver.bind(asset, "project:/assets/audio/voice.ogg",
+                  core::compiled::AudioLoopRange{100, 200});
     RuntimeAudioAdapter adapter(audio, resolver, assets);
 
     const core::PresentationDesiredAudio desired{
@@ -1420,12 +1440,17 @@ TEST_CASE("locale media replacement rebinds desired looping audio without a new 
         .asset = asset,
         .gain = 0.5,
         .pan = -0.25,
+        .start_ms = 75,
     };
     REQUIRE(adapter.reconcile_desired({desired}));
+    REQUIRE(backend_ptr->last_playback);
+    CHECK((backend_ptr->last_playback->loop_range == core::compiled::AudioLoopRange{100, 200}));
+    CHECK(backend_ptr->last_playback->start_ms == 75);
     REQUIRE(backend_ptr->active_voice_count() == 1);
     backend_ptr->normalized_positions[1] = 0.6;
 
-    resolver.bind(asset, "project:/assets/audio/ambience-es.ogg");
+    resolver.bind(asset, "project:/assets/audio/ambience-es.ogg",
+                  core::compiled::AudioLoopRange{300, 600});
     adapter.begin_locale_audio_transition(1);
     CHECK(backend_ptr->paused_voices[1]);
     CHECK(backend_ptr->volumes[1] == Catch::Approx(0.0F));
@@ -1441,6 +1466,8 @@ TEST_CASE("locale media replacement rebinds desired looping audio without a new 
     CHECK(backend_ptr->last_playback->pan == Catch::Approx(-0.25F));
     REQUIRE(backend_ptr->last_playback->start_normalized_position);
     CHECK(*backend_ptr->last_playback->start_normalized_position == Catch::Approx(0.6));
+    CHECK((backend_ptr->last_playback->loop_range == core::compiled::AudioLoopRange{300, 600}));
+    CHECK_FALSE(backend_ptr->last_playback->start_ms);
     CHECK(backend_ptr->active_voice_count() == 1);
 
     const auto voices_after_replacement = backend_ptr->next_voice;
@@ -1742,6 +1769,74 @@ TEST_CASE("rejected deferred operation publication also fails companion accepted
     auto subsequent = bridge.flush();
     CHECK(subsequent.diagnostics.empty());
     CHECK(backend_ptr->active_voice_count() == 0);
+}
+
+TEST_CASE("desired audio loop policy and initial offset are admitted without restarting the track",
+          "[audio-loop]")
+{
+    const auto project = load_project();
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    const auto asset = core::AssetId::create("audio-voice").value();
+    MutableAudioAssetService resolver;
+    using core::compiled::AudioLoopRange;
+    resolver.bind(asset, "project:/assets/audio/voice.ogg", AudioLoopRange{500, 1000});
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+    bool reject = false;
+    REQUIRE(bridge.bind_snapshot_backend([&](const core::RuntimePresentationSnapshot&,
+                                             const RuntimePresentationBridge::SnapshotAdmission&,
+                                             const core::CoordinatedOperationDelivery*) {
+        if (reject)
+            return core::Result<void, core::Diagnostics>::failure(
+                {{.code = "test.rejected", .message = "Rejected candidate"}});
+        return core::Result<void, core::Diagnostics>::success();
+    }));
+    const auto owner = session_audio_owner();
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.active_audio_owners = {owner};
+    snapshot.desired_audio = {{.instance = core::DesiredAudioInstanceId::create("radio").value(),
+                               .owner = owner,
+                               .purpose = core::compiled::AudioPurpose::Music,
+                               .asset = asset,
+                               .start_ms = 700}};
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    REQUIRE(fake->last_playback);
+    CHECK((fake->last_playback->loop_range == AudioLoopRange{500, 1000}));
+    CHECK(fake->last_playback->start_ms == 700);
+    const auto count = fake->next_voice;
+    fake->normalized_positions[count - 1] = 0.8;
+
+    auto candidate = snapshot;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    candidate.desired_audio.front().loop_range = AudioLoopRange{100, 200};
+    candidate.desired_audio.front().start_ms = 50;
+    reject = true;
+    CHECK_FALSE(bridge.reconcile_snapshot(candidate));
+    CHECK(fake->loop_updates.empty());
+    CHECK(fake->next_voice == count);
+    CHECK(fake->normalized_positions[count - 1] == 0.8);
+    reject = false;
+    REQUIRE(bridge.reconcile_snapshot(candidate));
+    REQUIRE(fake->loop_updates.size() == 1);
+    CHECK(fake->loop_updates.back().first == count - 1);
+    CHECK((fake->loop_updates.back().second == AudioLoopRange{100, 200}));
+    CHECK(fake->next_voice == count);
+    CHECK(fake->last_playback->start_ms == 700);
+    candidate.revision = core::PresentationSnapshotRevision::from_number(3);
+    candidate.desired_audio.front().loop_range = core::compiled::FullAudioLoop{};
+    REQUIRE(bridge.reconcile_snapshot(candidate));
+    REQUIRE(fake->loop_updates.size() == 2);
+    CHECK_FALSE(fake->loop_updates.back().second);
+    CHECK(fake->next_voice == count);
 }
 
 TEST_CASE("Audio Filter publication admits updates only after successful candidate reconciliation")

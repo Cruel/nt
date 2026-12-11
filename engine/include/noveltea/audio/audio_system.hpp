@@ -54,6 +54,9 @@ public:
     [[nodiscard]] bool prepare_track_filter(const AudioTrackId& track_id);
     [[nodiscard]] bool set_track_filter(const AudioTrackId& track_id,
                                         const AudioFilterUpdate& update);
+    [[nodiscard]] bool set_track_loop_range(const AudioTrackId& track_id,
+                                            std::optional<core::compiled::AudioLoopRange> range);
+    [[nodiscard]] core::Diagnostics take_diagnostics();
     [[nodiscard]] bool track_active(const AudioTrackId& track_id) const noexcept;
     [[nodiscard]] std::optional<double>
     track_normalized_position(const AudioTrackId& track_id) const noexcept;

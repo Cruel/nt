@@ -30,6 +30,14 @@ public:
 
     [[nodiscard]] virtual std::optional<std::string>
     resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const = 0;
+    // Default markers belong to the resolved physical Asset, never its logical alias.
+    [[nodiscard]] virtual std::optional<core::compiled::AudioLoopRange>
+    physical_loop_range(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const
+    {
+        (void)asset;
+        (void)purpose;
+        return std::nullopt;
+    }
 };
 
 class RuntimeAudioAdapter final {
@@ -119,6 +127,7 @@ private:
         AudioTrackId track;
         std::string physical_path;
         bool locale_suspended = false;
+        std::optional<core::compiled::AudioLoopRange> physical_loop_range = std::nullopt;
     };
 
     struct PreparedFilterUpdate {

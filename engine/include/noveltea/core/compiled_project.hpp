@@ -1,5 +1,7 @@
 #pragma once
 
+#include "noveltea/core/audio_loop_range.hpp"
+
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/composition_value.hpp"
@@ -266,25 +268,6 @@ struct LocalizedAssetRealization {
     std::optional<AssetId> asset;
     bool operator==(const LocalizedAssetRealization&) const = default;
 };
-inline constexpr std::uint64_t max_audio_time_ms = 9007199254740991ULL;
-struct AudioLoopRange {
-    std::uint64_t start_ms = 0;
-    std::uint64_t end_ms = 0;
-    [[nodiscard]] bool valid() const noexcept
-    {
-        return start_ms < end_ms && end_ms <= max_audio_time_ms;
-    }
-    bool operator==(const AudioLoopRange&) const = default;
-};
-struct FullAudioLoop {
-    bool operator==(const FullAudioLoop&) const = default;
-};
-using AudioLoopOverride = std::variant<std::monostate, FullAudioLoop, AudioLoopRange>;
-[[nodiscard]] inline bool valid_audio_loop_override(const AudioLoopOverride& value) noexcept
-{
-    const auto* range = std::get_if<AudioLoopRange>(&value);
-    return !range || range->valid();
-}
 struct AssetResource {
     AssetId id;
     AssetKind kind;
@@ -294,17 +277,13 @@ struct AssetResource {
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;
     std::vector<LocalizedAssetRealization> localized;
-    std::optional<AudioLoopRange> audio_loop;
+    std::optional<AudioLoopRange> audio_loop = std::nullopt;
 };
 [[nodiscard]] inline std::optional<AudioLoopRange>
 resolve_audio_loop_range(const AssetResource& physical_asset,
                          const AudioLoopOverride& policy) noexcept
 {
-    if (const auto* range = std::get_if<AudioLoopRange>(&policy))
-        return *range;
-    if (std::holds_alternative<FullAudioLoop>(policy))
-        return std::nullopt;
-    return physical_asset.audio_loop;
+    return resolve_audio_loop_range(physical_asset.audio_loop, policy);
 }
 struct InlineLayoutSource {
     std::string text;
@@ -1699,7 +1678,7 @@ struct AudioCueInstruction {
     std::optional<std::string> instance_id;
     std::optional<std::string> replacement_group;
     AudioLoopOverride loop_range{};
-    std::optional<std::uint64_t> start_ms;
+    std::optional<std::uint64_t> start_ms = std::nullopt;
 };
 enum class AudioFilterOwnerSelector : std::uint8_t {
     Declaring,
@@ -2286,7 +2265,7 @@ struct DialogueVoiceCue {
     double pan = 0.0;
     bool wait_for_completion = false;
     AudioSkipBehavior skip_behavior = AudioSkipBehavior::Stop;
-    std::optional<std::uint64_t> start_ms;
+    std::optional<std::uint64_t> start_ms = std::nullopt;
 };
 struct DialogueSoundEffectCue {
     DialogueCueId id;

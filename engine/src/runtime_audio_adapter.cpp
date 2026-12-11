@@ -400,10 +400,12 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
                                                : 0.0F,
                         .fade_out_seconds = 0.0F,
                         .replace_mode = AudioTrackReplaceMode::Replace,
-                        .start_normalized_position = std::nullopt};
+                        .start_normalized_position = std::nullopt,
+                        .start_ms = operation.start_ms};
     if (!m_audio.play_track(track, lease, desc)) {
-        return Result::failure(audio_error("runtime_audio.play_failed",
-                                           "Audio backend could not start typed playback"));
+        return Result::failure(
+            audio_error(operation.start_ms ? "audio.seek_failed" : "runtime_audio.play_failed",
+                        "Audio backend could not start typed playback"));
     }
     const bool report_termination =
         operation.causality == core::compiled::AudioCausality::Causal && !operation.completion;
@@ -434,7 +436,8 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
         operation.fade.count() < 0 || !std::isfinite(operation.gain) || operation.gain < 0.0 ||
         operation.gain > 1.0 || !std::isfinite(operation.pan) || operation.pan < -1.0 ||
         operation.pan > 1.0 ||
-        operation.completion_owner.has_value() != operation.completion.has_value()) {
+        operation.completion_owner.has_value() != operation.completion.has_value() ||
+        (operation.start_ms && *operation.start_ms > core::compiled::max_audio_time_ms)) {
         return Result::failure(audio_error("runtime_audio.invalid_operation",
                                            "Typed audio operation contains invalid state"));
     }
@@ -745,7 +748,11 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     .fade_out_seconds = 0.0F,
                     .replace_mode = AudioTrackReplaceMode::Replace,
                     .start_normalized_position = current->normalized_progress,
-                    .start_paused = true};
+                    .start_paused = true,
+                    .loop_range = core::compiled::resolve_audio_loop_range(
+                        m_assets.physical_loop_range(desired->desired.asset,
+                                                     desired->desired.purpose),
+                        desired->desired.loop_range)};
                 started = static_cast<bool>(m_audio.play_track(desired->track, *lease, desc));
                 if (started) {
                     for (const auto& filter : m_effective_filters) {
@@ -768,6 +775,7 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                 }
                 if (started) {
                     desired->physical_path = current->request.path;
+                    desired->physical_loop_range = desc.loop_range;
                     desired->locale_suspended = false;
                 }
             }
@@ -903,6 +911,17 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
             continue;
         }
         if (*target_path == desired.physical_path) {
+            const auto range = core::compiled::resolve_audio_loop_range(
+                m_assets.physical_loop_range(desired.desired.asset, desired.desired.purpose),
+                desired.desired.loop_range);
+            if (range != desired.physical_loop_range) {
+                if (m_audio.set_track_loop_range(desired.track, range))
+                    desired.physical_loop_range = range;
+                else
+                    m_async_diagnostics.push_back(
+                        audio_error("audio.loop_range_update_failed",
+                                    "Could not schedule localized loop range"));
+            }
             desired.locale_suspended = false;
             continue;
         }
@@ -958,6 +977,7 @@ core::Diagnostics RuntimeAudioAdapter::take_async_diagnostics()
 {
     auto diagnostics = std::move(m_async_diagnostics);
     m_async_diagnostics.clear();
+    core::append_diagnostics(diagnostics, m_audio.take_diagnostics());
     return diagnostics;
 }
 
@@ -981,6 +1001,11 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
         core::PresentationDesiredAudio desired;
         assets::AssetLease<assets::AudioAsset> lease;
         AudioTrackId track;
+        std::optional<core::compiled::AudioLoopRange> range;
+    };
+    const auto range_for = [&](const core::PresentationDesiredAudio& audio) {
+        return core::compiled::resolve_audio_loop_range(
+            m_assets.physical_loop_range(audio.asset, audio.purpose), audio.loop_range);
     };
     for (std::size_t i = 0; i < effective_filters.size(); ++i) {
         const auto& filter = effective_filters[i];
@@ -1031,7 +1056,8 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
         }
         starts.push_back(PendingStart{candidate, *published,
                                       "noveltea.runtime.desired." + candidate.instance.text() +
-                                          "." + std::to_string(m_next_desired_track++)});
+                                          "." + std::to_string(m_next_desired_track++),
+                                      range_for(candidate)});
     }
 
     m_prepared_desired.emplace();
@@ -1052,7 +1078,9 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                             .fade_out_seconds = seconds(start.desired.fade_out),
                             .replace_mode = AudioTrackReplaceMode::Replace,
                             .start_normalized_position = std::nullopt,
-                            .start_paused = true};
+                            .start_paused = true,
+                            .loop_range = start.range,
+                            .start_ms = start.desired.start_ms};
         const bool started = static_cast<bool>(m_audio.play_track(start.track, start.lease, desc));
         if (!started)
             return fail("runtime_audio.desired_play_failed",
@@ -1067,8 +1095,13 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                 return desired_playback_equal(value.desired, candidate);
             });
         if (current != m_desired.end()) {
-            prepared.realized.push_back(RealizedDesiredTrack{
-                candidate, current->track, current->physical_path, current->locale_suspended});
+            const auto path = m_assets.resolve(candidate.asset, candidate.purpose);
+            const auto range = path && *path == current->physical_path
+                                   ? range_for(candidate)
+                                   : current->physical_loop_range;
+            prepared.realized.push_back(RealizedDesiredTrack{candidate, current->track,
+                                                             current->physical_path,
+                                                             current->locale_suspended, range});
             continue;
         }
         const auto started =
@@ -1076,8 +1109,8 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                 return desired_key_equal(value.desired, candidate);
             });
         if (started != starts.end())
-            prepared.realized.push_back(
-                RealizedDesiredTrack{candidate, started->track, started->lease->path, false});
+            prepared.realized.push_back(RealizedDesiredTrack{
+                candidate, started->track, started->lease->path, false, started->range});
     }
 
     const auto same_filter = [](const auto& a, const auto& b) {
@@ -1182,6 +1215,19 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desir
             })) {
             cancel_locale_replacement(current.track);
             m_audio.stop_track(current.track, seconds(current.desired.fade_out));
+        }
+    }
+    // This is the first point at which a reused live track may prime or change
+    // its bounds. Candidate preparation/discard must never mutate its cursor.
+    for (auto& next : prepared.realized) {
+        const auto current = std::ranges::find_if(
+            m_desired, [&](const auto& prior) { return prior.track == next.track; });
+        if (current == m_desired.end() || current->physical_loop_range == next.physical_loop_range)
+            continue;
+        if (!m_audio.set_track_loop_range(next.track, next.physical_loop_range)) {
+            m_async_diagnostics.push_back(audio_error("audio.loop_range_update_failed",
+                                                      "Could not schedule admitted loop range"));
+            next.physical_loop_range = current->physical_loop_range;
         }
     }
     m_desired = std::move(prepared.realized);

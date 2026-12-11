@@ -1100,27 +1100,26 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             !instance_ok || !replacement_ok)
             return std::nullopt;
         AudioLoopOverride loop_range{};
-        if (value.contains("loopRange")) {
+        if (const auto* range_value = json_access::member(value, "loopRange")) {
             if (*lifetime != AudioLifetime::DesiredLoop) {
                 decoder.error(k_code_type, "Only desired looping audio accepts loopRange.",
                               pointer_child(pointer, "loopRange"));
                 return std::nullopt;
             }
-            auto decoded_range =
-                decode_audio_loop_override(decoder, value.at("loopRange"),
-                                           pointer_child(pointer, "loopRange"), k_code_type, false);
+            auto decoded_range = decode_audio_loop_override(
+                decoder, *range_value, pointer_child(pointer, "loopRange"), k_code_type, false);
             if (!decoded_range)
                 return std::nullopt;
             loop_range = *decoded_range;
         }
         std::optional<std::uint64_t> start_ms;
-        if (value.contains("startMs")) {
+        if (const auto* start_value = json_access::member(value, "startMs")) {
             if (*action != AudioAction::Play && *action != AudioAction::FadeIn) {
                 decoder.error(k_code_type, "Audio startMs requires playback.",
                               pointer_child(pointer, "startMs"));
                 return std::nullopt;
             }
-            start_ms = decode_audio_time_ms(decoder, value.at("startMs"),
+            start_ms = decode_audio_time_ms(decoder, *start_value,
                                             pointer_child(pointer, "startMs"), k_code_type);
             if (!start_ms)
                 return std::nullopt;

@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,7 @@ enum class Signal {
     Silence,
     Tone,
     Impulse,
+    Distinct,
 };
 
 std::vector<std::uint8_t> pcm_wav(std::uint32_t sample_rate = 8'000, std::uint32_t frame_count = 64,
@@ -70,6 +72,13 @@ std::vector<std::uint8_t> pcm_wav(std::uint32_t sample_rate = 8'000, std::uint32
                 8192.0 * std::sin(2.0 * std::numbers::pi * 1000.0 * frame / sample_rate));
         else if (signal == Signal::Impulse && frame == 0)
             sample = 8192;
+        else if (signal == Signal::Distinct) {
+            const double time = static_cast<double>(frame) / sample_rate;
+            sample = static_cast<std::int16_t>(
+                8000.0 * std::sin(2.0 * std::numbers::pi * (177.0 * time + 3.0 * time * time)) +
+                4000.0 * std::sin(2.0 * std::numbers::pi * 1039.0 * time) +
+                1200.0 * std::cos(frame * 0.037));
+        }
         append_u16(bytes, static_cast<std::uint16_t>(sample));
     }
     return bytes;
@@ -236,6 +245,206 @@ TEST_CASE("miniaudio headless PCM oracle pumps cooperative streaming page jobs")
         CHECK(rms(pcm) > 0.1F);
     }
     CHECK(jobs > 0);
+    CHECK(backend->stats().backend_errors == 0);
+}
+
+// Compare against the same sequential resampler, not a hand-generated 48 kHz
+// idealization. The voice and bus resamplers contribute two frames of startup latency.
+TEST_CASE("miniaudio custom loop PCM matches decoded reference across resampled stream pages",
+          "[audio-loop]")
+{
+    constexpr std::uint64_t rate = 48'000;
+    constexpr std::uint64_t length = 15 * rate;
+    constexpr std::uint64_t first = 437 * 48;
+    constexpr std::uint64_t last = 2251 * 48;
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    constexpr auto path = "project:/audio/distinct.wav";
+    source->add(path, pcm_wav(44'100, 44'100 * 15, Signal::Distinct));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    const auto capture = [&](AudioLoadMode mode, const AudioPlaybackDesc& desc,
+                             std::size_t frames) {
+        auto backend = make_miniaudio_backend({.enable_device = false});
+        REQUIRE(backend->initialize(
+            assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+        auto prepared = prepare_audio(*backend, assets,
+                                      {.path = path, .mode = mode, .kind = AudioClipKind::Music});
+        REQUIRE(prepared);
+        REQUIRE(backend->play(prepared.value().asset.clip, desc));
+        std::vector<float> result(frames * 2);
+        constexpr std::size_t block_samples = 512 * 2;
+        for (std::size_t at = 0; at < result.size(); at += block_samples)
+            REQUIRE(backend->read_headless_pcm(
+                std::span<float>{result}.subspan(at, std::min(block_samples, result.size() - at))));
+        CHECK(backend->stats().stream_underruns == 0);
+        CHECK(backend->stats().backend_errors == 0);
+        CHECK(backend->take_diagnostics().empty());
+        return result;
+    };
+    const auto reference = capture(AudioLoadMode::Decode, {.bus = AudioBus::Music}, length);
+    const AudioPlaybackDesc loop{.bus = AudioBus::Music,
+                                 .loop = true,
+                                 .loop_range = core::compiled::AudioLoopRange{437, 2251}};
+    for (const auto mode : {AudioLoadMode::Decode, AudioLoadMode::Stream}) {
+        INFO(static_cast<int>(mode));
+        const auto samples = capture(mode, loop, 10 * rate);
+        float max_error = 0.0F;
+        constexpr std::uint64_t latency = 2;
+        for (std::uint64_t i = latency; i < samples.size() / 2; ++i) {
+            const auto cursor = i - latency;
+            const auto physical = cursor < last ? cursor : first + (cursor - last) % (last - first);
+            for (std::size_t channel = 0; channel < 2; ++channel)
+                max_error =
+                    std::max(max_error, std::abs(samples[i * 2 + channel] -
+                                                 reference[(physical + latency) * 2 + channel]));
+        }
+        CHECK(max_error < 0.0001F);
+    }
+}
+
+TEST_CASE("miniaudio live streamed loop change retains old PCM while a distant head primes",
+          "[audio-loop]")
+{
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    constexpr auto path = "project:/audio/distinct.wav";
+    source->add(path, pcm_wav(44'100, 44'100 * 15, Signal::Distinct));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    auto audio =
+        prepare_audio(*backend, assets,
+                      {.path = path, .mode = AudioLoadMode::Stream, .kind = AudioClipKind::Music});
+    REQUIRE(audio);
+    auto decoded_backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(decoded_backend->initialize(
+        assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    auto decoded =
+        prepare_audio(*decoded_backend, assets,
+                      {.path = path, .mode = AudioLoadMode::Decode, .kind = AudioClipKind::Music});
+    REQUIRE(decoded);
+    REQUIRE(decoded_backend->play(decoded.value().asset.clip, {.bus = AudioBus::Music}));
+    std::vector<float> reference(15 * 48'000 * 2);
+    REQUIRE(decoded_backend->read_headless_pcm(reference));
+    const auto compare_block = [&](const std::vector<float>& block, std::uint64_t physical) {
+        constexpr std::uint64_t latency = 2;
+        float max_error = 0.0F;
+        for (std::uint64_t i = latency; i < block.size() / 2; ++i)
+            for (std::size_t ch = 0; ch < 2; ++ch)
+                max_error = std::max(
+                    max_error, std::abs(block[i * 2 + ch] - reference[(physical + i) * 2 + ch]));
+        CHECK(max_error < 0.0001F);
+    };
+    const auto voice = backend->play(audio.value().asset.clip,
+                                     {.bus = AudioBus::Music, .loop = true, .start_ms = 11332});
+    REQUIRE(voice);
+    std::vector<float> samples(512 * 2);
+    REQUIRE(backend->read_headless_pcm(samples));
+    const auto before = backend->voice_normalized_position(voice);
+    REQUIRE(before);
+    REQUIRE(*before > 0.75);
+    REQUIRE(backend->set_voice_loop_range(voice, core::compiled::AudioLoopRange{4400, 6200}));
+    // Scheduling does not itself seek, decode or change the audible cursor.
+    CHECK(backend->voice_normalized_position(voice) == before);
+    // The old window crossed a page boundary and needs one of four page jobs;
+    // the disjoint new head therefore cannot finish priming this block.
+    REQUIRE(backend->read_headless_pcm(samples));
+    REQUIRE(backend->voice_normalized_position(voice));
+    CHECK(*backend->voice_normalized_position(voice) > *before);
+    compare_block(samples, 11332 * 48 + 512);
+    REQUIRE(backend->read_headless_pcm(samples));
+    compare_block(samples, 4400 * 48);
+    const auto after = backend->voice_normalized_position(voice);
+    REQUIRE(after);
+    CHECK(*after == Catch::Approx((4400.0 * 48 + 512) / (15.0 * 48'000)).margin(0.0001));
+    REQUIRE(backend->voice_active(voice));
+    CHECK(backend->stats().stream_underruns == 0);
+    CHECK(backend->stats().backend_errors == 0);
+    CHECK(backend->take_diagnostics().empty());
+}
+
+TEST_CASE("miniaudio initial audio offsets and invalid loop ranges clamp deterministically",
+          "[audio-loop]")
+{
+    auto assets = audio_assets();
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    const auto mode = GENERATE(AudioLoadMode::Decode, AudioLoadMode::Stream);
+    auto audio = prepare_audio(
+        *backend, assets,
+        {.path = "project:/audio/oracle.wav", .mode = mode, .kind = AudioClipKind::Music});
+    REQUIRE(audio);
+    const auto clip = audio.value().asset.clip;
+    const auto loop = backend->play(clip, {.bus = AudioBus::Music,
+                                           .loop = true,
+                                           .loop_range = core::compiled::AudioLoopRange{500, 1000},
+                                           .start_ms = 1000});
+    REQUIRE(loop);
+    const auto at = backend->voice_normalized_position(loop);
+    REQUIRE(at);
+    CHECK(*at == Catch::Approx(1.0 / 6.0));
+    auto warnings = backend->take_diagnostics();
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings.front().code == "audio.seek_out_of_range");
+    backend->stop(loop);
+    backend->collect_finished_voices();
+    const auto full =
+        backend->play(clip, {.bus = AudioBus::Music,
+                             .loop = true,
+                             .loop_range = core::compiled::AudioLoopRange{2000, 4000}});
+    REQUIRE(full);
+    CHECK(backend->voice_normalized_position(full) == 0.0);
+    warnings = backend->take_diagnostics();
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings.front().code == "audio.loop_range_out_of_bounds");
+    backend->stop(full);
+    backend->collect_finished_voices();
+    const auto localized =
+        backend->play(clip, {.bus = AudioBus::Music,
+                             .loop = true,
+                             .start_normalized_position = 0.8,
+                             .loop_range = core::compiled::AudioLoopRange{500, 1000}});
+    REQUIRE(localized);
+    const auto localized_at = backend->voice_normalized_position(localized);
+    REQUIRE(localized_at);
+    CHECK(*localized_at == Catch::Approx(1.0 / 6.0));
+    CHECK(backend->take_diagnostics().empty());
+    backend->stop(localized);
+    backend->collect_finished_voices();
+    const auto eof = backend->play(clip, {.bus = AudioBus::Voice, .start_ms = 3000});
+    REQUIRE(eof);
+    CHECK_FALSE(backend->voice_active(eof));
+    warnings = backend->take_diagnostics();
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings.front().code == "audio.seek_clamped_eof");
+    CHECK(backend->stats().stream_underruns == 0);
+    CHECK(backend->stats().backend_errors == 0);
+}
+
+TEST_CASE("miniaudio streaming loop uses actual decoded tail rather than rounded length estimate",
+          "[audio-loop]")
+{
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    constexpr auto path = "project:/audio/downsample-tail.wav";
+    source->add(path, pcm_wav(96'000, 64, Signal::Distinct));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    const auto mode = GENERATE(AudioLoadMode::Decode, AudioLoadMode::Stream);
+    auto prepared =
+        prepare_audio(*backend, assets, {.path = path, .mode = mode, .kind = AudioClipKind::Music});
+    REQUIRE(prepared);
+    const auto voice =
+        backend->play(prepared.value().asset.clip, {.bus = AudioBus::Music, .loop = true});
+    REQUIRE(voice);
+    std::vector<float> output(513 * 2);
+    REQUIRE(backend->read_headless_pcm(output));
+    REQUIRE(backend->voice_active(voice));
+    CHECK(backend->stats().stream_underruns == 0);
     CHECK(backend->stats().backend_errors == 0);
 }
 

@@ -448,6 +448,18 @@ runtime track identity and uses asynchronous Demand requests before handing leas
 Music and Ambience desired instances reconstruct from their declared beginning/loop entry after load;
 save state retains semantic configuration rather than decoder position, sample cursor, or fade phase.
 
+For looped playback, miniaudio realizes the resolved physical Asset markers (or cue override)
+as half-open PCM frame bounds. The custom continuous source reads immutable decoded PCM or
+a fixed twelve-page streaming cache (768,000 bytes of PCM per streaming voice, the existing
+two-second 48 kHz stereo PCM allowance). The owner services four pages per update and pins
+the loop head in addition to the playback window. Decoder opens, seeks, resampler warmup and
+page filling never run in the mixer callback. An admitted range-only change retains the old
+playback window while its replacement window is primed; the callback swaps bounds at a read
+boundary only after the replacement window is resident. The same logical track is not restarted.
+Initial offsets are forwarded only when a new voice is realized. Locale replacements instead
+project the prior normalized cursor onto the newly resolved physical duration, wrapping to
+its loop start if the projected cursor would exceed its new loop end.
+
 The miniaudio backend has fixed high-pass, low-pass and reverb stages on Music, Ambience,
 Voice and SoundEffect buses. Looping voices can lazily acquire the same chain before their bus;
 the bus filter output applies the user volume before reaching the master output. UiSound bypasses
