@@ -1180,6 +1180,9 @@ TEST_CASE(
     const auto frame = started.publication->gameplay_ui.dialogue->frame;
     const auto dialogue = started.publication->gameplay_ui.dialogue->dialogue;
     const auto segment = *started.publication->gameplay_ui.dialogue->segment;
+    const auto original_playback = host.vn_playback_frame();
+    REQUIRE(original_playback.line);
+    CHECK(original_playback.line->text_locale == "en");
 
     auto halfway = host.submit_runtime_input(core::RuntimeInputMessage{
         core::AdvanceDialogueRevealInput{frame, dialogue, segment, 0.5, false}});
@@ -1192,6 +1195,11 @@ TEST_CASE(
     REQUIRE(changed.publication->gameplay_ui.dialogue);
     REQUIRE(changed.publication->gameplay_ui.dialogue->line);
     CHECK(changed.publication->gameplay_ui.dialogue->line->text == "abcdefghij");
+    const auto localized_playback = host.vn_playback_frame();
+    REQUIRE(localized_playback.line);
+    CHECK(localized_playback.line->text_locale == "es");
+    CHECK(localized_playback.line != original_playback.line);
+    CHECK(localized_playback.generation == original_playback.generation);
 
     auto reconciled = host.reconcile_committed_locale_cues();
     REQUIRE_FALSE(reconciled.accepted());
@@ -1199,6 +1207,180 @@ TEST_CASE(
     REQUIRE(reconciled.diagnostics.size() == 1);
     CHECK(reconciled.diagnostics.front().code ==
           "presentation.world_transition_backend_unavailable");
+}
+
+TEST_CASE("GameHost VN Auto and Skip preserve Rollforward until accepted Continue",
+          "[rollback][vn-playback][profile]")
+{
+    using namespace std::chrono_literals;
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project = nlohmann::json::parse(localized_dialogue_cue_compiled_project_fixture());
+    auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
+    segments[0]["cues"] = nlohmann::json::array();
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            entry.erase("dialogueCues");
+    auto next = segments[0];
+    next["id"] = "second";
+    next["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Second"}}}};
+    segments.push_back(next);
+    next["id"] = "third";
+    segments.push_back(next);
+    const auto encoded = project.dump();
+    fixture.project_assets().add("vn.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                                 "game-host-vn-playback");
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/vn.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    REQUIRE(host.profile_repository());
+    const auto other = core::PlayerProfileId::create("other").value();
+    REQUIRE(
+        host.apply_confirmed_profile_command(core::CreateProfileShellCommand{other, "Other"}, {}));
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.auto_advance_delay_ms = 500;
+    REQUIRE(host.persist_runtime_user_settings(
+        host.runtime_user_settings().with_preferences(preferences).value()));
+    const auto tick = [&](std::chrono::microseconds delta = 0ms) {
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        // ActiveText fade/reveal completion removes a presentation barrier;
+        // the following runtime transaction settles its checkpoint boundary.
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{}).accepted());
+    };
+    const auto line = [&]() {
+        REQUIRE(host.runtime_publication());
+        const auto& view = host.runtime_publication()->gameplay_ui;
+        REQUIRE(view.dialogue);
+        REQUIRE(view.dialogue->segment);
+        return view.dialogue->segment->text();
+    };
+    const auto rollforward = [&]() {
+        return host.running_game()
+            ->session()
+            .checkpoint_service()
+            .rollback_history()
+            .forward_depth();
+    };
+    REQUIRE(line() == "line");
+    const auto first = host.vn_playback_frame();
+    REQUIRE(first.context == VnPlaybackContext::Text);
+    REQUIRE(first.line);
+    CHECK_FALSE(first.seen);
+    tick(250ms);
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->reveal_progress == 1.0);
+    REQUIRE(ui.activate_continue_action());
+    REQUIRE(line() == "second");
+    CHECK_FALSE(host.vn_playback_frame().seen);
+    tick(250ms);
+    REQUIRE(ui.activate_continue_action());
+    REQUIRE(line() == "third");
+    tick(250ms);
+    ui.toggle_auto_advance();
+    tick();
+    tick(499ms);
+    const auto stale_generation = host.session_generation();
+    const auto stale = host.vn_playback_frame();
+    REQUIRE(stale.line);
+    REQUIRE(host.runtime_publication()->gameplay_ui.text_log.can_rollback);
+    const auto rewind = host.submit_runtime_input(core::RollbackInput{});
+    for (const auto& diagnostic : rewind.diagnostics)
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(rewind.accepted());
+    REQUIRE(line() == "second");
+    REQUIRE(rollforward() == 1);
+    const auto rewound = host.vn_playback_frame();
+    REQUIRE(rewound.line);
+    CHECK(rewound.line != stale.line);
+    CHECK(rewound.seen);
+    CHECK_FALSE(host.submit_runtime_input(stale_generation, core::ContinueInput{}).accepted());
+    tick(1ms);
+    REQUIRE(line() == "second");
+    CHECK(rollforward() == 1);
+    tick();
+    tick(499ms);
+    CHECK(rollforward() == 1);
+    tick(1ms);
+    CHECK(line() == "third");
+    CHECK(rollforward() == 0);
+    REQUIRE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+    REQUIRE(rollforward() == 1);
+    ui.toggle_auto_advance();
+    ui.toggle_skip();
+    ui.toggle_skip();
+    ui.set_gameplay_ui_hidden(true);
+    ui.set_gameplay_ui_hidden(false);
+    tick();
+    CHECK(rollforward() == 1);
+
+    SECTION("quickload replaces the timer identity")
+    {
+        REQUIRE(
+            host.submit_runtime_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+        const auto saved = host.vn_playback_frame();
+        ui.toggle_auto_advance();
+        tick();
+        tick(499ms);
+        REQUIRE(
+            host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+        const auto loaded = host.vn_playback_frame();
+        REQUIRE(loaded.line);
+        CHECK(loaded.line != saved.line);
+        tick(1ms);
+        REQUIRE(line() == "second");
+    }
+    SECTION("profile switch clears the active wait and isolates seen history")
+    {
+        ui.toggle_auto_advance();
+        tick();
+        tick(499ms);
+        const auto before = host.vn_playback_frame();
+        REQUIRE(host.apply_confirmed_profile_command(
+            core::SwitchProfileShellCommand{other}, [](const core::RuntimeUserSettings&) {
+                return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+            }));
+        const auto stopped = host.vn_playback_frame();
+        CHECK(stopped.context == VnPlaybackContext::Inactive);
+        CHECK_FALSE(stopped.line);
+        CHECK(stopped.generation != before.generation);
+        // No intervening frame at Title: profile replacement itself must
+        // discard Auto, not rely on observing an inactive presentation.
+        REQUIRE(host.submit_runtime_input(core::StartRuntimeInput{}).accepted());
+        REQUIRE(line() == "line");
+        CHECK_FALSE(host.vn_playback_frame().seen);
+        tick(1s);
+        CHECK(line() == "line");
+    }
+    host.shutdown();
 }
 
 TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")

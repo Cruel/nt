@@ -2499,7 +2499,9 @@ VnPlaybackFrame GameHost::vn_playback_frame() const
     const auto* wait = blocker ? std::get_if<core::InputFlowBlocker>(&*blocker) : nullptr;
     const bool text = view.scene ? (view.scene->text && view.scene->text_step)
                                  : (view.dialogue && view.dialogue->line && view.dialogue->segment);
-    if (!wait || !text || mandatory_assets_pending())
+    // A candidate's live kernel may already have moved past the retained
+    // publication. Never associate its wait/cues with the predecessor UI.
+    if (!wait || !text || mandatory_assets_pending() || m_pending_runtime_publication)
         return frame;
     frame.context = VnPlaybackContext::Text;
     frame.line = VnLineOccurrence{frame.generation, wait->handle.number(),

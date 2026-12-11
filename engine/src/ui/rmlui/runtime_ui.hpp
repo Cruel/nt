@@ -233,6 +233,7 @@ private:
     friend class ui::rmlui::RuntimeUiPlaybackDriver;
     struct State;
     void cleanup_state();
+    void clear_gameplay_ui_projection();
     State* m_state = nullptr;
 
     bool m_initialized = false;

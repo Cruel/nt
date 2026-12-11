@@ -3927,7 +3927,9 @@ bool RuntimeUI::replace_gameplay_ui_values(const RuntimeUiGameplayValues& values
         return false;
     // Revision domains are session-local. Once the candidate is validated,
     // resetting playback and committing the new projection cannot fail.
-    clear_gameplay_ui_values();
+    // Rollback uses this replacement path; preserve the player's toggles,
+    // but discard the old occurrence's disposable presentation state.
+    clear_gameplay_ui_projection();
     commit_gameplay_ui_values(values);
     return true;
 }
@@ -3971,6 +3973,13 @@ void RuntimeUI::commit_gameplay_ui_values(RuntimeUiGameplayValues values) noexce
 }
 
 void RuntimeUI::clear_gameplay_ui_values()
+{
+    if (m_state)
+        m_state->vn_playback.cancel();
+    clear_gameplay_ui_projection();
+}
+
+void RuntimeUI::clear_gameplay_ui_projection()
 {
     if (!m_state)
         return;
