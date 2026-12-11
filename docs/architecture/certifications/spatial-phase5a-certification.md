@@ -39,8 +39,8 @@ a substitute for the report itself.
 | W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Functional witness passed at typed runtime, real host/controller and public headless CLI boundaries; final V2 consolidation remains outstanding. |
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
-| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Matched #653 timing and renderer counter gate blocked: original raw baseline missing, pinned historical source available but no binaries; build and run fresh clean historical and candidate measurements. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. The 1,804-case runtime/graphics CTest shard passes; remaining authoring/CLI CTest and final cold qualification remain open. |
+| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Full candidate timing/counter comparison pending. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Native regression has 1,864/1,910 unique registrations passed, all authoring accounted for, 40 remaining CLI regressions and six exhaustive/relocation tests. Focused-render timeout needs a quiet retry. Final cold qualification remains open. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -743,6 +743,23 @@ files. Both run `--frames 300 --repeats 3 --require-clean`; historical uses
 `--workload baseline` at `c1c7a966...`; candidate uses `--workload all
 --check-phase4-gates --matched-baseline <historical>` at `68903b2b9`.
 No matched parity pass claimed until the final comparison exits successfully.
+
+Historical full-length leg completed: all four profiles have 3 complete trials
+of 300 frames each, 900 raw samples per profile, clean exact-revision build
+identity, and matching graphics metadata. Both workload package hashes match
+the original #653 values. Median of per-trial wall-frame percentiles:
+
+| Historical workload/profile | p50 ms | p95 ms |
+| --- | ---: | ---: |
+| Static clean | 59.007 | 93.053 |
+| Static diagnostic | 59.234 | 93.076 |
+| Active clean | 59.503 | 94.049 |
+| Active diagnostic | 59.433 | 93.203 |
+
+Full raw reports and manifest are in \`w5-historical-matched/\`; the candidate
+leg has started. The historical medians closely reproduce the archived #653
+clean medians (59.14/92.25 static, 59.03/92.25 active). Do not substitute
+archived values or the 3-frame smoke for the fresh matched comparison.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
