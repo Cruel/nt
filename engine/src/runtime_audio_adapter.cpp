@@ -252,7 +252,7 @@ void RuntimeAudioAdapter::cancel_owner(const core::PresentationOwner& owner) noe
     std::erase_if(m_preparations, [&](auto& preparation) {
         if (!preparation.operation.audio_owner || *preparation.operation.audio_owner != owner)
             return false;
-        if (!preparation.ready_lease)
+        if (preparation.handle)
             preparation.handle.cancel();
         return true;
     });
@@ -349,7 +349,7 @@ bool RuntimeAudioAdapter::voice_operation_pending(core::AudioOperationId operati
 }
 
 core::Result<void, core::Diagnostic>
-RuntimeAudioAdapter::prepare(const core::AudioOperation& operation)
+RuntimeAudioAdapter::prepare(const core::AudioOperation& operation, bool covered_by_gate)
 {
     using Result = core::Result<void, core::Diagnostic>;
     const bool playing = operation.action == core::compiled::AudioAction::Play ||
@@ -362,8 +362,22 @@ RuntimeAudioAdapter::prepare(const core::AudioOperation& operation)
     auto request = resolve_request(operation);
     if (!request)
         return Result::failure(std::move(request).error());
-    if (m_typed_assets.leased_audio_on_owner(*request.value_if()) != nullptr)
+    if (const auto* resident = m_typed_assets.leased_audio_on_owner(*request.value_if())) {
+        m_preparations.push_back(PendingPreparation{.operation = operation,
+                                                    .request = *request.value_if(),
+                                                    .handle = {},
+                                                    .ready_lease = *resident});
         return Result::success();
+    }
+
+    if (covered_by_gate) {
+        m_preparations.push_back(PendingPreparation{.operation = operation,
+                                                    .request = *request.value_if(),
+                                                    .handle = {},
+                                                    .ready_lease = std::nullopt,
+                                                    .covered_by_gate = true});
+        return Result::success();
+    }
 
     const auto urgency = operation.causality == core::compiled::AudioCausality::Causal
                              ? assets::AssetRequestUrgency::Blocking
@@ -378,6 +392,17 @@ RuntimeAudioAdapter::prepare(const core::AudioOperation& operation)
                                                 .ready_lease = std::nullopt,
                                                 .delivery_observed = false});
     return Result::success();
+}
+
+void RuntimeAudioAdapter::discard_preparation(core::AudioOperationId operation) noexcept
+{
+    std::erase_if(m_preparations, [&](auto& pending) {
+        if (pending.operation.id != operation)
+            return false;
+        if (pending.handle)
+            pending.handle.cancel();
+        return true;
+    });
 }
 
 core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>
@@ -401,7 +426,8 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
                         .fade_out_seconds = 0.0F,
                         .replace_mode = AudioTrackReplaceMode::Replace,
                         .start_normalized_position = std::nullopt,
-                        .start_ms = operation.start_ms};
+                        .start_ms = operation.start_ms,
+                        .seekable = true};
     if (!m_audio.play_track(track, lease, desc)) {
         return Result::failure(
             audio_error(operation.start_ms ? "audio.seek_failed" : "runtime_audio.play_failed",
@@ -426,6 +452,107 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
     return Result::success(TypedRuntimeOperationDisposition::Pending);
 }
 
+core::Result<std::size_t, core::Diagnostics>
+RuntimeAudioAdapter::seek(const core::AudioSeekOperation& operation)
+{
+    using Result = core::Result<std::size_t, core::Diagnostics>;
+    if (operation.generation == 0 || operation.time_ms > core::compiled::max_audio_time_ms)
+        return Result::failure({audio_error("runtime.invalid_audio_seek", "Invalid seek request")});
+    const auto schedule = [&](const AudioTrackId& track, std::optional<core::AudioOperationId> id) {
+        cancel_live_seek(track);
+        const auto voice =
+            m_audio.request_track_seek(track, operation.time_ms, operation.generation);
+        if (!voice) {
+            fail_seek({operation.generation, {}, track, id});
+            return;
+        }
+        m_live_seeks.push_back({operation.generation, *voice, track, id});
+    };
+    if (const auto* target = std::get_if<core::DesiredAudioOperationTarget>(&operation.target)) {
+        const auto found = std::ranges::find_if(m_desired, [&](const auto& track) {
+            return track.desired.instance == target->instance &&
+                   track.desired.owner == target->owner;
+        });
+        if (found == m_desired.end())
+            return Result::failure(
+                {audio_error("audio.seek_instance_missing",
+                             "Desired audio instance is not realized for owner")});
+        schedule(found->track, std::nullopt);
+        return Result::success(1);
+    }
+    const auto& target = std::get<core::AudioPurposeOperationTarget>(operation.target);
+    std::size_t matched = 0;
+    // Snapshot the matching generations first: an immediate failed backend
+    // request can remove a transient voice and its waiter.
+    std::vector<std::pair<AudioTrackId, core::AudioOperationId>> live;
+    for (const auto& track : m_active)
+        if (!track.stopping && !track.locale_suspended && track.purpose == target.purpose &&
+            track.owner == target.owner && m_audio.track_active(track.track))
+            live.emplace_back(track.track, track.operation);
+    for (const auto& [track, id] : live) {
+        schedule(track, id);
+        ++matched;
+    }
+    for (auto& preparation : m_preparations) {
+        if (preparation.operation.purpose != target.purpose ||
+            preparation.operation.audio_owner != target.owner)
+            continue;
+        preparation.operation.start_ms = operation.time_ms;
+        ++matched;
+    }
+    return Result::success(matched);
+}
+
+void RuntimeAudioAdapter::fail_seek(const LiveSeek& seek)
+{
+    auto diagnostic = audio_error("audio.seek_failed", "Audio backend could not realize seek");
+    if (!seek.operation) {
+        m_async_diagnostics.push_back(std::move(diagnostic));
+        return; // A desired track retains its previously valid cursor.
+    }
+    const auto active = std::ranges::find_if(m_active, [&](const auto& track) {
+        return track.operation == *seek.operation && track.track == seek.track && !track.stopping;
+    });
+    if (active == m_active.end())
+        return;
+    const bool awaited = std::ranges::any_of(
+        m_pending, [&](const auto& pending) { return pending.input.operation == *seek.operation; });
+    if (awaited) {
+        std::erase_if(m_pending, [&](const auto& pending) {
+            return pending.input.operation == *seek.operation;
+        });
+        // The bridge turns a failure fact on the original operation into
+        // CancelAudioInput, never CompleteAudioInput.
+        m_preparation_failures.push_back({*seek.operation, std::move(diagnostic)});
+    } else {
+        m_async_diagnostics.push_back(std::move(diagnostic));
+        if (active->termination)
+            m_terminated.push_back({*active->termination});
+    }
+    m_audio.stop_track(active->track);
+    m_active.erase(active);
+    refresh_mix_and_pause();
+}
+
+void RuntimeAudioAdapter::poll_seek_outcomes()
+{
+    for (const auto& outcome : m_audio.take_seek_outcomes()) {
+        const auto found = std::ranges::find_if(m_live_seeks, [&](const auto& pending) {
+            return pending.voice == outcome.voice && pending.generation == outcome.generation;
+        });
+        if (found == m_live_seeks.end())
+            continue;
+        const auto pending = *found;
+        m_live_seeks.erase(found);
+        if (outcome.status == AudioSeekStatus::Failed)
+            fail_seek(pending);
+        // Applied and loop-clamped seeks remain disposable; EOF makes the
+        // exact track inactive, so the normal completion path settles its waiter.
+    }
+    std::erase_if(m_live_seeks,
+                  [&](const auto& seek) { return !m_audio.track_active(seek.track); });
+}
+
 core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>
 RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
 {
@@ -444,6 +571,9 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
 
     const bool playing = operation.action == core::compiled::AudioAction::Play ||
                          operation.action == core::compiled::AudioAction::FadeIn;
+    if (operation.start_ms && !playing)
+        return Result::failure(audio_error("runtime_audio.invalid_operation",
+                                           "Initial audio offset requires playback"));
     if (playing) {
         auto request = resolve_request(operation);
         if (!request)
@@ -478,7 +608,7 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
                 "Causal audio operation was delivered before its demand lease became ready"));
         }
 
-        auto started = start_playback(operation, *lease);
+        auto started = start_playback(preparation ? preparation->operation : operation, *lease);
         std::erase_if(m_preparations,
                       [&](const auto& value) { return value.operation.id == operation.id; });
         return started;
@@ -487,6 +617,24 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
             return Result::failure(audio_error("runtime_audio.unexpected_asset",
                                                "Typed audio stop must not include an Asset ID"));
         }
+        std::erase_if(m_preparations, [&](auto& preparation) {
+            const auto& pending = preparation.operation;
+            const bool matches = std::visit(
+                [&](const auto& target) {
+                    using T = std::decay_t<decltype(target)>;
+                    if constexpr (std::is_same_v<T, core::AudioPlaybackOperationTarget>)
+                        return pending.id == target.operation;
+                    else if constexpr (std::is_same_v<T, core::AudioPurposeOperationTarget>)
+                        return pending.purpose == target.purpose &&
+                               pending.audio_owner == target.owner;
+                    else
+                        return false;
+                },
+                operation.target);
+            if (matches && preparation.handle)
+                preparation.handle.cancel();
+            return matches;
+        });
         std::vector<AudioTrackId> stopped_tracks;
         const auto matches_transient = [&operation](const ActiveTrack& active) {
             return std::visit(
@@ -549,7 +697,12 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
 
 void RuntimeAudioAdapter::poll_preparations()
 {
+    poll_seek_outcomes();
     for (auto current = m_preparations.begin(); current != m_preparations.end();) {
+        if (current->covered_by_gate) {
+            ++current;
+            continue;
+        }
         if (!current->ready_lease) {
             const auto state = current->handle.state();
             if (state == assets::AssetRequestState::Pending) {
@@ -605,8 +758,19 @@ void RuntimeAudioAdapter::poll_preparations()
     poll_locale_replacements();
 }
 
+void RuntimeAudioAdapter::cancel_live_seek(const AudioTrackId& track) noexcept
+{
+    std::erase_if(m_live_seeks, [&](const auto& seek) {
+        if (seek.track != track)
+            return false;
+        m_audio.cancel_voice_seek(seek.voice, seek.generation);
+        return true;
+    });
+}
+
 void RuntimeAudioAdapter::cancel_locale_replacement(const AudioTrackId& track) noexcept
 {
+    cancel_live_seek(track);
     std::erase_if(m_locale_replacements, [&](auto& replacement) {
         if (replacement.track != track)
             return false;
@@ -723,7 +887,8 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                                     .fade_in_seconds = 0.0F,
                                     .fade_out_seconds = 0.0F,
                                     .replace_mode = AudioTrackReplaceMode::Replace,
-                                    .start_normalized_position = current->normalized_progress};
+                                    .start_normalized_position = current->normalized_progress,
+                                    .seekable = true};
                 started = static_cast<bool>(m_audio.play_track(active->track, *lease, desc));
                 if (started) {
                     active->physical_path = current->request.path;
@@ -821,6 +986,11 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
         }
         if (request.value_if()->path == preparation.request.path)
             continue;
+        if (preparation.covered_by_gate) {
+            preparation.request = *request.value_if();
+            preparation.ready_lease.reset();
+            continue;
+        }
 
         const auto urgency =
             preparation.operation.causality == core::compiled::AudioCausality::Causal
@@ -870,6 +1040,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
             continue;
         }
 
+        cancel_live_seek(active.track);
         const auto progress = m_audio.track_normalized_position(active.track);
         const assets::AudioAssetRequest request{
             .path = *target_path, .mode = AudioLoadMode::Auto, .kind = audio_kind(active.purpose)};
@@ -926,6 +1097,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
             continue;
         }
 
+        cancel_live_seek(desired.track);
         const auto progress = m_audio.track_normalized_position(desired.track);
         const assets::AudioAssetRequest request{.path = *target_path,
                                                 .mode = AudioLoadMode::Auto,
@@ -961,7 +1133,8 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
 bool RuntimeAudioAdapter::causal_preparation_pending() const noexcept
 {
     return std::any_of(m_preparations.begin(), m_preparations.end(), [](const auto& preparation) {
-        return preparation.operation.causality == core::compiled::AudioCausality::Causal &&
+        return !preparation.covered_by_gate &&
+               preparation.operation.causality == core::compiled::AudioCausality::Causal &&
                !preparation.ready_lease;
     });
 }
@@ -1255,7 +1428,7 @@ std::vector<core::CompleteAudioInput> RuntimeAudioAdapter::take_completions()
     std::vector<core::CompleteAudioInput> completed;
     const auto active_before = m_active.size();
     std::erase_if(m_active, [this](const ActiveTrack& active) {
-        if (m_audio.track_active(active.track))
+        if (active.locale_suspended || m_audio.track_active(active.track))
             return false;
         if (active.termination)
             m_terminated.push_back(core::AcknowledgeAudioTerminationInput{*active.termination});
@@ -1264,9 +1437,13 @@ std::vector<core::CompleteAudioInput> RuntimeAudioAdapter::take_completions()
     if (m_active.size() != active_before)
         refresh_mix_and_pause();
     for (auto pending = m_pending.begin(); pending != m_pending.end();) {
-        const bool any_active =
-            std::any_of(pending->tracks.begin(), pending->tracks.end(),
-                        [this](const AudioTrackId& track) { return m_audio.track_active(track); });
+        const bool any_active = std::any_of(
+            pending->tracks.begin(), pending->tracks.end(), [this](const AudioTrackId& track) {
+                return m_audio.track_active(track) ||
+                       std::ranges::any_of(m_active, [&](const auto& active) {
+                           return active.track == track && active.locale_suspended;
+                       });
+            });
         if (any_active) {
             ++pending;
             continue;
@@ -1289,7 +1466,7 @@ void RuntimeAudioAdapter::snap_operation(core::AudioOperationId operation) noexc
     std::erase_if(m_preparations, [&](auto& preparation) {
         if (preparation.operation.id != operation)
             return false;
-        if (!preparation.ready_lease)
+        if (preparation.handle)
             preparation.handle.cancel();
         if (preparation.operation.causality == core::compiled::AudioCausality::Disposable) {
             m_async_diagnostics.push_back(
@@ -1370,10 +1547,13 @@ void RuntimeAudioAdapter::reset(
         m_audio.stop_track(voice.track);
     m_controller_voices.clear();
     for (auto& preparation : m_preparations) {
-        if (!preparation.ready_lease)
+        if (preparation.handle)
             preparation.handle.cancel();
     }
     m_preparations.clear();
+    for (const auto& seek : m_live_seeks)
+        m_audio.cancel_voice_seek(seek.voice, seek.generation);
+    m_live_seeks.clear();
     for (auto& replacement : m_locale_replacements)
         replacement.handle.cancel();
     m_locale_replacements.clear();

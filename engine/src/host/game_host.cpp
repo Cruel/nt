@@ -211,6 +211,33 @@ public:
         return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::success({true});
     }
 
+    [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
+    seek_audio(const core::AudioSeekOperation& operation) override
+    {
+        if (m_delegate)
+            return m_delegate->seek_audio(operation);
+        using Result = core::Result<std::size_t, core::Diagnostics>;
+        std::size_t matched = 0;
+        if (const auto* target =
+                std::get_if<core::AudioPurposeOperationTarget>(&operation.target)) {
+            for (auto& staged : m_operations) {
+                auto* audio = std::get_if<core::AudioOperation>(&staged);
+                if (!audio || audio->purpose != target->purpose ||
+                    audio->audio_owner != target->owner)
+                    continue;
+                if (audio->action == core::compiled::AudioAction::Play ||
+                    audio->action == core::compiled::AudioAction::FadeIn) {
+                    audio->start_ms = operation.time_ms;
+                    ++matched;
+                }
+            }
+            return Result::success(matched);
+        }
+        return Result::failure(
+            {{.code = "audio.seek_unavailable",
+              .message = "Desired audio has not been admitted to live presentation"}});
+    }
+
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
     {

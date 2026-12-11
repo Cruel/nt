@@ -162,8 +162,8 @@ RuntimePresentationBridge::accept(const core::AudioOperation& operation)
                 std::move(included).error());
         }
     }
-    if (!covered_by_mandatory_gate) {
-        auto prepared = m_audio.prepare(operation);
+    {
+        auto prepared = m_audio.prepare(operation, covered_by_mandatory_gate);
         if (!prepared) {
             auto diagnostics = one(std::move(prepared).error());
             auto cancelled = m_coordinator.cancel(
@@ -176,6 +176,12 @@ RuntimePresentationBridge::accept(const core::AudioOperation& operation)
     }
     return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::success(
         runtime::PresentationAcceptance{.accepted = true});
+}
+
+core::Result<std::size_t, core::Diagnostics>
+RuntimePresentationBridge::seek_audio(const core::AudioSeekOperation& operation)
+{
+    return m_audio.seek(operation);
 }
 
 RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
@@ -433,8 +439,11 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
             if (auto input = terminal_input(lifecycle, completed))
                 result.inputs.push_back(std::move(*input));
         }
-        if (const auto* failed = std::get_if<core::BackendOperationFailed>(&fact.fact))
+        if (const auto* failed = std::get_if<core::BackendOperationFailed>(&fact.fact)) {
+            if (const auto* audio = std::get_if<core::AudioOperationId>(&fact.operation))
+                m_audio.discard_preparation(*audio);
             result.diagnostics.push_back(failed->diagnostic);
+        }
         if (const auto* completed = std::get_if<core::BackendOperationCompleted>(&fact.fact);
             completed && completed->advisory)
             result.diagnostics.push_back(*completed->advisory);

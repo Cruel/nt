@@ -1987,6 +1987,45 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_audio(
                                      start_ms);
 }
 
+core::Result<std::size_t, core::Diagnostics>
+RuntimeCommandGateway::seek_audio(core::AudioSeekSelection selection,
+                                  std::optional<core::PresentationOwner> owner,
+                                  std::uint64_t time_ms)
+{
+    using Result = core::Result<std::size_t, core::Diagnostics>;
+    auto available = require_services("Audio seek command");
+    if (!available)
+        return Result::failure(std::move(available).error());
+    if (time_ms > core::compiled::max_audio_time_ms)
+        return Result::failure(gateway_error("runtime.invalid_audio_seek", "Invalid seek offset"));
+    if (!owner) {
+        owner = m_state.session_presentation_owner();
+        if (std::holds_alternative<core::compiled::AudioPurpose>(selection) &&
+            !m_state.flow_stack().empty()) {
+            const auto& top = m_state.flow_stack().back();
+            if (const auto* scene = std::get_if<core::SceneFrame>(&top))
+                owner = core::ScenePresentationOwner{scene->frame_id, scene->scene};
+            else if (const auto* dialogue = std::get_if<core::DialogueFrame>(&top))
+                owner = core::DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue};
+        }
+    }
+    auto valid = require_gameplay_owner(m_project, m_state, *owner);
+    if (!valid)
+        return Result::failure(std::move(valid).error());
+    if (const auto* instance = std::get_if<core::DesiredAudioInstanceId>(&selection)) {
+        if (!m_state.desired_audio(*instance, *owner))
+            return Result::failure(gateway_error(
+                "audio.seek_instance_missing", "Desired audio instance does not exist for owner"));
+        return m_services->seek_audio(core::DesiredAudioOperationTarget{*instance, *owner},
+                                      time_ms);
+    }
+    const auto purpose = std::get<core::compiled::AudioPurpose>(selection);
+    if (purpose > core::compiled::AudioPurpose::UiSound)
+        return Result::failure(
+            gateway_error("runtime.invalid_audio_seek", "Invalid audio purpose"));
+    return m_services->seek_audio(core::AudioPurposeOperationTarget{purpose, *owner}, time_ms);
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::append_text_log(core::TextLogEntry entry)
 {

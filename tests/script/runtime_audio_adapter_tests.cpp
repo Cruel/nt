@@ -175,6 +175,25 @@ public:
         loop_updates.emplace_back(voice.id, range);
         return true;
     }
+    bool request_voice_seek(AudioVoiceHandle voice, std::uint64_t time,
+                            std::uint64_t generation) override
+    {
+        if (!voice_active(voice))
+            return false;
+        seek_requests.push_back({voice, time, generation});
+        return true;
+    }
+    std::vector<AudioSeekOutcome> take_seek_outcomes() override
+    {
+        return std::exchange(seek_outcomes, {});
+    }
+    struct SeekRequest {
+        AudioVoiceHandle voice;
+        std::uint64_t time;
+        std::uint64_t generation;
+    };
+    std::vector<SeekRequest> seek_requests;
+    std::vector<AudioSeekOutcome> seek_outcomes;
     void set_bus_volume(AudioBus, float) override {}
     bool can_filter_bus(AudioBus bus) const noexcept override
     {
@@ -1074,14 +1093,50 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
     REQUIRE(bridge.accept(operation));
     REQUIRE(bridge.flush().diagnostics.empty());
 
-    backend_ptr->finish_all();
-    auto completed = bridge.poll_audio();
-    REQUIRE(completed.diagnostics.empty());
-    REQUIRE(completed.inputs.size() == 1);
-    const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
-    REQUIRE(input != nullptr);
-    CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
+    SECTION("natural completion")
+    {
+        backend_ptr->finish_all();
+        auto completed = bridge.poll_audio();
+        REQUIRE(completed.diagnostics.empty());
+        REQUIRE(completed.inputs.size() == 1);
+        const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+        REQUIRE(input != nullptr);
+        CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
+    }
+    SECTION("seek to EOF completes the exact invocation")
+    {
+        const auto target =
+            core::AudioPurposeOperationTarget{operation.purpose, *operation.audio_owner};
+        REQUIRE(bridge.seek_audio({21, target, 50000}));
+        REQUIRE(backend_ptr->seek_requests.size() == 1);
+        const auto voice = backend_ptr->seek_requests.front().voice;
+        backend_ptr->active[voice.id] = false;
+        backend_ptr->seek_outcomes.push_back({21, voice, AudioSeekStatus::EndOfStream});
+        const auto completed = bridge.poll_audio();
+        REQUIRE(completed.diagnostics.empty());
+        REQUIRE(completed.inputs.size() == 1);
+        const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+        REQUIRE(input);
+        CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
+    }
+    SECTION("failed seek cancels rather than completes the invocation")
+    {
+        const auto target =
+            core::AudioPurposeOperationTarget{operation.purpose, *operation.audio_owner};
+        REQUIRE(bridge.seek_audio({21, target, 50000}));
+        REQUIRE(backend_ptr->seek_requests.size() == 1);
+        const auto voice = backend_ptr->seek_requests.front().voice;
+        backend_ptr->seek_outcomes.push_back({21, voice, AudioSeekStatus::Failed});
+        const auto failed = bridge.poll_audio();
+        CHECK(std::ranges::any_of(failed.diagnostics,
+                                  [](const auto& d) { return d.code == "audio.seek_failed"; }));
+        REQUIRE(failed.inputs.size() == 1);
+        const auto* input = std::get_if<core::CancelAudioInput>(&failed.inputs.front());
+        REQUIRE(input);
+        CHECK(*input == core::CancelAudioInput{operation.id, owner, completion});
+    }
     CHECK(bridge.checkpoint_status().active_barriers.empty());
+    CHECK(bridge.poll_audio().inputs.empty());
 }
 
 TEST_CASE("locale media transition rebinds pending playback preparation before delivery")
@@ -1771,6 +1826,80 @@ TEST_CASE("rejected deferred operation publication also fails companion accepted
     CHECK(backend_ptr->active_voice_count() == 0);
 }
 
+TEST_CASE("audio seek scopes match pending and live operation generations and distinguish EOF from "
+          "failure",
+          "[audio-seek]")
+{
+    const auto project = load_project();
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    const auto asset = core::AssetId::create("audio-voice").value();
+    MutableAudioAssetService resolver;
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+    const auto owner = session_audio_owner();
+    const auto purpose = core::compiled::AudioPurpose::Voice;
+    const auto target = core::AudioPurposeOperationTarget{purpose, owner};
+    auto empty = bridge.seek_audio({1, target, 123});
+    REQUIRE(empty);
+    CHECK(empty.value() == 0);
+    const core::AudioOperation first{.id = core::AudioOperationId::from_number(101),
+                                     .action = core::compiled::AudioAction::Play,
+                                     .purpose = purpose,
+                                     .audio_owner = owner,
+                                     .asset = asset,
+                                     .start_ms = 50};
+    REQUIRE(bridge.accept(first));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(fake->active_voice_count() == 1);
+    auto second = first;
+    second.id = core::AudioOperationId::from_number(102);
+    resolver.bind(asset, "project:/assets/audio/seek-pending.ogg");
+    REQUIRE(bridge.accept(second));
+    auto scope = bridge.seek_audio({2, target, 750});
+    REQUIRE(scope);
+    CHECK(scope.value() == 2);
+    REQUIRE(fake->seek_requests.size() == 1);
+    CHECK(fake->seek_requests[0].generation == 2);
+    CHECK(fake->seek_requests[0].time == 750);
+    published_audio.run_until_idle();
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(fake->active_voice_count() == 2);
+    REQUIRE(fake->last_playback);
+    CHECK(fake->last_playback->start_ms == 750);
+
+    // A newer seek supersedes all per-voice older outcomes.
+    auto newer = bridge.seek_audio({3, target, 900});
+    REQUIRE(newer);
+    CHECK(newer.value() == 2);
+    REQUIRE(fake->seek_requests.size() == 3);
+    const auto first_voice = fake->seek_requests[0].voice;
+    fake->seek_outcomes.push_back({2, first_voice, AudioSeekStatus::Failed});
+    CHECK(bridge.poll_audio().diagnostics.empty());
+    CHECK(fake->active_voice_count() == 2);
+    fake->seek_outcomes.push_back({3, first_voice, AudioSeekStatus::Failed});
+    const auto failed = bridge.poll_audio();
+    CHECK(std::ranges::any_of(failed.diagnostics,
+                              [](const auto& d) { return d.code == "audio.seek_failed"; }));
+    CHECK(fake->active_voice_count() == 1);
+    // An independent second generation remains active, then ends normally.
+    const auto second_voice = fake->seek_requests.back().voice;
+    fake->active[second_voice.id] = false;
+    fake->seek_outcomes.push_back({3, second_voice, AudioSeekStatus::EndOfStream});
+    const auto ended = bridge.poll_audio();
+    CHECK(ended.diagnostics.empty());
+    CHECK(fake->active_voice_count() == 0);
+    CHECK(bridge.poll_audio().inputs.empty());
+}
+
 TEST_CASE("desired audio loop policy and initial offset are admitted without restarting the track",
           "[audio-loop]")
 {
@@ -1814,6 +1943,19 @@ TEST_CASE("desired audio loop policy and initial offset are admitted without res
     CHECK(fake->last_playback->start_ms == 700);
     const auto count = fake->next_voice;
     fake->normalized_positions[count - 1] = 0.8;
+    const auto target =
+        core::DesiredAudioOperationTarget{snapshot.desired_audio.front().instance, owner};
+    REQUIRE(bridge.seek_audio({1, target, 875}));
+    REQUIRE(fake->seek_requests.size() == 1);
+    CHECK(fake->seek_requests.front().voice.id == count - 1);
+    const auto missing = core::DesiredAudioOperationTarget{
+        core::DesiredAudioInstanceId::create("missing").value(), owner};
+    CHECK_FALSE(bridge.seek_audio({2, missing, 875}));
+    fake->seek_outcomes.push_back({1, fake->seek_requests.front().voice, AudioSeekStatus::Failed});
+    const auto failure = bridge.poll_audio();
+    CHECK(std::ranges::any_of(failure.diagnostics,
+                              [](const auto& d) { return d.code == "audio.seek_failed"; }));
+    CHECK(fake->active_voice_count() == 1);
 
     auto candidate = snapshot;
     candidate.revision = core::PresentationSnapshotRevision::from_number(2);

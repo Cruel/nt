@@ -1325,6 +1325,21 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
                           });
 }
 
+core::Result<std::size_t, core::Diagnostics>
+RuntimeCapabilitySet::seek_audio(core::AudioSeekSelection selection,
+                                 std::optional<core::PresentationOwner> owner,
+                                 std::uint64_t time_ms) const
+{
+    using Result = core::Result<std::size_t, core::Diagnostics>;
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return Result::failure(denied("Controller audio seek"));
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "audio seek"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->seek_audio(std::move(selection), std::move(owner),
+                                                         time_ms);
+                          });
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_desired_audio(core::DesiredAudioInstance value) const
 {

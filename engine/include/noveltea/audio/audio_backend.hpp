@@ -97,6 +97,12 @@ public:
         (void)range;
         return false;
     }
+    [[nodiscard]] virtual bool request_voice_seek(AudioVoiceHandle, std::uint64_t, std::uint64_t)
+    {
+        return false;
+    }
+    virtual void cancel_voice_seek(AudioVoiceHandle, std::uint64_t) {}
+    [[nodiscard]] virtual std::vector<AudioSeekOutcome> take_seek_outcomes() { return {}; }
     [[nodiscard]] virtual core::Diagnostics take_diagnostics() { return {}; }
     virtual void pause() = 0;
     virtual void resume() = 0;

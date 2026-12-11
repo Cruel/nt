@@ -60,10 +60,13 @@ public:
     RuntimeAudioAdapter(RuntimeAudioAdapter&&) = delete;
     RuntimeAudioAdapter& operator=(RuntimeAudioAdapter&&) = delete;
 
+    [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
+    seek(const core::AudioSeekOperation& operation);
     [[nodiscard]] core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>
     apply(const core::AudioOperation& operation);
     [[nodiscard]] core::Result<void, core::Diagnostic>
-    prepare(const core::AudioOperation& operation);
+    prepare(const core::AudioOperation& operation, bool covered_by_gate = false);
+    void discard_preparation(core::AudioOperationId operation) noexcept;
     void poll_preparations();
     [[nodiscard]] bool causal_preparation_pending() const noexcept;
     [[nodiscard]] bool voice_operation_pending(core::AudioOperationId operation) const noexcept;
@@ -142,6 +145,17 @@ private:
         std::vector<PreparedFilterUpdate> updates;
     };
 
+    struct LiveSeek {
+        std::uint64_t generation;
+        AudioVoiceHandle voice;
+        AudioTrackId track;
+        std::optional<core::AudioOperationId> operation;
+    };
+    void poll_seek_outcomes();
+    void cancel_live_seek(const AudioTrackId& track) noexcept;
+    void fail_seek(const LiveSeek& seek);
+    std::vector<LiveSeek> m_live_seeks;
+
     struct PendingCompletion {
         core::CompleteAudioInput input;
         std::vector<AudioTrackId> tracks;
@@ -153,6 +167,7 @@ private:
         assets::AssetRequestHandle<assets::AudioAsset> handle;
         std::optional<assets::AssetLease<assets::AudioAsset>> ready_lease;
         bool delivery_observed = false;
+        bool covered_by_gate = false;
     };
 
     struct PendingLocaleReplacement {

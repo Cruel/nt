@@ -782,6 +782,14 @@ public:
         return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::success({true});
     }
 
+    core::Result<std::size_t, core::Diagnostics>
+    seek_audio(const core::AudioSeekOperation& operation) override
+    {
+        audio_seeks.push_back(operation);
+        return core::Result<std::size_t, core::Diagnostics>::success(
+            std::holds_alternative<core::DesiredAudioOperationTarget>(operation.target) ? 1 : 2);
+    }
+
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
     {
@@ -837,6 +845,7 @@ public:
     std::vector<core::PresentationOperation> presentation_operations;
     std::vector<core::PresentationOperationId> active_presentation_operations;
     std::vector<core::AudioOperation> audio_operations;
+    std::vector<core::AudioSeekOperation> audio_seeks;
     std::vector<core::PresentationCancellationReason> terminations;
     std::optional<std::string> cursor_name;
     std::optional<core::AssetId> cursor_asset;
@@ -8393,6 +8402,30 @@ TEST_CASE("runtime Lua Audio Filter mutations and queries preserve owner scope a
                                 "audio-filter-cleared"));
 }
 
+TEST_CASE("runtime audio seek replay returns a recorded receipt without touching the backend",
+          "[audio-seek]")
+{
+    Fixture fixture;
+    REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::BeginPlaybackInput{}})
+                .diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture,
+                                "local receipt, err = audio.seek('voice', 500); "
+                                "assert(receipt and receipt.matched == 2 and err == nil)",
+                                "audio-seek-record"));
+    REQUIRE(fixture.presentation.audio_seeks.size() == 1);
+    REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::EndPlaybackInput{}})
+                .diagnostics.empty());
+    REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::ReplayPlaybackInput{}})
+                .diagnostics.empty());
+    REQUIRE(execute_session_lua(
+        fixture,
+        "local receipt, err = audio.seek('voice', 500); "
+        "assert(receipt and receipt.matched == 2 and err == nil); "
+        "receipt, err = audio.seek('voice', 500); assert(receipt == nil and err ~= nil)",
+        "audio-seek-replay"));
+    CHECK(fixture.presentation.audio_seeks.size() == 1);
+}
+
 TEST_CASE(
     "runtime Lua audio emits typed operations and awaited completion resumes exact invocation")
 {
@@ -8426,6 +8459,30 @@ TEST_CASE(
         "assert(state.loop_range.startMs == 200 and state.loop_range.endMs == 900 and "
         "state.start_ms == nil)",
         "typed-audio-desired-state"));
+    REQUIRE(execute_session_lua(immediate, R"(
+        local receipt, err = noveltea.audio.seek('background-music', 200)
+        assert(receipt and receipt.ok and receipt.matched == 1 and err == nil)
+        receipt, err = audio.seek({instance='background-music', owner='session'}, 300)
+        assert(receipt and receipt.matched == 1 and err == nil)
+        receipt, err = audio.seek({purpose='voice'}, 400)
+        assert(receipt and receipt.matched == 2 and err == nil)
+        receipt, err = audio.seek('missing-instance', 200)
+        assert(receipt == nil and err ~= nil)
+        for _, time in ipairs({-1, 1.5, math.huge, 0/0, '200'}) do
+            receipt, err = audio.seek('voice', time)
+            assert(receipt == nil and err ~= nil)
+        end
+        receipt, err = audio.seek({purpose='voice', instance='background-music'}, 100)
+        assert(receipt == nil and err ~= nil)
+    )",
+                                "typed-audio-seek"));
+    REQUIRE(immediate.presentation.audio_seeks.size() == 3);
+    const auto& seek = immediate.presentation.audio_seeks.front();
+    CHECK(seek.time_ms == 200);
+    CHECK(std::holds_alternative<core::DesiredAudioOperationTarget>(seek.target));
+    CHECK(immediate.presentation.audio_seeks[1].generation > seek.generation);
+    CHECK(std::holds_alternative<core::AudioPurposeOperationTarget>(
+        immediate.presentation.audio_seeks.back().target));
     auto emitted = immediate.session->dispatch(core::RuntimeInputMessage{core::StopRuntimeInput{}});
     REQUIRE(emitted.diagnostics.empty());
     REQUIRE(immediate.presentation.audio_operations.size() == 2);

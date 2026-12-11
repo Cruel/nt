@@ -28,6 +28,18 @@ struct AudioTrackHandle {
 
 using AudioTrackId = std::string;
 
+enum class AudioSeekStatus : std::uint8_t {
+    Applied,
+    LoopClamped,
+    EndOfStream,
+    Failed,
+};
+struct AudioSeekOutcome {
+    std::uint64_t generation = 0;
+    AudioVoiceHandle voice;
+    AudioSeekStatus status = AudioSeekStatus::Failed;
+};
+
 enum class AudioBus {
     Master,
     Sfx,
@@ -66,6 +78,7 @@ struct AudioPlaybackDesc {
     bool start_paused = false;
     std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
     std::optional<std::uint64_t> start_ms = std::nullopt;
+    bool seekable = false;
 };
 
 struct AudioSfxDesc {
@@ -88,6 +101,7 @@ struct AudioTrackDesc {
     bool start_paused = false;
     std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
     std::optional<std::uint64_t> start_ms = std::nullopt;
+    bool seekable = false;
 };
 
 } // namespace noveltea

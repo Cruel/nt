@@ -56,6 +56,10 @@ public:
                                         const AudioFilterUpdate& update);
     [[nodiscard]] bool set_track_loop_range(const AudioTrackId& track_id,
                                             std::optional<core::compiled::AudioLoopRange> range);
+    [[nodiscard]] std::optional<AudioVoiceHandle>
+    request_track_seek(const AudioTrackId& track, std::uint64_t time_ms, std::uint64_t generation);
+    void cancel_voice_seek(AudioVoiceHandle voice, std::uint64_t generation);
+    [[nodiscard]] std::vector<AudioSeekOutcome> take_seek_outcomes();
     [[nodiscard]] core::Diagnostics take_diagnostics();
     [[nodiscard]] bool track_active(const AudioTrackId& track_id) const noexcept;
     [[nodiscard]] std::optional<double>

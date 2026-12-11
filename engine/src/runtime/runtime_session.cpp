@@ -4372,6 +4372,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_controller_replay_lineage = {};
                     m_recorded_controller_batches.clear();
                     m_recorded_stage_activity_outcomes.clear();
+                    m_recorded_audio_seek_receipts.clear();
+                    m_audio_seek_replay_position = 0;
                     m_activity_replay_position = 0;
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
@@ -4384,6 +4386,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_profile.end_replay();
                     m_recorded_controller_batches.clear();
                     m_recorded_stage_activity_outcomes.clear();
+                    m_recorded_audio_seek_receipts.clear();
+                    m_audio_seek_replay_position = 0;
                     m_activity_replay_position = 0;
                     m_controller_replay = false;
                     m_controller_replay_position = 0;
@@ -4394,6 +4398,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_profile.begin_replay();
                     m_playback = false;
                     m_controller_replay = true;
+                    m_audio_seek_replay_position = 0;
                     m_controller_replay_position = 0;
                     m_activity_replay_position = 0;
                     m_controller_replay_lineage = {};

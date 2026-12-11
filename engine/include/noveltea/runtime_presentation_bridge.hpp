@@ -90,6 +90,8 @@ public:
     }
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) override;
+    [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
+    seek_audio(const core::AudioSeekOperation& operation) override;
     [[nodiscard]] RuntimePresentationDispatchResult flush();
     [[nodiscard]] core::Diagnostics set_active_text_phase(core::ActiveTextPresentationPhase phase);
     [[nodiscard]] core::Diagnostics

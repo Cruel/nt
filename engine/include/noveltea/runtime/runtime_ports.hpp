@@ -311,6 +311,12 @@ public:
     }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) = 0;
+    [[nodiscard]] virtual core::Result<std::size_t, core::Diagnostics>
+    seek_audio(const core::AudioSeekOperation&)
+    {
+        return core::Result<std::size_t, core::Diagnostics>::failure(
+            {{.code = "audio.seek_unavailable", .message = "Audio seek is not available"}});
+    }
     [[nodiscard]] virtual const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept = 0;
     [[nodiscard]] virtual bool

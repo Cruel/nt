@@ -578,6 +578,23 @@ cancels its transient work and removes its desired audio without transferring ow
 awaited, synchronized, disposable, and skip behavior are separate typed dimensions. `audio.play_ui`
 is always disposable UI Sound on unscaled presentation time and cannot become a gameplay barrier.
 
+`noveltea.audio.seek(target, timeMs, options)` (also `audio.seek`) submits a Disposable seek
+to existing playback, not a new playback or saved cursor. The target is an owner-qualified
+desired instance (for example `"background-music"` or `{ instance = "radio", owner = "session" }`)
+or a transient Purpose scope (`"voice"` or `{ purpose = "voice" }`). Explicit desired instance
+tables disambiguate IDs that happen to equal Purpose names. Desired instances default to Session
+ownership; transient scopes default to the active flow owner, or Session when no flow is active.
+The optional options table may specify `owner` and, for named-Room ownership, `room`.
+The offset must be a nonnegative safe integer number of milliseconds. Success returns
+`{ ok = true, matched = N }, nil`; an empty transient scope returns zero matches, whereas a missing
+desired instance or invalid arguments return `nil, err`. Pending preparation requests retain the
+latest accepted offset on their exact playback generation. Live requests prime off-callback
+and change the cursor at a safe PCM read boundary. Loop seeks at/past the loop end clamp to
+the loop start (`audio.seek_out_of_range`); one-shot seeks at/past physical EOF complete the
+original invocation (`audio.seek_clamped_eof`). Backend seek failure reports `audio.seek_failed`
+and cancels an awaited one-shot, terminates a non-awaited one-shot, or retains a desired
+loop's prior cursor.
+
 Persistent looping Music and Ambience use `DesiredAudioInstanceId` records:
 
 - `audio.set_loop(instance, asset, purpose, options)` upserts one exact Music or Ambience instance;

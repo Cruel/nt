@@ -3541,6 +3541,121 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 }));
         });
     audio.set_function(
+        "seek",
+        [binding](sol::object raw_target, sol::object raw_time, sol::object raw_options,
+                  sol::this_state state) -> ObjectResult {
+            using Result = core::Result<std::size_t, core::Diagnostics>;
+            sol::state_view view(state);
+            const auto invalid_seek = [&] {
+                return failure(
+                    view,
+                    invalid(
+                        "runtime.invalid_audio_seek",
+                        "seek requires an instance or purpose target, a nonnegative integer time, "
+                        "and optional owner/room options"));
+            };
+            if (raw_time.get_type() != sol::type::number)
+                return invalid_seek();
+            const double time = raw_time.as<double>();
+            if (!std::isfinite(time) || time < 0 || std::floor(time) != time ||
+                time > static_cast<double>(core::compiled::max_audio_time_ms))
+                return invalid_seek();
+            std::optional<core::AudioSeekSelection> selection;
+            sol::object target_owner = sol::make_object(view, sol::nil);
+            sol::object target_room = sol::make_object(view, sol::nil);
+            if (raw_target.get_type() == sol::type::string) {
+                const auto name = raw_target.as<std::string>();
+                // Canonical purpose names address transient scopes. Other
+                // strings are desired instance shorthand (e.g. background-music).
+                auto purpose = parse_audio_purpose(name);
+                if (purpose)
+                    selection = *purpose.value_if();
+                else {
+                    auto instance = parse_id<core::DesiredAudioInstanceId>(name);
+                    if (!instance)
+                        return failure(view, instance.error());
+                    selection = std::move(*instance.value_if());
+                }
+            } else if (raw_target.get_type() == sol::type::table) {
+                const auto table = raw_target.as<sol::table>();
+                if (!filter_fields(table, {"instance", "purpose", "owner", "room"}))
+                    return invalid_seek();
+                const auto instance = table.raw_get<sol::object>("instance");
+                const auto purpose = table.raw_get<sol::object>("purpose");
+                if (!filter_nil(instance) && filter_nil(purpose) &&
+                    instance.get_type() == sol::type::string) {
+                    auto id = parse_id<core::DesiredAudioInstanceId>(instance.as<std::string>());
+                    if (!id)
+                        return failure(view, id.error());
+                    selection = std::move(*id.value_if());
+                } else if (!filter_nil(purpose) && filter_nil(instance) &&
+                           purpose.get_type() == sol::type::string) {
+                    auto parsed = parse_audio_purpose(purpose.as<std::string>());
+                    if (!parsed)
+                        return failure(view, parsed.error());
+                    selection = *parsed.value_if();
+                } else
+                    return invalid_seek();
+                target_owner = table.raw_get<sol::object>("owner");
+                target_room = table.raw_get<sol::object>("room");
+            } else
+                return invalid_seek();
+            if (!filter_nil(raw_options)) {
+                if (raw_options.get_type() != sol::type::table)
+                    return invalid_seek();
+                const auto options = raw_options.as<sol::table>();
+                if (!filter_fields(options, {"owner", "room"}))
+                    return invalid_seek();
+                const auto owner = options.raw_get<sol::object>("owner");
+                const auto room = options.raw_get<sol::object>("room");
+                if ((!filter_nil(owner) && !filter_nil(target_owner)) ||
+                    (!filter_nil(room) && !filter_nil(target_room)))
+                    return invalid_seek();
+                if (!filter_nil(owner))
+                    target_owner = owner;
+                if (!filter_nil(room))
+                    target_room = room;
+            }
+            std::optional<runtime::RuntimePresentationOwnerScope> scope;
+            std::optional<core::RoomId> room;
+            if (!filter_nil(target_owner)) {
+                if (target_owner.get_type() != sol::type::string)
+                    return invalid_seek();
+                auto parsed = parse_presentation_owner_scope(target_owner.as<std::string>(), true);
+                if (!parsed)
+                    return failure(view, parsed.error());
+                scope = *parsed.value_if();
+            }
+            if (!filter_nil(target_room)) {
+                if (target_room.get_type() != sol::type::string ||
+                    scope != runtime::RuntimePresentationOwnerScope::Room)
+                    return invalid_seek();
+                auto parsed = parse_id<core::RoomId>(target_room.as<std::string>());
+                if (!parsed)
+                    return failure(view, parsed.error());
+                room = std::move(*parsed.value_if());
+            }
+            auto result =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    std::optional<core::PresentationOwner> owner;
+                    if (scope) {
+                        auto resolved = caps.command_presentation_owner(
+                            runtime::RuntimeCapabilityGroup::Audio, *scope, std::move(room));
+                        if (!resolved)
+                            return Result::failure(std::move(resolved).error());
+                        owner = std::move(*resolved.value_if());
+                    }
+                    return caps.seek_audio(std::move(*selection), std::move(owner),
+                                           static_cast<std::uint64_t>(time));
+                });
+            if (!result)
+                return failure(view, result.error());
+            auto receipt = view.create_table();
+            receipt["ok"] = true;
+            receipt["matched"] = *result.value_if();
+            return {sol::make_object(view, receipt), nil(view)};
+        });
+    audio.set_function(
         "play_ui",
         [binding](std::string asset_id, sol::optional<sol::table> options,
                   sol::this_state state) -> MutationResult {
@@ -3884,6 +3999,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             return {sol::make_object(view, records), nil(view)};
         });
     lua["audio"] = audio;
+    noveltea["audio"] = audio;
     const auto wrappers = lua.safe_script(
         "audio.play = function(asset, purpose, options) "
         "return audio._play(asset, purpose, options, false) end\n"
@@ -3994,6 +4110,7 @@ void clear_runtime_capabilities(lua_State* state)
     noveltea["text_log"] = sol::lua_nil;
     noveltea["rollback"] = sol::lua_nil;
     lua["audio"] = sol::lua_nil;
+    noveltea["audio"] = sol::lua_nil;
     sol::table math = lua["math"].get_or_create<sol::table>();
     math["random"] = sol::lua_nil;
     math["randomseed"] = sol::lua_nil;

@@ -397,6 +397,8 @@ private:
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior,
                   std::optional<std::uint64_t> start_ms) override;
+    [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
+    seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) override;
     [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
     {
         return m_stage_occurrences.snapshot();
@@ -488,6 +490,9 @@ private:
     std::vector<RuntimeEvent> m_pending_events;
     std::uint64_t m_next_presentation_id = 1;
     std::uint64_t m_next_audio_id = 1;
+    std::uint64_t m_next_audio_seek_generation = 1;
+    std::vector<core::Result<std::size_t, core::Diagnostics>> m_recorded_audio_seek_receipts;
+    std::size_t m_audio_seek_replay_position = 0;
     std::optional<core::CheckpointRuntimeObservation> m_last_checkpoint_observation;
     std::thread::id m_owner_thread;
 };

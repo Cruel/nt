@@ -495,6 +495,7 @@ private:
     std::vector<float> m_decode_chunk;
     std::vector<float> m_pcm_frames;
     core::Diagnostics m_diagnostics;
+    std::vector<AudioSeekOutcome> m_seek_outcomes;
     std::uint64_t m_source_bytes = 0;
     std::uint64_t m_compressed_source_bytes = 0;
     std::size_t m_expected_sample_count = 0;
@@ -639,6 +640,7 @@ public:
         m_pause_depth = 0;
         m_stats = {};
         m_diagnostics.clear();
+        m_seek_outcomes.clear();
     }
 
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
@@ -667,7 +669,7 @@ public:
         ma_sound_group* group = group_for(desc.bus);
         ma_data_source* source = nullptr;
         ma_result result = MA_SUCCESS;
-        if (desc.loop || desc.start_ms || desc.start_normalized_position) {
+        if (desc.loop || desc.start_ms || desc.start_normalized_position || desc.seekable) {
             voice->continuous = std::make_unique<miniaudio_detail::ContinuousAudioSource>();
             auto& continuous = *voice->continuous;
             if (clip.storage == ClipStorage::Stream)
@@ -755,6 +757,7 @@ public:
         if (it != m_voices.end() && it->second) {
             ma_sound_stop(&it->second->sound);
             it->second->paused = false;
+            it->second->seek_generation = 0;
         }
     }
 
@@ -947,6 +950,35 @@ public:
         return true;
     }
 
+    bool request_voice_seek(AudioVoiceHandle handle, std::uint64_t time_ms,
+                            std::uint64_t generation) override
+    {
+        const auto found = m_voices.find(handle.id);
+        if (found == m_voices.end() || !voice_active(handle) || !found->second->continuous ||
+            generation == 0 || time_ms > core::compiled::max_audio_time_ms)
+            return false;
+        found->second->seek_generation = generation;
+        found->second->continuous->request_seek(time_ms, generation);
+        return true;
+    }
+
+    void cancel_voice_seek(AudioVoiceHandle handle, std::uint64_t generation) override
+    {
+        const auto found = m_voices.find(handle.id);
+        if (found == m_voices.end() || found->second->seek_generation != generation)
+            return;
+        auto& voice = *found->second;
+        voice.seek_generation = 0;
+        if (voice.continuous)
+            voice.continuous->cancel_seek(generation);
+    }
+
+    std::vector<AudioSeekOutcome> take_seek_outcomes() override
+    {
+        collect_seek_outcomes();
+        return std::exchange(m_seek_outcomes, {});
+    }
+
     core::Diagnostics take_diagnostics() override
     {
         auto output = std::move(m_diagnostics);
@@ -1002,6 +1034,7 @@ public:
             samples = samples.subspan(count);
         }
         collect_continuous_underruns();
+        collect_seek_outcomes();
         return true;
     }
 
@@ -1009,6 +1042,7 @@ public:
     {
         pump_continuous_sources();
         collect_continuous_underruns();
+        collect_seek_outcomes();
         for (auto it = m_voices.begin(); it != m_voices.end();) {
             if (!it->second || it->second->initial_eof ||
                 ma_sound_at_end(&it->second->sound) == MA_TRUE ||
@@ -1055,6 +1089,7 @@ private:
         bool sound_initialized = false;
         bool paused = false;
         bool initial_eof = false;
+        std::uint64_t seek_generation = 0;
     };
 
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>
@@ -1222,9 +1257,38 @@ private:
                 ma_sound_stop(&voice->sound);
                 voice->paused = false;
             }
+            if (voice->paused)
+                voice->continuous->apply_while_paused();
             if (voice->continuous->take_priming_failure())
                 report_audio_warning("audio.loop_range_update_failed", voice->path,
                                      "Unable to prime new loop range; continuing prior range");
+        }
+    }
+
+    void collect_seek_outcomes()
+    {
+        for (auto& [id, voice] : m_voices) {
+            if (!voice->continuous)
+                continue;
+            const auto result = voice->continuous->take_seek_result();
+            if (!result || result->generation != voice->seek_generation)
+                continue;
+            m_seek_outcomes.push_back({result->generation, AudioVoiceHandle{id}, result->status});
+            if (result->status == AudioSeekStatus::LoopClamped)
+                report_audio_warning("audio.seek_out_of_range", voice->path,
+                                     "Seek exceeds loop bounds; wrapped to loop start");
+            else if (result->status == AudioSeekStatus::EndOfStream) {
+                report_audio_warning("audio.seek_clamped_eof", voice->path,
+                                     "Seek reaches physical EOF");
+                ma_sound_stop(&voice->sound);
+                voice->paused = false;
+                voice->initial_eof = true;
+            } else if (result->status == AudioSeekStatus::Failed) {
+                if (!voice->loop) {
+                    ma_sound_stop(&voice->sound);
+                    voice->paused = false;
+                }
+            }
         }
     }
 
@@ -1333,6 +1397,7 @@ private:
     uint32_t m_pause_depth = 0;
     AudioBackendStats m_stats{};
     core::Diagnostics m_diagnostics;
+    std::vector<AudioSeekOutcome> m_seek_outcomes;
     std::unordered_map<uint32_t, Clip> m_clips;
     std::unordered_map<uint32_t, std::unique_ptr<Voice>> m_voices;
     Group m_groups[5]{};

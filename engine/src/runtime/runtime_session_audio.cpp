@@ -138,6 +138,24 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
         m_pending_audio = operation;
     return core::Result<void, core::Diagnostics>::success();
 }
+core::Result<std::size_t, core::Diagnostics>
+RuntimeSession::seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms)
+{
+    // A distinct sequence avoids changing causal playback operation identities.
+    using Result = core::Result<std::size_t, core::Diagnostics>;
+    if (m_controller_replay) {
+        if (m_audio_seek_replay_position >= m_recorded_audio_seek_receipts.size())
+            return Result::failure({diagnostic("runtime.audio_seek_replay_receipt_missing",
+                                               "Replay has no recorded receipt for audio seek")});
+        return m_recorded_audio_seek_receipts[m_audio_seek_replay_position++];
+    }
+    auto result =
+        m_presentation.seek_audio({m_next_audio_seek_generation++, std::move(target), time_ms});
+    if (m_playback)
+        m_recorded_audio_seek_receipts.push_back(result);
+    return result;
+}
+
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
 RuntimeSession::accept_audio(const core::AudioOperation& operation)
 {

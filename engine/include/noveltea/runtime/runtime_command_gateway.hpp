@@ -37,6 +37,8 @@ public:
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior,
                   std::optional<std::uint64_t> start_ms) = 0;
+    [[nodiscard]] virtual core::Result<std::size_t, core::Diagnostics>
+    seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
     [[nodiscard]] virtual const core::StageSnapshot& controller_stage_snapshot() const noexcept = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
@@ -367,6 +369,9 @@ public:
         core::compiled::AudioSkipBehavior skip_behavior =
             core::compiled::AudioSkipBehavior::Suppress,
         std::optional<std::uint64_t> start_ms = std::nullopt);
+    [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
+    seek_audio(core::AudioSeekSelection selection, std::optional<core::PresentationOwner> owner,
+               std::uint64_t time_ms);
     [[nodiscard]] core::Result<void, core::Diagnostics> append_text_log(core::TextLogEntry entry);
     [[nodiscard]] core::Result<void, core::Diagnostics> clear_text_log();
 

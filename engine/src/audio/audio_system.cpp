@@ -181,6 +181,7 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     playback.start_paused = desc.start_paused;
     playback.loop_range = desc.loop_range;
     playback.start_ms = desc.start_ms;
+    playback.seekable = desc.seekable;
     const AudioVoiceHandle voice = play(std::move(asset), playback);
     if (!voice)
         return {};
@@ -285,6 +286,28 @@ bool AudioSystem::set_track_loop_range(const AudioTrackId& track_id,
 {
     const auto voice = current_track_voice(track_id);
     return voice && m_backend->set_voice_loop_range(*voice, range);
+}
+
+std::optional<AudioVoiceHandle> AudioSystem::request_track_seek(const AudioTrackId& track,
+                                                                std::uint64_t time_ms,
+                                                                std::uint64_t generation)
+{
+    const auto voice = current_track_voice(track);
+    if (!voice || !m_backend->request_voice_seek(*voice, time_ms, generation))
+        return std::nullopt;
+    return voice;
+}
+
+void AudioSystem::cancel_voice_seek(AudioVoiceHandle voice, std::uint64_t generation)
+{
+    if (m_backend && m_initialized)
+        m_backend->cancel_voice_seek(voice, generation);
+}
+
+std::vector<AudioSeekOutcome> AudioSystem::take_seek_outcomes()
+{
+    return m_backend && m_initialized ? m_backend->take_seek_outcomes()
+                                      : std::vector<AudioSeekOutcome>{};
 }
 
 core::Diagnostics AudioSystem::take_diagnostics()

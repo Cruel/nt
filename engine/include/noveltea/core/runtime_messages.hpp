@@ -608,6 +608,15 @@ struct AudioPurposeOperationTarget {
 using AudioOperationTarget = std::variant<NewAudioPlaybackTarget, AudioPlaybackOperationTarget,
                                           DesiredAudioOperationTarget, AudioPurposeOperationTarget>;
 
+using AudioSeekSelection = std::variant<DesiredAudioInstanceId, compiled::AudioPurpose>;
+using AudioSeekTarget = std::variant<DesiredAudioOperationTarget, AudioPurposeOperationTarget>;
+// Disposable presentation request, not an authored or persisted playback operation.
+struct AudioSeekOperation {
+    std::uint64_t generation;
+    AudioSeekTarget target;
+    std::uint64_t time_ms;
+};
+
 struct AudioOperation {
     AudioOperationId id;
     compiled::AudioAction action;

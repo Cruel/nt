@@ -39,6 +39,17 @@ public:
         bool operator==(const FrameRange&) const = default;
     };
 
+    struct Command {
+        FrameRange range;
+        std::optional<ma_uint64> seek_frame = std::nullopt;
+        std::uint64_t generation = 0;
+        bool operator==(const Command&) const = default;
+    };
+    struct SeekResult {
+        std::uint64_t generation;
+        AudioSeekStatus status;
+    };
+
     ContinuousAudioSource() = default;
     ContinuousAudioSource(const ContinuousAudioSource&) = delete;
     ContinuousAudioSource& operator=(const ContinuousAudioSource&) = delete;
@@ -156,7 +167,51 @@ public:
     // Called only after presentation admission. Keep the current physical
     // window resident during priming. A newer request supersedes an unpublished
     // request; an already-consumed command is acknowledged before reuse.
-    void request_range(FrameRange range) noexcept { m_requested = range; }
+    void request_range(FrameRange range) noexcept
+    {
+        acknowledge();
+        Command next = m_requested.value_or(m_published.value_or(Command{m_owner_range}));
+        next.range = range;
+        m_requested = next;
+    }
+
+    void request_seek(std::uint64_t time_ms, std::uint64_t generation) noexcept
+    {
+        acknowledge();
+        const auto range = m_requested   ? m_requested->range
+                           : m_published ? m_published->range
+                                         : m_owner_range;
+        m_requested = Command{range, quantize(time_ms), generation};
+    }
+
+    void cancel_seek(std::uint64_t generation) noexcept
+    {
+        acknowledge();
+        if (m_requested && m_requested->generation == generation) {
+            m_requested->seek_frame.reset();
+            m_requested->generation = 0;
+        }
+        if (m_published && m_published->generation == generation) {
+            auto expected = CommandState::Ready;
+            if (m_command_state.compare_exchange_strong(expected, CommandState::Idle,
+                                                        std::memory_order_acq_rel))
+                m_published.reset();
+        }
+    }
+
+    void apply_while_paused() noexcept
+    {
+        if (m_reading.test_and_set(std::memory_order_acquire))
+            return;
+        apply_range();
+        m_reading.clear(std::memory_order_release);
+    }
+
+    [[nodiscard]] std::optional<SeekResult> take_seek_result() noexcept
+    {
+        acknowledge();
+        return std::exchange(m_seek_result, std::nullopt);
+    }
 
     [[nodiscard]] bool pump(std::size_t budget = 4)
     {
@@ -169,7 +224,8 @@ public:
             else
                 acknowledge();
         }
-        if (m_requested && *m_requested == m_owner_range && !m_published)
+        if (m_requested && m_requested->range == m_owner_range && !m_requested->seek_frame &&
+            !m_published)
             m_requested.reset();
 
         const auto at = cursor();
@@ -177,9 +233,9 @@ public:
         window(active, m_owner_range, at);
         Window wanted = active;
         if (m_published)
-            window(wanted, *m_published, at);
+            window(wanted, m_published->range, command_cursor(*m_published, at));
         else if (m_requested)
-            window(wanted, *m_requested, at);
+            window(wanted, m_requested->range, command_cursor(*m_requested, at));
         if (m_pages) {
             for (std::size_t i = 0; i < wanted.size && budget > 0; ++i) {
                 const auto index = wanted.indices[i];
@@ -195,7 +251,6 @@ public:
                     // A failed read needed only by the replacement must not
                     // disrupt the previously admitted, still-resident loop.
                     if (!active.contains(index) && abandon_unapplied_range()) {
-                        m_priming_failed = true;
                         return true;
                     }
                     return false;
@@ -204,8 +259,9 @@ public:
                 slot->state.store(PageState::Ready, std::memory_order_release);
             }
         }
-        if (!m_published && m_requested && covers(*m_requested, cursor())) {
-            m_command_range = *m_requested;
+        if (!m_published && m_requested &&
+            covers(m_requested->range, command_cursor(*m_requested, cursor()))) {
+            m_command = *m_requested;
             m_published = *m_requested;
             m_command_state.store(CommandState::Ready, std::memory_order_release);
         }
@@ -410,6 +466,10 @@ private:
                 return false;
             m_published.reset();
         }
+        if (m_requested && m_requested->seek_frame)
+            m_seek_result = SeekResult{m_requested->generation, AudioSeekStatus::Failed};
+        else
+            m_priming_failed = true;
         m_requested.reset();
         return true;
     }
@@ -418,11 +478,30 @@ private:
     {
         if (m_command_state.load(std::memory_order_acquire) != CommandState::Applied)
             return;
-        m_owner_range = *m_published;
+        m_owner_range = m_published->range;
+        if (m_published->seek_frame) {
+            const auto status =
+                *m_published->seek_frame >= m_owner_range.end
+                    ? (m_loop ? AudioSeekStatus::LoopClamped : AudioSeekStatus::EndOfStream)
+                    : AudioSeekStatus::Applied;
+            m_seek_result = SeekResult{m_published->generation, status};
+        }
         if (m_requested == m_published)
             m_requested.reset();
+        else if (m_requested && m_requested->seek_frame && m_published->seek_frame &&
+                 m_requested->generation == m_published->generation) {
+            // A range-only request racing the application of this seek must
+            // not replay its now-consumed offset.
+            m_requested->seek_frame.reset();
+            m_requested->generation = 0;
+        }
         m_published.reset();
         m_command_state.store(CommandState::Idle, std::memory_order_release);
+    }
+
+    [[nodiscard]] ma_uint64 command_cursor(const Command& command, ma_uint64 at) const noexcept
+    {
+        return clamped_cursor(command.range, command.seek_frame.value_or(at));
     }
 
     void apply_range() noexcept
@@ -431,12 +510,12 @@ private:
         if (!m_command_state.compare_exchange_strong(expected, CommandState::Reading,
                                                      std::memory_order_acq_rel))
             return;
-        if (!covers(m_command_range, m_read_cursor)) {
+        if (!covers(m_command.range, command_cursor(m_command, m_read_cursor))) {
             m_command_state.store(CommandState::Ready, std::memory_order_release);
             return;
         }
-        m_read_range = m_command_range;
-        m_read_cursor = clamped_cursor(m_read_range, m_read_cursor);
+        m_read_range = m_command.range;
+        m_read_cursor = command_cursor(m_command, m_read_cursor);
         m_cursor.store(m_read_cursor, std::memory_order_release);
         m_command_state.store(CommandState::Applied, std::memory_order_release);
     }
@@ -473,6 +552,15 @@ private:
                           ma_uint64* frames_read) noexcept
     {
         auto& s = self(source);
+        if (s.m_reading.test_and_set(std::memory_order_acquire)) {
+            if (frames_read)
+                *frames_read = 0;
+            return MA_BUSY;
+        }
+        struct ReadingGuard {
+            std::atomic_flag& flag;
+            ~ReadingGuard() { flag.clear(std::memory_order_release); }
+        } guard{s.m_reading};
         s.apply_range();
         auto* out = static_cast<float*>(output);
         ma_uint64 total = 0;
@@ -507,6 +595,12 @@ private:
     static ma_result seek(ma_data_source* source, ma_uint64 frame) noexcept
     {
         auto& s = self(source);
+        if (s.m_reading.test_and_set(std::memory_order_acquire))
+            return MA_BUSY;
+        struct ReadingGuard {
+            std::atomic_flag& flag;
+            ~ReadingGuard() { flag.clear(std::memory_order_release); }
+        } guard{s.m_reading};
         const auto at = s.clamped_cursor(s.m_read_range, frame);
         if (!s.covers(s.m_read_range, at))
             return MA_BUSY;
@@ -562,13 +656,15 @@ private:
     FrameRange m_read_range{};
     ma_uint64 m_read_cursor = 0;
     std::atomic<ma_uint64> m_cursor{0};
+    std::atomic_flag m_reading = ATOMIC_FLAG_INIT;
     std::atomic<std::uint32_t> m_underruns{0};
 
     FrameRange m_owner_range{};
     bool m_priming_failed = false;
-    std::optional<FrameRange> m_requested;
-    std::optional<FrameRange> m_published;
-    FrameRange m_command_range{};
+    std::optional<Command> m_requested;
+    std::optional<Command> m_published;
+    Command m_command{};
+    std::optional<SeekResult> m_seek_result;
     std::atomic<CommandState> m_command_state{CommandState::Idle};
 };
 

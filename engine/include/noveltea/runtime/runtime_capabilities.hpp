@@ -499,6 +499,9 @@ public:
         core::compiled::AudioSkipBehavior skip_behavior =
             core::compiled::AudioSkipBehavior::Suppress,
         std::optional<std::uint64_t> start_ms = std::nullopt) const;
+    [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
+    seek_audio(core::AudioSeekSelection selection, std::optional<core::PresentationOwner> owner,
+               std::uint64_t time_ms) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_desired_audio(core::DesiredAudioInstance value) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>

@@ -423,6 +423,70 @@ TEST_CASE("miniaudio initial audio offsets and invalid loop ranges clamp determi
     CHECK(backend->stats().backend_errors == 0);
 }
 
+TEST_CASE(
+    "miniaudio generation-tagged seek swaps a primed stream and distinguishes loop clamp and EOF",
+    "[audio-seek]")
+{
+    auto assets = audio_assets();
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    const auto mode = GENERATE(AudioLoadMode::Decode, AudioLoadMode::Stream);
+    auto prepared = prepare_audio(
+        *backend, assets,
+        {.path = "project:/audio/oracle.wav", .mode = mode, .kind = AudioClipKind::Music});
+    REQUIRE(prepared);
+    const auto clip = prepared.value().asset.clip;
+    const auto loop =
+        backend->play(clip, {.bus = AudioBus::Music,
+                             .loop = true,
+                             .loop_range = core::compiled::AudioLoopRange{500, 2500}});
+    REQUIRE(loop);
+    REQUIRE(backend->request_voice_seek(loop, 2000, 1));
+    backend->cancel_voice_seek(loop, 1);
+    REQUIRE(backend->request_voice_seek(loop, 900, 2));
+    std::vector<float> output(512 * 2);
+    std::vector<AudioSeekOutcome> outcomes;
+    for (unsigned i = 0; i < 12 && outcomes.empty(); ++i) {
+        REQUIRE(backend->read_headless_pcm(output));
+        outcomes = backend->take_seek_outcomes();
+    }
+    REQUIRE(outcomes.size() == 1);
+    CHECK(outcomes.front().generation == 2);
+    CHECK(outcomes.front().status == AudioSeekStatus::Applied);
+    REQUIRE(backend->request_voice_seek(loop, 2500, 3));
+    outcomes.clear();
+    for (unsigned i = 0; i < 12 && outcomes.empty(); ++i) {
+        REQUIRE(backend->read_headless_pcm(output));
+        outcomes = backend->take_seek_outcomes();
+    }
+    REQUIRE(outcomes.size() == 1);
+    CHECK(outcomes.front().generation == 3);
+    CHECK(outcomes.front().status == AudioSeekStatus::LoopClamped);
+    CHECK(backend->voice_active(loop));
+    const auto loop_warnings = backend->take_diagnostics();
+    REQUIRE(loop_warnings.size() == 1);
+    CHECK(loop_warnings.front().code == "audio.seek_out_of_range");
+    backend->stop(loop);
+    backend->collect_finished_voices();
+
+    const auto voice = backend->play(clip, {.bus = AudioBus::Voice, .seekable = true});
+    REQUIRE(voice);
+    REQUIRE(backend->request_voice_seek(voice, 3000, 4));
+    REQUIRE(backend->read_headless_pcm(output));
+    outcomes = backend->take_seek_outcomes();
+    REQUIRE(outcomes.size() == 1);
+    CHECK(outcomes.front().generation == 4);
+    CHECK(outcomes.front().voice == voice);
+    CHECK(outcomes.front().status == AudioSeekStatus::EndOfStream);
+    CHECK_FALSE(backend->voice_active(voice));
+    const auto warnings = backend->take_diagnostics();
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings.front().code == "audio.seek_clamped_eof");
+    CHECK(backend->take_seek_outcomes().empty());
+    CHECK(backend->stats().stream_underruns == 0);
+}
+
 TEST_CASE("miniaudio streaming loop uses actual decoded tail rather than rounded length estimate",
           "[audio-loop]")
 {
