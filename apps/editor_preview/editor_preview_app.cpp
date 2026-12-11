@@ -822,6 +822,28 @@ EMSCRIPTEN_KEEPALIVE double noveltea_preview_host_generation()
     return preview ? static_cast<double>(preview->host_generation()) : 0.0;
 }
 
+EMSCRIPTEN_KEEPALIVE const char* noveltea_preview_player_handle()
+{
+    static std::string result;
+    result.clear();
+    if (const auto* preview = preview_controller()) {
+        const auto handle = preview->runtime_handle();
+        result = nlohmann::json{{"sessionGeneration", handle.session_generation},
+                                {"backendGeneration", handle.backend_generation}}
+                     .dump();
+    }
+    return result.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_preview_player_request(const char* request)
+{
+    static std::string result;
+    result.clear();
+    if (auto* preview = preview_controller(); preview && request)
+        result = preview->player_request(request);
+    return result.c_str();
+}
+
 EMSCRIPTEN_KEEPALIVE int noveltea_runtime_load_project(const char* logical_path)
 {
     auto* preview = preview_controller();

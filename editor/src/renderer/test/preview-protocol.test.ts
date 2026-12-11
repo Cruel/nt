@@ -13,6 +13,92 @@ import {
   type EnginePreviewSession,
 } from '../../shared/preview-protocol';
 
+describe('preview player V1', () => {
+  const handle = {
+    leaseId: '1c704428-7351-45c0-9219-a5991d81df8b',
+    transportGeneration: 1,
+    sessionGeneration: 2,
+    backendGeneration: 3,
+  };
+  it('admits canonical Scene Choice targets and rejects obsolete forms or generations', () => {
+    const operation = {
+      type: 'preview.profile.seed',
+      seen: [{ kind: 'scene-choice', recordId: 'scene', stepId: 'step', optionId: 'option' }],
+    };
+    const request = {
+      version: 1,
+      type: 'preview-player-request',
+      requestId: 'req',
+      handle,
+      operation,
+    };
+    expect(isEditorToPreviewMessage(request)).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...request,
+        operation: {
+          ...operation,
+          seen: [{ kind: 'scene-choice', recordId: 'scene', itemId: 'option' }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...request, handle: { ...handle, sessionGeneration: 0 } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...request, handle: { ...handle, leaseId: undefined } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...request,
+        operation: { type: 'preview.settings.setVoiceLocale', locale: null },
+      }),
+    ).toBe(true);
+  });
+  it('validates native result shape and version', () => {
+    const response = {
+      schema: 'noveltea.editor.preview-player-response',
+      version: 1,
+      sessionGeneration: 2,
+      backendGeneration: 3,
+      ok: true,
+      diagnostics: [],
+      result: {
+        enabled: true,
+        canRollback: false,
+        canRollforward: false,
+        rollbackDepth: 0,
+        rollforwardDepth: 0,
+        retainedBytes: 0,
+        memoryBudgetBytes: 1024,
+      },
+    };
+    const reply = {
+      version: 1,
+      type: 'preview-player-result',
+      requestId: 'req',
+      requestHandle: handle,
+      response,
+    };
+    expect(isPreviewToEditorMessage(reply)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...reply, response: { ...response, version: 2 } })).toBe(
+      false,
+    );
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        response: { ...response, result: { ...response.result, retainedBytes: -1 } },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        response: { ...response, result: { ...response.result, unknown: true } },
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('preview protocol validation', () => {
   it('admits the version-1 Text Style focused envelope using the Stage sample-card schema', () => {
     const revision = `sha256:${'a'.repeat(64)}`;

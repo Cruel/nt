@@ -204,6 +204,124 @@ async function resolveLatest(editorPort: FakePort, previewPort: FakePort, type: 
   });
 }
 
+describe('preview player transport', () => {
+  it('correlates generation-scoped results and discards pending replies on replacement', async () => {
+    render(<iframe title="Player transport" />);
+    const iframe = screen.getByTitle('Player transport') as HTMLIFrameElement;
+    const session = {
+      url: 'http://127.0.0.1:5000/?sessionToken=test-token',
+      origin: 'http://127.0.0.1:5000',
+      sessionToken: 'test-token',
+    };
+    const { result } = renderHook(() =>
+      usePreviewTransport({
+        iframeRef: { current: iframe },
+        session,
+        onMessage: vi.fn(),
+        onReady: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    const { editorPort, previewPort } = await connectRenderedPreview(iframe, false);
+    const pendingHandle = result.current.requestPreviewPlayerHandle();
+    const handleRequest = editorPort.sent.at(-1) as {
+      requestId: string;
+      leaseId: string;
+      transportGeneration: number;
+    };
+    const handle = {
+      leaseId: handleRequest.leaseId,
+      transportGeneration: handleRequest.transportGeneration,
+      sessionGeneration: 2,
+      backendGeneration: 3,
+    };
+    previewPort.postMessage({
+      version: 1,
+      type: 'preview-player-handle-result',
+      requestId: handleRequest.requestId,
+      handle,
+    });
+    expect(await pendingHandle).toEqual(handle);
+    const rollback = {
+      enabled: true,
+      canRollback: false,
+      canRollforward: false,
+      rollbackDepth: 0,
+      rollforwardDepth: 0,
+      retainedBytes: 0,
+      memoryBudgetBytes: 1024,
+    };
+    function reply(
+      requestId: string,
+      body: Record<string, unknown>,
+      generations = { sessionGeneration: 2, backendGeneration: 3 },
+    ) {
+      previewPort.postMessage({
+        version: 1,
+        type: 'preview-player-result',
+        requestId,
+        requestHandle: handle,
+        response: {
+          schema: 'noveltea.editor.preview-player-response',
+          version: 1,
+          ...generations,
+          ok: true,
+          diagnostics: [],
+          result: body,
+        },
+      });
+    }
+    const inspect = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.rollback.inspect',
+    });
+    reply(latestRequest(editorPort, 'preview-player-request')!.requestId, rollback);
+    expect(await inspect).toEqual({ handle, rollback });
+    const malformed = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.rollback.inspect',
+    });
+    const malformedCheck = expect(malformed).rejects.toThrow('invalid player result');
+    reply(latestRequest(editorPort, 'preview-player-request')!.requestId, {
+      ...rollback,
+      retainedBytes: -1,
+    });
+    await malformedCheck;
+    const stale = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.profile.seed',
+      seen: [{ kind: 'scene-choice', recordId: 'scene', stepId: 'step', optionId: 'option' }],
+    });
+    const staleCheck = expect(stale).rejects.toMatchObject({
+      code: 'preview.runtime.stale_handle',
+    });
+    reply(
+      latestRequest(editorPort, 'preview-player-request')!.requestId,
+      {},
+      { sessionGeneration: 3, backendGeneration: 4 },
+    );
+    await staleCheck;
+    const canceled = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.rollback.inspect',
+    });
+    const canceledId = latestRequest(editorPort, 'preview-player-request')!.requestId;
+    const canceledCheck = expect(canceled).rejects.toMatchObject({
+      code: 'preview.runtime.stale_handle',
+    });
+    const replacement = result.current.runtimeReset();
+    await canceledCheck;
+    reply(canceledId, rollback);
+    await resolveLatest(editorPort, previewPort, 'runtime-reset');
+    await replacement;
+    const reset = result.current.requestPreviewPlayer(handle, { type: 'preview.profile.reset' });
+    reply(
+      latestRequest(editorPort, 'preview-player-request')!.requestId,
+      {},
+      { sessionGeneration: 3, backendGeneration: 4 },
+    );
+    expect(await reset).toEqual({
+      handle: { ...handle, sessionGeneration: 3, backendGeneration: 4 },
+    });
+  });
+});
+
 describe('EnginePreview', () => {
   it('forwards Stage input immediately after releases and revokes a failed Edit configuration', async () => {
     render(<iframe title="Stage transport" />);

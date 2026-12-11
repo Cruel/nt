@@ -264,9 +264,9 @@ RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocat
 const RuntimeRollbackHistory::Entry*
 RuntimeSession::rollback_target(const core::RuntimeInputMessage& input) const noexcept
 {
-    if (!m_running || !m_checkpoint_service.readiness().can_capture() ||
-        m_pending_operation_publication || m_kernel->room_precommit_active() ||
-        m_kernel->pending_presentation_operation() ||
+    if (!rollback_capture_enabled() || !m_running ||
+        !m_checkpoint_service.readiness().can_capture() || m_pending_operation_publication ||
+        m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation() ||
         !m_presentation.checkpoint_status().active_barriers.empty() ||
         m_presentation.composition_signal_deliveries_pending())
         return nullptr;

@@ -321,6 +321,52 @@ runtime shell's `StartGameShellCommand`, which starts gameplay, hides the modal 
 shows the Game HUD as one operation. Native preview commands report success only for `Handled`
 runtime input; `Unhandled` is a rejected command rather than a successful no-op.
 
+### Ephemeral Preview Player V1
+
+Play's Player Profile control is available when the widget advertises
+`preview-player-v1`. The preview host never binds a player's durable Profile
+storage or external save slots. A successful compiled-project load starts with
+default Profile progression and Runtime User Settings, plus fresh in-memory save
+slots. Runtime session replacements within that loaded game (such as gameplay
+reset, save restoration, or rollback) preserve accepted Profile progression and
+settings. A failed candidate load preserves the previous committed state.
+
+The MessageChannel connection carries a fresh `previewPlayerLeaseId` UUID.
+`preview-player-handle` obtains a `preview-player-handle-result` containing that
+lease ID, the transport generation, and the native session and backend
+generations. Every `preview-player-request` carries that exact handle, an
+operation, a request ID, and version 1. The widget rejects an obsolete lease or
+transport generation before calling the native export. It forwards the original
+session/backend generations (never substituted with the latest values) in the
+strict `noveltea.editor.preview-player-request` version 1 JSON envelope. Native
+admission rejects retired session/backend generations without mutation.
+
+Operations:
+
+- `preview.profile.seed`: atomically merges the supplied unlocks, typed properties,
+  and seen targets using the same seed decoder and native semantic validation as
+  headless playback. Scene Choice targets are
+  `{kind:"scene-choice",recordId,stepId,optionId}`.
+- `preview.profile.reset`: reloads the compiled project at the title, replacing
+  progression, settings, rollback history, and preview save slots with defaults.
+- `preview.settings.setVoiceLocale`: sets a supported text or declared audio-only
+  locale, or `null` to follow the text locale, through the runtime preference path.
+- `preview.rollback.inspect`: reads effective capture enablement, current backward
+  and forward availability/depth, retained bytes, and configured memory budget.
+  Depth is zero when traversal in that direction is unavailable.
+- `preview.rollback.setEnabled`: changes only preview-session capture, respecting
+  the Project's authored policy. Disabling clears retained history. The result
+  contains the same inspection fields as inspect.
+
+The native `noveltea.editor.preview-player-response` version 1 envelope contains
+the post-operation session/backend generations, `ok`, diagnostics, and a typed
+result on success (empty for non-inspection operations). The widget returns it
+as `preview-player-result`, echoing the request handle and request ID. The
+editor rejects mismatched or malformed replies and cancels pending player
+requests on transport/runtime replacement. Only a successful Profile Reset
+may return a strictly newer native handle; the editor reinspects using that
+handle. Profile operations do not enter CommandBus or modify authored sources.
+
 Focus moving between the embedded game canvas and editor-owned inspector controls does not suspend
 the preview host. Preview suspension is controlled explicitly through `set-preview-activity`; SDL
 focus loss inside the embedded widget is not equivalent to a standalone player losing platform

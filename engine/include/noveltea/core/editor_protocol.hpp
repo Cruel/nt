@@ -12,6 +12,10 @@
 namespace noveltea::core::editor {
 
 inline constexpr std::string_view runtime_input_schema = "noveltea.editor.runtime-input";
+inline constexpr std::string_view preview_player_request_schema =
+    "noveltea.editor.preview-player-request";
+inline constexpr std::string_view preview_player_response_schema =
+    "noveltea.editor.preview-player-response";
 inline constexpr std::string_view playback_schema = "noveltea.editor.playback";
 inline constexpr std::string_view playback_report_schema = "noveltea.editor.playback-report";
 inline constexpr std::string_view debug_snapshot_schema = "noveltea.editor.debug-snapshot";

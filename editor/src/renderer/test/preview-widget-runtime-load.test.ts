@@ -3,6 +3,77 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vite-plus/test';
 
+describe('preview player widget bridge', () => {
+  it('rejects retired leases before native dispatch and forwards the original runtime handle', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const start = widget.indexOf('function handlePreviewPlayerCommand(message)');
+    const end = widget.indexOf('async function handleRuntimeCommand(message)', start);
+    const calls: unknown[] = [];
+    const replies: unknown[] = [];
+    const context = {
+      protocolVersion: 1,
+      transportGeneration: 2,
+      previewPlayerLeaseId: 'current',
+      nativeExportAvailable: () => true,
+      Module: {
+        ccall(name: string, _return: string, _types: string[], args: string[]) {
+          calls.push({ name, args });
+          return JSON.stringify({
+            schema: 'noveltea.editor.preview-player-response',
+            version: 1,
+            sessionGeneration: 4,
+            backendGeneration: 5,
+            ok: true,
+            diagnostics: [],
+            result: {},
+          });
+        },
+      },
+      send: (message: unknown) => replies.push(message),
+      emitRuntimeDebugSnapshot: () => {},
+      dispatch: null as null | ((request: unknown) => void),
+    };
+    vm.runInNewContext(
+      widget.slice(start, end) + '\nthis.dispatch = handlePreviewPlayerCommand;',
+      context,
+    );
+    const handle = {
+      leaseId: 'current',
+      transportGeneration: 2,
+      sessionGeneration: 4,
+      backendGeneration: 5,
+    };
+    const operation = {
+      type: 'preview.profile.seed',
+      seen: [{ kind: 'scene-choice', recordId: 'scene', stepId: 'step', optionId: 'option' }],
+    };
+    const request = { type: 'preview-player-request', requestId: 'req', handle, operation };
+    context.dispatch!({ ...request, handle: { ...handle, leaseId: 'retired' } });
+    expect(calls).toHaveLength(0);
+    expect(replies.at(-1)).toMatchObject({ ok: false, errorCode: 'preview.runtime.stale_handle' });
+    context.dispatch!(request);
+    expect(calls).toEqual([
+      {
+        name: 'noveltea_preview_player_request',
+        args: [
+          JSON.stringify({
+            schema: 'noveltea.editor.preview-player-request',
+            version: 1,
+            sessionGeneration: 4,
+            backendGeneration: 5,
+            operation,
+          }),
+        ],
+      },
+    ]);
+    expect(replies.at(-1)).toMatchObject({
+      type: 'preview-player-result',
+      requestHandle: handle,
+      response: { ok: true },
+    });
+  });
+});
+
 function createCommandFailureHarness() {
   const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
   const start = widget.indexOf('function failCommand(message, reason, diagnostic = {}) {');

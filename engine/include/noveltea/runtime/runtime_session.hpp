@@ -61,6 +61,16 @@ public:
     rollback_target(const core::RuntimeInputMessage& input) const noexcept;
     void project_rollback_availability(core::TypedRuntimeUIViewState& view) const;
     [[nodiscard]] std::size_t rollback_depth(bool forward) const noexcept;
+    [[nodiscard]] bool rollback_capture_enabled() const noexcept
+    {
+        return m_runtime_budget.capture_rollback && m_project.settings().rollback.enabled;
+    }
+    void set_rollback_capture_enabled(bool enabled) noexcept
+    {
+        m_runtime_budget.capture_rollback = enabled;
+        if (!enabled)
+            m_checkpoint_service.block_rollback();
+    }
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
     [[nodiscard]] const core::CompiledProject& compiled_project() const noexcept

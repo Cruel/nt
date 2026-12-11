@@ -40,6 +40,7 @@ public:
 
     [[nodiscard]] RuntimePreviewHandle runtime_handle() const noexcept;
     bool dispatch(RuntimePreviewHandle handle, core::RuntimeInputMessage input);
+    [[nodiscard]] std::string player_request(std::string_view request_text);
 
     bool continue_dialogue();
     bool select_dialogue_choice(std::string edge_id);

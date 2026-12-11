@@ -1,4 +1,12 @@
 import {
+  previewPlayerHandleSchema,
+  previewPlayerOperationSchema,
+  previewPlayerNativeResponseSchema,
+  type PreviewPlayerHandle,
+  type PreviewPlayerOperation,
+  type PreviewPlayerNativeResponse,
+} from './preview-player-protocol';
+import {
   isCameraPreviewPlacement,
   type CameraPreviewPlacement,
 } from './camera-preview-preferences';
@@ -1324,6 +1332,20 @@ export type EditorToPreviewMessage =
   | { version: 1; type: 'runtime-reset'; requestId: string }
   | {
       version: 1;
+      type: 'preview-player-handle';
+      requestId: string;
+      leaseId: string;
+      transportGeneration: number;
+    }
+  | {
+      version: 1;
+      type: 'preview-player-request';
+      requestId: string;
+      handle: PreviewPlayerHandle;
+      operation: PreviewPlayerOperation;
+    }
+  | {
+      version: 1;
       type: 'runtime-load-compiled-project';
       requestId: string;
       compiledProject: unknown;
@@ -1564,6 +1586,19 @@ export type PreviewToEditorMessage =
       errorCode?: string;
     }
   | { version: 1; type: 'preview-state'; state: PreviewStateSnapshot }
+  | {
+      version: 1;
+      type: 'preview-player-handle-result';
+      requestId: string;
+      handle: PreviewPlayerHandle;
+    }
+  | {
+      version: 1;
+      type: 'preview-player-result';
+      requestId: string;
+      requestHandle: PreviewPlayerHandle;
+      response: PreviewPlayerNativeResponse;
+    }
   | ({ version: 1; type: 'focused-controller-state' } & FocusedControllerState)
   | { version: 1; type: 'preview-snapshot'; snapshotId: string; dataUrl: string }
   | {
@@ -3052,6 +3087,18 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         typeof value.context === 'string' &&
         value.context.length > 0
       );
+    case 'preview-player-handle':
+      return (
+        typeof value.leaseId === 'string' &&
+        /^[0-9a-f-]{36}$/i.test(value.leaseId) &&
+        Number.isSafeInteger(value.transportGeneration) &&
+        Number(value.transportGeneration) > 0
+      );
+    case 'preview-player-request':
+      return (
+        previewPlayerHandleSchema.safeParse(value.handle).success &&
+        previewPlayerOperationSchema.safeParse(value.operation).success
+      );
     case 'runtime-request-asset-profiler':
       return value.mode === 'full'
         ? value.sessionId === undefined && value.afterSequence === undefined
@@ -3415,6 +3462,17 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
       return (
         Array.isArray(value.capabilities) &&
         value.capabilities.every((item) => typeof item === 'string')
+      );
+    case 'preview-player-handle-result':
+      return (
+        typeof value.requestId === 'string' &&
+        previewPlayerHandleSchema.safeParse(value.handle).success
+      );
+    case 'preview-player-result':
+      return (
+        typeof value.requestId === 'string' &&
+        previewPlayerHandleSchema.safeParse(value.requestHandle).success &&
+        previewPlayerNativeResponseSchema.safeParse(value.response).success
       );
     case 'command-result':
       return (

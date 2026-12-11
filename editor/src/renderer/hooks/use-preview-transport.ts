@@ -1,3 +1,10 @@
+import {
+  type PreviewPlayerHandle,
+  type PreviewPlayerOperation,
+  type PreviewPlayerResult,
+  samePreviewPlayerHandle,
+  previewRollbackInspectionSchema,
+} from '../../shared/preview-player-protocol';
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import {
   PREVIEW_PROTOCOL_VERSION,
@@ -41,6 +48,9 @@ interface PendingRequest {
   timeout: number;
   expectedPayload?: 'asset-profiler' | 'debug-report' | 'focused-document';
   hasRetiredOverlayIds?: boolean;
+  player?:
+    | { kind: 'handle'; leaseId: string; transportGeneration: number }
+    | { kind: 'operation'; handle: PreviewPlayerHandle; operation: PreviewPlayerOperation['type'] };
   payload?: AssetProfilerWirePayload | DevtoolsDebugReport | AppliedPreviewDocumentResult;
 }
 
@@ -81,6 +91,21 @@ export function usePreviewTransport({
 }: PreviewTransportOptions) {
   const portRef = useRef<MessagePort | null>(null);
   const pendingRef = useRef(new Map<string, PendingRequest>());
+  const playerTransportGeneration = useRef<number | null>(null);
+  const playerLeaseId = useRef<string | null>(null);
+  const cancelPlayerRequests = useCallback(() => {
+    for (const [id, pending] of pendingRef.current) {
+      if (!pending.player) continue;
+      window.clearTimeout(pending.timeout);
+      pendingRef.current.delete(id);
+      pending.reject(
+        new PreviewCommandError(
+          'Preview player request was superseded by a runtime replacement.',
+          'preview.runtime.stale_handle',
+        ),
+      );
+    }
+  }, []);
   const controllerState = useRef<FocusedControllerState | null>(null);
   const controllerListeners = useRef(new Set<(state: FocusedControllerState | null) => void>());
   const subscribeFocusedControllerState = useCallback(
@@ -150,6 +175,8 @@ export function usePreviewTransport({
   onErrorRef.current = onError;
 
   const cleanupPort = useCallback(() => {
+    playerTransportGeneration.current = null;
+    playerLeaseId.current = null;
     controllerState.current = null;
     for (const listener of controllerListeners.current) listener(null);
     stageConfigSequence.current++;
@@ -181,6 +208,8 @@ export function usePreviewTransport({
       cleanupPort();
       const channel = new MessageChannel();
       portRef.current = channel.port1;
+      const leaseId = crypto.randomUUID();
+      playerLeaseId.current = leaseId;
       channel.port1.onmessage = (portEvent) => {
         if (portRef.current !== channel.port1) return;
         const message = portEvent.data;
@@ -227,6 +256,20 @@ export function usePreviewTransport({
           return;
         }
         if (!isPreviewToEditorMessage(message)) {
+          if (isRecord(message) && typeof message.requestId === 'string') {
+            const pending = pendingRef.current.get(message.requestId);
+            if (pending?.player) {
+              window.clearTimeout(pending.timeout);
+              pendingRef.current.delete(message.requestId);
+              pending.reject(
+                new PreviewCommandError(
+                  'Preview sent an invalid player result.',
+                  'preview.player.invalid-result',
+                ),
+              );
+              return;
+            }
+          }
           onErrorRef.current('Preview sent an unsupported protocol message.');
           return;
         }
@@ -314,15 +357,112 @@ export function usePreviewTransport({
             }
           }
         }
+        if (
+          message.type === 'preview-player-handle-result' ||
+          message.type === 'preview-player-result'
+        ) {
+          const pending = pendingRef.current.get(message.requestId);
+          if (!pending?.player) return;
+          window.clearTimeout(pending.timeout);
+          pendingRef.current.delete(message.requestId);
+          const rejectStale = () =>
+            pending.reject(
+              new PreviewCommandError(
+                'Preview player response belongs to a replaced generation.',
+                'preview.runtime.stale_handle',
+              ),
+            );
+          if (message.type === 'preview-player-handle-result') {
+            if (
+              pending.player.kind !== 'handle' ||
+              message.handle.leaseId !== pending.player.leaseId ||
+              message.handle.leaseId !== playerLeaseId.current ||
+              message.handle.transportGeneration !== pending.player.transportGeneration ||
+              message.handle.transportGeneration !== playerTransportGeneration.current
+            ) {
+              rejectStale();
+              return;
+            }
+            pending.resolve(message.handle);
+            return;
+          }
+          if (
+            pending.player.kind !== 'operation' ||
+            !samePreviewPlayerHandle(pending.player.handle, message.requestHandle) ||
+            message.requestHandle.leaseId !== playerLeaseId.current ||
+            message.requestHandle.transportGeneration !== playerTransportGeneration.current
+          ) {
+            rejectStale();
+            return;
+          }
+          const response = message.response;
+          if (!response.ok) {
+            pending.reject(
+              new PreviewCommandError(
+                response.diagnostics[0]?.message ?? 'Preview player operation failed.',
+                response.diagnostics[0]?.code,
+              ),
+            );
+            return;
+          }
+          const handle = {
+            leaseId: message.requestHandle.leaseId,
+            transportGeneration: message.requestHandle.transportGeneration,
+            sessionGeneration: response.sessionGeneration,
+            backendGeneration: response.backendGeneration,
+          };
+          const reset = pending.player.operation === 'preview.profile.reset';
+          if (
+            reset
+              ? handle.sessionGeneration <= message.requestHandle.sessionGeneration ||
+                handle.backendGeneration <= message.requestHandle.backendGeneration
+              : !samePreviewPlayerHandle(handle, message.requestHandle)
+          ) {
+            rejectStale();
+            return;
+          }
+          const needsRollback =
+            pending.player.operation === 'preview.rollback.inspect' ||
+            pending.player.operation === 'preview.rollback.setEnabled';
+          const rollback = previewRollbackInspectionSchema.safeParse(response.result);
+          if (needsRollback !== rollback.success) {
+            pending.reject(
+              new PreviewCommandError(
+                'Preview player operation returned the wrong result type.',
+                'preview.player.invalid-result',
+              ),
+            );
+            return;
+          }
+          pending.resolve({
+            handle,
+            ...(rollback.success ? { rollback: rollback.data } : {}),
+          } satisfies PreviewPlayerResult);
+          return;
+        }
         if (message.type === 'command-result' || message.type === 'runtime-fast-forward-result') {
           const pending = pendingRef.current.get(message.requestId);
           if (pending) {
             window.clearTimeout(pending.timeout);
             pendingRef.current.delete(message.requestId);
             if (message.type === 'runtime-fast-forward-result') {
-              pending.resolve(message.result);
+              if (pending.player)
+                pending.reject(
+                  new PreviewCommandError(
+                    'Preview sent an unrelated result.',
+                    'preview.player.invalid-result',
+                  ),
+                );
+              else pending.resolve(message.result);
             } else if (message.ok) {
-              if (pending.expectedPayload && !pending.payload) {
+              if (pending.player) {
+                pending.reject(
+                  new PreviewCommandError(
+                    'Preview acknowledged a player request without a typed result.',
+                    'preview.player.missing-result',
+                  ),
+                );
+              } else if (pending.expectedPayload && !pending.payload) {
                 pending.reject(
                   new PreviewCommandError(
                     pending.expectedPayload === 'asset-profiler'
@@ -351,6 +491,9 @@ export function usePreviewTransport({
           }
         }
         if (message.type === 'ready') {
+          if (playerTransportGeneration.current !== message.transportGeneration)
+            cancelPlayerRequests();
+          playerTransportGeneration.current = message.transportGeneration;
           onReadyRef.current();
         }
         if (message.type === 'focused-controller-state') {
@@ -365,6 +508,7 @@ export function usePreviewTransport({
           type: 'noveltea-preview-connect',
           version: PREVIEW_PROTOCOL_VERSION,
           sessionToken: session.sessionToken,
+          previewPlayerLeaseId: leaseId,
         },
         session.origin,
         [channel.port2],
@@ -377,7 +521,7 @@ export function usePreviewTransport({
       window.removeEventListener('message', handleMessage);
       cleanupPort();
     };
-  }, [cleanupPort, iframeRef, session, timeoutMs, publishStageConfiguration]);
+  }, [cleanupPort, iframeRef, session, timeoutMs, publishStageConfiguration, cancelPlayerRequests]);
 
   const send = useCallback(
     <TResult = void>(
@@ -397,6 +541,15 @@ export function usePreviewTransport({
           ),
         );
       }
+      if (
+        message.type === 'runtime-load-compiled-project' ||
+        message.type === 'runtime-reset' ||
+        message.type === 'runtime-start' ||
+        message.type === 'runtime-stop' ||
+        (message.type === 'preview-player-request' &&
+          message.operation.type === 'preview.profile.reset')
+      )
+        cancelPlayerRequests();
       const requestId = crypto.randomUUID();
       const payload = {
         ...message,
@@ -414,6 +567,16 @@ export function usePreviewTransport({
           reject,
           timeout,
           expectedPayload: options?.expectedPayload,
+          player:
+            payload.type === 'preview-player-handle'
+              ? {
+                  kind: 'handle',
+                  leaseId: payload.leaseId,
+                  transportGeneration: payload.transportGeneration,
+                }
+              : payload.type === 'preview-player-request'
+                ? { kind: 'operation', handle: payload.handle, operation: payload.operation.type }
+                : undefined,
           hasRetiredOverlayIds:
             payload.type === 'apply-focused-editor-document' &&
             Boolean(payload.retiredOverlayIds?.length),
@@ -421,7 +584,7 @@ export function usePreviewTransport({
         port.postMessage(payload);
       });
     },
-    [timeoutMs],
+    [timeoutMs, cancelPlayerRequests],
   );
 
   return useMemo(
@@ -433,6 +596,27 @@ export function usePreviewTransport({
       sendStageInput,
       reset: () => send({ type: 'runtime-reset' }),
       runtimeReset: () => send({ type: 'runtime-reset' }),
+      requestPreviewPlayerHandle: () => {
+        const generation = playerTransportGeneration.current;
+        const leaseId = playerLeaseId.current;
+        return generation === null || leaseId === null
+          ? Promise.reject(new PreviewCommandError('Preview transport is not ready.'))
+          : send<PreviewPlayerHandle>({
+              type: 'preview-player-handle',
+              leaseId,
+              transportGeneration: generation,
+            });
+      },
+      requestPreviewPlayer: (handle: PreviewPlayerHandle, operation: PreviewPlayerOperation) =>
+        handle.transportGeneration !== playerTransportGeneration.current ||
+        handle.leaseId !== playerLeaseId.current
+          ? Promise.reject(
+              new PreviewCommandError(
+                'Preview transport generation has been replaced.',
+                'preview.runtime.stale_handle',
+              ),
+            )
+          : send<PreviewPlayerResult>({ type: 'preview-player-request', handle, operation }),
       loadCompiledProject: (
         compiledProject: unknown,
         assets?: Array<{ sourcePath: string; runtimePath: string }>,

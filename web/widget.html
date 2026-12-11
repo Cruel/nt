@@ -678,6 +678,7 @@
     let previewWheelPolicy = params.get('wheelPolicy') === 'editor-scroll' ? 'editor-scroll' : 'preview-input';
     let previewWheelRouteId = '';
     let transportGeneration = 0;
+    let previewPlayerLeaseId = null;
     let nativeHostGeneration = 0;
     let activeShaderVariant = '';
     let focusedApplySequence = 0;
@@ -2381,7 +2382,30 @@ thead, tbody, tfoot {
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
-    function handleRuntimeCommand(message) {
+    function handlePreviewPlayerCommand(message) {
+      const generation = message.type === 'preview-player-handle' ? message.transportGeneration : message.handle?.transportGeneration;
+      const leaseId = message.type === 'preview-player-handle' ? message.leaseId : message.handle?.leaseId;
+      if (!previewPlayerLeaseId || leaseId !== previewPlayerLeaseId || generation !== transportGeneration) {
+        send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: false,
+          error: 'Preview transport generation has been replaced.', errorCode: 'preview.runtime.stale_handle' });
+        return;
+      }
+      if (message.type === 'preview-player-handle') {
+        if (!nativeExportAvailable('noveltea_preview_player_handle')) throw new Error('Rebuild the editor preview for Preview Player V1.');
+        const handle = JSON.parse(Module.ccall('noveltea_preview_player_handle', 'string', [], []));
+        send({ version: protocolVersion, type: 'preview-player-handle-result', requestId: message.requestId,
+          handle: { ...handle, transportGeneration, leaseId } });
+        return;
+      }
+      if (!nativeExportAvailable('noveltea_preview_player_request')) throw new Error('Rebuild the editor preview for Preview Player V1.');
+      const { sessionGeneration, backendGeneration } = message.handle;
+      const request = { schema: 'noveltea.editor.preview-player-request', version: 1, sessionGeneration, backendGeneration, operation: message.operation };
+      const response = JSON.parse(Module.ccall('noveltea_preview_player_request', 'string', ['string'], [JSON.stringify(request)]));
+      send({ version: protocolVersion, type: 'preview-player-result', requestId: message.requestId, requestHandle: message.handle, response });
+      if (response.ok) emitRuntimeDebugSnapshot(message);
+    }
+
+    async function handleRuntimeCommand(message) {
       const finishRuntimeCommand = (exportName, returnType, argTypes, args, failureMessage) => {
         const ok = invokeNativeCommand(message, exportName, returnType, argTypes, args, failureMessage);
         if (!ok) return;
@@ -2389,8 +2413,12 @@ thead, tbody, tfoot {
         send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
       };
       switch (message.type) {
+        case 'preview-player-handle':
+        case 'preview-player-request':
+          handlePreviewPlayerCommand(message);
+          return true;
         case 'runtime-load-compiled-project':
-          loadCompiledProject(message);
+          await loadCompiledProject(message);
           return true;
         case 'runtime-reset':
           finishRuntimeCommand('noveltea_runtime_reset', 'number', [], [], 'Runtime reset was not handled. No runtime project may be loaded.');
@@ -2509,7 +2537,7 @@ thead, tbody, tfoot {
           return;
         }
         if (message.version !== protocolVersion || typeof message.requestId !== 'string') return;
-        if (handleRuntimeCommand(message)) {
+        if (await handleRuntimeCommand(message)) {
           return;
         }
         if (message.type === 'play') {
@@ -2713,6 +2741,7 @@ thead, tbody, tfoot {
         activeShaderVariant,
         capabilities: ['layout-preview-v1', 'shader-preview-v1', 'material-preview-v1', 'character-preview-v1', 'dialogue-preview-v1', 'scene-preview-v1', 'engine-settings-v1', 'preview-activity-v1', 'preview-wheel-routing-v1', 'runtime-load-compiled-project-v1', 'runtime-commands-v1']
           .concat(readDevtoolsCapabilities())
+          .concat(nativeExportAvailable('noveltea_preview_player_handle') && nativeExportAvailable('noveltea_preview_player_request') ? ['preview-player-v1'] : [])
           .concat(nativeExportAvailable('noveltea_asset_profiler_snapshot') && nativeExportAvailable('noveltea_asset_profiler_delta') ? ['asset-profiler-v1'] : []),
       });
       void drainCommands();
@@ -2725,13 +2754,14 @@ thead, tbody, tfoot {
           configurationId:config.configurationId, routeId:config.routeId, preferences});
       },
       send,
-      setPort(nextPort) {
+      setPort(nextPort, playerLeaseId) {
         if (port) {
           setStageEditConfiguration(null);
           port.close();
         }
         port = nextPort;
         transportGeneration += 1;
+        previewPlayerLeaseId = typeof playerLeaseId === 'string' ? playerLeaseId : null;
         lastRuntimeDebugFingerprint = '';
         port.onmessage = function(event) {
           if (builtinViewportDemo && event.data?.type === 'stage-viewport-input' && event.data.kind === 'drop') return;
@@ -2831,7 +2861,7 @@ thead, tbody, tfoot {
       if (event.source !== window.parent) return;
       if (!sessionToken || data.sessionToken !== sessionToken || data.version !== protocolVersion) return;
       const nextPort = event.ports && event.ports[0];
-      if (nextPort) globalThis.NovelTeaPreviewBridge.setPort(nextPort);
+      if (nextPort) globalThis.NovelTeaPreviewBridge.setPort(nextPort, data.previewPlayerLeaseId);
     });
 
     function sendHello() {

@@ -3,6 +3,7 @@
 #include "host/preview_host.hpp"
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -515,6 +516,30 @@ bool RuntimePreviewController::dispatch(RuntimePreviewHandle handle,
         return false;
     return m_preview_host->dispatch(
         {.session_generation = *session, .backend_generation = *backend}, std::move(input));
+}
+
+std::string RuntimePreviewController::player_request(std::string_view request_text)
+{
+    auto decoded = core::editor::decode_preview_player_request_text(request_text);
+    auto result =
+        decoded
+            ? m_preview_host->player_request(*decoded.value_if())
+            : core::Result<nlohmann::json, core::Diagnostics>::failure(std::move(decoded).error());
+    const auto handle = runtime_handle();
+    nlohmann::json response{{"schema", core::editor::preview_player_response_schema},
+                            {"version", core::editor::editor_runtime_protocol_version},
+                            {"sessionGeneration", handle.session_generation},
+                            {"backendGeneration", handle.backend_generation},
+                            {"ok", static_cast<bool>(result)},
+                            {"diagnostics", nlohmann::json::array()}};
+    if (result)
+        response["result"] = std::move(*result.value_if());
+    else
+        for (const auto& diagnostic : result.error())
+            response["diagnostics"].push_back({{"code", diagnostic.code},
+                                               {"message", diagnostic.message},
+                                               {"path", diagnostic.source_path}});
+    return response.dump();
 }
 
 bool RuntimePreviewController::continue_dialogue() { return m_preview_host->continue_dialogue(); }

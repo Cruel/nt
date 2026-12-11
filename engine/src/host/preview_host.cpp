@@ -508,6 +508,64 @@ bool PreviewHost::accepts(PreviewRuntimeHandle handle) const noexcept
     return m_dependencies.game_host.accepts(handle.session_generation, handle.backend_generation);
 }
 
+core::Result<nlohmann::json, core::Diagnostics>
+PreviewHost::player_request(const core::editor::PreviewPlayerRequest& request)
+{
+    using Reply = core::Result<nlohmann::json, core::Diagnostics>;
+    auto& host = m_dependencies.game_host;
+    const auto handle = runtime_handle();
+    if (request.session_generation != handle.session_generation.number() ||
+        request.backend_generation != handle.backend_generation.number())
+        return Reply::failure({preview_error("preview.runtime.stale_handle",
+                                             "Preview runtime generation has been replaced.")});
+    if (!host.ephemeral_preview() || !running_game_available())
+        return Reply::failure({preview_error("preview.profile_unavailable",
+                                             "No isolated preview runtime is loaded.")});
+
+    return std::visit(
+        [&](const auto& operation) -> Reply {
+            using Operation = std::decay_t<decltype(operation)>;
+            if constexpr (std::is_same_v<Operation, core::ProfileStateSeed>) {
+                auto diagnostics = host.seed_preview_profile(operation);
+                if (!diagnostics.empty())
+                    return Reply::failure(std::move(diagnostics));
+            } else if constexpr (std::is_same_v<Operation, core::editor::PreviewProfileReset>) {
+                // Reload at the atomic compiled-project boundary. This replaces
+                // the session and settings together, revoking the old handle.
+                if (!reload())
+                    return Reply::failure({preview_error("preview.profile_reset_failed",
+                                                         "Could not reset the isolated preview.")});
+            } else if constexpr (std::is_same_v<Operation,
+                                                core::editor::TypedPlaybackVoiceLocaleInput>) {
+                if (!m_dependencies.set_voice_locale)
+                    return Reply::failure({preview_error("preview.voice_locale_unavailable",
+                                                         "Preview voice locale is unavailable.")});
+                auto changed = m_dependencies.set_voice_locale(operation.locale);
+                if (!changed)
+                    return Reply::failure(std::move(changed).error());
+            } else {
+                if constexpr (std::is_same_v<Operation, core::editor::PreviewRollbackSetEnabled>) {
+                    auto diagnostics = host.set_preview_rollback_enabled(operation.enabled);
+                    if (!diagnostics.empty())
+                        return Reply::failure(std::move(diagnostics));
+                }
+                const auto& session = host.running_game()->session();
+                const auto& history = session.checkpoint_service().rollback_history();
+                return Reply::success(nlohmann::json{
+                    {"enabled", session.rollback_capture_enabled()},
+                    {"canRollback", session.rollback_depth(false) > 0},
+                    {"canRollforward", session.rollback_depth(true) > 0},
+                    {"rollbackDepth", session.rollback_depth(false)},
+                    {"rollforwardDepth", session.rollback_depth(true)},
+                    {"retainedBytes", history.retained_bytes()},
+                    {"memoryBudgetBytes",
+                     session.compiled_project().settings().rollback.memory_budget_bytes}});
+            }
+            return Reply::success(nlohmann::json::object());
+        },
+        request.operation);
+}
+
 bool PreviewHost::dispatch(PreviewRuntimeHandle handle, core::RuntimeInputMessage input)
 {
     if (!accepts(handle)) {

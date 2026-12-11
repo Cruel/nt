@@ -5,6 +5,7 @@
 #include "host/game_host.hpp"
 
 #include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/renderer.hpp"
@@ -94,6 +95,8 @@ public:
         std::function<void(const script::ScriptDebugMessage&)> controller_debug_sink;
         std::function<core::DiagnosticResult<void>()> enable_controller_audio;
         std::function<void(std::string)> controller_trace_sink;
+        std::function<core::Result<void, core::Diagnostics>(std::optional<std::string>)>
+            set_voice_locale;
     };
 
     explicit PreviewHost(Dependencies dependencies) noexcept;
@@ -109,6 +112,8 @@ public:
     [[nodiscard]] PreviewRuntimeHandle runtime_handle() const noexcept;
     [[nodiscard]] bool accepts(PreviewRuntimeHandle handle) const noexcept;
     [[nodiscard]] bool dispatch(PreviewRuntimeHandle handle, core::RuntimeInputMessage input);
+    [[nodiscard]] core::Result<nlohmann::json, core::Diagnostics>
+    player_request(const core::editor::PreviewPlayerRequest& request);
     [[nodiscard]] bool dispatch(core::RuntimeInputMessage input);
 
     [[nodiscard]] bool continue_dialogue();

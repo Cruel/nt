@@ -1591,7 +1591,11 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    const auto project = navigable_compiled_project_fixture();
+    auto document = nlohmann::json::parse(navigable_compiled_project_fixture());
+    document["profileProperties"] = {
+        {"visits",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto project = document.dump();
     project_assets->add("navigable.json", assets::AssetBytes(project.begin(), project.end()),
                         "preview-navigation-test");
     assets.mount("project", project_assets);
@@ -1617,6 +1621,25 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
                    .world_transitions = nullptr,
                    .script_certifier = scripts,
                    .diagnostic_sink = {}});
+    class StorageSpy final : public core::MemoryPlayerProfileStorage {
+    public:
+        mutable int reads = 0;
+        int writes = 0;
+        core::Result<std::optional<std::string>, core::Diagnostics>
+        read(const core::ProfileStorageFile& file) const override
+        {
+            ++reads;
+            return MemoryPlayerProfileStorage::read(file);
+        }
+        core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
+                                                    std::string_view value) override
+        {
+            ++writes;
+            return MemoryPlayerProfileStorage::write(file, value);
+        }
+    } storage;
+    host.enable_ephemeral_preview();
+    host.bind_profile_storage(&storage);
     system_layout_host.dispatch_runtime_input = [&host](core::RuntimeInputMessage input) {
         return host.submit_runtime_input(std::move(input)).accepted();
     };
@@ -1647,6 +1670,67 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
                          .preview_running = preview_running});
 
     REQUIRE(preview.load_project("project:/navigable.json"));
+    SECTION("Player profile seeds are isolated and stale handles cannot mutate replacements")
+    {
+        const auto request = [&](core::editor::PreviewPlayerOperation operation) {
+            const auto handle = preview.runtime_handle();
+            return core::editor::PreviewPlayerRequest{handle.session_generation.number(),
+                                                      handle.backend_generation.number(),
+                                                      std::move(operation)};
+        };
+        core::ProfileStateSeed seed;
+        const auto property = core::ProfilePropertyId::create("visits");
+        REQUIRE(property);
+        seed.properties.emplace(property.value(), core::PersistableValue{std::int64_t{7}});
+        const auto stale_seed = request(seed);
+        REQUIRE(preview.player_request(stale_seed));
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        REQUIRE(preview.start());
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        // Start admits the already-created title session, while an actual
+        // gameplay reset replaces it and preserves the accepted profile.
+        REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        CHECK_FALSE(preview.player_request(stale_seed));
+        auto invalid = seed;
+        invalid.properties.insert_or_assign(property.value(),
+                                            core::PersistableValue{std::string("wrong")});
+        CHECK_FALSE(preview.player_request(request(invalid)));
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        auto preferences = host.runtime_user_settings().preferences();
+        preferences.volumes.master = 0.25;
+        auto changed = host.runtime_user_settings().with_preferences(preferences);
+        REQUIRE(changed);
+        REQUIRE(host.persist_runtime_user_settings(changed.value()));
+        auto inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
+        REQUIRE(inspect);
+        CHECK(inspect.value()["enabled"] == true);
+        const auto north = core::RoomExitId::create("north-exit");
+        REQUIRE(north);
+        REQUIRE(preview.navigate(north.value()));
+        inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
+        REQUIRE(inspect);
+        CHECK(inspect.value()["retainedBytes"].get<std::size_t>() > 0);
+        REQUIRE(preview.player_request(request(core::editor::PreviewRollbackSetEnabled{false})));
+        inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
+        REQUIRE(inspect);
+        CHECK(inspect.value()["enabled"] == false);
+        CHECK(inspect.value()["retainedBytes"] == 0);
+        REQUIRE(preview.player_request(request(core::editor::PreviewProfileReset{})));
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{0}});
+        CHECK_FALSE(preview.player_request(stale_seed));
+        CHECK(host.profile_repository() == nullptr);
+        CHECK(host.runtime_user_settings().preferences().volumes.master ==
+              core::RuntimeUserSettings::defaults().preferences().volumes.master);
+        CHECK(storage.reads == 0);
+        CHECK(storage.writes == 0);
+        return;
+    }
     REQUIRE(preview.start());
     REQUIRE(preview.publication());
     REQUIRE(preview.publication()->gameplay_ui.room);

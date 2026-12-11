@@ -273,9 +273,19 @@ public:
         if (!m_profile_repository)
             m_save_slots = &save_slots;
     }
+    // Preview hosts never borrow player-owned storage. Each successful compiled
+    // load owns fresh in-memory slots and defaults; session replacement preserves them.
+    void enable_ephemeral_preview() noexcept
+    {
+        m_ephemeral_preview = true;
+        m_profile_storage = nullptr;
+    }
+    [[nodiscard]] bool ephemeral_preview() const noexcept { return m_ephemeral_preview; }
+    [[nodiscard]] core::Diagnostics seed_preview_profile(const core::ProfileStateSeed&);
+    [[nodiscard]] core::Diagnostics set_preview_rollback_enabled(bool enabled);
     void bind_profile_storage(core::PlayerProfileStorage* storage) noexcept
     {
-        m_profile_storage = storage;
+        m_profile_storage = m_ephemeral_preview ? nullptr : storage;
     }
     [[nodiscard]] const core::PlayerProfileRepository* profile_repository() const noexcept
     {
@@ -416,6 +426,8 @@ private:
     core::TypedSaveSlotStore* m_save_slots = nullptr;
     core::TypedSaveSlotStore* m_fallback_save_slots = nullptr;
     core::PlayerProfileStorage* m_profile_storage = nullptr;
+    bool m_ephemeral_preview = false;
+    std::unique_ptr<core::TypedMemorySaveSlotStore> m_preview_save_slots;
     // Repository lifetime encloses all sessions borrowing it.
     std::unique_ptr<core::PlayerProfileRepository> m_profile_repository;
 

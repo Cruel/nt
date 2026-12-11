@@ -553,6 +553,8 @@ void GameHost::release_running_game() noexcept
         m_profile_repository.reset();
         m_save_slots = m_fallback_save_slots;
     }
+    m_preview_save_slots.reset();
+    m_save_slots = m_fallback_save_slots;
     m_lifecycle_state = LoadedGameLifecycleState::Empty;
 }
 
@@ -595,7 +597,12 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     source.input.startup_context = request.startup_context;
     std::unique_ptr<core::PlayerProfileRepository> candidate_profile;
     core::Diagnostics profile_recovery;
-    auto* candidate_saves = m_fallback_save_slots;
+    auto candidate_preview_saves =
+        m_ephemeral_preview ? std::make_unique<core::TypedMemorySaveSlotStore>() : nullptr;
+    auto* candidate_saves =
+        candidate_preview_saves
+            ? static_cast<core::TypedSaveSlotStore*>(candidate_preview_saves.get())
+            : m_fallback_save_slots;
     if (m_profile_repository) {
         // Never read a predecessor's stale durable snapshot or abandon a pending write.
         auto flushed = m_profile_repository->retry_durable_flush();
@@ -777,6 +784,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
 
     auto previous_game = std::move(m_running_game);
     auto previous_profile = std::move(m_profile_repository);
+    auto previous_preview_saves = std::move(m_preview_save_slots);
     auto* previous_saves = m_save_slots;
     const auto previous_settings = m_runtime_user_settings;
     auto previous_scripts = std::move(m_project_scripts);
@@ -785,7 +793,10 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
 
     m_running_game = std::move(candidate);
     m_profile_repository = std::move(candidate_profile);
+    m_preview_save_slots = std::move(candidate_preview_saves);
     m_save_slots = candidate_saves;
+    if (m_ephemeral_preview)
+        m_runtime_user_settings = core::RuntimeUserSettings::defaults();
     if (m_profile_repository)
         m_runtime_user_settings = m_profile_repository->settings();
     m_project_scripts = std::move(candidate_scripts);
@@ -822,6 +833,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         failed_presentation.reset();
         failed_scripts.reset();
         m_profile_repository = std::move(previous_profile);
+        m_preview_save_slots = std::move(previous_preview_saves);
         m_save_slots = previous_saves;
         m_runtime_user_settings = previous_settings;
         restore_project_mounts();
@@ -930,6 +942,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_shutdown = false;
     previous_game.reset();
     previous_profile.reset();
+    previous_preview_saves.reset();
     previous_scripts.reset();
     previous_presentation.reset();
     return core::Result<void, core::Diagnostics>::success();
@@ -2461,6 +2474,8 @@ void GameHost::shutdown() noexcept
         m_profile_repository.reset();
         m_save_slots = m_fallback_save_slots;
     }
+    m_preview_save_slots.reset();
+    m_save_slots = m_fallback_save_slots;
     m_backend_reset_active = false;
     m_dependencies.host_values.host_suspended = false;
     m_lifecycle_state = LoadedGameLifecycleState::Empty;
@@ -2574,6 +2589,37 @@ void GameHost::deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> 
         if (const auto* notification = std::get_if<runtime::NotificationEvent>(&event))
             m_dependencies.runtime_ui.set_runtime_notification(notification->message);
     }
+}
+
+core::Diagnostics GameHost::seed_preview_profile(const core::ProfileStateSeed& seed)
+{
+    if (!m_ephemeral_preview || !m_running_game || m_dispatch_active || m_backend_reset_active ||
+        mandatory_assets_pending())
+        return one({.code = "preview.profile_unavailable",
+                    .message = "Profile seeding requires a settled isolated preview."});
+    auto diagnostics = m_running_game->session().seed_profile_state(seed);
+    if (diagnostics.empty())
+        refresh_profile_projection();
+    return diagnostics;
+}
+
+core::Diagnostics GameHost::set_preview_rollback_enabled(bool enabled)
+{
+    if (!m_ephemeral_preview || !m_running_game || m_dispatch_active || m_backend_reset_active ||
+        mandatory_assets_pending())
+        return one({.code = "preview.rollback_unavailable",
+                    .message = "Rollback capture requires a settled isolated preview."});
+    if (enabled && !m_running_game->package().project().settings().rollback.enabled)
+        return one({.code = "preview.rollback_policy_disabled",
+                    .message = "The Project disables Rollback."});
+    m_running_game->set_rollback_capture_enabled(enabled);
+    if (m_runtime_publication) {
+        m_running_game->session().project_rollback_availability(m_runtime_publication->gameplay_ui);
+        (void)m_dependencies.runtime_ui.apply_gameplay_ui_values(RuntimeUiGameplayValues{
+            m_runtime_publication->revision.number(), m_runtime_publication->gameplay_ui,
+            m_running_game->startup_context()});
+    }
+    return {};
 }
 
 void GameHost::refresh_profile_projection()

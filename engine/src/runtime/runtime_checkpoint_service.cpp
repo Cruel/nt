@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -22,7 +23,9 @@ namespace {
 // allocation overhead, including SSO strings (which may not allocate).
 // Saturate all arithmetic so an unrepresentable snapshot is simply oversized.
 struct AggregateField {
-    template<class T> operator T() const;
+    // Only used in requires-expressions. Provide a definition for Clang/libc++
+    // instantiations of converting constructors during aggregate detection.
+    template<class T> operator T() const { std::abort(); }
 };
 
 template<class T, std::size_t... I> consteval bool admits_fields(std::index_sequence<I...>)
@@ -96,7 +99,7 @@ public:
     }
     template<class... T> void visit(const std::variant<T...>& value)
     {
-        std::visit([this](const auto& item) { visit(item); }, value);
+        std::visit([this](const auto& item) { this->visit(item); }, value);
     }
     template<class T, std::size_t N> void visit(const std::array<T, N>& value)
     {

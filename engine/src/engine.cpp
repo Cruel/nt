@@ -569,6 +569,11 @@ Engine::Impl::Impl()
 #else
               {},
 #endif
+          .set_voice_locale =
+              [this](std::optional<std::string> locale) {
+                  return set_runtime_player_preference(
+                      core::RuntimeVoiceLocaleChange{std::move(locale)});
+              },
       }),
       m_runtime_preview(m_preview_host)
 {
@@ -2417,8 +2422,11 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
         }
     }
 
-    m_game_host.bind_save_slots(engine_config.save_slot_store ? *engine_config.save_slot_store
-                                                              : m_typed_saves);
+    if (m_preview_widget)
+        m_game_host.enable_ephemeral_preview();
+    m_game_host.bind_save_slots(!m_preview_widget && engine_config.save_slot_store
+                                    ? *engine_config.save_slot_store
+                                    : m_typed_saves);
     m_game_host.bind_profile_storage(engine_config.profile_storage);
     const std::string compiled_project = engine_config.compiled_project;
     const bool load_title_screen = engine_config.load_title_screen;

@@ -6568,6 +6568,90 @@ decode_editor_playback_text(std::string_view text, const EditorRuntimeProtocolLi
     return decode_editor_playback(*document.value_if(), limits);
 }
 
+Result<PreviewPlayerRequest, Diagnostics>
+decode_preview_player_request_text(std::string_view text, const EditorRuntimeProtocolLimits& limits)
+{
+    using Reply = Result<PreviewPlayerRequest, Diagnostics>;
+    auto parsed = parse_editor_protocol_document(text, limits);
+    if (!parsed)
+        return Reply::failure(std::move(parsed).error());
+    const auto& document = *parsed.value_if();
+    Diagnostics diagnostics;
+    if (!document.is_object())
+        return Reply::failure(
+            {error("editor_protocol.wrong_type", "Expected request object.", "")});
+    exact_fields(document,
+                 {"schema", "version", "sessionGeneration", "backendGeneration", "operation"},
+                 diagnostics, "");
+    const auto schema = string_field(document, "schema", diagnostics, "", limits);
+    if (!schema || *schema != preview_player_request_schema)
+        diagnostics.push_back(error("editor_protocol.unsupported_schema",
+                                    "Unsupported preview player request schema.", "/schema"));
+    const auto integer = [&](std::string_view name) {
+        const auto found = document.find(name);
+        return found == document.end() ? std::optional<std::uint64_t>{}
+                                       : nonnegative_integer(*found);
+    };
+    if (integer("version") != editor_runtime_protocol_version)
+        diagnostics.push_back(error("editor_protocol.unsupported_version",
+                                    "Unsupported preview player request version.", "/version"));
+    const auto session = integer("sessionGeneration");
+    const auto backend = integer("backendGeneration");
+    constexpr std::uint64_t max_safe_integer = 9007199254740991ULL;
+    if (!session || !*session || *session > max_safe_integer || !backend || !*backend ||
+        *backend > max_safe_integer)
+        diagnostics.push_back(
+            error("editor_protocol.invalid_value",
+                  "Expected positive safe-integer runtime and backend generations.",
+                  "/sessionGeneration"));
+    const auto operation = document.find("operation");
+    if (operation == document.end() || !operation->is_object())
+        diagnostics.push_back(
+            error("editor_protocol.wrong_type", "Expected operation object.", "/operation"));
+    if (!diagnostics.empty())
+        return Reply::failure(std::move(diagnostics));
+    const auto type = string_field(*operation, "type", diagnostics, "/operation", limits);
+    PreviewPlayerOperation decoded;
+    if (type && *type == "preview.profile.seed") {
+        decoded = decode_profile_seed(*operation, diagnostics, "/operation", limits);
+    } else if (type && *type == "preview.profile.reset") {
+        exact_fields(*operation, {"type"}, diagnostics, "/operation");
+        decoded = PreviewProfileReset{};
+    } else if (type && *type == "preview.settings.setVoiceLocale") {
+        exact_fields(*operation, {"type", "locale"}, diagnostics, "/operation");
+        const auto locale = operation->find("locale");
+        if (locale == operation->end())
+            diagnostics.push_back(error("editor_protocol.missing_field",
+                                        "Voice locale is required.", "/operation/locale"));
+        else if (locale->is_null())
+            decoded = TypedPlaybackVoiceLocaleInput{};
+        else if (auto tag = string_field(*operation, "locale", diagnostics, "/operation", limits)) {
+            if (tag->empty())
+                diagnostics.push_back(error("editor_protocol.invalid_value",
+                                            "Voice locale cannot be empty.", "/operation/locale"));
+            else
+                decoded = TypedPlaybackVoiceLocaleInput{std::move(*tag)};
+        }
+    } else if (type && *type == "preview.rollback.inspect") {
+        exact_fields(*operation, {"type"}, diagnostics, "/operation");
+        decoded = PreviewRollbackInspect{};
+    } else if (type && *type == "preview.rollback.setEnabled") {
+        exact_fields(*operation, {"type", "enabled"}, diagnostics, "/operation");
+        const auto enabled = operation->find("enabled");
+        if (enabled == operation->end() || !enabled->is_boolean())
+            diagnostics.push_back(error("editor_protocol.wrong_type", "Expected enabled boolean.",
+                                        "/operation/enabled"));
+        else
+            decoded = PreviewRollbackSetEnabled{enabled->get<bool>()};
+    } else {
+        diagnostics.push_back(error("editor_protocol.invalid_input_type",
+                                    "Unknown preview player operation.", "/operation/type"));
+    }
+    if (!diagnostics.empty())
+        return Reply::failure(std::move(diagnostics));
+    return Reply::success({*session, *backend, std::move(decoded)});
+}
+
 nlohmann::json
 encode_editor_playback_report(std::string_view id,
                               const std::vector<TypedPlaybackStepReport>& steps,

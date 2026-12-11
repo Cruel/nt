@@ -1,3 +1,4 @@
+import { PreviewPlayerControls } from './PreviewPlayerControls';
 import { useAssetProfilerStore } from '@/asset-profiler/asset-profiler-store';
 import { localizationTrackingFingerprint } from '../../../shared/localization-source-tracking';
 import { useAssetProfilerPolling } from '@/asset-profiler/use-asset-profiler-polling';
@@ -2624,6 +2625,8 @@ function CheckpointStatusIndicator({ snapshot }: { snapshot: RuntimeDebugSnapsho
 
 function FullGamePreviewTransportBar({
   context,
+  playerSupported,
+  playerGeneration,
   compiledProjectState,
   project,
   snapshot,
@@ -2635,6 +2638,8 @@ function FullGamePreviewTransportBar({
   onAssetMemoryChange,
 }: {
   context: EnginePreviewControlsContext;
+  playerSupported: boolean;
+  playerGeneration: string;
   compiledProjectState: FullGamePreviewCompiledProjectState;
   project: AuthoringProject | null;
   snapshot: RuntimeDebugSnapshot | null;
@@ -2701,6 +2706,16 @@ function FullGamePreviewTransportBar({
         <FastForward className="h-4 w-4" />
         Fast-forward
       </Button>
+      {playerSupported && project && (
+        <PreviewPlayerControls
+          key={playerGeneration}
+          controller={context.controller}
+          project={project}
+          disabled={
+            runtimeDisabled || currentRuntimeBlocked || compiledProjectState.freshness !== 'fresh'
+          }
+        />
+      )}
       <div className="ml-auto flex min-w-0 items-center gap-1">
         <RuntimeEntityButton
           entity={snapshot?.currentEntity}
@@ -3533,6 +3548,8 @@ export function FullGamePreviewEditor({
               return (
                 <FullGamePreviewTransportBar
                   context={context}
+                  playerSupported={previewCapabilities.includes('preview-player-v1')}
+                  playerGeneration={`${projectSessionId}:${previewReadyGeneration}:${compiledProjectState.loadedSourceFingerprint}`}
                   compiledProjectState={compiledProjectState}
                   project={project}
                   snapshot={state.snapshot}

@@ -1865,3 +1865,57 @@ TEST_CASE("typed debug snapshot exposes checkpoint readiness without a safety ov
     CHECK(encoded["thumbnailAvailable"] == true);
     CHECK_FALSE(encoded.contains("forceCapture"));
 }
+
+TEST_CASE("Preview player V1 admits canonical seeds and rejects stale-shaped operands",
+          "[editor-protocol][preview-player]")
+{
+    auto request = nlohmann::json::parse(R"({
+        "schema":"noveltea.editor.preview-player-request","version":1,
+        "sessionGeneration":2,"backendGeneration":3,
+        "operation":{"type":"preview.profile.seed","unlocks":["ending"],
+          "properties":{"visits":2},"seen":[{"kind":"scene-choice","recordId":"opening",
+            "stepId":"choice","optionId":"yes"}]}
+    })");
+    auto decoded = decode_preview_player_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK(decoded.value().session_generation == 2);
+    CHECK(decoded.value().backend_generation == 3);
+    const auto& seed = std::get<ProfileStateSeed>(decoded.value().operation);
+    REQUIRE(seed.seen.size() == 1);
+    CHECK(std::holds_alternative<SeenSceneChoice>(seed.seen.front()));
+    SECTION("Legacy item ID is rejected") { request["operation"]["seen"][0]["itemId"] = "yes"; }
+    SECTION("Zero generation is rejected") { request["sessionGeneration"] = 0; }
+    SECTION("Unsafe generation is rejected") { request["backendGeneration"] = 9007199254740992ULL; }
+    SECTION("Unknown version is rejected") { request["version"] = 2; }
+    SECTION("Unknown envelope member is rejected") { request["extra"] = false; }
+    CHECK_FALSE(decode_preview_player_request_text(request.dump()));
+}
+
+TEST_CASE("Preview player V1 strictly admits reset voice and rollback operations",
+          "[editor-protocol][preview-player]")
+{
+    nlohmann::json request{{"schema", preview_player_request_schema},
+                           {"version", 1},
+                           {"sessionGeneration", 1},
+                           {"backendGeneration", 2}};
+    request["operation"] = {{"type", "preview.profile.reset"}};
+    REQUIRE(decode_preview_player_request_text(request.dump()));
+    request["operation"] = {{"type", "preview.settings.setVoiceLocale"}, {"locale", nullptr}};
+    auto decoded = decode_preview_player_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK_FALSE(std::get<TypedPlaybackVoiceLocaleInput>(decoded.value().operation).locale);
+    request["operation"]["locale"] = "ja";
+    decoded = decode_preview_player_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK(std::get<TypedPlaybackVoiceLocaleInput>(decoded.value().operation).locale == "ja");
+    request["operation"].erase("locale");
+    CHECK_FALSE(decode_preview_player_request_text(request.dump()));
+    request["operation"] = {{"type", "preview.rollback.inspect"}};
+    REQUIRE(decode_preview_player_request_text(request.dump()));
+    request["operation"] = {{"type", "preview.rollback.setEnabled"}, {"enabled", false}};
+    decoded = decode_preview_player_request_text(request.dump());
+    REQUIRE(decoded);
+    CHECK_FALSE(std::get<PreviewRollbackSetEnabled>(decoded.value().operation).enabled);
+    request["operation"]["enabled"] = "false";
+    CHECK_FALSE(decode_preview_player_request_text(request.dump()));
+}

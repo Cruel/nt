@@ -101,6 +101,25 @@ struct TypedPlaybackStepReport {
     std::optional<std::size_t> steps_applied = std::nullopt;
 };
 
+// V1 preview player operations are separate from authored playback inputs.
+struct PreviewProfileReset {};
+struct PreviewRollbackInspect {};
+struct PreviewRollbackSetEnabled {
+    bool enabled = false;
+};
+using PreviewPlayerOperation =
+    std::variant<ProfileStateSeed, PreviewProfileReset, TypedPlaybackVoiceLocaleInput,
+                 PreviewRollbackInspect, PreviewRollbackSetEnabled>;
+struct PreviewPlayerRequest {
+    std::uint64_t session_generation = 0;
+    std::uint64_t backend_generation = 0;
+    PreviewPlayerOperation operation;
+};
+
+[[nodiscard]] Result<PreviewPlayerRequest, Diagnostics>
+decode_preview_player_request_text(std::string_view text,
+                                   const EditorRuntimeProtocolLimits& limits = {});
+
 [[nodiscard]] Result<RuntimeInputMessage, Diagnostics>
 decode_editor_runtime_input(const nlohmann::json& document,
                             const EditorRuntimeProtocolLimits& limits = {});
