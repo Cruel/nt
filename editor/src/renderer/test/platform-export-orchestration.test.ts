@@ -570,6 +570,11 @@ describe('platform export main-process trust boundary', () => {
     const project = exportableProject();
     const preparation = await prepared(project);
     const templateToken = installLinuxTemplate(root, ['essl-300']);
+    const native = {
+      compiledProjectFeatures: vi.fn(async () => []),
+      compileShaders: vi.fn(),
+      exportPackage: vi.fn(),
+    };
 
     const result = await exportProjectToPlatform(
       {
@@ -584,7 +589,7 @@ describe('platform export main-process trust boundary', () => {
         preparedRuntimeArtifact: preparation.runtime,
       },
       undefined,
-      undefined,
+      native,
       undefined,
       undefined,
       undefined,
@@ -598,6 +603,10 @@ describe('platform export main-process trust boundary', () => {
         path: '/template/shaderVariants',
       }),
     );
+    expect(native.compiledProjectFeatures).toHaveBeenCalledWith(
+      preparation.runtime.compiledProject,
+    );
+    expect(native.exportPackage).not.toHaveBeenCalled();
   });
 
   it('keeps an existing adjacent package untouched when export fails', async () => {

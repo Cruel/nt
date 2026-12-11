@@ -336,9 +336,11 @@ describe('compact schema reference', () => {
     expect(layouts).toContain(
       'Layout input defaultValue must match the declared type and nullability.',
     );
-    expect(layouts).toContain('Every State Shape defaultValue must recursively match');
+    expect(common).toContain('Every State Shape defaultValue must recursively match');
+    expect(layouts).toContain('LayoutStateShape');
 
     const project = files['project.md']!;
+    expect(project).toContain('LayoutStateShape');
     expect(project).toContain('worldRasterPolicy: "capped" | "native"');
     expect(project).toContain('width: integer >= 1');
     expect(project).toContain(

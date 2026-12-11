@@ -201,6 +201,7 @@ describe('workbench dirty state', () => {
         '/bootstrapModule',
         '/entrypoint',
         '/export/assetMemoryPolicies',
+        '/inputActions',
         '/prefetchHints',
         '/profileProperties',
         '/profiles',

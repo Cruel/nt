@@ -113,11 +113,22 @@ following the immediate-native-field migrations in #603–#606. Its machine-read
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **68 modules and 1,419 JSX callback
+callback. The inventory currently covers **80 modules and 1,604 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,419 distinct native mutations. The Stage focused-document failure callback
+1,604 distinct native mutations. The Stage focused-document failure callback
 retires a released speculative sample; it issues no Project mutation.
+
+Phase 5A (#766) adds Dialogue Window and seen identity fields, Scene Rollback
+barriers, typed Profile declarations, Input Action bindings, Rollback settings,
+Voice locale declarations, and authored Test seed/history fields. Their accepted
+record and Project edits are native commands (S); local new-ID and JSON drafts,
+selection, invalid intermediate JSON and popover state (O) do not independently
+mutate the Project. Preview Player controls are runtime-only (O): inspect,
+seed, reset and settings commands target the admitted ephemeral preview
+generation, not an authored Save unit. Evidence is in the Dialogue, Scene,
+Project Settings, Localization, Tests editor and Preview Player controls
+regression tests, including undo/redo for accepted authored changes.
 
 The Play runtime startup recovery adds one non-content (`O`) Retry Play preparation
 button to `preview/FullGamePreviewEditor.tsx` (`onClick`: 34 → 35). It only

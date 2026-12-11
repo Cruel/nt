@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { authoringProjectSchema } from './authoring-project';
 import { authoringLocalizationSchema, namedMessageKeySchema } from './authoring-localization';
 import { authoringRecordSchemas } from './authoring-records';
-import { layoutAssetRefSchema, layoutPersistableValueSchema } from './authoring-layouts';
+import {
+  layoutAssetRefSchema,
+  layoutPersistableValueSchema,
+  layoutStateShapeSchema,
+} from './authoring-layouts';
 import { interactableLocationSchema } from './authoring-interactables';
 import { entityIdSchema, jsonValueSchema, layoutContractIdSchema } from './authoring-common';
 import { visualSchema } from './authoring-animations';
@@ -206,6 +210,7 @@ const sharedReferenceSchemaSources = {
   GameplayCommand: gameplayCommandSchema,
   InteractableLocation: interactableLocationSchema,
   LayoutPersistableValue: layoutPersistableValueSchema,
+  LayoutStateShape: layoutStateShapeSchema,
   LuaDependencyTarget: luaExplicitDependencyTargetSchema,
   LuaExplicitDependencies: luaExplicitDependenciesSchema,
   ShaderUniformValue: shaderUniformValueSchema,

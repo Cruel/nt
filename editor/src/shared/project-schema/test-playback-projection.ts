@@ -88,9 +88,17 @@ function buildTypedExpectation(expectation: TestExpectationData): Record<string,
   if (expectation.type === 'expect-rollback-available')
     return { ...base, ...expectation.rollbackAvailable };
   if (expectation.type === 'expect-profile-unlocked')
-    return { ...base, unlockId: expectation.profileUnlocked.id, unlocked: expectation.profileUnlocked.unlocked };
+    return {
+      ...base,
+      unlockId: expectation.profileUnlocked.id,
+      unlocked: expectation.profileUnlocked.unlocked,
+    };
   if (expectation.type === 'expect-profile-property')
-    return { ...base, propertyId: expectation.profileProperty.id, value: expectation.profileProperty.value };
+    return {
+      ...base,
+      propertyId: expectation.profileProperty.id,
+      value: expectation.profileProperty.value,
+    };
   if (expectation.type === 'expect-seen') return { ...base, ...expectation.seenContent };
   return { ...base, ...expectation.diagnostic };
 }

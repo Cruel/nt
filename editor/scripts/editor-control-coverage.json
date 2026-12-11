@@ -228,8 +228,8 @@
       "onClick": 9
     },
     "dialogues/DialogueEditor.tsx": {
-      "onChange": 49,
-      "onCheckedChange": 19,
+      "onChange": 53,
+      "onCheckedChange": 21,
       "onClick": 29,
       "onCommit": 4,
       "onConnectBlocks": 1,
@@ -243,6 +243,11 @@
       "onNodeClick": 1,
       "onNodeDragStop": 1,
       "onViewportChange": 1
+    },
+    "dialogues/DialogueWindowFields.tsx": {
+      "onBlur": 1,
+      "onChange": 5,
+      "onCheckedChange": 1
     },
     "interactables/InteractableEditor.tsx": {
       "onAtomicRename": 1,
@@ -285,9 +290,9 @@
     },
     "localization/LocalizationEditor.tsx": {
       "onBlur": 11,
-      "onChange": 9,
+      "onChange": 10,
       "onCheckedChange": 2,
-      "onClick": 34,
+      "onClick": 37,
       "onValueChange": 12
     },
     "localization/VirtualTranslationList.tsx": {},
@@ -350,6 +355,12 @@
       "onUndoLast": 1,
       "onValueChange": 1
     },
+    "preview/PreviewPlayerControls.tsx": {
+      "onChange": 5,
+      "onCheckedChange": 1,
+      "onClick": 4,
+      "onOpenChange": 1
+    },
     "preview/RmlUiDebuggerControls.tsx": {
       "onCheckedChange": 1,
       "onValueChange": 1
@@ -367,13 +378,19 @@
     "project/PlatformExportEditor.tsx": {
       "onOpenChange": 1
     },
+    "project/PlayerLoopSettingsEditors.tsx": {
+      "onAdd": 3,
+      "onChange": 7,
+      "onCheckedChange": 2,
+      "onClick": 4
+    },
     "project/ProjectSettingsEditor.tsx": {
-      "onBlur": 2,
+      "onBlur": 5,
       "onCategoryChange": 1,
       "onChange": 24,
-      "onCheckedChange": 4,
-      "onClick": 23,
-      "onCommit": 8,
+      "onCheckedChange": 5,
+      "onClick": 24,
+      "onCommit": 10,
       "onKeyDown": 1,
       "onOpenChange": 5,
       "onSelect": 3,
@@ -447,8 +464,8 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 66,
-      "onCheckedChange": 15,
+      "onChange": 68,
+      "onCheckedChange": 16,
       "onClick": 22,
       "onCommit": 5,
       "onValueChange": 68
@@ -565,12 +582,28 @@
       "onChange": 6,
       "onValueChange": 1
     },
+    "SeenTrackingFields.tsx": {
+      "onChange": 1,
+      "onValueChange": 1
+    },
+    "StateShapeFields.tsx": {
+      "onBlur": 1,
+      "onChange": 6,
+      "onCheckedChange": 3,
+      "onClick": 2
+    },
+    "tests/ProfileTestFields.tsx": {
+      "onBlur": 1,
+      "onChange": 14,
+      "onCheckedChange": 5,
+      "onClick": 3
+    },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4
     },
     "tests/TestsEditor.tsx": {
       "onBlur": 1,
-      "onChange": 35,
+      "onChange": 37,
       "onCheckedChange": 3,
       "onClick": 12,
       "onCommit": 3,

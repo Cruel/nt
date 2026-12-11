@@ -88,7 +88,9 @@ describe('authoring tests schema', () => {
     expect(validateTestData(project, 'seen', record)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ path: '/tests/seen/data/steps/0/setProfileState/seen/0' }),
-        expect.objectContaining({ path: '/tests/seen/data/steps/0/expectations/0/seenContent/target' }),
+        expect.objectContaining({
+          path: '/tests/seen/data/steps/0/expectations/0/seenContent/target',
+        }),
       ]),
     );
   });

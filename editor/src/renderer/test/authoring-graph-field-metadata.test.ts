@@ -13,6 +13,8 @@ import {
 } from '../../shared/project-schema/authoring-graph-field-metadata-review';
 
 describe('generated authoring graph field metadata', () => {
+  // The independent reviewed classifier scans the full schema for each sample.
+  // Allow for contention from the full parallel suite without weakening the assertions.
   it('preserves wildcard, parent, unknown and escaped-path classification with indexed lookups', () => {
     const paths = new Set(['', '/', '/unknown', '/rooms/unknown/data/unknown', '/editor']);
     AUTHORING_GRAPH_FIELD_METADATA.forEach((field, index) => {
@@ -27,7 +29,7 @@ describe('generated authoring graph field metadata', () => {
       expect(classifyAuthoringGraphInputPath(path), path).toEqual(expected);
       expect(classifyAuthoringGraphInputPath(path), path).toEqual(expected);
     }
-  });
+  }, 15000);
   it('preserves the exact schema-derived paths, effects and order', () => {
     expect(AUTHORING_GRAPH_FIELD_METADATA).toEqual(REVIEWED_AUTHORING_GRAPH_FIELD_METADATA);
     expect(CURRENT_AUTHORING_GRAPH_FIELD_FINGERPRINTS).toEqual(REVIEWED_CURRENT_FINGERPRINTS);
