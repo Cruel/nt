@@ -96,7 +96,8 @@ Collection members are exact:
 - `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`.
 - `gameplay.dialogue.window_entries[]` and `gameplay.dialogue.previous_line`: `available`,
   `sequence`, `kind` (`line` or `choice`), `is_current`, `age` (sequence distance from the newest
-  entry), `seen` (false until profile integration), `presentation_mode`, `has_speaker`,
+  entry), `seen` (live active-profile membership of the entry's authored identity, including
+  explicit seen keys; false for untracked entries or no profile), `presentation_mode`, `has_speaker`,
   `speaker_id`, `meta` (recursive read-only object), and `body_rml`. Only the current revealing
   entry uses ActiveText; its static body is empty. Other bodies use the same sanitized static RML
   as Text Log. The previous line is unavailable after a restore or explicit clear.

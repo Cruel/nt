@@ -2553,6 +2553,7 @@ void GameHost::refresh_profile_projection()
         .seen_count = state.seen().size(),
         .pending_durable_flush =
             m_profile_repository && m_profile_repository->pending_durable_flush(),
+        .seen_content = state.seen(),
     };
     for (const auto& [id, definition] : project.profile_declarations().unlocks)
         view.unlocks.push_back({id, definition.kind, text(definition.title),

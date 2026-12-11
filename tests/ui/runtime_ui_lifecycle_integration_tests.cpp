@@ -3339,7 +3339,9 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     <span id="tone">{{ gameplay.dialogue.window_entries[0].meta.tone }}</span>
     <span id="nested">{{ gameplay.dialogue.window_entries[0].meta.nested.count }}</span>
     <span id="array">{{ gameplay.dialogue.window_entries[0].meta.values[1] }}</span>
-    <span id="seen">{{ gameplay.dialogue.window_entries[0].seen }}</span>
+    <span id="seen">{{ gameplay.dialogue.window_entries[0].seen ? 'true' : 'false' }}</span>
+    <span id="current-seen">{{ gameplay.dialogue.window_entries[1].seen ? 'true' : 'false' }}</span>
+    <span id="previous-seen">{{ gameplay.dialogue.previous_line.seen ? 'true' : 'false' }}</span>
     <span id="age">{{ gameplay.dialogue.window_entries[0].age }}</span>
     <div id="previous" data-rml="gameplay.dialogue.previous_line.body_rml"></div>
     <div id="retained" data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
@@ -3373,6 +3375,7 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     auto current = retained;
     current.sequence = 2;
     current.item_id = "second";
+    current.seen_key = "shared";
     current.markup = core::TextMarkup::Plain;
     current.raw_text = "Second";
     values.view.dialogue = core::DialogueView{
@@ -3399,6 +3402,27 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     CHECK(inner("nested") == "3");
     CHECK(inner("array") == "5");
     CHECK(inner("age") == "1");
+    CHECK(inner("seen") == "false");
+    CHECK(inner("current-seen") == "false");
+    RuntimeUiProfileValues profile;
+    profile.seen_content.insert(
+        core::SeenDialogueLine{dialogue, core::DialogueSegmentId::create("first").value()});
+    profile.seen_content.insert(core::SeenExplicitKey{dialogue, "shared"});
+    profile.seen_count = profile.seen_content.size();
+    ui.apply_profile_values(profile);
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "true");
+    CHECK(inner("previous-seen") == "true");
+    CHECK(inner("current-seen") == "true");
+    // The same window, restored at an older gameplay revision, uses the current profile.
+    REQUIRE(ui.replace_gameplay_ui_values(values));
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "true");
+    CHECK(inner("current-seen") == "true");
+    ui.apply_profile_values(std::nullopt);
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "false");
+    CHECK(inner("current-seen") == "false");
     CHECK(inner("current").empty());
     CHECK(inner("retained") == inner("previous"));
     CHECK(inner("retained").find("nt-active-text__run--bold") != std::string::npos);
