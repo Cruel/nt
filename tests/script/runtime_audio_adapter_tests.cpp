@@ -1125,6 +1125,7 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     backend_ptr->normalized_positions[1] = 0.42;
 
     resolver.install(project, "en", "es");
+    CHECK(adapter.voice_operation_pending(cue.id));
     CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::Voice) ==
           "project:/assets/audio/voice-es.ogg");
     CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::SoundEffect) ==
@@ -1134,6 +1135,7 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     CHECK(backend_ptr->active_voice_count() == 1);
     CHECK(backend_ptr->normalized_positions[1] == Catch::Approx(0.42));
     backend_ptr->finish_all();
+    CHECK_FALSE(adapter.voice_operation_pending(cue.id));
     auto completed = bridge.poll_audio();
     REQUIRE(completed.inputs.size() == 1);
     CHECK(std::get<core::CompleteAudioInput>(completed.inputs.front()) ==
@@ -1144,6 +1146,8 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     cue.completion.reset();
     REQUIRE(bridge.accept(cue));
     REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(adapter.voice_operation_pending(cue.id));
+    CHECK_FALSE(adapter.voice_operation_pending(core::AudioOperationId::from_number(190)));
     published_audio.run_until_idle();
     REQUIRE(bridge.flush().diagnostics.empty());
     REQUIRE(backend_ptr->last_request);
@@ -1157,7 +1161,9 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     REQUIRE(backend_ptr->last_playback);
     CHECK(backend_ptr->last_playback->bus == AudioBus::Sfx);
     CHECK(backend_ptr->active_voice_count() == 2);
+    CHECK_FALSE(adapter.voice_operation_pending(cue.id));
     bridge.terminate(core::PresentationCancellationReason::ExplicitRequest);
+    CHECK_FALSE(adapter.voice_operation_pending(core::AudioOperationId::from_number(191)));
 }
 
 TEST_CASE("locale media replacement preserves active audio operation progress and completion")

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@ struct RuntimeUiProfileValues {
     std::map<core::ProfilePropertyId, core::PersistableValue> properties;
     std::size_t seen_count = 0;
     bool pending_durable_flush = false;
+    std::set<core::SeenContentId> seen_content = {};
     bool operator==(const RuntimeUiProfileValues&) const = default;
 };
 

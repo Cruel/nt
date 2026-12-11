@@ -185,6 +185,15 @@ ActiveTextPresenter::ActiveTextPresenter(core::Diagnostics& diagnostics)
 
 ActiveTextPresenter::~ActiveTextPresenter() = default;
 
+void ActiveTextPresenter::set_reveal_speed(const core::TextRevealSpeed& speed) noexcept
+{
+    m_playback_config.instant_reveal = std::holds_alternative<core::InstantTextReveal>(speed);
+    const auto* multiplier = std::get_if<double>(&speed);
+    m_playback_config.reveal_glyphs_per_second =
+        ActiveTextPlaybackConfig{}.reveal_glyphs_per_second *
+        static_cast<float>(multiplier ? *multiplier : 1.0);
+}
+
 void ActiveTextPresenter::reset_playback() noexcept
 {
     m_playback = {};
@@ -290,7 +299,8 @@ bool ActiveTextPresenter::poll_font_requests()
 }
 
 std::optional<core::RuntimeInputMessage>
-ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float delta_seconds)
+ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float delta_seconds,
+                             bool semantic_skip, bool line_seen)
 {
     const std::string content_key = view ? active_text_content_key(*view) : std::string{};
     const auto document =
@@ -353,6 +363,8 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     if (std::exchange(m_timed_page_click_pending, false))
         input.delta_seconds = 0.0f;
     input.initial_progress = initial_progress;
+    input.semantic_skip = semantic_skip;
+    input.line_seen = line_seen;
     m_playback = update_active_text_playback(m_playback, input, m_playback_config);
     if (m_playback.page_timer_expired && m_page_index + 1u < m_page_count) {
         ++m_page_index;
@@ -369,8 +381,8 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     if (view)
         m_overall_reveal_progress =
             active_text_overall_progress(document, m_page_index, m_playback.reveal_progress);
-    if (auto reveal = dialogue_reveal_input(view, m_page_index, m_playback.reveal_progress, false,
-                                            m_shader_materials))
+    if (auto reveal = dialogue_reveal_input(view, m_page_index, m_playback.reveal_progress,
+                                            semantic_skip, m_shader_materials))
         return reveal;
     if (view && view->can_continue && !view->effective_gameplay_pause.paused &&
         m_playback.pacing_complete && m_playback.no_wait && !m_no_wait_emitted &&

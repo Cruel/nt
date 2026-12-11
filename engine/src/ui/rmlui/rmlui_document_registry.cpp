@@ -232,6 +232,7 @@ bool RmlUiDocumentRegistry::replace(const std::string& id, DocumentSource source
     replacement->Hide();
 
     auto found = m_documents.find(id);
+    const bool suppressed = found != m_documents.end() && found->second.suppression.has_value();
     std::vector<std::pair<ListenerRecord*, Rml::Element*>> rebound;
     std::string focused_element_id;
     if (found != m_documents.end()) {
@@ -276,6 +277,8 @@ bool RmlUiDocumentRegistry::replace(const std::string& id, DocumentSource source
         if (auto* focused = replacement->GetElementById(focused_element_id))
             focused->Focus();
     }
+    if (suppressed)
+        suppress(found->second);
     restore_order();
     m_host.sort_contexts();
     return true;
@@ -309,7 +312,9 @@ bool RmlUiDocumentRegistry::recreate_in_context(const std::string& id, ContextKe
         rebound.emplace_back(&listener, target);
     }
 
-    const bool visible = found->second.document->IsVisible();
+    const bool suppressed = found->second.suppression.has_value();
+    const bool visible =
+        suppressed ? found->second.suppression->visible : found->second.document->IsVisible();
     std::string focused_element_id;
     if (auto* current_context = document_context(id)) {
         if (auto* focused = current_context->GetFocusElement();
@@ -321,6 +326,7 @@ bool RmlUiDocumentRegistry::recreate_in_context(const std::string& id, ContextKe
     detach_custom_listeners(id, false);
     retire(found->second);
     found->second.document = replacement;
+    found->second.suppression.reset();
     found->second.context = context;
     attach_runtime_input(found->second);
     for (auto& [listener, target] : rebound) {
@@ -333,6 +339,8 @@ bool RmlUiDocumentRegistry::recreate_in_context(const std::string& id, ContextKe
         if (auto* focused = replacement->GetElementById(focused_element_id))
             focused->Focus();
     }
+    if (suppressed)
+        suppress(found->second);
     restore_order();
     m_host.sort_contexts();
     return true;
@@ -345,6 +353,7 @@ bool RmlUiDocumentRegistry::reload_all()
 
     struct ReloadState {
         bool visible = false;
+        bool suppressed = false;
         std::string focused_element_id;
     };
 
@@ -356,7 +365,9 @@ bool RmlUiDocumentRegistry::reload_all()
         if (found == m_documents.end() || !found->second.document)
             continue;
         auto& reload = state[id];
-        reload.visible = found->second.document->IsVisible();
+        reload.suppressed = found->second.suppression.has_value();
+        reload.visible = reload.suppressed ? found->second.suppression->visible
+                                           : found->second.document->IsVisible();
         if (auto* context = document_context(id)) {
             if (auto* focused = context->GetFocusElement();
                 focused && focused->GetOwnerDocument() == found->second.document) {
@@ -382,6 +393,7 @@ bool RmlUiDocumentRegistry::reload_all()
             record.document->Close();
         }
         record.document = nullptr;
+        record.suppression.reset();
     }
 
     bool ok = true;
@@ -398,6 +410,8 @@ bool RmlUiDocumentRegistry::reload_all()
         attach_runtime_input(found->second);
         if (const auto saved = state.find(id); saved != state.end() && saved->second.visible)
             found->second.document->Show(Rml::ModalFlag::None, Rml::FocusFlag::Keep);
+        if (const auto saved = state.find(id); saved != state.end() && saved->second.suppressed)
+            suppress(found->second);
     }
 
     for (auto& [listener_id, listener] : m_listeners) {
@@ -468,20 +482,68 @@ void RmlUiDocumentRegistry::clear()
 
 bool RmlUiDocumentRegistry::show(const std::string& id)
 {
-    auto* value = document(id);
-    if (!value)
+    const auto found = m_documents.find(id);
+    if (found == m_documents.end() || !found->second.document)
         return false;
-    value->Show();
+    auto& record = found->second;
+    const bool suppressed = record.suppression.has_value();
+    if (suppressed)
+        unsuppress(record);
+    record.document->Show();
+    if (suppressed)
+        suppress(record);
     return true;
 }
 
 bool RmlUiDocumentRegistry::hide(const std::string& id)
 {
-    auto* value = document(id);
-    if (!value)
+    const auto found = m_documents.find(id);
+    if (found == m_documents.end() || !found->second.document)
         return false;
-    value->Hide();
+    auto& record = found->second;
+    const bool suppressed = record.suppression.has_value();
+    if (suppressed)
+        unsuppress(record);
+    record.document->Hide();
+    if (suppressed)
+        suppress(record);
     return true;
+}
+
+void RmlUiDocumentRegistry::suppress(DocumentRecord& record)
+{
+    if (!record.document || record.suppression)
+        return;
+    auto& document = *record.document;
+    const auto* display = document.GetLocalProperty(Rml::PropertyId::Display);
+    record.suppression = DocumentRecord::Suppression{
+        display ? std::optional{*display} : std::nullopt, document.IsVisible()};
+    document.SetProperty(Rml::PropertyId::Display, Rml::Property(Rml::Style::Display::None));
+    document.UpdateDocument();
+}
+
+void RmlUiDocumentRegistry::unsuppress(DocumentRecord& record)
+{
+    if (!record.document || !record.suppression)
+        return;
+    auto& document = *record.document;
+    if (record.suppression->display)
+        document.SetProperty(Rml::PropertyId::Display, *record.suppression->display);
+    else
+        document.RemoveProperty(Rml::PropertyId::Display);
+    record.suppression.reset();
+    document.UpdateDocument();
+}
+
+void RmlUiDocumentRegistry::set_suppressed(const std::string& id, bool suppressed)
+{
+    const auto found = m_documents.find(id);
+    if (found == m_documents.end())
+        return;
+    if (suppressed)
+        suppress(found->second);
+    else
+        unsuppress(found->second);
 }
 
 bool RmlUiDocumentRegistry::set_opacity(const std::string& id, float opacity)

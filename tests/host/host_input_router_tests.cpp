@@ -1,4 +1,5 @@
 #include "host/host_input_router.hpp"
+#include "host/vn_playback_controller.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <SDL3/SDL_events.h>
@@ -924,6 +925,169 @@ TEST_CASE("HostInputRouter gives Hide UI Shell and Modal Back priority over Runt
               std::vector<HostInputActionEvent>{{expected, false, mode}});
     }
     CHECK(ui_calls == 0);
+}
+
+TEST_CASE("HostInputRouter consumes the entire input sequence that restores hidden gameplay UI",
+          "[input-actions]")
+{
+    using Kind = NormalizedHostEventKind;
+    const auto catalog = core::builtin_input_actions();
+    auto preferences = core::RuntimeUserSettings::defaults().preferences();
+    preferences.touch_gestures_enabled = false;
+    const auto settings =
+        core::RuntimeUserSettings::defaults().with_preferences(preferences).value();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::HiddenUi, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    int ui_calls = 0;
+    auto consumers = passive_consumers(nullptr, &ui_calls);
+    const auto send = [&](NormalizedHostEvent event) {
+        auto result = router.route(event, context, consumers);
+        CHECK_FALSE(result.route_diagnostics.gameplay_admitted);
+        CHECK_FALSE(result.route_diagnostics.controller_input_admitted);
+        return result;
+    };
+    SECTION("mouse press restores UI but its release cannot hit newly visible controls")
+    {
+        NormalizedHostEvent event{.kind = Kind::MouseButtonDown,
+                                  .mouse_button = SDL_BUTTON_LEFT,
+                                  .host_position = {500, 500},
+                                  .has_host_position = true};
+        CHECK(send(event).input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::HiddenUi}});
+        context.actions.mode = HostActionMode::VN;
+        event.kind = Kind::MouseButtonUp;
+        CHECK(send(event).input_actions.empty());
+    }
+    SECTION("touch tap restores UI even when VN gestures are disabled")
+    {
+        NormalizedHostEvent event{.kind = Kind::TouchDown,
+                                  .touch_id = 1,
+                                  .host_position = {500, 500},
+                                  .has_host_position = true};
+        CHECK(send(event).input_actions.empty());
+        event.kind = Kind::TouchUp;
+        CHECK(send(event).input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::HiddenUi}});
+    }
+    CHECK(ui_calls == 0);
+}
+
+TEST_CASE("VN auto advance waits for the current occurrence's reveal and voice", "[vn-playback]")
+{
+    using namespace std::chrono_literals;
+    VnPlaybackController controller;
+    core::RuntimePlayerPreferences preferences;
+    preferences.auto_advance_delay_ms = 500;
+    VnPlaybackFrame frame{.context = VnPlaybackContext::Text,
+                          .generation = 1,
+                          .line = VnLineOccurrence{1, 10, "en"},
+                          .seen = true};
+    controller.observe(frame, preferences);
+    controller.toggle_auto();
+    CHECK_FALSE(controller.should_continue(frame, preferences, false, 1s));
+    frame.voice_pending = true;
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    preferences.voice_locale = "ja";
+    controller.observe(frame, preferences);
+    CHECK(controller.auto_active());
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    frame.voice_pending = false;
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+    CHECK(controller.should_continue(frame, preferences, true, 1ms));
+
+    SECTION("a replaced wait rejects an old timer even for the same authored line")
+    {
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 0ms));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+        const auto stale = frame;
+        frame.line->wait = 11;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.should_continue(stale, preferences, true, 1s));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+        CHECK_FALSE(controller.should_continue(stale, preferences, true, 1s));
+        CHECK(controller.should_continue(frame, preferences, true, 1ms));
+    }
+    SECTION("a locale or session replacement invalidates the delay")
+    {
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 0ms));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+        frame.line->text_locale = "fr";
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        frame.generation = frame.line->generation = 2;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        CHECK(controller.should_continue(frame, preferences, true, 500ms));
+    }
+    SECTION("manual continue and inactive contexts cancel Auto")
+    {
+        controller.manual_continue();
+        CHECK_FALSE(controller.auto_active());
+        controller.toggle_auto();
+        frame.context = VnPlaybackContext::Choice;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.auto_active());
+        controller.toggle_auto();
+        frame.context = VnPlaybackContext::Inactive;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.auto_active());
+    }
+}
+
+TEST_CASE("VN skip respects seen policy, held release, and accepted choice selection",
+          "[vn-playback]")
+{
+    using namespace std::chrono_literals;
+    VnPlaybackController controller;
+    core::RuntimePlayerPreferences preferences;
+    VnPlaybackFrame frame{.context = VnPlaybackContext::Text,
+                          .generation = 1,
+                          .line = VnLineOccurrence{1, 1, "en"},
+                          .seen = true};
+    controller.observe(frame, preferences);
+    controller.hold_skip(true);
+    CHECK(controller.skip_active());
+    CHECK(controller.should_continue(frame, preferences, true, 0ms));
+    controller.hold_skip(false);
+    CHECK_FALSE(controller.skip_active());
+    controller.hold_skip(true);
+    frame.seen = false;
+    controller.observe(frame, preferences);
+    CHECK_FALSE(controller.skip_active());
+    preferences.skip_unseen = true;
+    controller.observe(frame, preferences);
+    CHECK(controller.skip_active());
+    CHECK_FALSE(controller.should_continue(frame, preferences, false, 1s));
+    controller.hold_skip(false);
+    controller.toggle_skip();
+    CHECK(controller.skip_active());
+    preferences.skip_after_choices = true;
+    frame.context = VnPlaybackContext::Choice;
+    frame.line.reset();
+    controller.observe(frame, preferences);
+    CHECK_FALSE(controller.skip_active());
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    frame.context = VnPlaybackContext::Text;
+    frame.line = VnLineOccurrence{1, 2, "en"};
+    SECTION("accepted manual selection resumes toggle skip")
+    {
+        ++frame.accepted_choices;
+        controller.observe(frame, preferences);
+        CHECK(controller.skip_active());
+        frame.context = VnPlaybackContext::Inactive;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.skip_active());
+    }
+    SECTION("leaving a choice without selection never resumes toggle skip")
+    {
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.skip_active());
+    }
 }
 
 TEST_CASE("HostInputRouter binding capture consumes keys before Shell navigation",

@@ -4,6 +4,7 @@
 #include "host/project_audio_asset_resolver.hpp"
 #include "host/runtime_host_contracts.hpp"
 #include "host/runtime_ui_host.hpp"
+#include "host/vn_playback_controller.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/audio/audio_system.hpp"
@@ -212,6 +213,7 @@ public:
     {
         return m_session_generation;
     }
+    [[nodiscard]] VnPlaybackFrame vn_playback_frame() const;
     [[nodiscard]] bool accepts(GameSessionGeneration generation) const noexcept
     {
         return generation == m_session_generation;
@@ -426,6 +428,7 @@ private:
     presentation::RuntimeSystemLayouts m_system_layouts;
 
     std::optional<runtime::RuntimePublication> m_runtime_publication;
+    std::uint64_t m_accepted_vn_choices = 0;
 #if !defined(NDEBUG)
     struct SmokeDialogueAdvance {
         core::AdvanceDialogueRevealInput input;

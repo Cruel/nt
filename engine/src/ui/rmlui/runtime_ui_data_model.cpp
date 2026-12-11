@@ -598,6 +598,7 @@ struct DialogueWindowEntryProjection {
     bool is_current = false;
     std::uint64_t age = 0;
     bool seen = false;
+    std::optional<core::SeenContentId> seen_identity;
     std::string presentation_mode;
     bool has_speaker = false;
     std::string speaker_id;
@@ -790,6 +791,10 @@ struct TextLogProjection {
 
 struct GameplayProjection {
     bool available = false;
+    bool ui_hidden = false;
+    bool auto_advance_active = false;
+    bool skip_active = false;
+    bool current_line_seen = false;
     std::string mode;
     std::string title;
     std::string notification;
@@ -806,6 +811,12 @@ struct GameplayProjection {
     CommandBuilderProjection command_builder;
     TextLogProjection text_log;
     bool get_available() { return available; }
+    bool get_ui_hidden() { return ui_hidden; }
+    bool get_auto_advance_active() { return auto_advance_active; }
+    bool get_skip_active() { return skip_active; }
+    bool get_current_line_seen() { return current_line_seen; }
+    bool get_can_rollback() { return text_log.can_rollback; }
+    bool get_can_rollforward() { return text_log.can_rollforward; }
     std::string get_mode() { return mode; }
     std::string get_title() { return title; }
     std::string get_notification() { return notification; }
@@ -1090,6 +1101,7 @@ struct RuntimeUiDataModel::Impl {
     RuntimeUiActionGateway& gateway;
     RuntimeUiDataModel::PresentationParentResolver presentation_parent_resolver;
     Projection projection;
+    std::set<core::SeenContentId> seen_content;
     std::vector<HandleRecord> handles;
     const assets::AssetManager* license_assets = nullptr;
     RuntimeLicenseCatalog license_catalog;
@@ -1279,7 +1291,12 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots));
         ok &= register_struct<SceneProjection>(c, NT_MEMBER(SceneProjection, choices));
         ok &= register_struct<GameplayProjection>(
-            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, mode),
+            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, ui_hidden),
+            NT_MEMBER(GameplayProjection, auto_advance_active),
+            NT_MEMBER(GameplayProjection, skip_active),
+            NT_MEMBER(GameplayProjection, current_line_seen),
+            NT_MEMBER(GameplayProjection, can_rollback),
+            NT_MEMBER(GameplayProjection, can_rollforward), NT_MEMBER(GameplayProjection, mode),
             NT_MEMBER(GameplayProjection, title), NT_MEMBER(GameplayProjection, notification),
             NT_MEMBER(GameplayProjection, can_continue),
             NT_MEMBER(GameplayProjection, active_text_available),
@@ -1807,7 +1824,15 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
 {
     auto& out = m_impl->projection.gameplay;
     const auto& view = values.view;
+    const bool ui_hidden = out.ui_hidden;
+    const bool auto_active = out.auto_advance_active;
+    const bool skip_active = out.skip_active;
+    const bool line_seen = out.current_line_seen;
     out = {};
+    out.ui_hidden = ui_hidden;
+    out.auto_advance_active = auto_active;
+    out.skip_active = skip_active;
+    out.current_line_seen = line_seen;
     out.available = values.revision != 0;
     if (!out.available) {
         m_impl->dirty_all();
@@ -1853,6 +1878,20 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
             projected.kind = entry.kind == core::DialogueWindowEntryKind::Line ? "line" : "choice";
             projected.is_current = value.is_current;
             projected.age = newest >= entry.sequence ? newest - entry.sequence : 0;
+            if (entry.seen_tracking) {
+                if (entry.kind == core::DialogueWindowEntryKind::Line) {
+                    if (auto id = core::DialogueSegmentId::create(entry.item_id))
+                        projected.seen_identity = core::resolve_seen_content_id(
+                            core::SeenDialogueLine{entry.record_id, id.value()}, false,
+                            entry.seen_key);
+                } else if (auto id = core::DialogueEdgeId::create(entry.item_id)) {
+                    projected.seen_identity = core::resolve_seen_content_id(
+                        core::SeenDialogueChoice{entry.record_id, id.value()}, false,
+                        entry.seen_key);
+                }
+            }
+            projected.seen =
+                projected.seen_identity && m_impl->seen_content.contains(*projected.seen_identity);
             projected.presentation_mode = entry.presentation_mode;
             projected.has_speaker = entry.speaker.has_value();
             projected.speaker_id = entry.speaker ? entry.speaker->text() : std::string{};
@@ -2076,9 +2115,39 @@ void RuntimeUiDataModel::clear_gameplay()
     m_impl->dirty_all();
 }
 
+void RuntimeUiDataModel::set_gameplay_ui_hidden(bool hidden)
+{
+    if (m_impl->projection.gameplay.ui_hidden == hidden)
+        return;
+    m_impl->projection.gameplay.ui_hidden = hidden;
+    for (auto& record : m_impl->handles)
+        record.handle.DirtyVariable("gameplay");
+}
+
+void RuntimeUiDataModel::set_vn_playback_state(bool auto_active, bool skip_active, bool seen)
+{
+    auto& gameplay = m_impl->projection.gameplay;
+    if (gameplay.auto_advance_active == auto_active && gameplay.skip_active == skip_active &&
+        gameplay.current_line_seen == seen)
+        return;
+    gameplay.auto_advance_active = auto_active;
+    gameplay.skip_active = skip_active;
+    gameplay.current_line_seen = seen;
+    for (auto& record : m_impl->handles)
+        record.handle.DirtyVariable("gameplay");
+}
+
 void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>& values)
 {
     using Value = core::PersistableValue;
+    m_impl->seen_content = values ? values->seen_content : std::set<core::SeenContentId>{};
+    auto& dialogue = m_impl->projection.gameplay.dialogue;
+    const auto update_seen = [&](DialogueWindowEntryProjection& entry) {
+        entry.seen = entry.seen_identity && m_impl->seen_content.contains(*entry.seen_identity);
+    };
+    for (auto& entry : dialogue.window_entries)
+        update_seen(entry);
+    update_seen(dialogue.previous_line);
     Value::Object properties;
     Value::Object unlocked;
     Value::Array unlocks;
@@ -2121,8 +2190,10 @@ void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>
         {"seen_count", Value{static_cast<std::int64_t>(values ? values->seen_count : 0)}},
         {"pending_durable_flush", Value{values && values->pending_durable_flush}},
     }};
-    for (auto& record : m_impl->handles)
+    for (auto& record : m_impl->handles) {
         record.handle.DirtyVariable("profile");
+        record.handle.DirtyVariable("gameplay");
+    }
 }
 
 void RuntimeUiDataModel::set_gameplay_notification(const std::string& typed_notification,

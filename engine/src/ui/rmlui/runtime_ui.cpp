@@ -785,6 +785,7 @@ struct RuntimeUI::State {
                                       bool recapture_authored_style = false);
     void refresh_room_layout_geometries();
     void refresh_active_text_layout();
+    void refresh_gameplay_ui_suppression();
     void refresh_cursor_eligibility();
     void publish_cursor_image(host::CursorRequestSource source,
                               host::CursorAuthority::OwnerToken owner,
@@ -901,6 +902,9 @@ struct RuntimeUI::State {
     bool layout_invocation_active = false;
     std::function<bool()> layout_gameplay_admission;
     bool system_layout_documents_authoritative = false;
+    bool gameplay_ui_hidden = false;
+    host::VnPlaybackController vn_playback;
+    std::optional<host::VnLineOccurrence> presented_vn_line;
     std::string title_project;
     std::string title_subtitle;
     std::string title_start_label;
@@ -1736,6 +1740,17 @@ void RuntimeUI::State::refresh_active_text_layout()
                                                             : std::nullopt);
 }
 
+void RuntimeUI::State::refresh_gameplay_ui_suppression()
+{
+    if (!document_registry)
+        return;
+    using Role = core::compiled::SystemLayoutRole;
+    for (const auto role : {Role::GameHud, Role::Dialogue, Role::SceneText, Role::SceneChoice}) {
+        if (const auto id = system_document_id(role))
+            document_registry->set_suppressed(*id, gameplay_ui_hidden);
+    }
+}
+
 void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
 {
     Rml::Element* target = event.GetTargetElement();
@@ -1751,6 +1766,8 @@ void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
         const float x = static_cast<float>(event.GetParameter<int>("mouse_x", 0));
         const float y = static_cast<float>(event.GetParameter<int>("mouse_y", 0));
         auto activation = owner.active_text_presenter->activate(gameplay_view, x, y);
+        if (activation.consumed)
+            owner.vn_playback.manual_continue();
         if (activation.local_state_changed) {
             owner.refresh_game_hud_map();
             owner.refresh_active_text_layout();
@@ -1857,6 +1874,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
             std::make_unique<ui::rmlui::RuntimeUiActionGateway>(m_state->typed_diagnostics);
     m_state->action_gateway->set_lua_state(m_state->lua_state);
     m_state->action_gateway->bind_continue_handler([state = m_state]() -> std::optional<bool> {
+        state->vn_playback.manual_continue();
         if (!state->active_text_presenter || !state->host)
             return std::nullopt;
         auto* doc = state->active_text_document();
@@ -1902,6 +1920,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
         }
         m_state->refresh_data_model_shell();
         m_state->data_model->set_profile(m_state->profile_values);
+        m_state->data_model->set_gameplay_ui_hidden(m_state->gameplay_ui_hidden);
     }
     m_state->host->set_context_initializer(
         [model = m_state->data_model.get()](Rml::Context& context) {
@@ -2906,6 +2925,58 @@ bool RuntimeUI::activate_continue_action()
     return m_state && m_state->action_gateway && m_state->action_gateway->action_continue();
 }
 
+bool RuntimeUI::activate_rollback_action(bool forward)
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_rollback(forward);
+}
+
+bool RuntimeUI::activate_quicksave_action()
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_quicksave();
+}
+
+bool RuntimeUI::activate_quickload_action()
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_quickload();
+}
+
+bool RuntimeUI::gameplay_ui_hidden() const noexcept
+{
+    return m_state && m_state->gameplay_ui_hidden;
+}
+
+void RuntimeUI::toggle_auto_advance()
+{
+    if (m_state)
+        m_state->vn_playback.toggle_auto();
+}
+
+void RuntimeUI::toggle_skip()
+{
+    if (m_state)
+        m_state->vn_playback.toggle_skip();
+}
+
+void RuntimeUI::hold_skip(bool held)
+{
+    if (m_state)
+        m_state->vn_playback.hold_skip(held);
+}
+
+void RuntimeUI::set_gameplay_ui_hidden(bool hidden)
+{
+    if (!m_state || m_state->gameplay_ui_hidden == hidden)
+        return;
+    m_state->gameplay_ui_hidden = hidden;
+    if (hidden)
+        cancel_mouse_input();
+    m_state->refresh_gameplay_ui_suppression();
+    if (m_state->data_model)
+        m_state->data_model->set_gameplay_ui_hidden(hidden);
+    m_state->refresh_cursor_eligibility();
+    m_state->refresh_active_text_layout();
+}
+
 bool RuntimeUI::last_event_active_text_pointer_target() const noexcept
 {
     return m_state && m_state->host && m_state->host->last_event_active_text_pointer_target();
@@ -2960,6 +3031,15 @@ void RuntimeUI::resize(const PresentationMetrics& presentation)
 
 void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer)
 {
+    if (!m_state || !m_state->host)
+        return;
+    begin_frame(clocks, refresh_screen_pointer, m_state->host->user_settings().preferences());
+}
+
+void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer,
+                            const core::RuntimePlayerPreferences& preferences,
+                            const host::VnPlaybackFrame& playback)
+{
     if (m_state && m_state->cursor_authority) {
         if (m_state->pending_gameplay_cursor && m_state->pending_gameplay_cursor->request.state() !=
                                                     assets::AssetRequestState::Pending) {
@@ -3009,10 +3089,38 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
         m_state->host->begin_frame(clocks);
         const float delta_time = std::chrono::duration<float>(clocks.gameplay_delta).count();
         if (m_state->active_text_presenter) {
+            auto& controller = m_state->vn_playback;
+            auto frame = playback;
+            frame.paused = frame.paused || clocks.gameplay_paused || m_state->gameplay_ui_hidden;
+            controller.observe(frame, preferences);
+            // Repeated visits to an identical Scene step or Dialogue segment
+            // must start fresh. A locale-only update retains the semantic cursor.
+            if (frame.line && (!m_state->presented_vn_line ||
+                               frame.line->generation != m_state->presented_vn_line->generation ||
+                               frame.line->wait != m_state->presented_vn_line->wait))
+                m_state->active_text_presenter->reset_playback();
+            if (frame.line)
+                m_state->presented_vn_line = frame.line;
+            m_state->active_text_presenter->set_reveal_speed(preferences.text_reveal_speed);
+            const auto* view = m_state->action_gateway ? m_state->action_gateway->view() : nullptr;
             auto reveal_input = m_state->active_text_presenter->advance(
-                m_state->action_gateway ? m_state->action_gateway->view() : nullptr, delta_time);
-            if (reveal_input && m_state->action_gateway)
+                view, delta_time, controller.skip_active(), frame.seen);
+            if (reveal_input && m_state->action_gateway) {
+                (void)controller.should_continue(frame, preferences, false, {});
                 (void)m_state->action_gateway->dispatch_input(*reveal_input);
+            } else if (view && view->can_continue &&
+                       controller.should_continue(frame, preferences,
+                                                  m_state->active_text_presenter->page_ready(),
+                                                  clocks.gameplay_delta)) {
+                auto activation = m_state->active_text_presenter->activate_continue(view);
+                if (activation.input)
+                    (void)m_state->action_gateway->dispatch_input(*activation.input);
+            } else if (!view || !view->can_continue) {
+                (void)controller.should_continue(frame, preferences, false, {});
+            }
+            if (m_state->data_model)
+                m_state->data_model->set_vn_playback_state(controller.auto_active(),
+                                                           controller.skip_active(), frame.seen);
         }
         m_state->refresh_game_hud_map();
         m_state->host->update_contexts();
@@ -3276,8 +3384,10 @@ void RuntimeUI::set_system_layout_documents(
     if (m_state->document_registry) {
         for (const auto& [role, document_id] : m_state->system_layout_documents) {
             const auto found = next.find(role);
-            if (found == next.end() || found->second != document_id)
+            if (found == next.end() || found->second != document_id) {
                 (void)m_state->document_registry->set_runtime_input(document_id, false);
+                m_state->document_registry->set_suppressed(document_id, false);
+            }
         }
     }
 
@@ -3287,6 +3397,7 @@ void RuntimeUI::set_system_layout_documents(
         for (const auto& [_, document_id] : m_state->system_layout_documents)
             (void)m_state->document_registry->set_runtime_input(document_id, true);
     }
+    m_state->refresh_gameplay_ui_suppression();
     m_state->refresh_game_hud_map();
     m_state->refresh_text_log_map();
     m_state->refresh_active_text_layout();
@@ -3684,7 +3795,7 @@ bool RuntimeUI::reset_backend()
 
 ActiveTextLayout RuntimeUI::active_text_render_snapshot() const
 {
-    if (!m_state || !m_state->active_text_presenter ||
+    if (!m_state || m_state->gameplay_ui_hidden || !m_state->active_text_presenter ||
         !m_state->active_text_presenter->direct_render_enabled()) {
         return {};
     }
@@ -3693,7 +3804,7 @@ ActiveTextLayout RuntimeUI::active_text_render_snapshot() const
 
 bool RuntimeUI::active_text_direct_render_enabled() const
 {
-    return m_state && m_state->active_text_presenter &&
+    return m_state && !m_state->gameplay_ui_hidden && m_state->active_text_presenter &&
            m_state->active_text_presenter->direct_render_enabled();
 }
 
@@ -3799,6 +3910,8 @@ void RuntimeUI::clear_gameplay_ui_values()
 {
     if (!m_state)
         return;
+    set_gameplay_ui_hidden(false);
+    m_state->presented_vn_line.reset();
     if (m_state->active_text_presenter)
         m_state->active_text_presenter->reset_playback();
     if (m_state->action_gateway)
@@ -3875,6 +3988,10 @@ void RuntimeUI::apply_runtime_shell_view(core::RuntimeShellViewState view)
 {
     if (!m_state)
         return;
+    if (view.screen != core::RuntimeShellScreen::None) {
+        m_state->vn_playback.cancel();
+        set_gameplay_ui_hidden(false);
+    }
     m_state->runtime_shell_view = std::move(view);
     m_state->refresh_action_gateway_shell_slots();
     m_state->refresh_data_model_shell();

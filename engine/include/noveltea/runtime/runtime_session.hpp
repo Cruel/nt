@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -107,6 +108,8 @@ public:
         return core::AudioOperationId::from_number(m_next_audio_id++);
     }
     [[nodiscard]] const core::SessionState& presentation_state() const noexcept;
+    [[nodiscard]] std::optional<core::SeenContentId> current_text_identity() const;
+    [[nodiscard]] std::span<const core::AudioOperationId> current_line_voice_operations() const;
     [[nodiscard]] const RuntimeCheckpointService& checkpoint_service() const noexcept
     {
         assert_owner_thread();
@@ -463,6 +466,8 @@ private:
     std::vector<SceneEventAudioOperation> m_scene_event_audio_operations;
     std::optional<core::AudioOperation> m_pending_audio;
     std::optional<DialogueAudioWait> m_dialogue_audio_wait;
+    std::optional<core::InputFlowBlockerHandle> m_line_voice_wait;
+    std::vector<core::AudioOperationId> m_line_voice_operations;
     std::optional<DialoguePresentationWait> m_dialogue_presentation_wait;
     std::vector<RuntimeEvent> m_pending_events;
     std::uint64_t m_next_presentation_id = 1;

@@ -1731,6 +1731,10 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
         }
     }
 #endif
+    if (runtime_result.disposition == runtime::RuntimeInputDisposition::Handled &&
+        (std::holds_alternative<core::SelectSceneChoiceInput>(input) ||
+         std::holds_alternative<core::SelectDialogueChoiceInput>(input)))
+        ++m_accepted_vn_choices;
     return runtime_result;
 }
 
@@ -2469,6 +2473,46 @@ void GameHost::advance_session_generation() noexcept
         m_session_generation = *next;
 }
 
+VnPlaybackFrame GameHost::vn_playback_frame() const
+{
+    VnPlaybackFrame frame;
+    frame.generation = m_session_generation.number();
+    frame.accepted_choices = m_accepted_vn_choices;
+    if (!m_running_game || !m_runtime_publication ||
+        m_lifecycle_state != LoadedGameLifecycleState::Running ||
+        m_system_layouts.current_screen() != core::RuntimeShellScreen::None)
+        return frame;
+    const auto& publication = *m_runtime_publication;
+    if (publication.stages && publication.stages->activity)
+        return frame;
+    if (!publication.active_scene && !publication.active_dialogue)
+        return frame;
+    frame.context = VnPlaybackContext::Transition;
+    const auto& view = publication.gameplay_ui;
+    frame.paused = view.effective_gameplay_pause.paused || mandatory_assets_pending();
+    if ((view.scene && view.scene->choice) || (view.dialogue && view.dialogue->choice)) {
+        frame.context = VnPlaybackContext::Choice;
+        return frame;
+    }
+    const auto& session = m_running_game->session();
+    const auto& blocker = session.presentation_state().blocker();
+    const auto* wait = blocker ? std::get_if<core::InputFlowBlocker>(&*blocker) : nullptr;
+    const bool text = view.scene ? (view.scene->text && view.scene->text_step)
+                                 : (view.dialogue && view.dialogue->line && view.dialogue->segment);
+    if (!wait || !text || mandatory_assets_pending())
+        return frame;
+    frame.context = VnPlaybackContext::Text;
+    frame.line = VnLineOccurrence{frame.generation, wait->handle.number(),
+                                  std::string(session.runtime_locale())};
+    if (const auto identity = session.current_text_identity())
+        frame.seen = session.profile_state().seen().contains(*identity);
+    frame.voice_pending =
+        std::ranges::any_of(session.current_line_voice_operations(), [this](auto operation) {
+            return m_runtime_audio_adapter.voice_operation_pending(operation);
+        });
+    return frame;
+}
+
 void GameHost::advance_backend_generation() noexcept
 {
     if (const auto next = m_backend_generation.next())
@@ -2553,6 +2597,7 @@ void GameHost::refresh_profile_projection()
         .seen_count = state.seen().size(),
         .pending_durable_flush =
             m_profile_repository && m_profile_repository->pending_durable_flush(),
+        .seen_content = state.seen(),
     };
     for (const auto& [id, definition] : project.profile_declarations().unlocks)
         view.unlocks.push_back({id, definition.kind, text(definition.title),

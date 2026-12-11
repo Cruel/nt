@@ -3339,7 +3339,9 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     <span id="tone">{{ gameplay.dialogue.window_entries[0].meta.tone }}</span>
     <span id="nested">{{ gameplay.dialogue.window_entries[0].meta.nested.count }}</span>
     <span id="array">{{ gameplay.dialogue.window_entries[0].meta.values[1] }}</span>
-    <span id="seen">{{ gameplay.dialogue.window_entries[0].seen }}</span>
+    <span id="seen">{{ gameplay.dialogue.window_entries[0].seen ? 'true' : 'false' }}</span>
+    <span id="current-seen">{{ gameplay.dialogue.window_entries[1].seen ? 'true' : 'false' }}</span>
+    <span id="previous-seen">{{ gameplay.dialogue.previous_line.seen ? 'true' : 'false' }}</span>
     <span id="age">{{ gameplay.dialogue.window_entries[0].age }}</span>
     <div id="previous" data-rml="gameplay.dialogue.previous_line.body_rml"></div>
     <div id="retained" data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
@@ -3373,6 +3375,7 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     auto current = retained;
     current.sequence = 2;
     current.item_id = "second";
+    current.seen_key = "shared";
     current.markup = core::TextMarkup::Plain;
     current.raw_text = "Second";
     values.view.dialogue = core::DialogueView{
@@ -3399,6 +3402,27 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     CHECK(inner("nested") == "3");
     CHECK(inner("array") == "5");
     CHECK(inner("age") == "1");
+    CHECK(inner("seen") == "false");
+    CHECK(inner("current-seen") == "false");
+    RuntimeUiProfileValues profile;
+    profile.seen_content.insert(
+        core::SeenDialogueLine{dialogue, core::DialogueSegmentId::create("first").value()});
+    profile.seen_content.insert(core::SeenExplicitKey{dialogue, "shared"});
+    profile.seen_count = profile.seen_content.size();
+    ui.apply_profile_values(profile);
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "true");
+    CHECK(inner("previous-seen") == "true");
+    CHECK(inner("current-seen") == "true");
+    // The same window, restored at an older gameplay revision, uses the current profile.
+    REQUIRE(ui.replace_gameplay_ui_values(values));
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "true");
+    CHECK(inner("current-seen") == "true");
+    ui.apply_profile_values(std::nullopt);
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "false");
+    CHECK(inner("current-seen") == "false");
     CHECK(inner("current").empty());
     CHECK(inner("retained") == inner("previous"));
     CHECK(inner("retained").find("nt-active-text__run--bold") != std::string::npos);
@@ -3410,6 +3434,76 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     auto* active = driver->element("window-probe", "active");
     REQUIRE(active);
     CHECK(active->HasAttribute("data-awaiting-continue"));
+}
+
+TEST_CASE("RuntimeUI Hide UI suppresses gameplay documents without lifecycle events")
+{
+    using namespace noveltea;
+    using Role = core::compiled::SystemLayoutRole;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    constexpr auto rml = R"RML(<rml><head></head><body data-model="noveltea">
+        <span id="hidden">{{ gameplay.ui_hidden ? 'hidden' : 'visible' }}</span>
+        <button id="action">Action</button>
+    </body></rml>)RML";
+    for (const auto* id : {"hud", "dialogue", "scene", "choice", "shell", "replacement"}) {
+        REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, id, rml,
+                                                                 "preview://hide-ui.rml", true));
+    }
+    ui.set_system_layout_documents({{Role::GameHud, "hud"},
+                                    {Role::Dialogue, "dialogue"},
+                                    {Role::SceneText, "scene"},
+                                    {Role::SceneChoice, "choice"},
+                                    {Role::PauseMenu, "shell"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    int lifecycle = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "dialogue", "", "show",
+                                                      [&] { ++lifecycle; }));
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "dialogue", "", "hide",
+                                                      [&] { ++lifecycle; }));
+    REQUIRE(ui.hide_document("choice"));
+    ui.set_gameplay_ui_hidden(true);
+    CHECK(ui.gameplay_ui_hidden());
+    for (const auto* id : {"hud", "dialogue", "scene", "choice"})
+        CHECK_FALSE(driver->document(id)->IsVisible());
+    CHECK(driver->document("shell")->IsVisible());
+    CHECK_FALSE(ui.active_text_direct_render_enabled());
+    driver->document("shell")->GetContext()->Update();
+    CHECK(driver->element("shell", "hidden")->GetInnerRML() == "hidden");
+    CHECK(lifecycle == 0);
+
+    // Normal layout lifecycle changes while hidden update the underlying
+    // visibility, without revealing the document prematurely.
+    REQUIRE(ui.show_document("choice"));
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+    REQUIRE(ui.hide_document("choice"));
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+
+    // A normal publication and a role replacement must not expose hidden UI.
+    values.revision = 2;
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    ui.set_system_layout_documents({{Role::GameHud, "hud"},
+                                    {Role::Dialogue, "dialogue"},
+                                    {Role::SceneText, "replacement"},
+                                    {Role::SceneChoice, "choice"},
+                                    {Role::PauseMenu, "shell"}});
+    CHECK_FALSE(driver->document("replacement")->IsVisible());
+    REQUIRE(ui.show_document("scene"));
+    ui.set_gameplay_ui_hidden(false);
+    CHECK_FALSE(ui.gameplay_ui_hidden());
+    CHECK(driver->document("hud")->IsVisible());
+    CHECK(driver->document("dialogue")->IsVisible());
+    CHECK(driver->document("replacement")->IsVisible());
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+    CHECK(lifecycle == 0);
+    driver->document("shell")->GetContext()->Update();
+    CHECK(driver->element("shell", "hidden")->GetInnerRML() == "visible");
 }
 
 TEST_CASE("RuntimeUI isolates ActiveText and provisional Map updates to supported system roles")

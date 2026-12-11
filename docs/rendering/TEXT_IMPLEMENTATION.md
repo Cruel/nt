@@ -143,9 +143,13 @@ page starts unrevealed. No timer is added to committed Dialogue state.
 Pacing is local to the page: `[speed *2]` multiplies the configured base reveal rate,
 while `[speed 60]` supplies an absolute rate. Sentence punctuation defaults to 150 ms
 and clause punctuation to 70 ms. A normal click snaps through soft pauses until the next
-`[wait]`, locked pause, page boundary, or end; semantic FastForward remains a runtime
-input and can bypass locks. `[fast]` snaps the preceding page prefix without crossing a
+`[wait]`, locked pause, page boundary, or end. ActiveText semantic skip can bypass locked
+pauses only when the caller supplies an already-seen line; unseen lines retain the
+authored locked-pause duration. The separate headless FastForward runtime input is
+not a presentation pacing input. `[fast]` snaps the preceding page prefix without crossing a
 hard stop. A final `[nw]` emits Continue only when the committed runtime permits it.
+The active profile's reveal-speed multiplier scales the base rate; instant reveal snaps soft
+pacing, including absolute-speed text, without bypassing locked pauses or inline waits.
 Session replacement discards disposable pacing timers; the presenter reconstructs from the
 committed normalized Dialogue cursor. The TextLog keeps static decoration and named-style
 appearance but not object links, font/size overrides, shader Materials or flow beats.

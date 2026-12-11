@@ -53,6 +53,11 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `gameplay.available` | bool | A nonzero accepted gameplay UI revision is retained. |
+| `gameplay.ui_hidden` | bool | Host-local Hide UI state; not part of gameplay, save, or rollback state. |
+| `gameplay.auto_advance_active` | bool | Host-local Auto-Advance toggle. |
+| `gameplay.skip_active` | bool | Hold or Toggle Skip currently admitted by the active line and profile policy. |
+| `gameplay.current_line_seen` | bool | Current input-waiting text's authored identity is seen by the active profile. |
+| `gameplay.can_rollback`, `gameplay.can_rollforward` | bool | Aliases of the accepted Text Log rollback availability. |
 | `gameplay.mode` | string | Current typed runtime UI mode, else empty. |
 | `gameplay.title` | string | First projected Map title when present, else empty. Map components consume typed Map projections directly rather than this scalar. |
 | `gameplay.notification` | string | Typed runtime notification when nonempty, otherwise Interaction notification; empty when gameplay is unavailable. |
@@ -96,7 +101,8 @@ Collection members are exact:
 - `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`.
 - `gameplay.dialogue.window_entries[]` and `gameplay.dialogue.previous_line`: `available`,
   `sequence`, `kind` (`line` or `choice`), `is_current`, `age` (sequence distance from the newest
-  entry), `seen` (false until profile integration), `presentation_mode`, `has_speaker`,
+  entry), `seen` (live active-profile membership of the entry's authored identity, including
+  explicit seen keys; false for untracked entries or no profile), `presentation_mode`, `has_speaker`,
   `speaker_id`, `meta` (recursive read-only object), and `body_rml`. Only the current revealing
   entry uses ActiveText; its static body is empty. Other bodies use the same sanitized static RML
   as Text Log. The previous line is unavailable after a restore or explicit clear.

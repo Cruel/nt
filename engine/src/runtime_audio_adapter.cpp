@@ -337,6 +337,17 @@ RuntimeAudioAdapter::find_preparation(core::AudioOperationId operation) const no
     return found == m_preparations.end() ? nullptr : &*found;
 }
 
+bool RuntimeAudioAdapter::voice_operation_pending(core::AudioOperationId operation) const noexcept
+{
+    if (const auto* preparation = find_preparation(operation))
+        return preparation->operation.purpose == core::compiled::AudioPurpose::Voice;
+    return std::ranges::any_of(m_active, [&](const auto& track) {
+        return track.operation == operation &&
+               track.purpose == core::compiled::AudioPurpose::Voice &&
+               (track.locale_suspended || m_audio.track_active(track.track));
+    });
+}
+
 core::Result<void, core::Diagnostic>
 RuntimeAudioAdapter::prepare(const core::AudioOperation& operation)
 {

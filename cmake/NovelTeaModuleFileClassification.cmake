@@ -370,6 +370,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/game_host.hpp
     engine/src/host/host_input_router.cpp
     engine/src/host/host_input_router.hpp
+    engine/src/host/vn_playback_controller.hpp
     engine/src/host/stage_controller_clock.hpp
     engine/src/host/stage_controller_host.hpp
     engine/src/host/stage_controller_host.cpp

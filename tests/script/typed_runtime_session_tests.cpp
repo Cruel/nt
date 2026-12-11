@@ -8422,6 +8422,7 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
         core::AdvanceDialogueRevealInput{frame, dialogue, segment, 0.2, false}});
     REQUIRE(first.diagnostics.empty());
     REQUIRE(presentation.audio_operations.size() == 1);
+    CHECK(session->current_line_voice_operations().empty());
     CHECK(presentation.audio_operations.front().purpose ==
           core::compiled::AudioPurpose::SoundEffect);
     CHECK(presentation.audio_operations.front().causality ==
@@ -8444,6 +8445,8 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
     REQUIRE(presentation.audio_operations.size() == 2);
     const auto awaited = presentation.audio_operations.back();
     CHECK(awaited.purpose == core::compiled::AudioPurpose::Voice);
+    REQUIRE(session->current_line_voice_operations().size() == 1);
+    CHECK(session->current_line_voice_operations().front() == awaited.id);
     CHECK(awaited.gain == Catch::Approx(0.75));
     CHECK(awaited.pan == Catch::Approx(-0.25));
     REQUIRE(awaited.completion_owner);
@@ -8467,6 +8470,10 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
     CHECK(presentation.audio_operations.back().purpose ==
           core::compiled::AudioPurpose::SoundEffect);
     CHECK(presentation.audio_operations.back().causality == core::compiled::AudioCausality::Causal);
+    REQUIRE(session->current_line_voice_operations().size() == 1);
+    CHECK(session->current_line_voice_operations().front() == awaited.id);
+    REQUIRE(session->dispatch(core::ContinueInput{}).diagnostics.empty());
+    CHECK(session->current_line_voice_operations().empty());
 }
 
 TEST_CASE("Resolved semantic dialogue replay preserves page identity and exactly-once history",
