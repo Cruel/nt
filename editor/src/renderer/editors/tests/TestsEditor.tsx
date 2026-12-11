@@ -1,3 +1,10 @@
+import {
+  PlayerLoopStepFields,
+  PlayerLoopExpectationFields,
+  playerLoopStepPayload,
+  clearPlayerLoopDrafts,
+  expectationDraftPath,
+} from './ProfileTestFields';
 import { useCommandStore } from '@/commands/command-store';
 import { projectEdits } from '@/commands/project-editing';
 import {
@@ -38,6 +45,7 @@ import { useTranslation } from 'react-i18next';
 import { compositionSchemas } from '../../../shared/project-schema/authoring-composition-contract';
 import { parseInteractableData } from '../../../shared/project-schema/authoring-interactables';
 import type { LayoutPersistableValue } from '../../../shared/project-schema/authoring-layouts';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { parseRoomData } from '../../../shared/project-schema/authoring-rooms';
 import {
@@ -175,6 +183,7 @@ function hasErrorDiagnostic(diagnostics: unknown[]) {
 }
 
 function expectationOperators(expectation: TestExpectationData): TestExpectationOperator[] {
+  if (expectation.type.startsWith('expect-')) return ['eq'];
   if (expectation.type === 'spatial-clickable') return ['present'];
   if (
     expectation.type === 'trait' ||
@@ -351,6 +360,7 @@ function ActivityOutcomeFields({
 }
 
 function ExpectationEditor({
+  project,
   testId,
   family,
   ids,
@@ -358,6 +368,7 @@ function ExpectationEditor({
   onChange,
   onDelete,
 }: {
+  project: AuthoringProject;
   testId: string;
   family: string;
   ids: readonly string[];
@@ -368,6 +379,10 @@ function ExpectationEditor({
   const { t } = useTranslation('workspace');
   const operators = expectationOperators(expectation);
   const replaceType = (type: TestExpectationType) => {
+    clearPlayerLoopDrafts(
+      recordSaveUnitId('tests', testId),
+      expectationDraftPath(testId, family, expectation.id),
+    );
     const next = defaultTestExpectation(type);
     next.id = expectation.id;
     onChange(next);
@@ -410,11 +425,28 @@ function ExpectationEditor({
             </SelectItem>
           ))}
         </Select>
-        <Button size="sm" variant="outline" onClick={onDelete}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            clearPlayerLoopDrafts(
+              recordSaveUnitId('tests', testId),
+              expectationDraftPath(testId, family, expectation.id),
+            );
+            onDelete();
+          }}
+        >
           Remove
         </Button>
       </div>
 
+      <PlayerLoopExpectationFields
+        project={project}
+        testId={testId}
+        family={family}
+        value={expectation}
+        onChange={patch}
+      />
       {expectation.type === 'property' ? (
         <div className="grid gap-2 @3xl:grid-cols-2">
           <Select
@@ -1053,7 +1085,11 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
     commit(
       {
         ...data,
-        steps: data.steps.map((step) => (step.id === stepId ? { ...step, ...patchData } : step)),
+        steps: data.steps.map((step) =>
+          step.id === stepId
+            ? (JSON.parse(JSON.stringify({ ...step, ...patchData })) as TestStepData)
+            : step,
+        ),
       },
       'Update test step',
     );
@@ -1061,8 +1097,26 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
 
   function changeStepInput(step: TestStepData, input: TestInputType) {
     if (input !== 'stage-activity-outcome') clearActivityValueDrafts(activeTestId, step.id);
+    const owner = recordSaveUnitId('tests', activeTestId);
+    const root = buildJsonPointer(['tests', activeTestId, 'data', 'steps', '@' + step.id]);
+    if (input !== 'set-profile-state') clearPlayerLoopDrafts(owner, root + '/setProfileState');
+    for (const action of ['rollback', 'rollforward'] as const) {
+      if (input !== action)
+        clearPlayerLoopDrafts(
+          owner,
+          buildJsonPointer([
+            'tests',
+            activeTestId,
+            'data',
+            'steps',
+            '@' + step.id,
+            action + '/steps',
+          ]),
+        );
+    }
     replaceStep(step.id, {
       input,
+      ...playerLoopStepPayload(step, input),
       stageActivityOutcome:
         input === 'stage-activity-outcome'
           ? (step.stageActivityOutcome ?? defaultTestStep(input).stageActivityOutcome)
@@ -1077,7 +1131,15 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
       data.steps.map((step) => step.id),
       input,
     );
-    const step = { ...defaultTestStep(input, titleCase(input)), id, label: titleCase(input) };
+    const initial = defaultTestStep(input, titleCase(input));
+    const step = JSON.parse(
+      JSON.stringify({
+        ...initial,
+        ...playerLoopStepPayload(initial, input),
+        id,
+        label: titleCase(input),
+      }),
+    ) as TestStepData;
     const steps = [...data.steps];
     const insertIndex = activeStepIndex >= 0 ? activeStepIndex + 1 : steps.length;
     steps.splice(insertIndex, 0, step);
@@ -1099,8 +1161,18 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function deleteStep(stepId: string) {
-    clearActivityValueDrafts(activeTestId, stepId);
     if (data.steps.length <= 1) return;
+    const owner = recordSaveUnitId('tests', activeTestId);
+    clearActivityValueDrafts(activeTestId, stepId);
+    clearPlayerLoopDrafts(
+      owner,
+      buildJsonPointer(['tests', activeTestId, 'data', 'steps', '@' + stepId]),
+    );
+    for (const item of data.steps.find((step) => step.id === stepId)?.expectations ?? [])
+      clearPlayerLoopDrafts(
+        owner,
+        expectationDraftPath(activeTestId, `steps/${stepId}/expectations`, item.id),
+      );
     const index = data.steps.findIndex((step) => step.id === stepId);
     const steps = data.steps.filter((step) => step.id !== stepId);
     const fallback = steps[Math.max(0, Math.min(index, steps.length - 1))] ?? steps[0];
@@ -1359,6 +1431,7 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
             <div className="space-y-2">
               {data.finalExpectations.map((expectation, index) => (
                 <ExpectationEditor
+                  project={project}
                   key={`${expectation.id}-${index}`}
                   testId={activeTestId}
                   family="finalExpectations"
@@ -1431,6 +1504,13 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
                 </label>
               </div>
 
+              <PlayerLoopStepFields
+                key={activeStep.id + ':' + activeStep.input}
+                project={project}
+                testId={activeTestId}
+                step={activeStep}
+                onChange={(patch) => replaceStep(activeStep.id, patch)}
+              />
               {activeStep.input === 'ui-click' ? (
                 <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-1">
                   <div className="space-y-1">
@@ -1815,6 +1895,7 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
                 ) : null}
                 {activeStep.expectations.map((expectation, index) => (
                   <ExpectationEditor
+                    project={project}
                     key={`${expectation.id}-${index}`}
                     testId={activeTestId}
                     family={`steps/${activeStep.id}/expectations`}

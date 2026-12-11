@@ -8,7 +8,12 @@ import { useWorkspaceStore } from '@/stores/workspace-store';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
-import { defaultTestData, defaultTestStep } from '../../shared/project-schema/authoring-tests';
+import { defaultSceneData, defaultSceneStep } from '../../shared/project-schema/authoring-scenes';
+import {
+  defaultTestData,
+  defaultTestStep,
+  defaultTestExpectation,
+} from '../../shared/project-schema/authoring-tests';
 
 vi.mock('@/components/source/SourceEditor', () => ({
   SourceEditor: ({
@@ -61,6 +66,105 @@ beforeEach(() => {
 });
 
 describe('TestsEditor', () => {
+  it('authors Profile seed and canonical Scene Choice seen expectations with typed values and undo', async () => {
+    const project = createAuthoringProject();
+    project.unlocks = { ending: { kind: 'ending' } };
+    project.profileProperties = { visits: { type: 'integer', nullable: false, defaultValue: 0 } };
+    const scene = defaultSceneData('Opening');
+    scene.events = [{ ...defaultSceneStep('choice'), id: 'route' }];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: scene };
+    const data = defaultTestData('Smoke');
+    data.finalExpectations = [
+      defaultTestExpectation('expect-seen'),
+      defaultTestExpectation('expect-profile-property'),
+    ];
+    project.tests.smoke = { id: 'smoke', label: 'Smoke', data };
+    admitNativeRendererCommandFixture(project);
+    const current = () =>
+      (useProjectStore.getState().document as typeof project).tests.smoke!.data as typeof data;
+    render(<TestsEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Set Profile State'));
+    await screen.findByLabelText('Seed Unlock');
+    fireEvent.change(screen.getByLabelText('Seed Unlock'), { target: { value: 'ending' } });
+    fireEvent.change(screen.getByLabelText('Seed Profile Property'), {
+      target: { value: 'visits' },
+    });
+    const property = await screen.findByLabelText('Seed visits (JSON)');
+    fireEvent.change(property, { target: { value: '7' } });
+    fireEvent.blur(property);
+    const target = {
+      kind: 'scene-choice',
+      recordId: 'opening',
+      stepId: 'route',
+      optionId: 'option',
+    };
+    fireEvent.change(screen.getByLabelText('Seed seen target'), {
+      target: { value: JSON.stringify(target) },
+    });
+    await waitFor(() =>
+      expect(current().steps[1]?.setProfileState).toEqual({
+        unlocks: ['ending'],
+        properties: { visits: 7 },
+        seen: [target],
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Expected seen target'), {
+      target: { value: JSON.stringify(target) },
+    });
+    await waitFor(() =>
+      expect(current().finalExpectations[0]?.seenContent).toEqual({ target, seen: true }),
+    );
+    fireEvent.change(screen.getByLabelText('Expected Profile Property ID'), {
+      target: { value: 'visits' },
+    });
+    await waitFor(() =>
+      expect(current().finalExpectations[1]?.profileProperty).toEqual({ id: 'visits', value: 0 }),
+    );
+    const expected = screen.getByLabelText('Expected Profile Property value (JSON)');
+    fireEvent.change(expected, { target: { value: '7' } });
+    fireEvent.blur(expected);
+    await waitFor(() => expect(current().finalExpectations[1]?.profileProperty.value).toBe(7));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().finalExpectations[1]?.profileProperty.value).toBe(0));
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().finalExpectations[1]?.profileProperty.value).toBe(7));
+  });
+
+  it('authors Rollback traversal, availability depth and voice locale payloads', async () => {
+    const project = createAuthoringProject();
+    project.localization.audioLocales = ['ja'];
+    const data = defaultTestData('Smoke');
+    data.finalExpectations = [defaultTestExpectation('expect-rollback-available')];
+    project.tests.smoke = { id: 'smoke', label: 'Smoke', data };
+    admitNativeRendererCommandFixture(project);
+    const current = () =>
+      (useProjectStore.getState().document as typeof project).tests.smoke!.data as typeof data;
+    render(<TestsEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Rollback'));
+    const count = await screen.findByLabelText('Traversal steps');
+    fireEvent.change(count, { target: { value: '3' } });
+    fireEvent.blur(count);
+    fireEvent.click(screen.getByRole('switch', { name: 'Clamp to available history' }));
+    await waitFor(() => expect(current().steps[1]?.rollback).toEqual({ steps: 3, clamp: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Can rollback' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Check rollback depth' }));
+    const depth = await screen.findByLabelText('Expected rollback depth');
+    fireEvent.change(depth, { target: { value: '2' } });
+    fireEvent.blur(depth);
+    await waitFor(() =>
+      expect(current().finalExpectations[0]?.rollbackAvailable).toMatchObject({
+        canRollback: true,
+        rollbackDepth: 2,
+      }),
+    );
+    fireEvent.click(screen.getByText('Set Voice Locale'));
+    const locale = await screen.findByLabelText('Voice locale');
+    fireEvent.change(locale, { target: { value: 'ja' } });
+    await waitFor(() => expect(current().steps[2]?.setVoiceLocale).toEqual({ locale: 'ja' }));
+    fireEvent.change(locale, { target: { value: '' } });
+    await waitFor(() => expect(current().steps[2]?.setVoiceLocale).toEqual({ locale: null }));
+  });
+
   it('authors Stage Activity outcomes and preserves typed payloads through undo and redo', async () => {
     const project = createAuthoringProject();
     project.tests.smoke = { id: 'smoke', label: 'Smoke', data: defaultTestData('Smoke') };

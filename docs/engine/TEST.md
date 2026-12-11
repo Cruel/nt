@@ -201,6 +201,16 @@ uses the retained checkpoint independently of rollback policy; loading an empty
 quicksave slot fails without replacing the running session. Voice locale null
 follows the text locale; a non-null locale must be declared by the Project.
 
+The Tests editor exposes all six player-loop actions in its step palette. Rollback and
+Rollforward expose the step count and clamp policy; Quick Save and Quick Load have no
+slot operand. Profile seeding selects declared Unlocks and Properties and tracked
+content from the Project. Property values use JSON to retain scalar/array/object
+types; incomplete input is retained as Test-owned pending input. Voice locale selection
+includes the declared voice-only locales and an explicit follow-text-locale option.
+The same tracked-content selector is available for Seen expectations, including the
+separate Scene Choice Event and option IDs. All authored changes use the normal
+Test record CommandBus history and native validation boundary.
+
 The four player-loop expectations use the equality operator (`eq`):
 
 | Type | Authored payload |
