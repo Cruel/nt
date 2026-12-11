@@ -608,6 +608,80 @@ contention. Reports `historical-configure.log`, `historical-pnpm-install.log`,
 Neither the initial configure failures nor the running builds are evidence
 of passing matched parity. The original acceptance thresholds are unchanged.
 
+### W6 native build completion and pinned Phase 5A test inputs (2026-12-11)
+
+The complete native all-target build finished 49/49 actions, including the
+previously lengthy schema-certification translation unit and link. The
+`native_authoring_contracts` self-test passed (1.06 s). This is the build of
+`68903b2b913a45a7e7863e60168d18fbe0eb88e2`, not a build of the subsequently
+merged Phase 5B audio changes.
+
+The first authoring shard completed 52 passes and one failure in 635.17 s.
+The failing localization certification asserted that correcting a named
+Message restores runtime preparation. During that test run the separate
+Phase 5B #769 merge (`43b401dce122548f18cfc234196068ab28285feb`, 04:39:18
+host local time) changed the authored `sound-desk` Scene and Test. A direct
+rerun of the identical localization executable against the exact Phase 5A
+checkout passed. Independent confirmation: the Phase 5A CLI validating a
+fresh archive of the newer Phase 5B Feature Lab exits 4 with
+`schema.discriminator` at `/scenes/sound-desk/data/events/2/type` and
+`/scenes/sound-desk/data/events/4/type`. This is a mixed-revision input
+failure, not evidence of a regression in Phase 5A localization. Do not
+interpret the Phase 5A certification as certifying Phase 5B.
+
+The native test artifacts remain at `build/issue-762-debug`. All remaining
+source inputs are now taken from the clean detached Phase 5A checkout
+`/home/dev/.devspace/worktrees/nt-phase5a-benchmark-68903b2b9`, which also
+successfully installed the locked Editor dependencies offline. Do not
+reconfigure the original build against the advanced branch. The exact
+original CTest JSON inventory is `final-native-full-inventory.json`. The
+first 106 registrations are replayed from
+`pinned-ctest/CTestTestfile.cmake`: same test names, commands and properties,
+with only source-root path arguments redirected to the pinned checkout;
+original build paths, binaries, working directories, timeouts and private
+media tools are preserved. The remaining 47 non-exhaustive tests are selected
+by `pinned-pending-light.txt`; six exhaustive/relocation registrations are
+listed in `pinned-pending-heavy.txt` and remain outstanding. The 16 passed
+authoring tests that might have overlapped the merge (including a conservative
+30-second margin before the merge) are also rerun using the exact pinned
+inputs, selected by `pinned-overlap-authoring.txt` in a separate replay
+directory. No original test is removed, and no acceptance threshold is
+relaxed. Report those invocations as incomplete until their exits are known.
+
+| Command / selection | Result | Report |
+| --- | --- | --- |
+| Current Phase 5A native all-target rebuild | 49/49 actions complete | `final-native-build.log` |
+| `noveltea-schema-certify --self-test` (CTest) | Passed | `final-native-pinned-cli-ctest.log` |
+| First authoring shard | 52/53 passed; mixed-revision localization failure | `final-native-authoring-ctest.log` |
+| `build/issue-762-debug/tools/project_authoring/noveltea-localization-certify /home/dev/.devspace/worktrees/nt-phase5a-benchmark-68903b2b9/tests/projects/feature-lab` | Passed | `final-localization-pinned.log` |
+| Phase 5A CLI validate fresh Phase 5B Feature Lab archive | Expected input incompatibility; exit 4, two new Scene instruction discriminators rejected | `phase5b-input-incompatibility.log` |
+
+### W5 historical toolchain reconstructed (2026-12-11)
+
+Historical authoring Release CLI at `c1c7a9667812106ca9ae496bea812ad50d6c01b7`
+finished all 1,705 build actions. The historical Linux Debug benchmark now
+configures successfully using that exact CLI for shader preparation, with
+`NOVELTEA_BUILD_BENCHMARK_APP=ON`, tests/player/sandbox/host tools disabled.
+Historical benchmark compilation is in progress, as is the clean Phase 5A
+candidate benchmark build. Both worktrees remain clean. The historical CLI
+SHA-256 is `766612e5a5aec86b882221b77f27f772bbdb2c7a0076bf31396c737df2e5e8cc`.
+
+The current Phase 5A script's historical preparation-only invocation
+(`--revision c1c7a9667812106ca9ae496bea812ad50d6c01b7 --prepare-only`)
+passes; its manifest identifies the original unconverted archived Feature
+Lab tree. The rebuilt CLI produces *exactly* the original #653 package hashes:
+
+- Static: `0967608062251991b6efbab2995fba9829ae9f6aa4b3128c8ebef302c062262f`.
+- Active: `de4d94e877b9fdf436ca19b814304945af2ccea974deed48621c06d4a93ba714`.
+
+Reports `historical-cli-build.log`, `historical-benchmark-configure.log`,
+`historical-benchmark-build.log`, `w5-historical-preparation.log`, and
+`w5-historical-preparation/manifest.json`. The final candidate preparation
+probe (`--workload all --prepare-only`) is also running, to check admission
+before timing. Preparation success is not a renderer counter or timing
+pass. Run both matched timing legs after compilation and competing tests
+settle; no acceptance waiver or change to parity thresholds.
+
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
 the native CLI and all test targets for the exact candidate, run full CTest,
