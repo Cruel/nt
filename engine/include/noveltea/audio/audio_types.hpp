@@ -20,6 +20,11 @@ struct AudioVoiceHandle {
     [[nodiscard]] friend bool operator==(AudioVoiceHandle, AudioVoiceHandle) = default;
 };
 
+struct AudioVoiceRms {
+    AudioVoiceHandle generation;
+    float rms = 0;
+};
+
 struct AudioTrackHandle {
     uint32_t id = 0;
     [[nodiscard]] explicit operator bool() const noexcept { return id != 0; }
@@ -79,6 +84,7 @@ struct AudioPlaybackDesc {
     std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool seekable = false;
+    bool speech_sync = true;
 };
 
 struct AudioSfxDesc {
@@ -102,6 +108,7 @@ struct AudioTrackDesc {
     std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool seekable = false;
+    bool speech_sync = true;
 };
 
 } // namespace noveltea

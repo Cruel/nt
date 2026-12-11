@@ -146,6 +146,10 @@ six-axis runtime invariance (ADR `0003`):
         and pre-Voice-filters** on active, unpaused `AudioPurpose::Voice` voices (`speechSync: true`
         default; `speechSync: false` opt-out for brief grunt/bark Voice cues so animation tracks the
         full line text).
+        The miniaudio meter decorates the PCM data source rather than the sound or bus node,
+        preserving the source's playback ownership and keeping gain and DSP downstream of the
+        measurement. Owner-side reads distinguish an ineligible voice from an eligible quiet block;
+        the latter publishes a level of zero rather than an absent sample.
      2. **`textActivity` (`0..1`):** Derived from `ActiveTextPresenter`'s live
         `ActiveTextPlaybackState` for the active line's speaker — active (with bounded deterministic
         cadence) only while `phase == Revealing` with `pause_remaining == 0` and `!inline_wait`,

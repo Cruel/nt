@@ -14,6 +14,25 @@ enum class ReactiveProperty {
 };
 using ReactiveValue = std::variant<double, Vec3>;
 
+// Host-resolved sample for one speaker (or the global aggregate), never persisted.
+struct SpeechSignalSample {
+    bool voice_active = false;
+    double voice_rms = 0;
+    double text_activity = 0;
+    bool hard_reset = false;
+};
+
+struct SpeechSpeakingState {
+    double hangover_seconds = 0;
+    bool speaking = false;
+};
+
+[[nodiscard]] double resolve_speech_activity(SpeechSyncMode mode, SpeechSignalSample signal);
+[[nodiscard]] bool step_speech_speaking(SpeechSpeakingState& state, SpeechSyncMode mode,
+                                        double voice_threshold, SpeechSignalSample signal,
+                                        bool actor_speaking, double dt_seconds,
+                                        bool gameplay_paused, bool static_scrub);
+
 struct PointerParallax {
     ReactiveValue axis_scale;
     double max_offset;
@@ -34,11 +53,22 @@ struct NoiseDrift {
     ReactiveValue amplitude;
     bool operator==(const NoiseDrift&) const = default;
 };
+struct SpeechReactive {
+    SpeechSyncMode source = SpeechSyncMode::Auto;
+    std::optional<CharacterId> speaker;
+    double threshold = .03;
+    double gain = 1;
+    double attack_ms = 35;
+    double release_ms = 140;
+    ReactiveValue amplitude = Vec3{};
+    bool operator==(const SpeechReactive&) const = default;
+};
 struct ReactiveDriver {
     ReactiveProperty property;
     std::string parameter;
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
-    std::variant<PointerParallax, ReactiveSpring, ReactiveSmoothDamp, NoiseDrift> filter;
+    std::variant<PointerParallax, ReactiveSpring, ReactiveSmoothDamp, NoiseDrift, SpeechReactive>
+        filter;
     bool operator==(const ReactiveDriver&) const = default;
 };
 
@@ -53,10 +83,9 @@ struct ReactiveFilterState {
 [[nodiscard]] std::uint64_t reactive_driver_seed(const StageNodeKey& key, std::size_t index);
 // Returns a visual offset relative to the supplied pre-driver channel value.
 // Scrubbing is exactly neutral and clears the filter for the next live sample.
-[[nodiscard]] ReactiveValue step_reactive_driver(const ReactiveDriver& driver,
-                                                 ReactiveFilterState& state,
-                                                 const ReactiveValue& target,
-                                                 Vec2 normalized_pointer, double dt_seconds,
-                                                 std::uint64_t seed, bool static_scrub = false);
+[[nodiscard]] ReactiveValue
+step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterState& state,
+                     const ReactiveValue& target, Vec2 normalized_pointer, double dt_seconds,
+                     std::uint64_t seed, bool static_scrub = false, SpeechSignalSample speech = {});
 
 } // namespace noveltea::core

@@ -36,6 +36,87 @@ TEST_CASE("Reactive driver validation rejects nonfinite and incorrectly typed pa
         scalar_driver(NoiseDrift{std::numeric_limits<double>::infinity(), 1.0})));
 }
 
+TEST_CASE("Speech reactivity distinguishes eligible quiet voice from absent voice",
+          "[reactive-driver]")
+{
+    SpeechSignalSample signal{true, .01, .8, false};
+    CHECK(resolve_speech_activity(SpeechSyncMode::Auto, signal) == .01);
+    CHECK(resolve_speech_activity(SpeechSyncMode::Text, signal) == .8);
+    signal.voice_active = false;
+    CHECK(resolve_speech_activity(SpeechSyncMode::Auto, signal) == .8);
+    CHECK(resolve_speech_activity(SpeechSyncMode::Voice, signal) == 0);
+    signal.hard_reset = true;
+    CHECK(resolve_speech_activity(SpeechSyncMode::Auto, signal) == 0);
+}
+
+TEST_CASE("Speech reactive parameters fail closed outside their ranges", "[reactive-driver]")
+{
+    SpeechReactive filter;
+    filter.amplitude = -2.0;
+    CHECK(valid_reactive_driver(scalar_driver(filter)));
+    auto invalid = [&](auto member, double value) {
+        auto candidate = filter;
+        candidate.*member = value;
+        CHECK_FALSE(valid_reactive_driver(scalar_driver(candidate)));
+    };
+    invalid(&SpeechReactive::threshold, -.01);
+    invalid(&SpeechReactive::threshold, .951);
+    invalid(&SpeechReactive::gain, 0);
+    invalid(&SpeechReactive::gain, 16.01);
+    invalid(&SpeechReactive::attack_ms, -1);
+    invalid(&SpeechReactive::attack_ms, 1001);
+    invalid(&SpeechReactive::release_ms, -1);
+    invalid(&SpeechReactive::release_ms, 2001);
+    invalid(&SpeechReactive::gain, std::numeric_limits<double>::quiet_NaN());
+    filter.threshold = .95;
+    filter.gain = 16;
+    filter.attack_ms = 1000;
+    filter.release_ms = 2000;
+    CHECK(valid_reactive_driver(scalar_driver(filter)));
+    filter.source = SpeechSyncMode::Always;
+    CHECK_FALSE(valid_reactive_driver(scalar_driver(filter)));
+    filter.source = SpeechSyncMode::Text;
+    filter.amplitude = Vec3{1, 0, 0};
+    CHECK_FALSE(valid_reactive_driver(scalar_driver(filter)));
+}
+
+TEST_CASE("Speech reactive envelope holds on pause, releases on EOF and resets on discontinuity",
+          "[reactive-driver]")
+{
+    const auto driver = scalar_driver(SpeechReactive{SpeechSyncMode::Auto, {}, 0, 1, 0, 100, 2.0});
+    ReactiveFilterState state;
+    auto step = [&](SpeechSignalSample speech, double dt, bool scrub = false) {
+        return std::get<double>(step_reactive_driver(driver, state, 0.0, {}, dt, 0, scrub, speech));
+    };
+    CHECK(step({true, .5, 0, false}, .016) == 1);
+    CHECK(step({}, 0) == 1);
+    CHECK(step({}, .1) == Approx(std::exp(-1.0)));
+    CHECK(step({true, 1, 0, true}, .016) == 0);
+    CHECK(step({true, 1, 0, false}, .016) == 2);
+    CHECK(step({true, 1, 0, false}, .016, true) == 0);
+    CHECK(step({false, 0, .5, false}, .016) == 1);
+}
+
+TEST_CASE("Speaking hangover applies only to an eligible quiet voice", "[reactive-driver]")
+{
+    SpeechSpeakingState state;
+    auto step = [&](SpeechSignalSample signal, double dt,
+                    SpeechSyncMode mode = SpeechSyncMode::Auto, bool paused = false,
+                    bool scrub = false) {
+        return step_speech_speaking(state, mode, .04, signal, true, dt, paused, scrub);
+    };
+    CHECK(step({true, .5, 0, false}, .01));
+    CHECK(step({}, 1, SpeechSyncMode::Auto, true));
+    CHECK(step({true, 0, 1, false}, .1));
+    CHECK_FALSE(step({true, 0, 1, false}, .03));
+    CHECK(step({true, .5, 0, false}, .01));
+    CHECK_FALSE(step({}, .01));
+    CHECK(step({false, 0, 1, false}, .01));
+    CHECK_FALSE(step({false, 0, 1, true}, .01));
+    CHECK(step({}, .01, SpeechSyncMode::Always, true));
+    CHECK_FALSE(step({}, .01, SpeechSyncMode::Always, true, true));
+}
+
 TEST_CASE("Reactive filters clamp frame hitches and scrub exactly neutral", "[reactive-driver]")
 {
     const ReactiveDriver drivers[]{

@@ -37,6 +37,12 @@ struct RoomSpatialConfiguration;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class SpeechSyncMode {
+    Auto,
+    Voice,
+    Text,
+    Always
+};
 enum class StageDuringModalActivity : std::uint8_t {
     Hide,
     Visible
@@ -893,6 +899,8 @@ struct CharacterAutomaticBlink {
 struct CharacterAutomaticSpeaking {
     CharacterAnimationClipId clip_id;
     std::string role;
+    SpeechSyncMode sync_mode = SpeechSyncMode::Auto;
+    double voice_threshold = .04;
     bool operator==(const CharacterAutomaticSpeaking&) const = default;
 };
 struct CharacterAutomaticAnimations {

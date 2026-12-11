@@ -26,6 +26,13 @@ int main()
          LayoutClockDomain::Gameplay, ReactiveSmoothDamp{50, 2}},
         {ReactiveProperty::MaterialParameter, "a_long_material_parameter",
          LayoutClockDomain::Gameplay, NoiseDrift{3, 1.}},
+        {ReactiveProperty::Position,
+         {},
+         LayoutClockDomain::Gameplay,
+         SpeechReactive{SpeechSyncMode::Auto, {}, .03, 1, 35, 140, Vec3{1, 2, 3}}},
+        {ReactiveProperty::MaterialParameter, "a_long_material_parameter",
+         LayoutClockDomain::Gameplay,
+         SpeechReactive{SpeechSyncMode::Voice, {}, .03, 1, 35, 140, 1.}},
     };
 
     double checksum = 0;
@@ -38,7 +45,8 @@ int main()
                                              ? ReactiveValue{static_cast<double>(input)}
                                              : ReactiveValue{Vec3{input, 2 * input, -input}};
             const auto sample =
-                step_reactive_driver(driver, state, target, {1, -1}, .016, 17, i % 127 == 0);
+                step_reactive_driver(driver, state, target, {1, -1}, .016, 17, i % 127 == 0,
+                                     {true, std::abs(input) / 6., 0, i % 113 == 0});
             checksum += std::holds_alternative<double>(sample) ? std::get<double>(sample)
                                                                : std::get<Vec3>(sample).x;
         }
@@ -49,6 +57,6 @@ int main()
                      checksum);
         return 1;
     }
-    std::printf("10,240 reactive driver samples, zero C++ heap allocations\n");
+    std::printf("12,288 reactive driver samples, zero C++ heap allocations\n");
     return 0;
 }

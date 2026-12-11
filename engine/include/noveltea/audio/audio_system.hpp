@@ -64,6 +64,8 @@ public:
     [[nodiscard]] bool track_active(const AudioTrackId& track_id) const noexcept;
     [[nodiscard]] std::optional<double>
     track_normalized_position(const AudioTrackId& track_id) const noexcept;
+    [[nodiscard]] std::optional<AudioVoiceRms>
+    track_voice_rms(const AudioTrackId& track_id) const noexcept;
 
     void update(float dt);
 

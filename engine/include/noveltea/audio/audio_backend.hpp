@@ -131,6 +131,13 @@ public:
         (void)samples;
         return false;
     }
+
+    // Null means no eligible playing Voice, distinct from a quiet block.
+    [[nodiscard]] virtual std::optional<float> voice_rms(AudioVoiceHandle voice) const noexcept
+    {
+        (void)voice;
+        return std::nullopt;
+    }
 };
 
 struct MiniaudioBackendConfig {

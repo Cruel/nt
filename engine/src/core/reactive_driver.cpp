@@ -19,6 +19,11 @@ Components components(const ReactiveValue& value)
 
 bool positive(double value) { return std::isfinite(value) && value > 0; }
 
+double unit_activity(double value)
+{
+    return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0;
+}
+
 bool finite_value(const ReactiveValue& value, bool scalar, bool nonnegative = false)
 {
     return scalar == std::holds_alternative<double>(value) &&
@@ -107,6 +112,50 @@ bool spring_towards_neutral(Components& offset, Components& velocity, const Reac
 }
 } // namespace
 
+double resolve_speech_activity(SpeechSyncMode mode, SpeechSignalSample signal)
+{
+    if (signal.hard_reset)
+        return 0;
+    if (mode == SpeechSyncMode::Voice || (mode == SpeechSyncMode::Auto && signal.voice_active))
+        return signal.voice_active ? unit_activity(signal.voice_rms) : 0;
+    if (mode == SpeechSyncMode::Text || mode == SpeechSyncMode::Auto)
+        return unit_activity(signal.text_activity);
+    return 0;
+}
+
+bool step_speech_speaking(SpeechSpeakingState& state, SpeechSyncMode mode, double voice_threshold,
+                          SpeechSignalSample signal, bool actor_speaking, double dt,
+                          bool gameplay_paused, bool static_scrub)
+{
+    if (static_scrub) {
+        state = {};
+        return false;
+    }
+    if (mode == SpeechSyncMode::Always) {
+        state = {0, actor_speaking};
+        return state.speaking;
+    }
+    if (signal.hard_reset) {
+        state = {};
+        return false;
+    }
+    if (gameplay_paused)
+        return state.speaking;
+    const auto activity = resolve_speech_activity(mode, signal);
+    const bool voice =
+        signal.voice_active && (mode == SpeechSyncMode::Auto || mode == SpeechSyncMode::Voice);
+    if (!voice) {
+        state = {0, activity > 0};
+    } else if (activity >= voice_threshold) {
+        state = {.12, true};
+    } else {
+        state.hangover_seconds =
+            std::max(0.0, state.hangover_seconds - (std::isfinite(dt) ? std::max(0.0, dt) : 0));
+        state.speaking = state.hangover_seconds > 0;
+    }
+    return state.speaking;
+}
+
 bool valid_reactive_driver(const ReactiveDriver& driver)
 {
     const bool scalar = driver.property == ReactiveProperty::MaterialParameter;
@@ -127,9 +176,19 @@ bool valid_reactive_driver(const ReactiveDriver& driver)
             else if constexpr (std::is_same_v<T, ReactiveSmoothDamp>)
                 return positive(filter.smooth_time_ms) &&
                        (!filter.max_speed || positive(*filter.max_speed));
-            else
+            else if constexpr (std::is_same_v<T, NoiseDrift>)
                 return positive(filter.frequency_hz) &&
                        finite_value(filter.amplitude, scalar, true);
+            else
+                return (filter.source == SpeechSyncMode::Auto ||
+                        filter.source == SpeechSyncMode::Voice ||
+                        filter.source == SpeechSyncMode::Text) &&
+                       std::isfinite(filter.threshold) && filter.threshold >= 0 &&
+                       filter.threshold <= .95 && positive(filter.gain) && filter.gain <= 16 &&
+                       std::isfinite(filter.attack_ms) && filter.attack_ms >= 0 &&
+                       filter.attack_ms <= 1000 && std::isfinite(filter.release_ms) &&
+                       filter.release_ms >= 0 && filter.release_ms <= 2000 &&
+                       finite_value(filter.amplitude, scalar);
         },
         driver.filter);
 }
@@ -184,7 +243,7 @@ std::uint64_t reactive_driver_seed(const StageNodeKey& key, std::size_t index)
 
 ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterState& state,
                                    const ReactiveValue& target, Vec2 pointer, double dt,
-                                   std::uint64_t seed, bool static_scrub)
+                                   std::uint64_t seed, bool static_scrub, SpeechSignalSample speech)
 {
     const bool scalar = driver.property == ReactiveProperty::MaterialParameter;
     const ReactiveValue neutral = scalar ? ReactiveValue{0.0} : ReactiveValue{Vec3{}};
@@ -194,13 +253,20 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
     }
     const auto base = components(target);
     const auto* parallax = std::get_if<PointerParallax>(&driver.filter);
-    const bool follows = !parallax && !std::holds_alternative<NoiseDrift>(driver.filter);
+    const auto* reactive = std::get_if<SpeechReactive>(&driver.filter);
+    if (reactive && speech.hard_reset) {
+        state = {};
+        return neutral;
+    }
+    const bool follows =
+        !parallax && !reactive && !std::holds_alternative<NoiseDrift>(driver.filter);
     if (!state.initialized) {
         state = {};
         state.initialized = true;
         if (follows)
             state.value = base;
-        return neutral;
+        if (!reactive)
+            return neutral;
     }
     dt = std::isfinite(dt) ? std::clamp(dt, 0.0, 0.1) : 0;
     const auto delta = twink::Time::from_seconds(dt);
@@ -209,7 +275,22 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         return neutral;
     }
     Components offset{};
-    if (parallax) {
+    if (reactive) {
+        const auto activity = resolve_speech_activity(reactive->source, speech);
+        const auto desired = std::clamp((activity - reactive->threshold) /
+                                            (1 - reactive->threshold) * reactive->gain,
+                                        0.0, 1.0);
+        auto& envelope = state.value[0];
+        if (dt > 0) {
+            const auto time_ms = desired > envelope ? reactive->attack_ms : reactive->release_ms;
+            envelope = time_ms == 0
+                           ? desired
+                           : std::lerp(envelope, desired, -std::expm1(-dt * 1000 / time_ms));
+        }
+        const auto amplitude = components(reactive->amplitude);
+        for (std::size_t i = 0; i < offset.size(); ++i)
+            offset[i] = envelope * amplitude[i];
+    } else if (parallax) {
         const auto normalized = [](float v) {
             return std::isfinite(v) ? std::clamp(static_cast<double>(v), -1.0, 1.0) : 0.0;
         };

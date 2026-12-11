@@ -223,6 +223,80 @@ TEST_CASE("miniaudio headless PCM oracle captures isolated bus output and freeze
     CHECK(backend->stats().backend_errors == 0);
 }
 
+TEST_CASE("Voice RMS observes dry PCM despite gain, filters, pause and retired generations",
+          "[speech-signal]")
+{
+    auto assets = audio_assets();
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    auto audio = prepare_audio(*backend, assets,
+                               {.path = "project:/audio/oracle.wav",
+                                .mode = AudioLoadMode::Decode,
+                                .kind = AudioClipKind::Voice});
+    REQUIRE(audio);
+    const auto clip = audio.value().asset.clip;
+    const auto voice = backend->play(clip, {.bus = AudioBus::Voice});
+    REQUIRE(voice);
+    std::vector<float> pcm(4800 * 2);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    const auto dry = backend->voice_rms(voice);
+    REQUIRE(dry);
+    CHECK(*dry == Catch::Approx(.25 / std::sqrt(2.)).margin(.005));
+
+    const AudioFilterUpdate low_pass{
+        .kind = AudioFilterKind::LowPass,
+        .parameters = AudioPassFilter{.cutoff_hz = 100.0F, .order = 4},
+    };
+    REQUIRE(backend->set_bus_filter(AudioBus::Voice, low_pass));
+    REQUIRE(backend->read_headless_pcm(pcm));
+    REQUIRE(backend->read_headless_pcm(pcm));
+    CHECK(rms(pcm) < .001F);
+    REQUIRE(backend->voice_rms(voice));
+    CHECK(*backend->voice_rms(voice) == Catch::Approx(*dry).margin(.005));
+    REQUIRE(backend->set_bus_filter(
+        AudioBus::Voice, {.kind = AudioFilterKind::Reverb,
+                          .parameters = AudioReverbFilter{
+                              .room_size = .6F, .damping = .25F, .wet = 1.0F, .width = 1.0F}}));
+    REQUIRE(backend->read_headless_pcm(pcm));
+    REQUIRE(backend->voice_rms(voice));
+    CHECK(*backend->voice_rms(voice) == Catch::Approx(*dry).margin(.005));
+    backend->set_volume(voice, 0);
+    backend->set_bus_volume(AudioBus::Voice, 0);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    REQUIRE(backend->voice_rms(voice));
+    CHECK(*backend->voice_rms(voice) == Catch::Approx(*dry).margin(.005));
+
+    const auto second = backend->play(clip, {.bus = AudioBus::Voice});
+    const auto bark = backend->play(clip, {.bus = AudioBus::Voice, .speech_sync = false});
+    const auto sfx = backend->play(clip, {.bus = AudioBus::Sfx});
+    REQUIRE(second);
+    REQUIRE(bark);
+    REQUIRE(sfx);
+    backend->set_paused(voice, true);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    CHECK_FALSE(backend->voice_rms(voice));
+    REQUIRE(backend->voice_rms(second));
+    CHECK(*backend->voice_rms(second) > .1F);
+    CHECK_FALSE(backend->voice_rms(bark));
+    CHECK_FALSE(backend->voice_rms(sfx));
+    backend->pause();
+    CHECK_FALSE(backend->voice_rms(second));
+    backend->resume();
+    backend->stop(second);
+    CHECK_FALSE(backend->voice_rms(second));
+    backend->collect_finished_voices();
+    CHECK_FALSE(backend->voice_rms(second));
+    backend->set_paused(voice, false);
+    REQUIRE(backend->read_headless_pcm(pcm));
+    REQUIRE(backend->voice_rms(voice));
+    CHECK(*backend->voice_rms(voice) > .1F);
+    for (int i = 0; i < 35; ++i)
+        REQUIRE(backend->read_headless_pcm(pcm));
+    CHECK_FALSE(backend->voice_rms(voice));
+    CHECK(backend->stats().backend_errors == 0);
+}
+
 TEST_CASE("miniaudio headless PCM oracle pumps cooperative streaming page jobs")
 {
     auto assets = audio_assets();

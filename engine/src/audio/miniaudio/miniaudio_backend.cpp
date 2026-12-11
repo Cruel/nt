@@ -11,6 +11,8 @@
 #include "continuous_audio_source.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <memory>
@@ -711,8 +713,19 @@ public:
                          clip.path.c_str(), ma_error_name(result), result);
             return {};
         }
-        result = ma_sound_init_from_data_source(&m_engine, source, MA_SOUND_FLAG_NO_SPATIALIZATION,
-                                                group, &voice->sound);
+        ma_data_source* playback_source = source;
+        if (desc.bus == AudioBus::Voice && desc.speech_sync) {
+            result = voice->meter.initialize(playback_source);
+            if (result != MA_SUCCESS) {
+                ++m_stats.backend_errors;
+                cleanup_voice_source(*voice);
+                return {};
+            }
+            voice->meter_initialized = true;
+            playback_source = &voice->meter;
+        }
+        result = ma_sound_init_from_data_source(
+            &m_engine, playback_source, MA_SOUND_FLAG_NO_SPATIALIZATION, group, &voice->sound);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] sound init failed for '%s': %s (%d)\n",
@@ -913,6 +926,17 @@ public:
                (it->second->paused || ma_sound_is_playing(&it->second->sound) == MA_TRUE);
     }
 
+    std::optional<float> voice_rms(AudioVoiceHandle handle) const noexcept override
+    {
+        const auto it = m_voices.find(handle.id);
+        if (m_pause_depth != 0 || it == m_voices.end() || !it->second)
+            return std::nullopt;
+        const auto& voice = *it->second;
+        if (!voice.meter_initialized || voice.paused || !voice_active(handle))
+            return std::nullopt;
+        return voice.meter.rms.load(std::memory_order_relaxed);
+    }
+
     std::optional<double> voice_normalized_position(AudioVoiceHandle voice) const override
     {
         auto it = m_voices.find(voice.id);
@@ -1075,9 +1099,93 @@ private:
         bool release_requested = false;
     };
 
+    // Decorate the PCM source, not the sound or bus node: player gain and DSP
+    // never enter the meter, and the wrapped source retains playback ownership.
+    struct VoiceRmsSource {
+        ma_data_source_base base{};
+        ma_data_source* source = nullptr;
+        std::atomic<float> rms{0};
+        static_assert(std::atomic<float>::is_always_lock_free);
+
+        static VoiceRmsSource& self(ma_data_source* source)
+        {
+            return *static_cast<VoiceRmsSource*>(source);
+        }
+
+        static ma_result read(ma_data_source* source, void* output, ma_uint64 frames,
+                              ma_uint64* frames_read)
+        {
+            auto& meter = self(source);
+            ma_uint64 count = 0;
+            const auto result =
+                ma_data_source_read_pcm_frames(meter.source, output, frames, &count);
+            if (frames_read)
+                *frames_read = count;
+            double sum = 0;
+            if (output && count != 0) {
+                const auto* samples = static_cast<const float*>(output);
+                for (ma_uint64 i = 0; i < count * kPreparedAudioChannels; ++i) {
+                    const auto sample = samples[i];
+                    if (std::isfinite(sample))
+                        sum += static_cast<double>(sample) * sample;
+                }
+                sum = std::sqrt(sum / static_cast<double>(count * kPreparedAudioChannels));
+            }
+            meter.rms.store(static_cast<float>(std::clamp(sum, 0.0, 1.0)),
+                            std::memory_order_relaxed);
+            return result;
+        }
+
+        static ma_result seek(ma_data_source* source, ma_uint64 frame)
+        {
+            auto& meter = self(source);
+            meter.rms.store(0, std::memory_order_relaxed);
+            return ma_data_source_seek_to_pcm_frame(meter.source, frame);
+        }
+
+        static ma_result format(ma_data_source* source, ma_format* format, ma_uint32* channels,
+                                ma_uint32* rate, ma_channel* map, size_t capacity)
+        {
+            return ma_data_source_get_data_format(self(source).source, format, channels, rate, map,
+                                                  capacity);
+        }
+
+        static ma_result cursor(ma_data_source* source, ma_uint64* frame)
+        {
+            return ma_data_source_get_cursor_in_pcm_frames(self(source).source, frame);
+        }
+
+        static ma_result length(ma_data_source* source, ma_uint64* frames)
+        {
+            return ma_data_source_get_length_in_pcm_frames(self(source).source, frames);
+        }
+
+        static ma_result looping(ma_data_source* source, ma_bool32 enabled)
+        {
+            return ma_data_source_set_looping(self(source).source, enabled);
+        }
+
+        ma_result initialize(ma_data_source* input)
+        {
+            static const ma_data_source_vtable vtable{
+                read,
+                seek,
+                format,
+                cursor,
+                length,
+                looping,
+                MA_DATA_SOURCE_SELF_MANAGED_RANGE_AND_LOOP_POINT};
+            source = input;
+            auto config = ma_data_source_config_init();
+            config.vtable = &vtable;
+            return ma_data_source_init(&config, this);
+        }
+    };
+
     struct Voice {
         ma_resource_manager_data_source data_source{};
         std::unique_ptr<miniaudio_detail::ContinuousAudioSource> continuous;
+        VoiceRmsSource meter;
         ma_sound sound{};
         AudioClipHandle clip;
         std::string path;
@@ -1086,6 +1194,7 @@ private:
         std::unique_ptr<miniaudio_detail::AudioFilterChain> filters;
         bool filters_attached = false;
         bool data_source_initialized = false;
+        bool meter_initialized = false;
         bool sound_initialized = false;
         bool paused = false;
         bool initial_eof = false;
@@ -1230,6 +1339,10 @@ private:
             voice.sound_initialized = false;
         }
         voice.filters.reset();
+        if (voice.meter_initialized) {
+            ma_data_source_uninit(&voice.meter);
+            voice.meter_initialized = false;
+        }
         voice.continuous.reset();
         if (voice.data_source_initialized) {
             ma_resource_manager_data_source_uninit(&voice.data_source);

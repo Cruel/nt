@@ -182,6 +182,7 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     playback.loop_range = desc.loop_range;
     playback.start_ms = desc.start_ms;
     playback.seekable = desc.seekable;
+    playback.speech_sync = desc.speech_sync;
     const AudioVoiceHandle voice = play(std::move(asset), playback);
     if (!voice)
         return {};
@@ -325,6 +326,18 @@ bool AudioSystem::track_active(const AudioTrackId& track_id) const noexcept
     return std::any_of(
         found->second.begin(), found->second.end(),
         [this](const ManagedVoice& voice) { return m_backend->voice_active(voice.voice); });
+}
+
+std::optional<AudioVoiceRms>
+AudioSystem::track_voice_rms(const AudioTrackId& track_id) const noexcept
+{
+    const auto voice = current_track_voice(track_id);
+    if (!voice)
+        return std::nullopt;
+    const auto rms = m_backend->voice_rms(*voice);
+    if (!rms)
+        return std::nullopt;
+    return AudioVoiceRms{*voice, *rms};
 }
 
 std::optional<double>
