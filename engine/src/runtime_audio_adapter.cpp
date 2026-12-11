@@ -970,11 +970,10 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
     return commit_prepared_desired();
 }
 
-core::Result<void, core::Diagnostics>
-RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesiredAudio>& desired,
-                                     const std::vector<core::DesiredAudioFilter>& effective_filters,
-                                     bool reconstruct,
-                                     std::span<const core::AudioFilterTransitionHint> transitions)
+core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
+    const std::vector<core::PresentationDesiredAudio>& desired,
+    const std::vector<core::DesiredAudioFilter>& effective_filters, bool reconstruct,
+    std::span<const core::AudioFilterTransitionHint> transitions, bool snap)
 {
     using Result = core::Result<void, core::Diagnostics>;
     discard_prepared_desired();
@@ -1100,9 +1099,10 @@ RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesired
             .kind = filter.kind,
             .parameters =
                 clearing ? std::nullopt : std::optional<core::AudioFilterParameters>{filter.params},
-            .fade_ms = reconstruct || hint == transitions.end() ? 0U : hint->fade_ms,
-            .transition =
-                reconstruct ? AudioFilterTransition::Reconstruct : AudioFilterTransition::Ramp,
+            .fade_ms = reconstruct || snap || hint == transitions.end() ? 0U : hint->fade_ms,
+            .transition = reconstruct ? AudioFilterTransition::Reconstruct
+                          : snap      ? AudioFilterTransition::Snap
+                                      : AudioFilterTransition::Ramp,
         };
         if (const auto* bus = std::get_if<core::AudioFilterBusTarget>(&filter.target)) {
             if (changed || reconstruct)

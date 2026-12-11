@@ -287,7 +287,7 @@ private:
 
     void validate_audio_filter(const AudioFilterMutation& filter, const std::string& path)
     {
-        bool valid = filter.fade_ms <= 30'000 &&
+        bool valid = filter.fade_ms <= max_audio_filter_fade_ms &&
                      (!filter.kind || *filter.kind <= AudioFilterKind::Reverb) &&
                      (!filter.params ||
                       (filter.kind && valid_audio_filter_parameters(*filter.kind, *filter.params)));
@@ -299,8 +299,7 @@ private:
         } else {
             const auto& instance = std::get<AudioFilterInstanceSelector>(filter.target);
             valid =
-                valid && valid_strong_id(instance.instance_id, StrongIdSyntax::KebabCase) &&
-                instance.owner <= AudioFilterOwnerSelector::Room &&
+                valid && instance.owner <= AudioFilterOwnerSelector::Room &&
                 (instance.room.has_value() == (instance.owner == AudioFilterOwnerSelector::Room));
             if (instance.room)
                 require(m_rooms, *instance.room, "room", path + "/target/instanceRoom");

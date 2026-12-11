@@ -28,6 +28,7 @@ list(APPEND approved_header_paths
     "engine/src/core/compiled_project_wire.hpp"
     "engine/src/core/json_decoder.hpp"
     "engine/src/core/motion_policy_codec.hpp"
+    "engine/src/core/audio_filter_codec.hpp"
     "engine/src/core/save_state_codec/internal.hpp")
 # Exact host-only CLI protocol boundaries. Their JSON values terminate in
 # native_cli.cpp command transport or the external ComfyUI HTTP protocol;

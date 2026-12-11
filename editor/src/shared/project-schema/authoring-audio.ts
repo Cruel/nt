@@ -133,6 +133,32 @@ export function compileAudioFilterTarget(
 
 const audioFilterFieldsSchema = audioFilterMutationSchemaFor({}, audioFilterTargetSchema);
 export type AudioFilterFieldsData = z.infer<typeof audioFilterFieldsSchema>;
+const compiledAudioFilterFieldsSchema = audioFilterMutationSchemaFor(
+  {},
+  compiledAudioFilterTargetSchema,
+  true,
+);
+type CompiledAudioFilterFieldsData = z.infer<typeof compiledAudioFilterFieldsSchema>;
+
+// Preserve the discriminated filterKind/params pairing in both authored lowering paths.
+export function compileAudioFilterMutation(
+  source: AudioFilterFieldsData,
+): CompiledAudioFilterFieldsData {
+  const common = {
+    target: compileAudioFilterTarget(source.target),
+    fadeMs: source.fadeMs,
+  };
+  if (source.action === 'remove')
+    return { ...common, action: source.action, filterKind: source.filterKind, params: null };
+  if (source.filterKind === 'reverb')
+    return {
+      ...common,
+      action: source.action,
+      filterKind: source.filterKind,
+      params: source.params,
+    };
+  return { ...common, action: source.action, filterKind: source.filterKind, params: source.params };
+}
 
 export const audioPurposeMixSchema = strict({
   volume: z.number().finite().min(0).max(1),

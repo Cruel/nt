@@ -10,7 +10,7 @@ import { compileGameplayCommand } from './authoring-compiler-dialogue-interactio
 import type { AuthoringProject } from './project-schema/authoring-project';
 import { parseCharacterData } from './project-schema/authoring-characters';
 import { parseRoomData } from './project-schema/authoring-rooms';
-import { compileAudioFilterTarget } from './project-schema/authoring-audio';
+import { compileAudioFilterMutation } from './project-schema/authoring-audio';
 import { resolveArchetypeConfiguration } from './project-schema/authoring-archetypes';
 import {
   resolvedMaterialUsesCustomShader,
@@ -522,18 +522,12 @@ function compileSceneStep(
         replacementGroup: step.replacementGroup,
       };
     case 'audio-filter': {
-      const common = {
+      return {
         ...base,
         kind: 'audio-filter' as const,
         owner: step.owner,
-        target: compileAudioFilterTarget(step.target),
-        fadeMs: step.fadeMs,
+        ...compileAudioFilterMutation(step),
       };
-      if (step.action === 'remove')
-        return { ...common, action: step.action, filterKind: step.filterKind, params: null };
-      if (step.filterKind === 'reverb')
-        return { ...common, action: step.action, filterKind: step.filterKind, params: step.params };
-      return { ...common, action: step.action, filterKind: step.filterKind, params: step.params };
     }
     case 'set-variable':
       return {

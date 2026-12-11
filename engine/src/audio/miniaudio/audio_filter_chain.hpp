@@ -17,10 +17,30 @@
 namespace noveltea::miniaudio_detail {
 
 struct FilterCommand {
+    // Compact atomic mailbox payload: pass and reverb use the same four words.
     std::array<float, 4> values{};
     std::uint32_t fade_ms = 0;
     bool enabled = false;
     AudioFilterTransition transition = AudioFilterTransition::Ramp;
+
+    [[nodiscard]] float cutoff_hz() const noexcept { return values[0]; }
+    [[nodiscard]] float pass_wet() const noexcept { return values[1]; }
+    [[nodiscard]] float order_mix() const noexcept { return values[2]; }
+    [[nodiscard]] float room_size() const noexcept { return values[0]; }
+    [[nodiscard]] float damping() const noexcept { return values[1]; }
+    [[nodiscard]] float reverb_wet() const noexcept { return values[2]; }
+    [[nodiscard]] float width() const noexcept { return values[3]; }
+
+    void set_pass(const AudioPassFilter& pass) noexcept
+    {
+        values = {static_cast<float>(pass.cutoff_hz), static_cast<float>(pass.wet),
+                  pass.order == 4 ? 1.0F : 0.0F, 0.0F};
+    }
+    void set_reverb(const AudioReverbFilter& reverb) noexcept
+    {
+        values = {static_cast<float>(reverb.room_size), static_cast<float>(reverb.damping),
+                  static_cast<float>(reverb.wet), static_cast<float>(reverb.width)};
+    }
 };
 
 // One owner-thread writer, one audio-thread reader. Never wait on the writer in a callback.
@@ -170,13 +190,13 @@ public:
     {
         const bool dry = m_wet.value() == 0.0F;
         const bool immediate = command.transition != AudioFilterTransition::Ramp;
-        const float target_wet = command.enabled ? command.values[1] : 0.0F;
+        const float target_wet = command.enabled ? command.pass_wet() : 0.0F;
         const auto frames = transition_frames(command, m_sample_rate);
         if (command.enabled) {
             const auto cutoff =
-                std::log(std::min(command.values[0], static_cast<float>(m_sample_rate) * 0.49F));
+                std::log(std::min(command.cutoff_hz(), static_cast<float>(m_sample_rate) * 0.49F));
             m_cutoff.set(cutoff, dry ? 0 : frames);
-            m_order_mix.set(command.values[2],
+            m_order_mix.set(command.order_mix(),
                             dry || immediate ? 0 : ramp_frames(m_sample_rate, 12));
         } else {
             m_cutoff.set(m_cutoff.value(), 0);
@@ -380,10 +400,10 @@ public:
     {
         const bool dry = m_wet.value() == 0.0F;
         const auto frames = dry ? 0 : transition_frames(command, m_sample_rate);
-        const float wet = command.enabled ? command.values[2] : 0.0F;
-        m_room.set(command.enabled ? command.values[0] : m_room.value(), frames);
-        m_damping.set(command.enabled ? command.values[1] : m_damping.value(), frames);
-        m_width.set(command.enabled ? command.values[3] : m_width.value(), frames);
+        const float wet = command.enabled ? command.reverb_wet() : 0.0F;
+        m_room.set(command.enabled ? command.room_size() : m_room.value(), frames);
+        m_damping.set(command.enabled ? command.damping() : m_damping.value(), frames);
+        m_width.set(command.enabled ? command.width() : m_width.value(), frames);
         m_wet.set(wet, wet_transition_frames(command, m_sample_rate, m_wet, wet));
         if (command.transition == AudioFilterTransition::Reconstruct || dry || !active())
             clear();
@@ -484,13 +504,9 @@ public:
                               .transition = update.transition};
         if (update.parameters) {
             if (const auto* pass = std::get_if<AudioPassFilter>(&*update.parameters))
-                command.values = {static_cast<float>(pass->cutoff_hz),
-                                  static_cast<float>(pass->wet), pass->order == 4 ? 1.0F : 0.0F,
-                                  0.0F};
+                command.set_pass(*pass);
             else if (const auto* reverb = std::get_if<AudioReverbFilter>(&*update.parameters))
-                command.values = {
-                    static_cast<float>(reverb->room_size), static_cast<float>(reverb->damping),
-                    static_cast<float>(reverb->wet), static_cast<float>(reverb->width)};
+                command.set_reverb(*reverb);
         }
         m_commands[static_cast<std::size_t>(update.kind)].publish(command);
         return true;

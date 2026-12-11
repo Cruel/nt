@@ -3172,8 +3172,16 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
                                                   m_state->active_text_presenter->page_ready(),
                                                   clocks.gameplay_delta)) {
                 auto activation = m_state->active_text_presenter->activate_continue(view);
-                if (activation.input)
+                if (activation.input) {
+                    if (controller.skip_active()) {
+                        if (auto* reveal =
+                                std::get_if<core::AdvanceDialogueRevealInput>(&*activation.input))
+                            reveal->skipping = true;
+                        else if (std::holds_alternative<core::ContinueInput>(*activation.input))
+                            activation.input = core::RuntimeInputMessage{core::FastForwardInput{}};
+                    }
                     (void)m_state->action_gateway->dispatch_input(*activation.input);
+                }
             } else if (!view || !view->can_continue) {
                 (void)controller.should_continue(frame, preferences, false, {});
             }

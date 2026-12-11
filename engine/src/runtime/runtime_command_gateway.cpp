@@ -1698,7 +1698,8 @@ RuntimeCommandGateway::upsert_desired_audio_filter(core::DesiredAudioFilter valu
     auto valid = m_state.validate_audio_filter_target(m_project, value.owner, value.target);
     if (!valid)
         return valid;
-    if (fade_ms > 30'000 || !core::valid_audio_filter_parameters(value.kind, value.params))
+    if (fade_ms > core::max_audio_filter_fade_ms ||
+        !core::valid_audio_filter_parameters(value.kind, value.params))
         return core::Result<void, core::Diagnostics>::failure(
             gateway_error("runtime.invalid_audio_filter_parameters",
                           "Audio Filter parameters or fade are invalid"));
@@ -1712,7 +1713,7 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::remove_desired_audi
     auto valid = m_state.validate_audio_filter_target(m_project, owner, target);
     if (!valid)
         return valid;
-    if (fade_ms > 30'000 || (kind && *kind > core::AudioFilterKind::Reverb))
+    if (fade_ms > core::max_audio_filter_fade_ms || (kind && *kind > core::AudioFilterKind::Reverb))
         return core::Result<void, core::Diagnostics>::failure(gateway_error(
             "runtime.invalid_audio_filter_parameters", "Audio Filter kind or fade is invalid"));
     return enqueue(

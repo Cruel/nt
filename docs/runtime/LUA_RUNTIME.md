@@ -613,6 +613,8 @@ Options select the declaring `owner` (default Session; Scene, Dialogue, current-
 named-Room scopes are available), `room` for a named Room, and a mutation-only `fade_ms`
 (integer 0–30000, default 0). Queries select `scope="effective"` (default) or `scope="owner"`;
 the latter exposes stored declarations even when the target instance is absent.
+The Dialogue scope is specific to Audio Filter declarations and targets; other Lua presentation
+APIs retain their existing accepted owner scopes.
 
 Filter tables use `kind="high-pass"` or `"low-pass"` with `cutoff_hz` (20–20000),
 `order` (2 or 4, default 2), and `wet` (0–1, default 1). Reverb uses `kind="reverb"`,

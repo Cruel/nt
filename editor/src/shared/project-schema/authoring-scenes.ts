@@ -1557,6 +1557,12 @@ export function validateSceneData(
       requireRecord('dialogues', step.dialogue.$ref.id, `${path}/dialogue`);
     if (step.type === 'show-text' && step.speaker)
       requireRecord('characters', step.speaker.$ref.id, `${path}/speaker`);
+    if (
+      step.type === 'audio-filter' &&
+      step.target.kind === 'instance' &&
+      step.target.instanceOwner === 'room'
+    )
+      requireRecord('rooms', step.target.instanceRoom.$ref.id, `${path}/target/instanceRoom`);
     if (step.type === 'audio-cue') {
       if (step.asset) requireRecord('assets', step.asset.$ref.id, `${path}/asset`);
       const playing = step.action === 'play' || step.action === 'fade-in';

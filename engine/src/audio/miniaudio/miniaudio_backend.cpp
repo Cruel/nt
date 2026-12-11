@@ -26,11 +26,11 @@ namespace noveltea {
 namespace {
 
 constexpr ma_format kPreparedAudioFormat = ma_format_f32;
-constexpr ma_uint32 kPreparedAudioPurposes = 2;
+constexpr ma_uint32 kPreparedAudioChannels = 2;
 constexpr ma_uint32 kPreparedAudioSampleRate = 48'000;
 constexpr std::uint64_t kStreamingPageCount = 2;
 constexpr std::uint64_t kStreamingAudioBytes =
-    kStreamingPageCount * kPreparedAudioSampleRate * kPreparedAudioPurposes * sizeof(float);
+    kStreamingPageCount * kPreparedAudioSampleRate * kPreparedAudioChannels * sizeof(float);
 
 const char* ma_error_name(ma_result result)
 {
@@ -260,10 +260,10 @@ public:
         if (!m_awaiting_reservation_update || m_decode_state != DecodeState::AwaitingReservation)
             return;
         m_awaiting_reservation_update = false;
-        constexpr std::size_t bytes_per_frame = sizeof(float) * kPreparedAudioPurposes;
+        constexpr std::size_t bytes_per_frame = sizeof(float) * kPreparedAudioChannels;
         const std::size_t frames_per_step = std::max<std::size_t>(
             1, assets::detail::asset_preparation_read_chunk_bytes / bytes_per_frame);
-        m_decode_chunk.resize(frames_per_step * kPreparedAudioPurposes);
+        m_decode_chunk.resize(frames_per_step * kPreparedAudioChannels);
         m_pcm_frames.reserve(m_expected_sample_count);
         m_decode_state = DecodeState::Decoding;
     }
@@ -385,7 +385,7 @@ private:
         if (m_decode_state == DecodeState::Initializing) {
             if (m_read.bytes().empty())
                 return fail("audio.decode_empty", "audio asset is empty: '" + m_request.path + "'");
-            const auto config = ma_decoder_config_init(kPreparedAudioFormat, kPreparedAudioPurposes,
+            const auto config = ma_decoder_config_init(kPreparedAudioFormat, kPreparedAudioChannels,
                                                        kPreparedAudioSampleRate);
             const auto result = ma_decoder_init_memory(m_read.bytes().data(), m_read.bytes().size(),
                                                        &config, &m_decoder);
@@ -395,7 +395,7 @@ private:
                                 "': " + ma_error_name(result));
             }
             m_decoder_initialized = true;
-            constexpr std::size_t bytes_per_frame = sizeof(float) * kPreparedAudioPurposes;
+            constexpr std::size_t bytes_per_frame = sizeof(float) * kPreparedAudioChannels;
             const std::size_t frames_per_step = std::max<std::size_t>(
                 1, assets::detail::asset_preparation_read_chunk_bytes / bytes_per_frame);
             ma_uint64 total_frames = 0;
@@ -404,12 +404,12 @@ private:
                             "decoded audio length is unavailable for bounded preparation: '" +
                                 m_request.path + "'");
             }
-            if (total_frames > (std::numeric_limits<std::size_t>::max)() / kPreparedAudioPurposes) {
+            if (total_frames > (std::numeric_limits<std::size_t>::max)() / kPreparedAudioChannels) {
                 return fail("audio.decode_too_large",
                             "decoded audio exceeds addressable memory: '" + m_request.path + "'");
             }
             m_expected_sample_count =
-                static_cast<std::size_t>(total_frames) * kPreparedAudioPurposes;
+                static_cast<std::size_t>(total_frames) * kPreparedAudioChannels;
             if constexpr (sizeof(std::size_t) >= sizeof(std::uint64_t)) {
                 if (m_expected_sample_count >
                     static_cast<std::size_t>((std::numeric_limits<std::uint64_t>::max)() /
@@ -442,7 +442,7 @@ private:
                             m_request.path + "'");
         }
 
-        const ma_uint64 requested_frames = m_decode_chunk.size() / kPreparedAudioPurposes;
+        const ma_uint64 requested_frames = m_decode_chunk.size() / kPreparedAudioChannels;
         ma_uint64 frames_read = 0;
         const auto result = ma_decoder_read_pcm_frames(&m_decoder, m_decode_chunk.data(),
                                                        requested_frames, &frames_read);
@@ -450,11 +450,11 @@ private:
             return fail("audio.decode_failed", "failed while decoding audio asset '" +
                                                    m_request.path + "': " + ma_error_name(result));
         }
-        if (frames_read > (std::numeric_limits<std::size_t>::max)() / kPreparedAudioPurposes) {
+        if (frames_read > (std::numeric_limits<std::size_t>::max)() / kPreparedAudioChannels) {
             return fail("audio.decode_too_large",
                         "decoded audio exceeds addressable memory: '" + m_request.path + "'");
         }
-        const auto sample_count = static_cast<std::size_t>(frames_read) * kPreparedAudioPurposes;
+        const auto sample_count = static_cast<std::size_t>(frames_read) * kPreparedAudioChannels;
         if (sample_count > (std::numeric_limits<std::size_t>::max)() - m_pcm_frames.size()) {
             return fail("audio.decode_too_large",
                         "decoded audio exceeds addressable memory: '" + m_request.path + "'");
@@ -526,7 +526,7 @@ public:
 
         ma_resource_manager_config resource_config = ma_resource_manager_config_init();
         resource_config.decodedFormat = kPreparedAudioFormat;
-        resource_config.decodedChannels = kPreparedAudioPurposes;
+        resource_config.decodedChannels = kPreparedAudioChannels;
         resource_config.decodedSampleRate = kPreparedAudioSampleRate;
         resource_config.pVFS = m_vfs.handle();
         if (job_execution.mode == jobs::JobExecutionMode::Threaded) {
@@ -927,7 +927,7 @@ public:
     bool read_headless_pcm(std::span<float> samples) override
     {
         if (!m_initialized || m_config.enable_device || !m_resource_manager_no_threading ||
-            samples.size() % kPreparedAudioPurposes != 0)
+            samples.size() % kPreparedAudioChannels != 0)
             return false;
         if (samples.empty())
             return true;
@@ -935,7 +935,7 @@ public:
             std::ranges::fill(samples, 0.0F);
             return true;
         }
-        const auto frames = static_cast<ma_uint64>(samples.size() / kPreparedAudioPurposes);
+        const auto frames = static_cast<ma_uint64>(samples.size() / kPreparedAudioChannels);
         ma_uint64 read = 0;
         return ma_engine_read_pcm_frames(&m_engine, samples.data(), frames, &read) == MA_SUCCESS &&
                read == frames;
@@ -1034,11 +1034,11 @@ private:
         }
 
         if (stored_it->second.storage == ClipStorage::RegisteredDecoded) {
-            const auto frame_count = stored_it->second.pcm_frames.size() / kPreparedAudioPurposes;
+            const auto frame_count = stored_it->second.pcm_frames.size() / kPreparedAudioChannels;
             const auto result = ma_resource_manager_register_decoded_data(
                 &m_resource_manager, stored_it->second.resource_name.c_str(),
                 stored_it->second.pcm_frames.data(), frame_count, kPreparedAudioFormat,
-                kPreparedAudioPurposes, kPreparedAudioSampleRate);
+                kPreparedAudioChannels, kPreparedAudioSampleRate);
             if (result != MA_SUCCESS) {
                 ++m_stats.backend_errors;
                 m_clips.erase(stored_it);

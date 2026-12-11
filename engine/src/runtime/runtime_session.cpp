@@ -1812,6 +1812,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             body.reset();
     }
 
+    presentation_value.snap_audio_filters =
+        m_transaction_snap_audio_filters &&
+        result.disposition == runtime::RuntimeInputDisposition::Handled &&
+        !has_blocking_diagnostic(result.diagnostics);
     bool presentation_changed = true;
     if (m_current_publication) {
         presentation_value.revision = m_current_publication->presentation.revision;
@@ -2877,6 +2881,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         rebound_input.emplace(std::move(rebound).value());
     }
     m_dispatch_active = true;
+    m_transaction_snap_audio_filters = false;
     const auto profile_rollback_serial = m_kernel->presentation_rollback_serial();
     auto profile_draft_checkpoint = m_profile.draft_checkpoint();
     m_activity_preentry_boundary = false;
@@ -2926,6 +2931,9 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
             m_checkpoint_service.diverge_rollback();
     }
     core::append_diagnostics(result.diagnostics, settle_transaction(accepted));
+    if (accepted && !has_blocking_diagnostic(result.diagnostics) &&
+        m_transaction_snap_audio_filters && !m_pending_operation_publication && !result.publication)
+        m_presentation.snap_audio_filters();
     if (m_pending_controller_recording && !m_pending_operation_publication &&
         !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
         finish_controller_recording(result.disposition ==
@@ -2993,6 +3001,7 @@ RuntimeDispatchResult RuntimeSession::publish_initial_state()
     }
 
     m_dispatch_active = true;
+    m_transaction_snap_audio_filters = false;
     m_transaction_budget_outcome = {};
     m_session_replacement_request.reset();
     m_force_publication = true;
@@ -3245,6 +3254,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
                                     dialogue->frame_id, dialogue->dialogue,
                                     *dialogue->position.segment, 1.0, true});
+                            if (result.diagnostics.empty())
+                                m_transaction_snap_audio_filters = true;
                             if (m_dialogue_filter_resume) {
                                 m_dialogue_filter_resume = core::RuntimeInputMessage{value};
                                 return;
@@ -3263,6 +3274,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                             return;
                         }
+                        m_transaction_snap_audio_filters = true;
                         auto seen = advancing_text_identity(true);
                         auto completed = m_kernel->complete(
                             input->owner, core::AnyFlowBlockerHandle{input->handle});
@@ -3281,6 +3293,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                             return;
                         }
+                        m_transaction_snap_audio_filters = true;
                         auto completed = m_kernel->complete(
                             duration->owner, core::AnyFlowBlockerHandle{duration->handle});
                         if (!completed)
@@ -3289,12 +3302,15 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             result.diagnostics =
                                 run_kernel(result.events, result.observations, true);
                     } else if (!blocker) {
+                        m_transaction_snap_audio_filters = true;
                         result.diagnostics = run_kernel(result.events, result.observations, true);
                     } else {
                         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                     }
                 } else if constexpr (std::is_same_v<T, core::AdvanceDialogueRevealInput>) {
                     result.diagnostics = advance_dialogue_reveal(value);
+                    if (result.diagnostics.empty())
+                        m_transaction_snap_audio_filters |= value.skipping;
                 } else if constexpr (std::is_same_v<T, core::SelectSceneChoiceInput> ||
                                      std::is_same_v<T, core::SelectDialogueChoiceInput>) {
                     const auto* blocker = active_blocker<core::InputFlowBlocker>(*m_kernel);

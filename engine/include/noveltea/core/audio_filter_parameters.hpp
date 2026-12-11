@@ -5,6 +5,8 @@
 
 namespace noveltea::core {
 
+inline constexpr std::uint32_t max_audio_filter_fade_ms = 30'000;
+
 enum class AudioFilterKind : std::uint8_t {
     HighPass,
     LowPass,

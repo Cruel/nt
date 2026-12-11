@@ -8544,6 +8544,24 @@ TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
     const auto* effective = state.effective_audio_filter(target, core::AudioFilterKind::LowPass);
     REQUIRE(effective);
     CHECK(std::get<core::AudioPassFilter>(effective->params).cutoff_hz == 400);
+    const bool skipping = GENERATE(false, true);
+    if (skipping) {
+        fixture.presentation.reconciled_snapshots.clear();
+        result = fixture.session->dispatch(core::FastForwardInput{});
+        REQUIRE(result.diagnostics.empty());
+        REQUIRE(state.desired_audio_filters().size() == 1);
+        CHECK(std::ranges::any_of(
+            fixture.presentation.reconciled_snapshots, [](const auto& snapshot) {
+                return snapshot.snap_audio_filters &&
+                       std::ranges::any_of(snapshot.audio_filter_transitions, [](const auto& hint) {
+                           return hint.kind == core::AudioFilterKind::LowPass &&
+                                  hint.fade_ms == 0 && hint.from && hint.to &&
+                                  std::get<core::AudioPassFilter>(hint.to->params).cutoff_hz ==
+                                      1800;
+                       });
+            }));
+        return;
+    }
     fixture.presentation.reject_reconcile = true;
     auto rejected = fixture.session->dispatch(core::ContinueInput{});
     CHECK_FALSE(rejected.diagnostics.empty());
@@ -8605,6 +8623,29 @@ TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a
     auto session = std::move(created).value();
     auto started = session->dispatch(core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
+    // Dialogue scope is intentional for Audio Filters, not a new scope for
+    // every presentation binding that happens to share the owner parser.
+    runtime::RuntimeCapabilityIssuer issuer(session->gateway(), session->gateway().generation());
+    auto caps = issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript);
+    REQUIRE(caps);
+    auto scope_check = runtime.invoke(
+        runtime::ScriptInvocationRequest{.source = R"(
+                local music = {kind='bus', purpose='music'}
+                local filter, err = audio.filter_state(music, 'low-pass',
+                    {owner='dialogue', scope='owner'})
+                assert(filter == nil and err == nil)
+                local ok, e = audio.set_music('audio-voice', {owner='dialogue'})
+                assert(not ok and e ~= nil)
+            )",
+                                         .chunk_name = "audio-filter-dialogue-scope",
+                                         .owner = std::nullopt,
+                                         .invocation = std::nullopt,
+                                         .source_context =
+                                             session->gateway().current_source_context(),
+                                         .result_kind = runtime::ScriptInvocationResultKind::None},
+        *caps);
+    REQUIRE(scope_check);
+    REQUIRE(std::holds_alternative<runtime::ScriptInvocationCompleted>(*scope_check.value_if()));
     const auto& view = published_view(started);
     REQUIRE(view.dialogue);
     REQUIRE(view.dialogue->segment);
@@ -8625,9 +8666,24 @@ TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a
     auto repeated = session->dispatch(reveal);
     REQUIRE(repeated.diagnostics.empty());
     CHECK(presentation.audio_operations.size() == 1);
-    auto cleared = session->dispatch(core::ContinueInput{});
+    auto skipped = reveal;
+    skipped.progress = 1.0;
+    skipped.skipping = true;
+    presentation.reconciled_snapshots.clear();
+    auto cleared = session->dispatch(skipped);
     REQUIRE(cleared.diagnostics.empty());
     CHECK(session->presentation_state().desired_audio_filters().empty());
+    CHECK(std::ranges::any_of(presentation.reconciled_snapshots, [](const auto& snapshot) {
+        return snapshot.snap_audio_filters &&
+               std::ranges::any_of(snapshot.audio_filter_transitions, [](const auto& hint) {
+                   return hint.from && !hint.to && hint.fade_ms == 0;
+               });
+    }));
+    presentation.reconciled_snapshots.clear();
+    auto continued = session->dispatch(core::ContinueInput{});
+    REQUIRE(continued.diagnostics.empty());
+    CHECK(std::ranges::none_of(presentation.reconciled_snapshots,
+                               [](const auto& snapshot) { return snapshot.snap_audio_filters; }));
 }
 
 TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after cancellation")

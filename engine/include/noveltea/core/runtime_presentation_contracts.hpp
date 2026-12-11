@@ -154,6 +154,8 @@ struct RuntimePresentationSnapshot {
     std::vector<DesiredAudioFilter> desired_audio_filters;
     std::vector<DesiredAudioFilter> effective_audio_filters;
     std::vector<AudioFilterTransitionHint> audio_filter_transitions;
+    // Admission-local Skip intent, not durable presentation state.
+    bool snap_audio_filters = false;
     std::vector<PresentationHotspot> hotspots;
     // Candidate Stage structure travels with the same presentation revision
     // through mandatory asset readiness, predecessor retention and host admission.

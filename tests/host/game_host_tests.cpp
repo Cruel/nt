@@ -116,6 +116,14 @@ public:
     void stop(AudioVoiceHandle voice) override { active.erase(voice.id); }
     void set_volume(AudioVoiceHandle, float) override {}
     void set_bus_volume(AudioBus bus, float volume) override { volumes[bus] = volume; }
+    bool can_filter_bus(AudioBus bus) const noexcept override { return bus != AudioBus::UiSound; }
+    bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
+    {
+        if (!can_filter_bus(bus) || !update.valid())
+            return false;
+        filters.emplace_back(bus, update);
+        return true;
+    }
     void pause() override {}
     void resume() override {}
     bool voice_active(AudioVoiceHandle voice) const override { return active.contains(voice.id); }
@@ -123,6 +131,7 @@ public:
     void collect_finished_voices() override {}
 
     std::map<AudioBus, float> volumes;
+    std::vector<std::pair<AudioBus, AudioFilterUpdate>> filters;
     std::uint32_t next_clip = 1;
     std::uint32_t next_voice = 1;
     std::map<std::uint32_t, assets::AudioAssetRequest> clips;
@@ -1444,6 +1453,115 @@ TEST_CASE("GameHost VN Auto and Skip preserve Rollforward until accepted Continu
         tick(1s);
         CHECK(line() == "line");
     }
+    host.shutdown();
+}
+
+TEST_CASE("GameHost Audio Filter ramps snap through semantic and VN Skip inputs",
+          "[vn-playback][audio]")
+{
+    using namespace std::chrono_literals;
+    using Json = nlohmann::json;
+    const bool vn_skip = GENERATE(false, true);
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
+    segments[0]["text"] = {{"markup", "plain"},
+                           {"source", {{"kind", "inline"}, {"text", "First"}}}};
+    segments[0]["cues"] = Json::array({{{"id", "muffle"},
+                                        {"kind", "audio-filter"},
+                                        {"position", {{"offset", 1}, {"order", 0}}},
+                                        {"action", "upsert"},
+                                        {"target", {{"kind", "bus"}, {"purpose", "music"}}},
+                                        {"filterKind", "low-pass"},
+                                        {"params", {{"cutoffHz", 400}, {"order", 4}, {"wet", 1}}},
+                                        {"fadeMs", 1000}}});
+    auto next = segments[0];
+    next["id"] = "second";
+    next["text"]["source"]["text"] = "Second";
+    next["cues"][0]["id"] = "clear";
+    next["cues"][0]["action"] = "remove";
+    next["cues"][0]["filterKind"] = "all";
+    next["cues"][0]["params"] = nullptr;
+    segments.push_back(next);
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            entry.erase("dialogueCues");
+    const auto encoded = project.dump();
+    fixture.project_assets().add("filter-skip.json",
+                                 assets::AssetBytes(encoded.begin(), encoded.end()), "filter-skip");
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(fixture.assets()));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/filter-skip.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.skip_unseen = true;
+    REQUIRE(host.persist_runtime_user_settings(
+        host.runtime_user_settings().with_preferences(preferences).value()));
+    const auto tick = [&](std::chrono::microseconds delta = 0ms) {
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+    };
+    const auto has_update = [&](AudioFilterTransition transition, bool enabled) {
+        return std::ranges::any_of(recorded->filters, [&](const auto& item) {
+            return item.first == AudioBus::Music &&
+                   item.second.kind == core::AudioFilterKind::LowPass &&
+                   item.second.transition == transition &&
+                   item.second.parameters.has_value() == enabled;
+        });
+    };
+    tick(250ms);
+    REQUIRE(has_update(AudioFilterTransition::Ramp, true));
+    recorded->filters.clear();
+    if (vn_skip) {
+        ui.toggle_skip();
+        tick();
+    } else {
+        REQUIRE(host.submit_runtime_input(core::FastForwardInput{}).accepted());
+        REQUIRE(host.flush_runtime_presentation());
+    }
+    CHECK(has_update(AudioFilterTransition::Snap, true));
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue);
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->segment);
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->segment->text() == "second");
+    recorded->filters.clear();
+    if (vn_skip) {
+        tick();
+    } else {
+        REQUIRE(host.submit_runtime_input(core::FastForwardInput{}).accepted());
+        REQUIRE(host.flush_runtime_presentation());
+    }
+    CHECK(has_update(AudioFilterTransition::Snap, false));
+    CHECK_FALSE(has_update(AudioFilterTransition::Ramp, false));
     host.shutdown();
 }
 

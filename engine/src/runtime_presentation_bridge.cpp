@@ -520,6 +520,8 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::poll_audio()
     return result;
 }
 
+void RuntimePresentationBridge::snap_audio_filters() noexcept { m_audio.snap_filters(); }
+
 RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one()
 {
     RuntimePresentationFastForwardResult result;
@@ -528,7 +530,7 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
             core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation;
         return result;
     }
-    m_audio.snap_filters();
+    snap_audio_filters();
     auto advanced = m_coordinator.fast_forward_one();
     if (!advanced) {
         result.diagnostics = std::move(advanced).error();
@@ -831,8 +833,10 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
         return commit_pending_mandatory_snapshot();
     }
 
+    const bool reconstruct_audio = !m_published_snapshot;
     auto audio = m_audio.prepare_desired(snapshot.desired_audio, snapshot.effective_audio_filters,
-                                         !m_published_snapshot, snapshot.audio_filter_transitions);
+                                         reconstruct_audio, snapshot.audio_filter_transitions,
+                                         snapshot.snap_audio_filters);
     if (!audio)
         return audio;
     if (m_snapshot_backend) {
@@ -846,6 +850,8 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     if (!committed_audio)
         return committed_audio;
     m_published_snapshot = snapshot;
+    if (snapshot.snap_audio_filters && !reconstruct_audio)
+        snap_audio_filters();
     m_audio.cancel_inactive_owners(snapshot.active_audio_owners);
     return core::Result<void, core::Diagnostics>::success();
 }
@@ -876,8 +882,10 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
             return primed;
         }
     }
+    const bool reconstruct_audio = !m_published_snapshot;
     auto audio = m_audio.prepare_desired(candidate.desired_audio, candidate.effective_audio_filters,
-                                         !m_published_snapshot, candidate.audio_filter_transitions);
+                                         reconstruct_audio, candidate.audio_filter_transitions,
+                                         candidate.snap_audio_filters);
     if (!audio) {
         m_pending_mandatory_snapshot.reset();
         return audio;
@@ -914,6 +922,8 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
         for (const auto id : group)
             m_coordinator.mark_delivered(id);
     m_published_snapshot = candidate;
+    if (candidate.snap_audio_filters && !reconstruct_audio)
+        snap_audio_filters();
     m_audio.cancel_inactive_owners(candidate.active_audio_owners);
     m_pending_mandatory_snapshot.reset();
     return core::Result<void, core::Diagnostics>::success();
