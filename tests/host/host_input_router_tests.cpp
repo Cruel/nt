@@ -926,6 +926,54 @@ TEST_CASE("HostInputRouter gives Hide UI Shell and Modal Back priority over Runt
     CHECK(ui_calls == 0);
 }
 
+TEST_CASE("HostInputRouter consumes the entire input sequence that restores hidden gameplay UI",
+          "[input-actions]")
+{
+    using Kind = NormalizedHostEventKind;
+    const auto catalog = core::builtin_input_actions();
+    auto preferences = core::RuntimeUserSettings::defaults().preferences();
+    preferences.touch_gestures_enabled = false;
+    const auto settings =
+        core::RuntimeUserSettings::defaults().with_preferences(preferences).value();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::HiddenUi, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    int ui_calls = 0;
+    auto consumers = passive_consumers(nullptr, &ui_calls);
+    const auto send = [&](NormalizedHostEvent event) {
+        auto result = router.route(event, context, consumers);
+        CHECK_FALSE(result.route_diagnostics.gameplay_admitted);
+        CHECK_FALSE(result.route_diagnostics.controller_input_admitted);
+        return result;
+    };
+    SECTION("mouse press restores UI but its release cannot hit newly visible controls")
+    {
+        NormalizedHostEvent event{.kind = Kind::MouseButtonDown,
+                                  .mouse_button = SDL_BUTTON_LEFT,
+                                  .host_position = {500, 500},
+                                  .has_host_position = true};
+        CHECK(send(event).input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::HiddenUi}});
+        context.actions.mode = HostActionMode::VN;
+        event.kind = Kind::MouseButtonUp;
+        CHECK(send(event).input_actions.empty());
+    }
+    SECTION("touch tap restores UI even when VN gestures are disabled")
+    {
+        NormalizedHostEvent event{.kind = Kind::TouchDown,
+                                  .touch_id = 1,
+                                  .host_position = {500, 500},
+                                  .has_host_position = true};
+        CHECK(send(event).input_actions.empty());
+        event.kind = Kind::TouchUp;
+        CHECK(send(event).input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::HiddenUi}});
+    }
+    CHECK(ui_calls == 0);
+}
+
 TEST_CASE("HostInputRouter binding capture consumes keys before Shell navigation",
           "[input-actions]")
 {

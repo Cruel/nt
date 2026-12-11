@@ -7,6 +7,7 @@
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_user_settings.hpp"
 
 #include <memory>
 #include <optional>
@@ -46,6 +47,7 @@ public:
     void refresh_layout(const core::TypedRuntimeUIViewState* view,
                         const std::optional<ActiveTextPresenterSurface>& surface);
     void reset_playback() noexcept;
+    void set_reveal_speed(const core::TextRevealSpeed& speed) noexcept;
 
     [[nodiscard]] ActiveTextPresenterActivation activate(const core::TypedRuntimeUIViewState* view,
                                                          float x, float y);

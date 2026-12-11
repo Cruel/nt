@@ -185,6 +185,15 @@ ActiveTextPresenter::ActiveTextPresenter(core::Diagnostics& diagnostics)
 
 ActiveTextPresenter::~ActiveTextPresenter() = default;
 
+void ActiveTextPresenter::set_reveal_speed(const core::TextRevealSpeed& speed) noexcept
+{
+    m_playback_config.instant_reveal = std::holds_alternative<core::InstantTextReveal>(speed);
+    const auto* multiplier = std::get_if<double>(&speed);
+    m_playback_config.reveal_glyphs_per_second =
+        ActiveTextPlaybackConfig{}.reveal_glyphs_per_second *
+        static_cast<float>(multiplier ? *multiplier : 1.0);
+}
+
 void ActiveTextPresenter::reset_playback() noexcept
 {
     m_playback = {};

@@ -299,6 +299,36 @@ TEST_CASE("ActiveTextPlayback click stops at locked pauses and inline waits")
     }
 }
 
+TEST_CASE("Instant ActiveText reveal preserves authored hard stops")
+{
+    ActiveTextPlaybackConfig config;
+    config.instant_reveal = true;
+    ActiveTextPlaybackInput input{.body_key = "instant",
+                                  .glyph_count = 3,
+                                  .awaiting_continue = true,
+                                  .pacing = make_active_text_pacing_plan(core::parse_rich_text(
+                                      "[speed 1]A[/speed][pause 1s lock]B[wait]C"))};
+    auto state = update_active_text_playback({}, input, config);
+    REQUIRE(state.locked);
+    CHECK(state.reveal_progress == Catch::Approx(1.0f / 3));
+    input.delta_seconds = 0.5f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.locked);
+    state = update_active_text_playback(state, input, config);
+    REQUIRE(state.inline_wait);
+    CHECK(state.reveal_progress == Catch::Approx(2.0f / 3));
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.inline_wait);
+    input.click = true;
+    state = update_active_text_playback(state, input, config);
+    CHECK_FALSE(state.inline_wait);
+    input.click = false;
+    input.delta_seconds = 0;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.pacing_complete);
+    CHECK(state.can_continue);
+}
+
 TEST_CASE("ActiveTextPlayback fast snaps only its preceding page prefix")
 {
     ActiveTextPlaybackInput input{

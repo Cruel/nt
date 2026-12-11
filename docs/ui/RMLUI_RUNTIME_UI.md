@@ -207,6 +207,14 @@ expose encoded save bytes, checkpoint ownership, a mutable JSON document, or a r
 pointer. Built-in menu documents hide a scale control when its project policy disables it.
 Project-authored system Layouts are resolved and mounted through the same policy path.
 
+Hide UI is disposable RuntimeUI presentation state. It suppresses Game HUD, Dialogue, Scene Text
+and Scene Choice documents, including authored replacements, independently of their mounted
+visibility. Suppression and restoration do not dispatch authored Show/Hide lifecycle events or
+submit gameplay inputs. Stages continue rendering and advancing their normal clocks. The host
+input router gives hidden-UI restoration priority over gameplay and consumes the restoring
+mouse, touch or key sequence (including Android Back). Shell entry and gameplay-session
+replacement clear the suppression.
+
 Licenses use the existing engine-owned AssetManager namespaces `system:/licenses/` and
 `project:/licenses/`, not Lua filesystem access. The indexes are schema-checked, entries are
 path-confined, and selected text is limited to one MiB and hash-verified before being published

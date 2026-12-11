@@ -3318,6 +3318,8 @@ host::HostActionRoutingContext Engine::Impl::input_action_context()
     auto mode = Mode::Inactive;
     if (m_game_host.system_layouts().current_screen() != core::RuntimeShellScreen::None)
         mode = Mode::Shell;
+    else if (m_runtime_ui.gameplay_ui_hidden())
+        mode = Mode::HiddenUi;
     else if (m_game_host.lifecycle_state() == host::LoadedGameLifecycleState::Running &&
              publication && !m_game_host.mandatory_assets_pending()) {
         if (publication->stages && publication->stages->activity)
@@ -3367,9 +3369,19 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
                                                        core::InputActionContext::Controller)) {
             (void)m_game_host.route_stage_controller_action(event.action, event.pressed, paused,
                                                             samples, motion_samples);
+        } else if (event.pressed && event.action == "hide_ui" &&
+                   (event.mode == Mode::VN || event.mode == Mode::HiddenUi)) {
+            m_runtime_ui.set_gameplay_ui_hidden(event.mode != Mode::HiddenUi);
         } else if (event.pressed && event.action == "continue" && event.mode == Mode::VN) {
             // Continue must pass through ActiveText reveal/page admission, not directly to Flow.
             (void)m_runtime_ui.activate_continue_action();
+        } else if (event.pressed && event.mode == Mode::VN &&
+                   (event.action == "rollback" || event.action == "rollforward")) {
+            (void)m_runtime_ui.activate_rollback_action(event.action == "rollforward");
+        } else if (event.pressed && event.action == "quick_save" && event.mode == Mode::VN) {
+            (void)m_runtime_ui.activate_quicksave_action();
+        } else if (event.pressed && event.action == "quick_load" && event.mode == Mode::VN) {
+            (void)m_runtime_ui.activate_quickload_action();
         } else if (event.pressed && (event.action == "pause_menu" ||
                                      (event.action == "cancel" && event.mode == Mode::Shell))) {
             (void)m_game_host.system_layouts().handle_escape();
@@ -3397,7 +3409,7 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
             for (const auto& command : result.shell_commands)
                 (void)m_game_host.submit_runtime_ui_shell_command(command);
         }
-        // Remaining VN playback actions are reserved for the #764 consumer.
+        // Auto and skip require the VN playback presentation controller.
     }
 }
 
@@ -4990,7 +5002,8 @@ void Engine::Impl::render()
     m_runtime_ui.begin_frame(
         clocks,
         !m_static_focused_preview &&
-            (!pointer_stage || pointer_stage->layout_surfaces.empty() || !m_panel_host_pointer));
+            (!pointer_stage || pointer_stage->layout_surfaces.empty() || !m_panel_host_pointer),
+        m_game_host.runtime_user_settings().preferences());
     if (m_stage_resize_pending && !focused_stage_edit_active())
         resize_stage_presentation();
     // UI updates can enqueue presentation work before this frame chooses its render passes.

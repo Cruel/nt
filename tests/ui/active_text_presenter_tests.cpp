@@ -91,6 +91,26 @@ TEST_CASE("ActiveTextPresenter occurrence shader time freezes with the gameplay 
     CHECK(presenter.render_snapshot().time_seconds == Catch::Approx(0.75));
 }
 
+TEST_CASE("ActiveTextPresenter applies a live profile reveal-speed change without restarting")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    presenter.set_reveal_speed(2.0);
+    (void)presenter.advance(&view, 0.125f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "ABCDEFGH");
+    presenter.set_reveal_speed(0.5);
+    (void)presenter.advance(&view, 0.125f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "ABCDEFGHIJ");
+    presenter.set_reveal_speed(core::InstantTextReveal{});
+    (void)presenter.advance(&view, 0.0f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+}
+
 TEST_CASE("ActiveTextPresenter returns typed activation without dispatching it")
 {
     noveltea::core::Diagnostics diagnostics;

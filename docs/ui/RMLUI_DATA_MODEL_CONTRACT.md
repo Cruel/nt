@@ -53,6 +53,7 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `gameplay.available` | bool | A nonzero accepted gameplay UI revision is retained. |
+| `gameplay.ui_hidden` | bool | Host-local Hide UI state; not part of gameplay, save, or rollback state. |
 | `gameplay.mode` | string | Current typed runtime UI mode, else empty. |
 | `gameplay.title` | string | First projected Map title when present, else empty. Map components consume typed Map projections directly rather than this scalar. |
 | `gameplay.notification` | string | Typed runtime notification when nonempty, otherwise Interaction notification; empty when gameplay is unavailable. |

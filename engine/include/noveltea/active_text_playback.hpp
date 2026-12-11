@@ -23,6 +23,7 @@ struct ActiveTextPlaybackConfig {
     float prompt_blink_period_seconds = 0.85f;
     float sentence_pause_seconds = 0.15f;
     float clause_pause_seconds = 0.07f;
+    bool instant_reveal = false;
 };
 
 struct ActiveTextPacingBeat {

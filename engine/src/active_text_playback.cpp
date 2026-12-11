@@ -137,6 +137,7 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
     // A click at an existing hard stop is consumed by that stop, not by the following text.
     const bool bypass_lock = input.semantic_skip && input.line_seen;
     bool snap = (input.semantic_skip && (!next.locked || bypass_lock)) ||
+                (config.instant_reveal && !next.locked && !next.inline_wait) ||
                 (input.click && !next.locked && !next.inline_wait);
     if (next.inline_wait && (input.click || input.semantic_skip))
         next.inline_wait = false;
@@ -153,6 +154,8 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
             if (next.pause_remaining > 0.0f)
                 break;
             next.locked = false;
+            if (config.instant_reveal || input.semantic_skip)
+                snap = true;
         }
         // [fast] reveals its prefix only, without crossing a hard stop.
         bool fast_prefix = false;

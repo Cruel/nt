@@ -42,6 +42,7 @@ public:
     void set_license_assets(const assets::AssetManager* assets);
     void set_gameplay(const RuntimeUiGameplayValues& values, const std::string& typed_notification);
     void clear_gameplay();
+    void set_gameplay_ui_hidden(bool hidden);
     void set_profile(const std::optional<RuntimeUiProfileValues>& values);
     void set_gameplay_notification(const std::string& typed_notification,
                                    const core::TypedRuntimeUIViewState* view);

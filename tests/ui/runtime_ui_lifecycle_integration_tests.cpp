@@ -3436,6 +3436,76 @@ TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous li
     CHECK(active->HasAttribute("data-awaiting-continue"));
 }
 
+TEST_CASE("RuntimeUI Hide UI suppresses gameplay documents without lifecycle events")
+{
+    using namespace noveltea;
+    using Role = core::compiled::SystemLayoutRole;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    constexpr auto rml = R"RML(<rml><head></head><body data-model="noveltea">
+        <span id="hidden">{{ gameplay.ui_hidden ? 'hidden' : 'visible' }}</span>
+        <button id="action">Action</button>
+    </body></rml>)RML";
+    for (const auto* id : {"hud", "dialogue", "scene", "choice", "shell", "replacement"}) {
+        REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, id, rml,
+                                                                 "preview://hide-ui.rml", true));
+    }
+    ui.set_system_layout_documents({{Role::GameHud, "hud"},
+                                    {Role::Dialogue, "dialogue"},
+                                    {Role::SceneText, "scene"},
+                                    {Role::SceneChoice, "choice"},
+                                    {Role::PauseMenu, "shell"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    int lifecycle = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "dialogue", "", "show",
+                                                      [&] { ++lifecycle; }));
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "dialogue", "", "hide",
+                                                      [&] { ++lifecycle; }));
+    REQUIRE(ui.hide_document("choice"));
+    ui.set_gameplay_ui_hidden(true);
+    CHECK(ui.gameplay_ui_hidden());
+    for (const auto* id : {"hud", "dialogue", "scene", "choice"})
+        CHECK_FALSE(driver->document(id)->IsVisible());
+    CHECK(driver->document("shell")->IsVisible());
+    CHECK_FALSE(ui.active_text_direct_render_enabled());
+    driver->document("shell")->GetContext()->Update();
+    CHECK(driver->element("shell", "hidden")->GetInnerRML() == "hidden");
+    CHECK(lifecycle == 0);
+
+    // Normal layout lifecycle changes while hidden update the underlying
+    // visibility, without revealing the document prematurely.
+    REQUIRE(ui.show_document("choice"));
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+    REQUIRE(ui.hide_document("choice"));
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+
+    // A normal publication and a role replacement must not expose hidden UI.
+    values.revision = 2;
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    ui.set_system_layout_documents({{Role::GameHud, "hud"},
+                                    {Role::Dialogue, "dialogue"},
+                                    {Role::SceneText, "replacement"},
+                                    {Role::SceneChoice, "choice"},
+                                    {Role::PauseMenu, "shell"}});
+    CHECK_FALSE(driver->document("replacement")->IsVisible());
+    REQUIRE(ui.show_document("scene"));
+    ui.set_gameplay_ui_hidden(false);
+    CHECK_FALSE(ui.gameplay_ui_hidden());
+    CHECK(driver->document("hud")->IsVisible());
+    CHECK(driver->document("dialogue")->IsVisible());
+    CHECK(driver->document("replacement")->IsVisible());
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+    CHECK(lifecycle == 0);
+    driver->document("shell")->GetContext()->Update();
+    CHECK(driver->element("shell", "hidden")->GetInnerRML() == "visible");
+}
+
 TEST_CASE("RuntimeUI isolates ActiveText and provisional Map updates to supported system roles")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

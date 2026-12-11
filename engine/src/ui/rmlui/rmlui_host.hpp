@@ -166,6 +166,10 @@ public:
     void commit_environment(PreparedEnvironment prepared) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconfigure_user_settings(const core::RuntimeUserSettings& settings);
+    [[nodiscard]] const core::RuntimeUserSettings& user_settings() const noexcept
+    {
+        return m_user_settings;
+    }
 
     void begin_frame(const core::RuntimeClockUpdate& clocks);
     void update_contexts();

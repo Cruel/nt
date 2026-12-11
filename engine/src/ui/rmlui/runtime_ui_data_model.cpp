@@ -791,6 +791,7 @@ struct TextLogProjection {
 
 struct GameplayProjection {
     bool available = false;
+    bool ui_hidden = false;
     std::string mode;
     std::string title;
     std::string notification;
@@ -807,6 +808,7 @@ struct GameplayProjection {
     CommandBuilderProjection command_builder;
     TextLogProjection text_log;
     bool get_available() { return available; }
+    bool get_ui_hidden() { return ui_hidden; }
     std::string get_mode() { return mode; }
     std::string get_title() { return title; }
     std::string get_notification() { return notification; }
@@ -1281,8 +1283,9 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots));
         ok &= register_struct<SceneProjection>(c, NT_MEMBER(SceneProjection, choices));
         ok &= register_struct<GameplayProjection>(
-            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, mode),
-            NT_MEMBER(GameplayProjection, title), NT_MEMBER(GameplayProjection, notification),
+            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, ui_hidden),
+            NT_MEMBER(GameplayProjection, mode), NT_MEMBER(GameplayProjection, title),
+            NT_MEMBER(GameplayProjection, notification),
             NT_MEMBER(GameplayProjection, can_continue),
             NT_MEMBER(GameplayProjection, active_text_available),
             NT_MEMBER(GameplayProjection, scene_text_available),
@@ -1809,7 +1812,9 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
 {
     auto& out = m_impl->projection.gameplay;
     const auto& view = values.view;
+    const bool ui_hidden = out.ui_hidden;
     out = {};
+    out.ui_hidden = ui_hidden;
     out.available = values.revision != 0;
     if (!out.available) {
         m_impl->dirty_all();
@@ -2090,6 +2095,15 @@ void RuntimeUiDataModel::clear_gameplay()
 {
     m_impl->projection.gameplay = {};
     m_impl->dirty_all();
+}
+
+void RuntimeUiDataModel::set_gameplay_ui_hidden(bool hidden)
+{
+    if (m_impl->projection.gameplay.ui_hidden == hidden)
+        return;
+    m_impl->projection.gameplay.ui_hidden = hidden;
+    for (auto& record : m_impl->handles)
+        record.handle.DirtyVariable("gameplay");
 }
 
 void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>& values)
