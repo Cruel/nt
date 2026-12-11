@@ -1038,6 +1038,17 @@ int axis(lua_State* state)
     return 1;
 }
 
+int is_action_down(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    std::size_t size = 0;
+    const auto* name = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    if (!handle || !name || !handle->context->knows_action({name, size}))
+        return rejected(state, "stage.unknown_input_action");
+    lua_pushboolean(state, handle->context->is_action_down({name, size}));
+    return 1;
+}
+
 int pointer(lua_State* state)
 {
     const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
@@ -1575,6 +1586,7 @@ bool StageControllerContext::cancel_activity()
 void StageControllerContext::clear_input() noexcept
 {
     m_held.clear();
+    m_held_actions.clear();
     m_pointer.reset();
 }
 
@@ -1588,6 +1600,29 @@ bool StageControllerContext::set_key(core::StageControllerKey key, bool down)
 bool StageControllerContext::is_down(core::StageControllerKey key) const noexcept
 {
     return m_snapshot && m_held.contains(key);
+}
+
+bool StageControllerContext::knows_action(std::string_view action) const
+{
+    return m_project.has_input_action(action);
+}
+
+bool StageControllerContext::set_action(std::string_view action, bool down)
+{
+    if (!knows_action(action))
+        return false;
+    if (down)
+        return m_held_actions.emplace(action).second;
+    const auto found = m_held_actions.find(action);
+    if (found == m_held_actions.end())
+        return false;
+    m_held_actions.erase(found);
+    return true;
+}
+
+bool StageControllerContext::is_action_down(std::string_view action) const noexcept
+{
+    return m_snapshot && m_held_actions.contains(action);
 }
 
 std::optional<Vec2> StageControllerContext::pointer() const noexcept
@@ -2126,6 +2161,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
     static const luaL_Reg context_methods[] = {{"root", root},
                                                {"node", node},
                                                {"is_down", is_down},
+                                               {"is_action_down", is_action_down},
                                                {"axis", axis},
                                                {"pointer", pointer},
                                                {"emit_signal", emit_signal},

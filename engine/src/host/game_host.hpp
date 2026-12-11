@@ -172,7 +172,12 @@ public:
     [[nodiscard]] bool
     route_stage_controller_key(core::StageControllerKey key, bool down, bool gameplay_paused,
                                const core::StageEvaluationSamples* samples,
-                               const core::StageMotionNodeSamples* motion = nullptr);
+                               const core::StageMotionNodeSamples* motion = nullptr,
+                               bool semantic_arbitrated = false, bool semantic_cancel = false);
+    [[nodiscard]] bool
+    route_stage_controller_action(std::string_view action, bool pressed, bool gameplay_paused,
+                                  const core::StageEvaluationSamples* samples,
+                                  const core::StageMotionNodeSamples* motion = nullptr);
     void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
     [[nodiscard]] bool route_stage_controller_pointer(
         const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit,

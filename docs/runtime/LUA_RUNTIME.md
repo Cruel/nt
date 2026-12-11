@@ -125,7 +125,8 @@ stop its voices, while Save alone does not.
 
 The live gameplay host initializes a separate controller VM without running gameplay bootstrap
 hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,
-`on_update(ctx, dt)`, `on_key_down(ctx, key)`, and `on_key_up(ctx, key)` functions. `dt` is in
+`on_update(ctx, dt)`, `on_key_down(ctx, key)`, `on_key_up(ctx, key)`, and
+`on_action(ctx, action, pressed)` functions. `dt` is in
 seconds. Key callbacks may return `true` to consume input. The host retires environments on
 unmount or session replacement and quarantines a faulted occurrence without retiring siblings.
 
@@ -157,6 +158,17 @@ it is not available under read-only authority. Parent-to-child sample merging gi
 controller precedence on overlapping fields. Input polling uses `ctx.input:is_down(key)`,
 `ctx.input:axis(negative, positive)` and `ctx.input:pointer()` (reference-pixel `{x, y}` or nil).
 These are presentation-side APIs; no SDL keycodes or raw node addresses are exposed.
+
+For remappable controls, declare a Project Input Action in `project.yaml`, for example
+`inputActions: {move_right: {keyboard: [right, d], gamepad: [gamepad_dpad_right]}}`.
+Each device permits zero to two unique keys. Engine action IDs and F10 are reserved; wheel tokens
+are not held Controller keys. Defaults cannot conflict within the Controller tier, but may share
+VN-only bindings. Player overrides belong to the active profile, not the Project or Save File.
+`ctx.input:is_action_down(action)` returns the current semantic held state during a callback;
+unknown dynamically computed names return `nil, "stage.unknown_input_action"`. Direct literal
+calls are checked by native Project compilation, including imported Controller modules.
+`on_action(ctx, action, pressed)` receives semantic edges rather than the physical binding.
+Use these APIs instead of raw key polling for remappable game controls.
 
 Controller calls to `noveltea.stages.mount` also require the destination Stage to be in the
 mounted occurrence's declared or statically inferred resource allowlist. The command is checked

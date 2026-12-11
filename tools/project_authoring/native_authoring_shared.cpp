@@ -1565,6 +1565,8 @@ Json lower_shared_authoring_project(const Json& admitted_project,
                   {"materialInterfaces", material_interfaces(project)}}}};
     if (project.contains("profiles"))
         result["profiles"] = project.at("profiles");
+    if (project.contains("inputActions"))
+        result["inputActions"] = project.at("inputActions");
     if (project.contains("unlocks")) {
         Json unlocks = Json::object();
         for (const auto& [id, definition] : project.at("unlocks").items()) {

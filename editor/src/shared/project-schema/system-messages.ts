@@ -76,6 +76,13 @@ const definitions = [
   [79, 'noveltea.settings.off'],
   [80, 'noveltea.settings.voice_language'],
   [81, 'noveltea.settings.follow_text_language'],
+  [82, 'noveltea.settings.input_bindings'],
+  [83, 'noveltea.settings.keyboard'],
+  [84, 'noveltea.settings.gamepad'],
+  [85, 'noveltea.settings.capture_keyboard'],
+  [86, 'noveltea.settings.capture_gamepad'],
+  [87, 'noveltea.settings.reset_binding'],
+  [88, 'noveltea.settings.reset_bindings'],
 ] as const;
 
 export const systemMessageDefinitions: readonly SystemMessageDefinition[] = Object.freeze(

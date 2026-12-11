@@ -2332,6 +2332,8 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    project["inputActions"] = {
+        {"move_right", {{"keyboard", {"right"}}, {"gamepad", {"gamepad_dpad_right"}}}}};
     const auto controller =
         nlohmann::json{{"script", {{"kind", "script"}, {"id", "controller"}}}, {"fixedStepMs", 10}};
     auto& nodes = project["stages"][0]["nodes"];
@@ -2453,6 +2455,15 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 assert(key == 'right' and not ctx.input:is_down('right'))
                 assert(root:set_visible(true))
                 assert(root:commit_transform())
+                return true
+            end,
+            on_action = function(ctx, action, pressed)
+                assert(action == 'move_right')
+                assert(ctx.input:is_action_down(action) == pressed)
+                local unknown = 'not_' .. action
+                local value, diagnostic = ctx.input:is_action_down(unknown)
+                assert(value == nil and diagnostic == 'stage.unknown_input_action')
+                assert(root:set_visible(not pressed))
                 return true
             end,
         }
@@ -2651,6 +2662,18 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK_FALSE(samples.at(camera.occurrence).visible);
     CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
     CHECK(samples.at(child.occurrence).visible == true);
+    CHECK(host.route_stage_controller_action("move_right", true, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == false);
+    CHECK_FALSE(host.route_stage_controller_action("move_right", true, false, nullptr));
+    CHECK_FALSE(host.route_stage_controller_action("unknown", true, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == true);
+    CHECK_FALSE(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", true, false, nullptr));
+    host.clear_stage_controller_input();
+    CHECK_FALSE(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", true, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", false, false, nullptr));
     CHECK_FALSE(samples.contains(fault.occurrence));
     CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
         fault.key));

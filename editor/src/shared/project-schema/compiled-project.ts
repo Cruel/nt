@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { projectInputActionsSchema } from './input-actions';
 import { nativeOperation } from './native-schema-operations';
 import { compiledMotionTrackSchema } from './authoring-motion-tracks';
 import {
@@ -3016,6 +3017,7 @@ const roomMountMappingSchema = z
   .optional();
 
 export const compiledProjectWireSchema = strict({
+  inputActions: projectInputActionsSchema.optional(),
   profiles: strict({ allowMultiple: z.boolean() }).optional(),
   unlocks: z
     .record(

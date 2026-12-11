@@ -5,6 +5,7 @@
 
 #include "noveltea/core/execution_primitives.hpp"
 #include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/input_actions.hpp"
 #include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
 #include "noveltea/core/player_profile.hpp"
@@ -2705,6 +2706,7 @@ struct CompiledProjectInput {
     std::shared_ptr<const SpatialDefinitions> spatial = {};
     Typography typography = {};
     ProfileDeclarations profile_declarations = {};
+    ProjectInputActions input_actions = {};
 };
 
 } // namespace noveltea::core::compiled
@@ -2736,6 +2738,10 @@ public:
     [[nodiscard]] const ProfileDeclarations& profile_declarations() const noexcept
     {
         return m_profile_declarations;
+    }
+    [[nodiscard]] const InputActionCatalog& input_actions() const noexcept
+    {
+        return m_input_actions;
     }
     [[nodiscard]] bool is_active_text_message(MessageId id) const noexcept
     {
@@ -2913,6 +2919,7 @@ private:
     std::shared_ptr<const FeatureContractGraph> m_feature_contract;
     compiled::Typography m_typography;
     ProfileDeclarations m_profile_declarations;
+    InputActionCatalog m_input_actions;
     std::set<MessageId> m_active_text_messages;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index

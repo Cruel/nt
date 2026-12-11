@@ -74,13 +74,33 @@ RuntimeUserSettings default_settings(const compiled::AccessibilitySettings& acce
     auto normalized = decode_runtime_user_settings_text(encoded.value(), accessibility);
     return normalized ? std::move(normalized).value() : defaults;
 }
+RuntimeUserSettings admit_bindings(RuntimeUserSettings settings,
+                                   const std::optional<InputActionCatalog>& catalog,
+                                   Diagnostics& recovery)
+{
+    if (!catalog)
+        return settings;
+    std::vector<std::string> ids;
+    ids.reserve(catalog->size());
+    for (const auto& action : *catalog)
+        ids.push_back(action.id);
+    settings = settings.reconcile_input_bindings(ids);
+    if (auto valid = validate_input_bindings(settings, *catalog); !valid) {
+        append_diagnostics(recovery, valid.error());
+        // The stored document can be structurally valid but no longer safe under new defaults.
+        // Preserve all non-binding preferences; restore the complete conflict-free default graph.
+        settings = reset_input_actions(settings);
+    }
+    return settings;
+}
 } // namespace
 
-Result<PlayerProfileRepository::ProfileData, Diagnostics> PlayerProfileRepository::load_data(
-    PlayerProfileStorage& storage, const PlayerProfileId& id,
-    const ProfileDeclarations& declarations, const compiled::AccessibilitySettings& accessibility,
-    Diagnostics& recovery, const std::string& default_text_locale,
-    const std::optional<std::vector<std::string>>& admitted_action_ids)
+Result<PlayerProfileRepository::ProfileData, Diagnostics>
+PlayerProfileRepository::load_data(PlayerProfileStorage& storage, const PlayerProfileId& id,
+                                   const ProfileDeclarations& declarations,
+                                   const compiled::AccessibilitySettings& accessibility,
+                                   Diagnostics& recovery, const std::string& default_text_locale,
+                                   const std::optional<InputActionCatalog>& action_catalog)
 {
     using DataResult = Result<ProfileData, Diagnostics>;
     auto bytes = storage.read(progression_file(id));
@@ -112,8 +132,7 @@ Result<PlayerProfileRepository::ProfileData, Diagnostics> PlayerProfileRepositor
                 : Result<RuntimeUserSettings, Diagnostics>::failure(settings_bytes.error());
         if (decoded) {
             settings = std::move(decoded).value();
-            if (admitted_action_ids)
-                settings = settings.reconcile_input_bindings(*admitted_action_ids);
+            settings = admit_bindings(std::move(settings), action_catalog, recovery);
         } else {
             append_diagnostics(recovery, decoded.error());
             auto backup = storage.backup(settings_file(id));
@@ -145,7 +164,7 @@ Result<PlayerProfileRepository, Diagnostics>
 PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations declarations,
                               compiled::AccessibilitySettings accessibility, Diagnostics& recovery,
                               std::string default_text_locale,
-                              std::optional<std::vector<std::string>> admitted_action_ids)
+                              std::optional<InputActionCatalog> action_catalog)
 {
     using OpenResult = Result<PlayerProfileRepository, Diagnostics>;
     auto bytes = storage.read(ProfileRegistryFile{});
@@ -154,13 +173,13 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
         if (decoded) {
             auto registry = std::move(decoded).value();
             auto data = load_data(storage, registry.active, declarations, accessibility, recovery,
-                                  default_text_locale, admitted_action_ids);
+                                  default_text_locale, action_catalog);
             if (!data)
                 return OpenResult::failure(data.error());
-            return OpenResult::success(PlayerProfileRepository(
-                storage, std::move(declarations), std::move(accessibility), std::move(registry),
-                std::move(data).value(), std::move(default_text_locale),
-                std::move(admitted_action_ids)));
+            return OpenResult::success(
+                PlayerProfileRepository(storage, std::move(declarations), std::move(accessibility),
+                                        std::move(registry), std::move(data).value(),
+                                        std::move(default_text_locale), std::move(action_catalog)));
         }
         append_diagnostics(recovery, decoded.error());
     } else if (!bytes) {
@@ -190,7 +209,7 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
                             {PlayerProfileState::defaults(declarations),
                              default_settings(accessibility, default_text_locale)})
                       : load_data(storage, active, declarations, accessibility, recovery,
-                                  default_text_locale, admitted_action_ids);
+                                  default_text_locale, action_catalog);
     if (!data)
         return OpenResult::failure(data.error());
     if (fresh) {
@@ -206,7 +225,7 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
     }
     return OpenResult::success(PlayerProfileRepository(
         storage, std::move(declarations), std::move(accessibility), std::move(registry),
-        std::move(data).value(), std::move(default_text_locale), std::move(admitted_action_ids)));
+        std::move(data).value(), std::move(default_text_locale), std::move(action_catalog)));
 }
 
 Outcome PlayerProfileRepository::publish_registry(const PlayerProfileRegistry& registry)
@@ -242,8 +261,10 @@ Outcome PlayerProfileRepository::create_profile(const PlayerProfileId& id, std::
         if (!decoded)
             return Outcome::failure(decoded.error());
         settings = std::move(decoded).value();
-        if (m_admitted_action_ids)
-            settings = settings.reconcile_input_bindings(*m_admitted_action_ids);
+        Diagnostics recovery;
+        settings = admit_bindings(std::move(settings), m_action_catalog, recovery);
+        if (!recovery.empty())
+            return Outcome::failure(std::move(recovery));
     }
     auto created = write_new_data(
         m_storage, id, {PlayerProfileState::defaults(m_declarations), std::move(settings)});
@@ -334,7 +355,7 @@ Outcome PlayerProfileRepository::activate_profile(const PlayerProfileId& id, Dia
     if (!flushed)
         return flushed;
     auto data = load_data(m_storage, id, m_declarations, m_accessibility, recovery,
-                          m_default_text_locale, m_admitted_action_ids);
+                          m_default_text_locale, m_action_catalog);
     if (!data)
         return Outcome::failure(data.error());
     auto candidate = m_registry;
@@ -381,7 +402,7 @@ Outcome PlayerProfileRepository::delete_profile(PlayerProfileId id, Diagnostics&
                             {PlayerProfileState::defaults(m_declarations),
                              default_settings(m_accessibility, m_default_text_locale)})
                       : load_data(m_storage, candidate.active, m_declarations, m_accessibility,
-                                  recovery, m_default_text_locale, m_admitted_action_ids);
+                                  recovery, m_default_text_locale, m_action_catalog);
     if (!data)
         return Outcome::failure(data.error());
     if (fresh) {
@@ -402,6 +423,11 @@ Outcome PlayerProfileRepository::delete_profile(PlayerProfileId id, Diagnostics&
 
 Outcome PlayerProfileRepository::save_settings(const RuntimeUserSettings& settings)
 {
+    if (m_action_catalog) {
+        auto validated = validate_input_bindings(settings, *m_action_catalog);
+        if (!validated)
+            return validated;
+    }
     auto saved = write_settings(m_storage, m_registry.active, settings);
     if (saved)
         m_data.settings = settings;

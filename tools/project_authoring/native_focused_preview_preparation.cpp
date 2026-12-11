@@ -571,8 +571,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         auto spatial = lower_spatial_authoring_project(project, messages, false);
         const auto controller_source_reader =
             pinned_controller_source_reader(staging.sources, staging.revisions);
-        infer_stage_controller_resources(spatial, resources.at("scripts"),
-                                         controller_source_reader);
+        infer_stage_controller_resources(spatial, resources.at("scripts"), controller_source_reader,
+                                         project.value("inputActions", Json::object()));
         Json initial_room_project;
         std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
@@ -956,6 +956,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 {"interactableLocations", queries.at("interactableLocations")},
                 {"characterLocations", queries.at("characterLocations")},
                 {"namedCursors", std::move(cursor_names)}};
+            if (project.contains("inputActions"))
+                data["controllerResources"]["inputActions"] = project.at("inputActions");
         }
         if (interactive) {
             // Non-text spatial previews keep their existing compact payload.

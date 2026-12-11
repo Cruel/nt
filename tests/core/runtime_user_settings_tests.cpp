@@ -264,6 +264,29 @@ TEST_CASE("input action rebinding protects DevTools and essential navigation ato
     CHECK(defaults.preferences().input_bindings.empty());
 }
 
+TEST_CASE("input binding slot edits preserve the other device and protect essential controls")
+{
+    using K = StageControllerKey;
+    const auto catalog = builtin_input_actions();
+    const auto defaults = RuntimeUserSettings::defaults();
+    const auto changed = edit_input_binding_slot(defaults, catalog, "continue", false, 0, K::A);
+    REQUIRE(changed);
+    const auto binding = effective_input_binding(changed.value(), catalog, "continue");
+    CHECK(*binding.keyboard == std::vector<DesktopInputBinding>{K::A, K::Enter});
+    CHECK(*binding.gamepad == std::vector<K>{K::GamepadSouth});
+    CHECK(effective_input_binding(changed.value(), catalog, "auto_advance").keyboard->empty());
+    CHECK_FALSE(changed.value().preferences().input_bindings.at("continue").gamepad);
+    const auto cleared =
+        edit_input_binding_slot(changed.value(), catalog, "continue", false, 1, std::nullopt);
+    REQUIRE(cleared);
+    CHECK(*effective_input_binding(cleared.value(), catalog, "continue").keyboard ==
+          std::vector<DesktopInputBinding>{K::A});
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "cancel", true, 0, std::nullopt));
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "continue", true, 0, K::F10));
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "continue", false, 0, K::F10));
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "continue", false, 2, K::A));
+}
+
 TEST_CASE("Stage Controller custom actions can share VN-only bindings")
 {
     auto catalog = builtin_input_actions();

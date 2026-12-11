@@ -2743,6 +2743,7 @@ TEST_CASE("RuntimeUI built-in settings dispatch typed player preferences")
     const auto settings = view.settings.with_preferences(preferences);
     REQUIRE(settings);
     view.settings = settings.value();
+    view.input_actions = builtin_input_actions();
     view.available_voice_locales = {{.locale = "en",
                                      .native_name = "English",
                                      .display_name = "English",
@@ -2791,6 +2792,12 @@ TEST_CASE("RuntimeUI built-in settings dispatch typed player preferences")
           RuntimePlaybackFlagChange{RuntimePlaybackFlag::SkipUnseen, true});
     CHECK(std::get<RuntimeVoiceLocaleChange>(dispatch("nt-settings-voice-ja")).locale == "ja");
     CHECK_FALSE(std::get<RuntimeVoiceLocaleChange>(dispatch("nt-settings-voice-follow")).locale);
+    CHECK(std::get<RuntimeInputBindingEdit>(dispatch("nt-bind-keyboard-0-continue")) ==
+          RuntimeInputBindingEdit{InputBindingEditKind::Capture, "continue", false, 0});
+    CHECK(std::get<RuntimeInputBindingEdit>(dispatch("nt-bind-gamepad-1-rollback")) ==
+          RuntimeInputBindingEdit{InputBindingEditKind::Capture, "rollback", true, 1});
+    CHECK(std::get<RuntimeInputBindingEdit>(dispatch("nt-settings-reset-bindings")).kind ==
+          InputBindingEditKind::ResetAll);
 }
 
 TEST_CASE("RuntimeUI built-in title and modal render and dispatch through the data model")

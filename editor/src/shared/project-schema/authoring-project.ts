@@ -31,6 +31,7 @@ import { undefinedInteractionProgramSchema } from './authoring-interaction-progr
 import { prefetchHintSchema } from './authoring-prefetch-hints';
 import { authoringTypographySchema } from './authoring-typography';
 import { sessionStageMountSchema } from './authoring-spatial';
+import { projectInputActionsSchema } from './input-actions';
 
 export { entityIdPattern, entityIdSchema, isValidEntityId } from './authoring-common';
 export type { EntityId } from './authoring-common';
@@ -88,6 +89,7 @@ export const authoringProjectSchema = z
         ),
       )
       .optional(),
+    inputActions: projectInputActionsSchema.optional(),
     sessionStages: z.array(sessionStageMountSchema).optional(),
     prefetchHints: z.record(entityIdSchema, prefetchHintSchema).default({}),
     traits: z.record(entityIdSchema, traitDefinitionSchema).default({}),

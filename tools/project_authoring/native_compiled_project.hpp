@@ -28,8 +28,10 @@ using ControllerSourceReader = std::function<std::string(const std::string&)>;
 [[nodiscard]] ControllerSourceReader
 pinned_controller_source_reader(const std::filesystem::path& root, const nlohmann::json& revisions);
 
-void infer_stage_controller_resources(nlohmann::json& spatial, const nlohmann::json& scripts,
-                                      const ControllerSourceReader& read_source = {});
+void infer_stage_controller_resources(
+    nlohmann::json& spatial, const nlohmann::json& scripts,
+    const ControllerSourceReader& read_source = {},
+    const nlohmann::json& input_actions = nlohmann::json::object());
 
 // Compiles a single already-admitted native Project generation. This does not
 // read a warmed runtime artifact, mutate authoring data, or publish a cache.

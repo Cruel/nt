@@ -1911,6 +1911,34 @@ Engine::Impl::set_runtime_player_preference(const core::RuntimePlayerPreferenceC
         return Result::failure({{.code = "runtime_shell.runtime_unavailable",
                                  .message = "Player settings require a loaded compiled project."}});
     const auto& current = m_game_host.runtime_user_settings();
+    if (const auto* edit = std::get_if<core::RuntimeInputBindingEdit>(&change)) {
+        using Kind = core::InputBindingEditKind;
+        if (m_game_host.system_layouts().current_screen() != core::RuntimeShellScreen::Settings)
+            return Result::failure({{.code = "input_action.settings_required",
+                                     .message = "Input binding edits require SettingsMenu."}});
+        const auto& catalog = game->package().project().input_actions();
+        m_input_binding_capture.reset();
+        if (edit->kind == Kind::CancelCapture)
+            return Result::success();
+        if (edit->kind == Kind::ResetAll)
+            return m_game_host.persist_runtime_user_settings(core::reset_input_actions(current));
+        if (edit->slot > 1 || std::ranges::find(catalog, edit->action,
+                                                &core::InputActionDefinition::id) == catalog.end())
+            return Result::failure({{.code = "input_action.invalid_slot",
+                                     .message = "Unknown Input Action or slot."}});
+        if (edit->kind == Kind::Capture) {
+            m_input_binding_capture = *edit;
+            m_input_binding_capture_generation = m_game_host.session_generation().number();
+            return Result::success();
+        }
+        auto updated = edit->kind == Kind::ResetAction
+                           ? core::rebind_input_action(current, catalog, edit->action, {})
+                           : core::edit_input_binding_slot(current, catalog, edit->action,
+                                                           edit->gamepad, edit->slot, std::nullopt);
+        if (!updated)
+            return Result::failure(std::move(updated).error());
+        return m_game_host.persist_runtime_user_settings(updated.value());
+    }
     auto settings = current.with_preference(change);
     if (!settings)
         return Result::failure(std::move(settings).error());
@@ -1992,6 +2020,13 @@ core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
     view.accessibility = running_game.package().project().settings().accessibility;
     view.locale.active_locale = std::string(running_game.runtime_locale());
     const auto& project = running_game.package().project();
+    if (screen == core::RuntimeShellScreen::Settings) {
+        view.input_actions = project.input_actions();
+        if (m_input_binding_capture_generation == m_game_host.session_generation().number())
+            view.input_capture = m_input_binding_capture;
+    } else {
+        m_input_binding_capture.reset();
+    }
     const auto& localization = project.localization();
     const bool has_audio = std::ranges::any_of(project.assets(), [](const auto& asset) {
         return asset.kind == core::compiled::AssetKind::Audio;
@@ -3270,8 +3305,105 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     SDL_Log("[presentation] %s", format_presentation_metrics(m_presentation).c_str());
 }
 
+host::HostActionRoutingContext Engine::Impl::input_action_context()
+{
+    using Mode = host::HostActionMode;
+    const auto* game = m_game_host.running_game();
+    if (!game || (m_preview_widget &&
+                  m_preview_host.focused_content_owner().kind != host::FocusedContentKind::None)) {
+        m_input_binding_capture.reset();
+        return {};
+    }
+    const auto& publication = m_game_host.runtime_publication();
+    auto mode = Mode::Inactive;
+    if (m_game_host.system_layouts().current_screen() != core::RuntimeShellScreen::None)
+        mode = Mode::Shell;
+    else if (m_game_host.lifecycle_state() == host::LoadedGameLifecycleState::Running &&
+             publication && !m_game_host.mandatory_assets_pending()) {
+        if (publication->stages && publication->stages->activity)
+            mode = Mode::ModalActivity;
+        else if (publication->active_dialogue || publication->active_scene)
+            mode = Mode::VN;
+        else
+            mode = Mode::Exploration;
+    }
+    if (m_game_host.system_layouts().current_screen() != core::RuntimeShellScreen::Settings ||
+        m_input_binding_capture_generation != m_game_host.session_generation().number())
+        m_input_binding_capture.reset();
+    return {.mode = mode,
+            .settings = &m_game_host.runtime_user_settings(),
+            .catalog = game->package().project().input_actions(),
+            .generation = m_game_host.session_generation().number(),
+            .capture_gamepad = m_input_binding_capture
+                                   ? std::optional{m_input_binding_capture->gamepad}
+                                   : std::nullopt};
+}
+
+void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionEvent> actions)
+{
+    using Mode = host::HostActionMode;
+    const auto* game = m_game_host.running_game();
+    if (!game)
+        return;
+    const auto& catalog = game->package().project().input_actions();
+    for (const auto& event : actions) {
+        const auto definition =
+            std::ranges::find(catalog, event.action, &core::InputActionDefinition::id);
+        if (definition == catalog.end())
+            continue;
+        const auto* frame = m_stage_presentation.frame();
+        const auto motion = m_stage_presentation.controller_motion_sample();
+        const auto* samples = frame ? &frame->ambient_samples.eval : nullptr;
+        const auto* motion_samples = motion ? &*motion : nullptr;
+        const auto paused = current_effective_gameplay_pause().paused;
+        if (event.action == "cancel" && event.mode == Mode::ModalActivity) {
+            const bool consumed = m_game_host.route_stage_controller_key(
+                core::StageControllerKey::Escape, event.pressed, paused, samples, motion_samples,
+                true, true);
+            if (!consumed && event.pressed)
+                (void)m_game_host.system_layouts().handle_escape();
+        } else if (event.action != "pause_menu" && event.action != "cancel" &&
+                   core::input_action_contexts_overlap(definition->contexts,
+                                                       core::InputActionContext::Controller)) {
+            (void)m_game_host.route_stage_controller_action(event.action, event.pressed, paused,
+                                                            samples, motion_samples);
+        } else if (event.pressed && event.action == "continue" && event.mode == Mode::VN) {
+            // Continue must pass through ActiveText reveal/page admission, not directly to Flow.
+            (void)m_runtime_ui.activate_continue_action();
+        } else if (event.pressed && (event.action == "pause_menu" ||
+                                     (event.action == "cancel" && event.mode == Mode::Shell))) {
+            (void)m_game_host.system_layouts().handle_escape();
+        } else if (event.pressed && event.action == "text_log" && event.mode == Mode::VN) {
+            (void)m_game_host.submit_runtime_ui_shell_command(core::OpenTextLogShellCommand{});
+        } else if (event.mode == Mode::Shell) {
+            // Translate semantic navigation to the existing canonical RmlUi navigation path.
+            // No physical key is re-dispatched through HostInputRouter.
+            SDL_Event navigation{};
+            navigation.type =
+                event.pressed ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+            if (event.action == "ui_up")
+                navigation.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_UP;
+            else if (event.action == "ui_down")
+                navigation.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+            else if (event.action == "ui_left")
+                navigation.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_LEFT;
+            else if (event.action == "ui_right")
+                navigation.gbutton.button = SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+            else if (event.action == "ui_confirm")
+                navigation.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+            else
+                continue;
+            auto result = m_runtime_ui.process_event(navigation);
+            for (const auto& command : result.shell_commands)
+                (void)m_game_host.submit_runtime_ui_shell_command(command);
+        }
+        // Remaining VN playback actions are reserved for the #764 consumer.
+    }
+}
+
 void Engine::Impl::handle_events()
 {
+    dispatch_input_actions(m_input_router.synchronize_actions(input_action_context()));
     m_platform.poll_events();
 
     for (const SDL_Event& event : sdl_platform::events(m_platform)) {
@@ -3342,6 +3474,7 @@ void Engine::Impl::handle_events()
 #if defined(SDL_PLATFORM_ANDROID)
                 .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
+                .actions = input_action_context(),
             },
             {.debug =
                  [this, &event] {
@@ -3361,6 +3494,30 @@ void Engine::Impl::handle_events()
                          .shell_commands = std::move(processed.shell_commands)};
                  }});
 
+        dispatch_input_actions(routed.input_actions);
+        if (m_input_binding_capture && (routed.captured_binding || routed.cancel_binding_capture)) {
+            const auto edit = std::exchange(m_input_binding_capture, std::nullopt);
+            std::string status;
+            if (routed.captured_binding) {
+                const auto* game = m_game_host.running_game();
+                if (game) {
+                    auto updated = core::edit_input_binding_slot(
+                        m_game_host.runtime_user_settings(),
+                        game->package().project().input_actions(), edit->action, edit->gamepad,
+                        edit->slot, routed.captured_binding);
+                    auto saved = updated
+                                     ? m_game_host.persist_runtime_user_settings(updated.value())
+                                     : core::Result<void, core::Diagnostics>::failure(
+                                           std::move(updated).error());
+                    if (!saved) {
+                        if (!saved.error().empty())
+                            status = saved.error().front().message;
+                        core::append_diagnostics(routed.diagnostics, std::move(saved).error());
+                    }
+                }
+            }
+            m_game_host.system_layouts().refresh(std::move(status));
+        }
         if (routed.canceled_touch) {
             SDL_Event canceled = event;
             canceled.type = SDL_EVENT_FINGER_CANCELED;
@@ -3469,7 +3626,9 @@ void Engine::Impl::handle_events()
             routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
             controller_ui_capture ||
             (routed.route_diagnostics.gameplay_event &&
-             !routed.route_diagnostics.controller_input_admitted) ||
+             !routed.route_diagnostics.controller_input_admitted &&
+             routed.route_diagnostics.block_reason !=
+                 host::HostGameplayInputBlockReason::SemanticAction) ||
             normalized.kind == host::NormalizedHostEventKind::FocusLost ||
             normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
             normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
@@ -3484,7 +3643,8 @@ void Engine::Impl::handle_events()
                     normalized.controller_key,
                     normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
                     frame ? &frame->ambient_samples.eval : nullptr,
-                    controller_motion ? &*controller_motion : nullptr);
+                    controller_motion ? &*controller_motion : nullptr,
+                    input_action_context().mode != host::HostActionMode::Inactive);
                 if (controller_consumed)
                     routed.disposition = host::HostInputDisposition::Consumed;
             }
@@ -4675,6 +4835,7 @@ void Engine::Impl::settle_layout_surface_pointer()
 #if defined(SDL_PLATFORM_ANDROID)
         .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
+        .actions = input_action_context(),
     };
     auto routed = m_input_router.route(
         host::normalize_host_event(motion, m_platform.surface()), context,
@@ -4693,6 +4854,7 @@ void Engine::Impl::settle_layout_surface_pointer()
                      .runtime_inputs = std::move(result.runtime_inputs),
                      .shell_commands = std::move(result.shell_commands)};
              }});
+    dispatch_input_actions(routed.input_actions);
     const bool focused = m_focused_stage.frame() != nullptr;
     const bool admitted =
         normalized && (focused ? !routed.runtime_ui_result.consumed && !routed.debug_result.consumed

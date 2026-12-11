@@ -926,6 +926,38 @@ TEST_CASE("HostInputRouter gives Hide UI Shell and Modal Back priority over Runt
     CHECK(ui_calls == 0);
 }
 
+TEST_CASE("HostInputRouter binding capture consumes keys before Shell navigation",
+          "[input-actions]")
+{
+    using K = core::StageControllerKey;
+    using Kind = NormalizedHostEventKind;
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    HostInputRouter router;
+    HostInputRoutingContext context{.actions = {.mode = HostActionMode::Shell,
+                                                .settings = &settings,
+                                                .catalog = catalog,
+                                                .capture_gamepad = false}};
+    const auto send = [&](K key, Kind kind = Kind::KeyDown) {
+        return router.route({.kind = kind, .controller_key = key}, context, passive_consumers());
+    };
+    const auto captured = send(K::Enter);
+    CHECK(captured.captured_binding == core::DesktopInputBinding{K::Enter});
+    CHECK(captured.input_actions.empty());
+    context.actions.capture_gamepad.reset();
+    CHECK(send(K::Enter, Kind::KeyUp).input_actions.empty());
+    CHECK(send(K::Enter).input_actions ==
+          std::vector<HostInputActionEvent>{{"ui_confirm", true, HostActionMode::Shell}});
+    (void)send(K::Enter, Kind::KeyUp);
+    context.actions.capture_gamepad = true;
+    CHECK_FALSE(send(K::F10).captured_binding);
+    CHECK_FALSE(send(K::A).captured_binding);
+    CHECK(send(K::GamepadSouth).captured_binding == core::DesktopInputBinding{K::GamepadSouth});
+    CHECK(send(K::GamepadSouth, Kind::KeyUp).input_actions.empty());
+    CHECK(router.route({.kind = Kind::FocusLost}, context, passive_consumers())
+              .cancel_binding_capture);
+}
+
 TEST_CASE("HostInputRouter defers VN touch actions until an unclaimed sequence ends",
           "[input-actions]")
 {

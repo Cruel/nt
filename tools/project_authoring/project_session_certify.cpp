@@ -2118,6 +2118,8 @@ ctx:spawn_composition({composition = "widget"})
 ctx:play_sfx("sound", {})
 ctx:play_sfx({asset = "voice"})
 ctx.cursor:set_image("cursor")
+ctx.input:is_action_down("move_left")
+ctx.input:is_action_down("move_" .. variable)
 node:set_material("override")
 ctx:spawn_sprite({asset = "dynamic" .. variable})
 other.ctx:spawn_sprite({asset = "not-ctx"})
@@ -2140,6 +2142,7 @@ local ignored = 'ctx:spawn_sprite({asset = "string"})'
                                                                   {"audio", "sound"},
                                                                   {"audio", "voice"},
                                                                   {"images", "cursor"},
+                                                                  {"inputActions", "move_left"},
                                                                   {"materials", "override"}},
             "Controller dependency inference recognizes only closed direct literal positions");
     const auto stage_mounts =

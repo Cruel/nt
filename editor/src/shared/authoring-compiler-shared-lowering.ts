@@ -119,6 +119,7 @@ export interface CompiledProjectSharedDraft {
   profiles?: CompiledProjectWire['profiles'];
   unlocks?: CompiledProjectWire['unlocks'];
   profileProperties?: CompiledProjectWire['profileProperties'];
+  inputActions?: CompiledProjectWire['inputActions'];
   bootstrapModule: CompiledProjectWire['bootstrapModule'];
   entrypoint: CompiledProjectWire['entrypoint'];
   properties: CompiledProjectWire['properties'];
@@ -2179,6 +2180,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
           ) as CompiledProjectWire['profileProperties'],
         }
       : {}),
+    ...(project.inputActions ? { inputActions: project.inputActions } : {}),
     settings: {
       ...(settings.rollback ? { rollback: { ...settings.rollback } } : {}),
       ...(settings.dialogueLineMetaShape

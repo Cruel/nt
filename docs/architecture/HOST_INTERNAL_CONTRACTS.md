@@ -47,10 +47,14 @@ capture cancels the pending gesture. Touch-generated compatibility mouse events 
 second gameplay action. Gesture classification uses logical host pixels (12-pixel tap radius,
 48-pixel minimum swipe, dominant axis at least 1.25 times the other axis).
 
-This seam is independently testable through `HostInputRouteResult::input_actions`; live
-consumers must provide the committed action context and apply its typed output, including
-release events. The inactive context retains existing focused-preview and runtime behavior
-until the remaining Input Action integration is installed.
+The live runtime supplies the committed action context and consumes
+`HostInputRouteResult::input_actions`, including release events. The inactive context retains
+the existing detached focused-preview raw key path. Continue passes through the RuntimeUI
+ActiveText admission path; modal Cancel resolves the Activity's escape behavior. Shell
+navigation uses canonical semantic navigation rather than a second physical input route.
+SettingsMenu capture runs after Devtools but before Shell navigation, claims the captured
+physical sequence, and commits a typed binding edit through the active profile repository.
+The remaining VN playback actions are an explicit consumer boundary for the playback owner.
 
 ## Layout realization
 

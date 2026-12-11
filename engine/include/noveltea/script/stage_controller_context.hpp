@@ -201,6 +201,9 @@ public:
     [[nodiscard]] CaptureRequest capture_request() const noexcept { return m_capture_request; }
     void clear_input() noexcept;
     [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
+    [[nodiscard]] bool set_action(std::string_view action, bool down);
+    [[nodiscard]] bool knows_action(std::string_view action) const;
+    [[nodiscard]] bool is_action_down(std::string_view action) const noexcept;
     void set_pointer(std::optional<Vec2> pointer) noexcept { m_pointer = pointer; }
     void set_pointer_target(std::optional<core::StageOccurrenceId> target) noexcept
     {
@@ -237,6 +240,7 @@ private:
     std::optional<core::CompleteStageActivityInput> m_activity_completion;
     ControllerSamples m_writes;
     std::set<core::StageControllerKey> m_held;
+    std::set<std::string, std::less<>> m_held_actions;
     std::optional<Vec2> m_pointer;
     std::optional<core::StageOccurrenceId> m_pointer_target;
     CaptureRequest m_capture_request = CaptureRequest::None;

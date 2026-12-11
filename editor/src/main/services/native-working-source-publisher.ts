@@ -64,6 +64,7 @@ function pendingOwner(field: string): string | null {
       'profiles',
       'unlocks',
       'profileProperties',
+      'inputActions',
       'interactableInstances',
       'prefetchHints',
     ].includes(parts[1]!)

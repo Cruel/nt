@@ -245,6 +245,7 @@ struct SharedProject {
     std::shared_ptr<const SpatialDefinitions> spatial = {};
     Typography typography = {};
     ProfileDeclarations profile_declarations = {};
+    ProjectInputActions input_actions = {};
 };
 
 [[nodiscard]] Result<SharedProject, Diagnostics>

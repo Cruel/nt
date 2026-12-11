@@ -933,6 +933,62 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
 
 } // namespace
 
+ProjectInputActions detail::decode_input_actions(Decoder& decoder, const nlohmann::json& document,
+                                                 const std::string& parent)
+{
+    ProjectInputActions result;
+    const auto declarations = document.find("inputActions");
+    if (declarations == document.end())
+        return result;
+    if (!declarations->is_object()) {
+        decoder.error(k_code_type, "Expected Input Actions keyed by ID.",
+                      pointer_child(parent, "inputActions"));
+        return result;
+    }
+    for (const auto& [id, value] : declarations->items()) {
+        const auto path = pointer_child(pointer_child(parent, "inputActions"), id);
+        if (!decoder.object(value, path, {"keyboard", "gamepad"}))
+            continue;
+        InputBindingOverride defaults;
+        for (const auto* device : {"keyboard", "gamepad"}) {
+            const auto tokens = value.find(device);
+            if (tokens == value.end())
+                continue;
+            const auto device_path = pointer_child(path, device);
+            if (!tokens->is_array() || tokens->size() > 2) {
+                decoder.error(k_code_type, "Expected up to two Input Action key tokens.",
+                              device_path);
+                continue;
+            }
+            const bool gamepad = std::string_view(device) == "gamepad";
+            if (gamepad)
+                defaults.gamepad.emplace();
+            else
+                defaults.keyboard.emplace();
+            for (std::size_t i = 0; i < tokens->size(); ++i) {
+                const auto& token = (*tokens)[i];
+                const auto key =
+                    token.is_string()
+                        ? stage_controller_key_from_name(token.get_ref<const std::string&>())
+                        : StageControllerKey::Unknown;
+                if (key == StageControllerKey::Unknown ||
+                    (key >= StageControllerKey::GamepadSouth) != gamepad ||
+                    key == StageControllerKey::F10) {
+                    decoder.error("input_action.invalid_declaration",
+                                  "Invalid or reserved key token.",
+                                  pointer_child(device_path, std::to_string(i)));
+                    continue;
+                }
+                if (gamepad)
+                    defaults.gamepad->push_back(key);
+                else
+                    defaults.keyboard->push_back(key);
+            }
+        }
+        result.emplace(id, std::move(defaults));
+    }
+    return result;
+}
 std::optional<MaterialInterfaceResource>
 detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
                                   const std::string& pointer)
@@ -1126,6 +1182,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                          "entrypoint",
                          "flowPrediction",
                          "interactableInstances",
+                         "inputActions",
                          "inventories",
                          "localization",
                          "project",
@@ -1176,6 +1233,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     auto spatial = decode_spatial_definitions(decoder, document);
     auto typography = decode_typography(decoder, document);
     auto profile_declarations = decode_profile_declarations(decoder, document);
+    auto input_actions = decode_input_actions(decoder, document);
 
     auto schema = schema_value ? decoder.string(*schema_value, "/schema") : std::nullopt;
     if (schema && *schema != "noveltea.compiled.project") {
@@ -1811,7 +1869,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::move(*maps),
                       std::move(spatial),
                       std::move(typography),
-                      std::move(profile_declarations)});
+                      std::move(profile_declarations),
+                      std::move(input_actions)});
 }
 
 } // namespace noveltea::core::compiled::wire

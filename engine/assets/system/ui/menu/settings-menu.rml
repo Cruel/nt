@@ -126,6 +126,38 @@
                     <button data-for="locale : shell.voice_locales" data-if="!locale.active" data-attr-id="'nt-settings-voice-' + locale.locale" data-event-click="shell_set_voice_locale(locale.locale)">{{ locale.display_name }}</button>
                 </div>
             </section>
+            <section data-if="shell.settings.input_actions.size > 0">
+                <h2><nt-tr key="noveltea.settings.input_bindings"/></h2>
+                <div data-if="shell.settings.capturing_input" class="nt-settings-row">
+                    <span>
+                        <span data-if="!shell.settings.capture_gamepad"><nt-tr key="noveltea.settings.capture_keyboard"/></span>
+                        <span data-if="shell.settings.capture_gamepad"><nt-tr key="noveltea.settings.capture_gamepad"/></span>
+                        : {{ shell.settings.capture_action }}
+                    </span>
+                    <button data-event-click="shell_cancel_capture()"><nt-tr key="noveltea.confirmation.cancel"/></button>
+                </div>
+                <div data-for="action : shell.settings.input_actions" class="nt-input-binding">
+                    <div class="nt-settings-row">
+                        <span>{{ action.id }}</span>
+                        <button data-event-click="shell_reset_action(action.id)"><nt-tr key="noveltea.settings.reset_binding"/></button>
+                    </div>
+                    <div class="nt-settings-row">
+                        <span><nt-tr key="noveltea.settings.keyboard"/></span>
+                        <button data-attr-id="'nt-bind-keyboard-0-' + action.id" data-event-click="shell_capture_binding(action.id, false, 0)">{{ action.keyboard_first == '' ? '—' : action.keyboard_first }}</button>
+                        <button data-if="action.keyboard_first != ''" data-event-click="shell_clear_binding(action.id, false, 0)">×</button>
+                        <button data-attr-id="'nt-bind-keyboard-1-' + action.id" data-event-click="shell_capture_binding(action.id, false, 1)">{{ action.keyboard_second == '' ? '—' : action.keyboard_second }}</button>
+                        <button data-if="action.keyboard_second != ''" data-event-click="shell_clear_binding(action.id, false, 1)">×</button>
+                    </div>
+                    <div class="nt-settings-row">
+                        <span><nt-tr key="noveltea.settings.gamepad"/></span>
+                        <button data-attr-id="'nt-bind-gamepad-0-' + action.id" data-event-click="shell_capture_binding(action.id, true, 0)">{{ action.gamepad_first == '' ? '—' : action.gamepad_first }}</button>
+                        <button data-if="action.gamepad_first != ''" data-event-click="shell_clear_binding(action.id, true, 0)">×</button>
+                        <button data-attr-id="'nt-bind-gamepad-1-' + action.id" data-event-click="shell_capture_binding(action.id, true, 1)">{{ action.gamepad_second == '' ? '—' : action.gamepad_second }}</button>
+                        <button data-if="action.gamepad_second != ''" data-event-click="shell_clear_binding(action.id, true, 1)">×</button>
+                    </div>
+                </div>
+                <button id="nt-settings-reset-bindings" data-event-click="shell_reset_bindings()"><nt-tr key="noveltea.settings.reset_bindings"/></button>
+            </section>
             <div class="nt-shell-actions">
                 <button data-event-click="shell_close()"><nt-tr key="noveltea.shell.back"/></button>
             </div>

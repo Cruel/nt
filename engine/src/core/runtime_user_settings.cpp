@@ -1,4 +1,5 @@
 #include "noveltea/core/runtime_user_settings.hpp"
+#include "noveltea/core/strong_id.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -151,6 +152,60 @@ InputBindingOverride effective_input_binding(const RuntimeUserSettings& settings
     return definition ? resolve_binding(settings, *definition) : InputBindingOverride{};
 }
 
+Result<InputActionCatalog, Diagnostics>
+build_input_action_catalog(const ProjectInputActions& declarations)
+{
+    auto catalog = builtin_input_actions();
+    Diagnostics diagnostics;
+    const auto settings = RuntimeUserSettings::defaults();
+    for (const auto& [id, defaults] : declarations) {
+        const auto fail = [&](std::string message) {
+            diagnostics.push_back({.code = "input_action.invalid_declaration",
+                                   .message = std::move(message),
+                                   .json_pointer = "/inputActions/" + id});
+        };
+        if (!valid_strong_id(id, StrongIdSyntax::KebabOrSnakeCase) || find_action(catalog, id)) {
+            fail("Input Action ID must be valid and must not name an engine action.");
+            continue;
+        }
+        InputActionDefinition definition{
+            .id = id,
+            .contexts = InputActionContext::Controller | InputActionContext::Modal,
+            .defaults = {.keyboard = defaults.keyboard.value_or(std::vector<DesktopInputBinding>{}),
+                         .gamepad = defaults.gamepad.value_or(std::vector<StageControllerKey>{})}};
+        auto preferences = settings.preferences();
+        preferences.input_bindings[id] = definition.defaults;
+        if (!settings.with_preferences(std::move(preferences)) ||
+            std::ranges::any_of(*definition.defaults.keyboard, [](const auto& token) {
+                return std::holds_alternative<DesktopWheelBinding>(token);
+            })) {
+            fail("Controller defaults require up to two unique non-reserved keys per device.");
+            continue;
+        }
+        bool conflict = false;
+        for (const auto& other : catalog) {
+            if (!input_action_contexts_overlap(definition.contexts, other.contexts))
+                continue;
+            const auto previous = resolve_binding(settings, other);
+            const auto overlaps = [](const auto& a, const auto& b) {
+                return std::ranges::any_of(*a, [&](const auto& token) {
+                    return std::ranges::find(*b, token) != b->end();
+                });
+            };
+            if (overlaps(definition.defaults.keyboard, previous.keyboard) ||
+                overlaps(definition.defaults.gamepad, previous.gamepad)) {
+                fail("Default binding conflicts with Input Action '" + other.id + "'.");
+                conflict = true;
+            }
+        }
+        if (!conflict)
+            catalog.push_back(std::move(definition));
+    }
+    if (!diagnostics.empty())
+        return Result<InputActionCatalog, Diagnostics>::failure(std::move(diagnostics));
+    return Result<InputActionCatalog, Diagnostics>::success(std::move(catalog));
+}
+
 Result<RuntimeUserSettings, Diagnostics>
 rebind_input_action(const RuntimeUserSettings& settings,
                     std::span<const InputActionDefinition> catalog, std::string_view action,
@@ -205,6 +260,78 @@ rebind_input_action(const RuntimeUserSettings& settings,
                         "Essential Input Actions must retain a binding on each device.");
     }
     return candidate;
+}
+
+Result<RuntimeUserSettings, Diagnostics>
+edit_input_binding_slot(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog, std::string_view action,
+                        bool gamepad, std::uint32_t slot, std::optional<DesktopInputBinding> token)
+{
+    const auto* definition = find_action(catalog, action);
+    if (!definition || slot > 1)
+        return Result<RuntimeUserSettings, Diagnostics>::failure(
+            {{.code = "input_action.invalid_slot", .message = "Unknown Input Action or slot."}});
+    const auto effective = resolve_binding(settings, *definition);
+    InputBindingOverride replacement;
+    const auto& overrides = settings.preferences().input_bindings;
+    if (const auto found = overrides.find(definition->id); found != overrides.end())
+        replacement = found->second;
+    const auto edit = [slot](auto tokens, auto value) {
+        if (slot < tokens.size())
+            tokens.erase(tokens.begin() + slot);
+        if (value) {
+            std::erase(tokens, *value);
+            tokens.insert(tokens.begin() + std::min<std::size_t>(slot, tokens.size()), *value);
+        }
+        return tokens;
+    };
+    if (gamepad) {
+        const auto* key = token ? std::get_if<StageControllerKey>(&*token) : nullptr;
+        if (token && (!key || *key < StageControllerKey::GamepadSouth))
+            return Result<RuntimeUserSettings, Diagnostics>::failure(
+                {{.code = "input_action.invalid_device", .message = "Expected a gamepad key."}});
+        replacement.gamepad = edit(*effective.gamepad, key ? std::optional{*key} : std::nullopt);
+    } else {
+        replacement.keyboard = edit(*effective.keyboard, token);
+    }
+    return rebind_input_action(settings, catalog, action, std::move(replacement));
+}
+
+Result<void, Diagnostics> validate_input_bindings(const RuntimeUserSettings& settings,
+                                                  std::span<const InputActionDefinition> catalog)
+{
+    const auto fail = [](std::string_view id, std::string message) {
+        return Result<void, Diagnostics>::failure(
+            {{.code = "input_action.invalid_binding",
+              .message = std::move(message),
+              .json_pointer = "/inputBindings/" + std::string(id)}});
+    };
+    for (const auto& [id, _] : settings.preferences().input_bindings)
+        if (!find_action(catalog, id))
+            return fail(id, "Unknown Input Action.");
+    std::vector<InputBindingOverride> resolved;
+    resolved.reserve(catalog.size());
+    for (const auto& action : catalog) {
+        auto binding = resolve_binding(settings, action);
+        if (action.essential && (binding.keyboard->empty() || binding.gamepad->empty()))
+            return fail(action.id, "Essential Input Actions must retain a binding on each device.");
+        if (!action.allows_wheel && std::ranges::any_of(*binding.keyboard, [](const auto& token) {
+                return std::holds_alternative<DesktopWheelBinding>(token);
+            }))
+            return fail(action.id, "This Input Action requires a key or gamepad button.");
+        const auto overlaps = [](const auto& a, const auto& b) {
+            return std::ranges::any_of(
+                *a, [&](const auto& token) { return std::ranges::find(*b, token) != b->end(); });
+        };
+        for (std::size_t i = 0; i < resolved.size(); ++i)
+            if (input_action_contexts_overlap(action.contexts, catalog[i].contexts) &&
+                (overlaps(binding.keyboard, resolved[i].keyboard) ||
+                 overlaps(binding.gamepad, resolved[i].gamepad)))
+                return fail(action.id,
+                            "Binding conflicts with Input Action '" + catalog[i].id + "'.");
+        resolved.push_back(std::move(binding));
+    }
+    return Result<void, Diagnostics>::success();
 }
 
 RuntimeUserSettings reset_input_actions(const RuntimeUserSettings& settings)
@@ -387,6 +514,9 @@ RuntimeUserSettings::with_preference(const RuntimePlayerPreferenceChange& change
                 }
             } else if constexpr (std::is_same_v<T, RuntimeVoiceLocaleChange>) {
                 preferences.voice_locale = value.locale;
+            } else {
+                // Binding edits require the Project's complete action catalog.
+                return false;
             }
             return true;
         },

@@ -375,7 +375,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll)(?:\/|$)/, OWNER],
   // #750: Stage mount options affect the owning Scene or Project projection.
   [/^\/sessionStages(?:\/|$)/, OWNER],
-  [/^\/(?:profiles|unlocks|profileProperties)(?:\/|$)/, OWNER],
+  [/^\/(?:profiles|unlocks|profileProperties|inputActions)(?:\/|$)/, OWNER],
   // #759 adds Unlock references and persistable profile-value leaves to the
   // shared Condition and Gameplay Command hosts. All 136 new leaves contribute
   // to the owning record; retain the reviewed effects of existing paths.
@@ -1889,6 +1889,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     dialogues: 'd3193b46',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
+    inputActions: '3b0ea2c1',
     interactableInstances: '991618e4',
     interactables: '8d3f78c5',
     interactions: 'eaef4ff5',

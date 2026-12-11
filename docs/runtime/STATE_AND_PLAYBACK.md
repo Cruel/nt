@@ -319,10 +319,13 @@ text codec. Fresh or recovered profiles use the Project's default text locale; a
 Supported text locale is restored before candidate startup and catalog/font admission unless
 the host supplied an explicit locale. Obsolete, malformed, or unreadable settings are backed up,
 diagnosed, and reset to defaults. Failed backups leave the original file untouched; subsequent
-explicit settings saves may replace it. The repository can be opened with the admitted Input
-Action IDs to reconcile stored overrides on load and copy; the Input Action declaration/routing
-implementation supplies those IDs at the host boundary (#762). Until then, the codec preserves
-valid action IDs rather than guessing which custom actions have been retired.
+explicit settings saves may replace it. The live repository receives the admitted Input
+Action catalog to reconcile stored overrides on load and copy. Retired IDs are discarded;
+an otherwise well-formed binding graph that violates the current conflict or essential-action
+policy is diagnosed and restored to defaults on load without losing other player preferences.
+Explicit saves and copies reject unsafe binding graphs. SettingsMenu captures up to two keyboard
+or wheel tokens and two gamepad tokens per action, with per-slot clearing, per-action reset and
+reset-all. A captured event cannot also trigger Shell navigation.
 
 At the compiled-project lookup boundary, an explicitly authored localized Source realization is
 distinct from an absent realization. The purpose-aware audio lookup consults the voice locale

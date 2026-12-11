@@ -31,7 +31,7 @@ public:
     [[nodiscard]] static Result<PlayerProfileRepository, Diagnostics>
     open(PlayerProfileStorage&, ProfileDeclarations, compiled::AccessibilitySettings,
          Diagnostics& recovery_diagnostics, std::string default_text_locale = "en",
-         std::optional<std::vector<std::string>> admitted_action_ids = std::nullopt);
+         std::optional<InputActionCatalog> action_catalog = std::nullopt);
 
     PlayerProfileRepository(const PlayerProfileRepository&) = delete;
     PlayerProfileRepository& operator=(const PlayerProfileRepository&) = delete;
@@ -86,17 +86,17 @@ private:
                             compiled::AccessibilitySettings accessibility,
                             PlayerProfileRegistry registry, ProfileData data,
                             std::string default_text_locale,
-                            std::optional<std::vector<std::string>> admitted_action_ids)
+                            std::optional<InputActionCatalog> action_catalog)
         : m_storage(storage), m_declarations(std::move(declarations)),
           m_accessibility(std::move(accessibility)), m_registry(std::move(registry)),
           m_data(std::move(data)), m_default_text_locale(std::move(default_text_locale)),
-          m_admitted_action_ids(std::move(admitted_action_ids))
+          m_action_catalog(std::move(action_catalog))
     {
     }
     [[nodiscard]] static Result<ProfileData, Diagnostics>
     load_data(PlayerProfileStorage&, const PlayerProfileId&, const ProfileDeclarations&,
               const compiled::AccessibilitySettings&, Diagnostics&, const std::string&,
-              const std::optional<std::vector<std::string>>&);
+              const std::optional<InputActionCatalog>&);
     [[nodiscard]] static Result<void, Diagnostics>
     write_new_data(PlayerProfileStorage&, const PlayerProfileId&, const ProfileData&);
     [[nodiscard]] Result<void, Diagnostics> publish_registry(const PlayerProfileRegistry&);
@@ -112,7 +112,7 @@ private:
     PlayerProfileRegistry m_registry;
     ProfileData m_data;
     std::string m_default_text_locale;
-    std::optional<std::vector<std::string>> m_admitted_action_ids;
+    std::optional<InputActionCatalog> m_action_catalog;
     ProfileGeneration m_generation = 1;
     bool m_pending_durable_flush = false;
 };

@@ -930,6 +930,7 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         .spatial = std::move(wire.spatial),
         .typography = std::move(wire.typography),
         .profile_declarations = std::move(wire.profile_declarations),
+        .input_actions = std::move(wire.input_actions),
     });
     if (result)
         return result;

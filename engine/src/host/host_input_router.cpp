@@ -375,6 +375,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                             event.kind == NormalizedHostEventKind::EnteredBackground ||
                             event.kind == NormalizedHostEventKind::QuitRequested;
     if (lost_input) {
+        result.cancel_binding_capture = actions.capture_gamepad.has_value();
         release_actions(result.input_actions);
         m_action_keys.clear();
         m_action_touch.reset();
@@ -501,6 +502,28 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         consume_semantic_action(result);
         return result;
     }
+    if (semantic_active && actions.capture_gamepad && !native_debug_shortcut &&
+        !result.debug_result.consumed) {
+        if (event.kind == NormalizedHostEventKind::KeyDown) {
+            auto& state = m_action_keys.at(physical_key);
+            state.claimed = true;
+            if (new_press && event.key == NormalizedHostKey::SystemBack)
+                result.cancel_binding_capture = true;
+            else if (new_press && event.controller_key != ControllerKey::Unknown &&
+                     (event.controller_key >= ControllerKey::GamepadSouth) ==
+                         *actions.capture_gamepad)
+                result.captured_binding = event.controller_key;
+            consume_semantic_action(result);
+            return result;
+        }
+        if (event.kind == NormalizedHostEventKind::MouseWheel) {
+            if (!*actions.capture_gamepad && event.wheel_y != 0.0f)
+                result.captured_binding = event.wheel_y > 0.0f ? core::DesktopWheelBinding::Up
+                                                               : core::DesktopWheelBinding::Down;
+            consume_semantic_action(result);
+            return result;
+        }
+    }
     if (semantic_active && !native_debug_shortcut && !result.debug_result.consumed) {
         if (event.touch_generated_mouse ||
             route_action_key(event, actions, new_press, true, result)) {
@@ -513,6 +536,24 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                 result.input_actions.push_back({"hide_ui", true, actions.mode});
             (void)route_action_touch(event, actions, false, result);
             if (is_interactive_event(event.kind)) {
+                consume_semantic_action(result);
+                return result;
+            }
+        }
+        // The Shell's legacy keyboard/gamepad navigation must not survive a rebind.
+        // Ordinary text input remains available to Shell text fields.
+        if (actions.mode == HostActionMode::Shell &&
+            (event.kind == NormalizedHostEventKind::KeyDown ||
+             event.kind == NormalizedHostEventKind::KeyUp)) {
+            const auto key = event.controller_key;
+            const bool navigation = key == ControllerKey::Enter || key == ControllerKey::Escape ||
+                                    key == ControllerKey::Tab || key == ControllerKey::Up ||
+                                    key == ControllerKey::Down || key == ControllerKey::Left ||
+                                    key == ControllerKey::Right ||
+                                    key >= ControllerKey::GamepadSouth;
+            if (navigation) {
+                if (event.kind == NormalizedHostEventKind::KeyDown)
+                    m_action_keys.at(physical_key).claimed = true;
                 consume_semantic_action(result);
                 return result;
             }
@@ -698,13 +739,15 @@ HostInputRouter::synchronize_actions(const HostActionRoutingContext& context)
         context.settings ? context.settings->preferences().input_bindings : no_bindings;
     const bool touch_enabled = has_touch_actions(context);
     if (context.mode != m_action_mode || context.generation != m_action_generation ||
-        bindings != m_action_bindings || touch_enabled != m_touch_actions_enabled) {
+        bindings != m_action_bindings || touch_enabled != m_touch_actions_enabled ||
+        context.capture_gamepad != m_capture_gamepad) {
         release_actions(events);
         m_action_touch.reset();
         m_action_mode = context.mode;
         m_action_generation = context.generation;
         m_action_bindings = bindings;
         m_touch_actions_enabled = touch_enabled;
+        m_capture_gamepad = context.capture_gamepad;
     }
     return events;
 }
@@ -893,6 +936,7 @@ void HostInputRouter::reset() noexcept
     m_action_generation = 0;
     m_action_bindings.clear();
     m_touch_actions_enabled = false;
+    m_capture_gamepad.reset();
     m_action_keys.clear();
     m_unhide_mouse_buttons.clear();
     m_action_touches.clear();

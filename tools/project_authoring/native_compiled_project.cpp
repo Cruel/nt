@@ -422,8 +422,10 @@ ControllerSourceReader pinned_controller_source_reader(const std::filesystem::pa
 }
 
 void infer_stage_controller_resources(Json& spatial, const Json& scripts,
-                                      const ControllerSourceReader& read_source)
+                                      const ControllerSourceReader& read_source,
+                                      const Json& input_actions)
 {
+    const auto builtins = core::builtin_input_actions();
     std::map<std::string, const Json*> catalogue;
     for (const auto& script : scripts)
         catalogue.emplace(script.at("id").get<std::string>(), &script.at("source"));
@@ -464,7 +466,14 @@ void infer_stage_controller_resources(Json& spatial, const Json& scripts,
             for (const auto& ref : analysis.controller_references) {
                 if (ref.family == "scripts")
                     pending.push_back(ref.id);
-                else
+                else if (ref.family == "inputActions") {
+                    if (!input_actions.contains(ref.id) &&
+                        std::ranges::find(builtins, ref.id, &core::InputActionDefinition::id) ==
+                            builtins.end())
+                        throw std::runtime_error("Unknown Input Action '" + ref.id +
+                                                 "' in Controller Script '" + id + "' (line " +
+                                                 std::to_string(ref.line) + ").");
+                } else
                     dependencies[ref.family].insert(ref.id);
             }
         }
@@ -545,7 +554,8 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
     wire.update(lower_spatial_authoring_project(project, messages));
-    infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source);
+    infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
+                                     object(project, "inputActions"));
     validate_closure(wire);
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;

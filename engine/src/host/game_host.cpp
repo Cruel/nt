@@ -606,7 +606,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         const auto& project = source.input.package.project();
         auto opened = core::PlayerProfileRepository::open(
             *m_profile_storage, project.profile_declarations(), project.settings().accessibility,
-            profile_recovery, project.localization().default_locale);
+            profile_recovery, project.localization().default_locale, project.input_actions());
         if (!opened)
             return core::Result<void, core::Diagnostics>::failure(std::move(opened).error());
         candidate_profile =
@@ -2034,7 +2034,37 @@ void GameHost::clear_stage_controller_input() noexcept
 bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool down,
                                           bool gameplay_paused,
                                           const core::StageEvaluationSamples* samples,
-                                          const core::StageMotionNodeSamples* motion)
+                                          const core::StageMotionNodeSamples* motion,
+                                          bool semantic_arbitrated, bool semantic_cancel)
+{
+    if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
+        !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
+        mandatory_assets_pending() || !m_running_game->session().controller_snapshot_settled() ||
+        m_dependencies.host_values.host_suspended || m_backend_reset_active) {
+        clear_stage_controller_input();
+        return false;
+    }
+    auto& gateway = m_running_game->session().gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    const core::StageEvaluationSamples empty;
+    m_stage_controllers->set_motion_sample(motion);
+    auto result = m_stage_controllers->route_key(
+        *m_runtime_publication->stages, key, down, gameplay_paused, issuer,
+        samples ? *samples : empty, false, semantic_arbitrated, semantic_cancel);
+    m_stage_controllers->set_motion_sample(nullptr);
+    report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
+    if (!m_running_game->session().controller_replay_active())
+        for (auto& batch : result.batches)
+            enqueue_runtime_input(std::move(batch));
+    if (result.activity_completion && !m_running_game->session().controller_replay_active())
+        enqueue_runtime_input(std::move(*result.activity_completion));
+    return result.consumed;
+}
+
+bool GameHost::route_stage_controller_action(std::string_view action, bool pressed,
+                                             bool gameplay_paused,
+                                             const core::StageEvaluationSamples* samples,
+                                             const core::StageMotionNodeSamples* motion)
 {
     if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
         !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
@@ -2048,15 +2078,16 @@ bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool dow
     const core::StageEvaluationSamples empty;
     m_stage_controllers->set_motion_sample(motion);
     auto result =
-        m_stage_controllers->route_key(*m_runtime_publication->stages, key, down, gameplay_paused,
-                                       issuer, samples ? *samples : empty);
+        m_stage_controllers->route_action(*m_runtime_publication->stages, action, pressed,
+                                          gameplay_paused, issuer, samples ? *samples : empty);
     m_stage_controllers->set_motion_sample(nullptr);
     report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
-    if (!m_running_game->session().controller_replay_active())
+    if (!m_running_game->session().controller_replay_active()) {
         for (auto& batch : result.batches)
             enqueue_runtime_input(std::move(batch));
-    if (result.activity_completion && !m_running_game->session().controller_replay_active())
-        enqueue_runtime_input(std::move(*result.activity_completion));
+        if (result.activity_completion)
+            enqueue_runtime_input(std::move(*result.activity_completion));
+    }
     return result.consumed;
 }
 

@@ -1238,7 +1238,7 @@ ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manif
                 manifest.valid && !manifest.normalized_json.empty() ? manifest.normalized_json
                                                                     : manifest.source_json);
             for (const auto* field : {"settings", "project", "localization", "profiles", "unlocks",
-                                      "profileProperties"}) {
+                                      "profileProperties", "inputActions"}) {
                 if (manifest_json.contains(field)) {
                     result.graph.node(project_key("/" + std::string(field)),
                                       "/" + std::string(field), field);

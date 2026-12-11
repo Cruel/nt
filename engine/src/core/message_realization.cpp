@@ -152,6 +152,20 @@ constexpr std::array kSystemMessages{
                             "Voice language", "Idioma da voz"},
     SystemMessageDefinition{kSystemMessageIdBase + 81, "noveltea.settings.follow_text_language",
                             "Follow text language", "Seguir idioma do texto"},
+    SystemMessageDefinition{kSystemMessageIdBase + 82, "noveltea.settings.input_bindings",
+                            "Input bindings", "Controles"},
+    SystemMessageDefinition{kSystemMessageIdBase + 83, "noveltea.settings.keyboard",
+                            "Keyboard / wheel", "Teclado / roda"},
+    SystemMessageDefinition{kSystemMessageIdBase + 84, "noveltea.settings.gamepad", "Gamepad",
+                            "Controle"},
+    SystemMessageDefinition{kSystemMessageIdBase + 85, "noveltea.settings.capture_keyboard",
+                            "Press a key or scroll", "Pressione uma tecla ou role"},
+    SystemMessageDefinition{kSystemMessageIdBase + 86, "noveltea.settings.capture_gamepad",
+                            "Press a gamepad button", "Pressione um botão do controle"},
+    SystemMessageDefinition{kSystemMessageIdBase + 87, "noveltea.settings.reset_binding", "Reset",
+                            "Restaurar"},
+    SystemMessageDefinition{kSystemMessageIdBase + 88, "noveltea.settings.reset_bindings",
+                            "Reset all bindings", "Restaurar todos os controles"},
 };
 
 const SystemMessageDefinition* find_system_message(MessageId id) noexcept

@@ -48,6 +48,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     Impl();
 
     void handle_events();
+    [[nodiscard]] host::HostActionRoutingContext input_action_context();
+    void dispatch_input_actions(std::span<const host::HostInputActionEvent> actions);
     bool throttle_frame_start();
     void finish_frame_timing_sample();
     void record_frame_perf_sample(const std::array<uint64_t, 7>& checkpoints);
@@ -258,6 +260,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     RuntimeUI m_runtime_ui;
     host::LayoutRealizer m_layout_realizer;
     host::HostInputRouter m_input_router;
+    std::optional<core::RuntimeInputBindingEdit> m_input_binding_capture;
+    std::uint64_t m_input_binding_capture_generation = 0;
     host::GameHostHostValues m_game_host_values;
     host::GameHost m_game_host;
     host::PresentationLayoutReconciler m_presentation_layouts;

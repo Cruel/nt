@@ -616,13 +616,15 @@ StageControllerFrameResult
 StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key,
                                bool down, bool gameplay_paused,
                                const runtime::RuntimeCapabilityIssuer& issuer,
-                               const core::StageEvaluationSamples& base, bool read_only)
+                               const core::StageEvaluationSamples& base, bool read_only,
+                               bool semantic_arbitrated, bool semantic_cancel)
 {
     StageControllerFrameResult result;
     if (key == core::StageControllerKey::Unknown || key == core::StageControllerKey::Count)
         return result;
     const bool escape =
-        key == core::StageControllerKey::Escape || key == core::StageControllerKey::GamepadEast;
+        semantic_cancel || (!semantic_arbitrated && (key == core::StageControllerKey::Escape ||
+                                                     key == core::StageControllerKey::GamepadEast));
     if (escape && m_preview_activity) {
         const auto found = m_occurrences.find(*m_preview_activity);
         if (found != m_occurrences.end()) {
@@ -680,6 +682,13 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
             }
         }
     }
+    if (semantic_cancel) {
+        result = route_action(snapshot, "cancel", down, gameplay_paused, issuer, base, read_only);
+        // ControllerInput never implicitly opens the Shell if its callback returns false.
+        if (snapshot.activity || m_preview_activity)
+            result.consumed = true;
+        return result;
+    }
     std::vector<const core::MountedStageNode*> recipients;
     // Stage stack is bottom-to-top and nodes are parent-first. Reverse both
     // traversals so inner controllers and top overlays have first refusal.
@@ -720,6 +729,51 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
     }
     if ((snapshot.activity || m_preview_activity) && !escape)
         result.consumed = true;
+    return result;
+}
+
+StageControllerFrameResult
+StageControllerHost::route_action(const core::StageSnapshot& snapshot, std::string_view action,
+                                  bool pressed, bool gameplay_paused,
+                                  const runtime::RuntimeCapabilityIssuer& issuer,
+                                  const core::StageEvaluationSamples& base, bool read_only)
+{
+    StageControllerFrameResult result;
+    if (!m_project.has_input_action(action))
+        return result;
+    std::vector<const core::MountedStageNode*> recipients;
+    for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
+        const bool admitted = admits_input(snapshot, *stage);
+        for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node) {
+            const auto found = m_occurrences.find(node->occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            if (occurrence.faulted || !occurrence.mounted || !admitted ||
+                (gameplay_paused &&
+                 occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)) {
+                occurrence.context->clear_input();
+                continue;
+            }
+            if (occurrence.context->set_action(action, pressed))
+                recipients.push_back(&*node);
+        }
+    }
+    auto samples = base;
+    const auto args = lua_literal(action) + (pressed ? ", true" : ", false");
+    for (const auto* node : recipients) {
+        auto found = m_occurrences.find(node->occurrence);
+        if (found == m_occurrences.end())
+            continue;
+        samples.controllers = m_samples;
+        const auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
+                                     "on_action", args, result);
+        rebuild_samples(snapshot);
+        if (result.terminal() || (consumed && *consumed)) {
+            result.consumed = true;
+            break;
+        }
+    }
     return result;
 }
 

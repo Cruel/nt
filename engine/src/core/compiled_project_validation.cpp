@@ -84,6 +84,9 @@ public:
     {
         validate_localization();
         validate_profiles();
+        auto actions = build_input_action_catalog(m_input.input_actions);
+        if (!actions)
+            append_diagnostics(m_diagnostics, std::move(actions).error());
         validate_typography();
         validate_traits();
         validate_root_and_resources();

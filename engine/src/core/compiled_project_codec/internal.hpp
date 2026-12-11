@@ -66,6 +66,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
 std::optional<StageMountDeclaration> decode_stage_mount_declaration(Decoder&, const nlohmann::json&,
                                                                     const std::string&);
 Typography decode_typography(Decoder&, const nlohmann::json&);
+ProjectInputActions decode_input_actions(Decoder&, const nlohmann::json&,
+                                         const std::string& path = "");
 std::optional<LayoutStateShape> decode_layout_state_shape(Decoder&, const nlohmann::json&,
                                                           std::string_view);
 Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);

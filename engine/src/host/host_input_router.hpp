@@ -119,6 +119,7 @@ struct HostActionRoutingContext {
     const core::RuntimeUserSettings* settings = nullptr;
     std::span<const core::InputActionDefinition> catalog;
     std::uint64_t generation = 0;
+    std::optional<bool> capture_gamepad = std::nullopt;
 };
 
 struct HostInputActionEvent {
@@ -217,6 +218,8 @@ struct HostInputRouteResult {
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<HostToolingAction> tooling_actions;
     std::vector<HostInputActionEvent> input_actions;
+    std::optional<core::DesktopInputBinding> captured_binding;
+    bool cancel_binding_capture = false;
     std::optional<HostPointerStateUpdate> pointer_update;
     std::optional<NormalizedHostEvent> canceled_touch;
     DebugInputResult debug_result;
@@ -277,6 +280,7 @@ private:
     std::uint64_t m_action_generation = 0;
     core::InputBindingOverrides m_action_bindings;
     bool m_touch_actions_enabled = false;
+    std::optional<bool> m_capture_gamepad;
     std::map<PhysicalActionKey, ActionKeyState> m_action_keys;
     std::unordered_set<std::uint8_t> m_unhide_mouse_buttons;
     std::unordered_set<std::uint64_t> m_action_touches;

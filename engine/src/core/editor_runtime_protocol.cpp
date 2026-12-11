@@ -3058,10 +3058,17 @@ std::optional<TypedFocusedControllerResources> decode_focused_controller_resourc
     if (!decoder.object(value, path,
                         {"assets", "scripts", "layouts", "materialInterfaces", "variables",
                          "definitions", "properties", "interactableLocations", "characterLocations",
-                         "namedCursors"}))
+                         "namedCursors", "inputActions"}))
         return std::nullopt;
     TypedFocusedControllerResources result;
     auto& catalog = result.catalog;
+    auto actions = build_input_action_catalog(wire::decode_input_actions(decoder, value, path));
+    if (!actions) {
+        for (const auto& issue : actions.error())
+            decoder.error(issue.code, issue.message, path + issue.json_pointer);
+    } else {
+        catalog.input_actions = std::move(actions).value();
+    }
     catalog.definitions = document.definitions;
     catalog.animations = document.animations;
     if (!document.localization) {

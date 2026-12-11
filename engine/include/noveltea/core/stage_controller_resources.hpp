@@ -20,6 +20,7 @@ struct StageControllerResourceCatalog {
     compiled::Localization localization;
     compiled::Typography typography;
     std::set<std::string> named_cursors;
+    InputActionCatalog input_actions = builtin_input_actions();
     std::optional<FeatureContractGraph> graph;
 };
 
@@ -33,6 +34,17 @@ public:
     }
 
     [[nodiscard]] explicit operator bool() const noexcept { return m_project || m_catalog; }
+
+    [[nodiscard]] bool has_input_action(std::string_view id) const
+    {
+        if (m_project)
+            return std::ranges::find(m_project->input_actions(), id, &InputActionDefinition::id) !=
+                   m_project->input_actions().end();
+        if (m_catalog)
+            return std::ranges::find(m_catalog->input_actions, id, &InputActionDefinition::id) !=
+                   m_catalog->input_actions.end();
+        return false;
+    }
 
     [[nodiscard]] const SpatialDefinitions* spatial() const noexcept
     {

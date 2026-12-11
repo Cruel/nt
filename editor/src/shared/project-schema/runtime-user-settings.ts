@@ -1,7 +1,7 @@
 // Persisted player settings V1, independent of the Project and Save Contract.
 // The native codec is the runtime authority; this schema describes the same wire
 // boundary for tooling. Project-dependent accessibility clamping happens on load.
-const desktopKeys = [
+export const desktopKeys = [
   'left',
   'right',
   'up',
@@ -24,7 +24,7 @@ const desktopKeys = [
   'wheel_up',
   'wheel_down',
 ];
-const gamepadKeys = [
+export const gamepadKeys = [
   'south',
   'east',
   'west',

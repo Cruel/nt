@@ -70,7 +70,12 @@ public:
     [[nodiscard]] StageControllerFrameResult
     route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key, bool down,
               bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
-              const core::StageEvaluationSamples& base, bool read_only = false);
+              const core::StageEvaluationSamples& base, bool read_only = false,
+              bool semantic_arbitrated = false, bool semantic_cancel = false);
+    [[nodiscard]] StageControllerFrameResult
+    route_action(const core::StageSnapshot& snapshot, std::string_view action, bool pressed,
+                 bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
+                 const core::StageEvaluationSamples& base, bool read_only = false);
     void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
                         bool gameplay_paused);
     [[nodiscard]] StageControllerFrameResult

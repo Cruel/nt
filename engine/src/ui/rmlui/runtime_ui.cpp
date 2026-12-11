@@ -2901,6 +2901,11 @@ void RuntimeUI::cancel_layout_surface_pointer()
                                          std::nullopt);
 }
 
+bool RuntimeUI::activate_continue_action()
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_continue();
+}
+
 RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
 {
     RuntimeUiEventResult result;

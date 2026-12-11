@@ -93,6 +93,12 @@ body {
     flex-wrap: wrap;
 }
 
+.nt-input-binding {
+    margin: 8px 0;
+    padding: 6px 0;
+    border-bottom: 1px #465866;
+}
+
 .nt-shell-summary,
 #nt-shell-status {
     color: #c9d1d9;

@@ -83,7 +83,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     dispatch(const core::RuntimeShellCommand& command);
     [[nodiscard]] bool handle_escape();
-    void refresh() { publish(); }
+    void refresh(std::string status = {}) { publish(std::move(status)); }
     [[nodiscard]] bool game_active() const noexcept { return m_game_active; }
     [[nodiscard]] core::RuntimeShellScreen current_screen() const noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics> complete_game();

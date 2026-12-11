@@ -1,6 +1,8 @@
 #pragma once
 
 #include "noveltea/core/stage_controller_input.hpp"
+#include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/result.hpp"
 
 #include <cstdint>
 #include <map>
@@ -55,7 +57,11 @@ struct InputActionDefinition {
 };
 
 using InputActionCatalog = std::vector<InputActionDefinition>;
+// Project declarations cannot alter engine actions, routing tiers or wheel policy.
+using ProjectInputActions = std::map<std::string, InputBindingOverride>;
 
 [[nodiscard]] InputActionCatalog builtin_input_actions();
+[[nodiscard]] Result<InputActionCatalog, Diagnostics>
+build_input_action_catalog(const ProjectInputActions& declarations);
 
 } // namespace noveltea::core

@@ -253,9 +253,12 @@ TEST_CASE("player settings V1 recovery preserves unreadable documents until expl
     CHECK(storage.read(file).value() == obsolete);
     storage.fail_write.reset();
     REQUIRE(in_memory.value().save_settings(complete_settings()));
-    const std::vector<std::string> admitted{"rollback", "auto_advance", "new_custom_action"};
+    const auto catalog = builtin_input_actions();
+    std::vector<std::string> admitted;
+    for (const auto& action : catalog)
+        admitted.push_back(action.id);
     auto reconciled = PlayerProfileRepository::open(storage, declarations, accessibility, recovery,
-                                                    "en", admitted);
+                                                    "en", catalog);
     REQUIRE(reconciled);
     CHECK(reconciled.value().settings() == complete_settings().reconcile_input_bindings(admitted));
     CHECK(reconciled.value().settings().preferences().input_bindings.size() == 2);
@@ -314,9 +317,6 @@ TEST_CASE("player profile copies and restarts displaced input action bindings", 
     MemoryPlayerProfileStorage storage;
     Diagnostics recovery;
     const auto catalog = builtin_input_actions();
-    std::vector<std::string> admitted;
-    for (const auto& action : catalog)
-        admitted.push_back(action.id);
     const auto original = id<PlayerProfileId>("default");
     const auto copied = id<PlayerProfileId>("copy");
     const auto fresh = id<PlayerProfileId>("fresh");
@@ -326,7 +326,7 @@ TEST_CASE("player profile copies and restarts displaced input action bindings", 
     REQUIRE(changed);
     {
         auto opened = PlayerProfileRepository::open(storage, declarations, accessibility, recovery,
-                                                    "en", admitted);
+                                                    "en", catalog);
         REQUIRE(opened);
         auto& profiles = opened.value();
         REQUIRE(profiles.save_settings(changed.value()));
@@ -336,7 +336,7 @@ TEST_CASE("player profile copies and restarts displaced input action bindings", 
         CHECK(profiles.settings() == changed.value());
     }
     auto restarted = PlayerProfileRepository::open(storage, declarations, accessibility, recovery,
-                                                   "en", admitted);
+                                                   "en", catalog);
     REQUIRE(restarted);
     CHECK(restarted.value().registry().active == copied);
     CHECK(restarted.value().settings() == changed.value());
@@ -346,6 +346,29 @@ TEST_CASE("player profile copies and restarts displaced input action bindings", 
     CHECK(restarted.value().settings().preferences().input_bindings.empty());
     REQUIRE(restarted.value().activate_profile(original, recovery));
     CHECK(restarted.value().settings() == changed.value());
+}
+
+TEST_CASE("profile admission restores safe bindings without losing other preferences", "[profile]")
+{
+    MemoryPlayerProfileStorage storage;
+    Diagnostics recovery;
+    const auto catalog = builtin_input_actions();
+    auto initial = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+    REQUIRE(initial);
+    auto preferences = initial.value().settings().preferences();
+    preferences.volumes.master = 0.4;
+    preferences.input_bindings["cancel"].gamepad = std::vector<StageControllerKey>{};
+    auto unsafe = initial.value().settings().with_preferences(preferences);
+    REQUIRE(unsafe);
+    REQUIRE(initial.value().save_settings(unsafe.value()));
+    auto admitted = PlayerProfileRepository::open(storage, declarations, accessibility, recovery,
+                                                  "en", catalog);
+    REQUIRE(admitted);
+    CHECK_FALSE(recovery.empty());
+    CHECK(admitted.value().settings().preferences().volumes.master == 0.4);
+    CHECK(admitted.value().settings().preferences().input_bindings.empty());
+    CHECK_FALSE(admitted.value().save_settings(unsafe.value()));
+    CHECK(validate_input_bindings(admitted.value().settings(), catalog));
 }
 
 TEST_CASE("player profile switch and deletion retain old state when preparation or registry "

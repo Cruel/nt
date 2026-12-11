@@ -5750,7 +5750,7 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             for (const auto* path :
                  {"/project", "/settings", "/bootstrapModule", "/entrypoint",
                   "/undefinedInteractionProgram", "/prefetchHints", "/sessionStages", "/profiles",
-                  "/unlocks", "/profileProperties", "/export/assetMemoryPolicies"})
+                  "/unlocks", "/profileProperties", "/inputActions", "/export/assetMemoryPolicies"})
                 add("project", path);
             // Project Settings also owns the initial Project Inventory. A
             // location edit may move an Instance out of it, so include the

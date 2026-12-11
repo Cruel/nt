@@ -858,6 +858,19 @@ struct VolumeProjection {
     double get_sfx() { return sfx; }
 };
 
+struct InputActionProjection {
+    std::string id;
+    std::string keyboard_first;
+    std::string keyboard_second;
+    std::string gamepad_first;
+    std::string gamepad_second;
+    std::string get_id() { return id; }
+    std::string get_keyboard_first() { return keyboard_first; }
+    std::string get_keyboard_second() { return keyboard_second; }
+    std::string get_gamepad_first() { return gamepad_first; }
+    std::string get_gamepad_second() { return gamepad_second; }
+};
+
 struct SettingsProjection {
     ScaleProjection ui_scale;
     ScaleProjection text_scale;
@@ -870,6 +883,10 @@ struct SettingsProjection {
     bool skip_after_choices = false;
     bool touch_gestures_enabled = true;
     std::string voice_locale;
+    std::vector<InputActionProjection> input_actions;
+    bool capturing_input = false;
+    std::string capture_action;
+    bool capture_gamepad = false;
     ScaleProjection& get_ui_scale() { return ui_scale; }
     ScaleProjection& get_text_scale() { return text_scale; }
     VolumeProjection& get_volumes() { return volumes; }
@@ -881,6 +898,10 @@ struct SettingsProjection {
     bool get_skip_after_choices() { return skip_after_choices; }
     bool get_touch_gestures_enabled() { return touch_gestures_enabled; }
     std::string get_voice_locale() { return voice_locale; }
+    std::vector<InputActionProjection>& get_input_actions() { return input_actions; }
+    bool get_capturing_input() { return capturing_input; }
+    std::string get_capture_action() { return capture_action; }
+    bool get_capture_gamepad() { return capture_gamepad; }
 };
 
 struct CheckpointProjection {
@@ -1280,6 +1301,13 @@ struct RuntimeUiDataModel::Impl {
             c, NT_MEMBER(VolumeProjection, master), NT_MEMBER(VolumeProjection, music),
             NT_MEMBER(VolumeProjection, ambience), NT_MEMBER(VolumeProjection, voice),
             NT_MEMBER(VolumeProjection, sfx));
+        ok &= register_struct<InputActionProjection>(
+            c, NT_MEMBER(InputActionProjection, id),
+            NT_MEMBER(InputActionProjection, keyboard_first),
+            NT_MEMBER(InputActionProjection, keyboard_second),
+            NT_MEMBER(InputActionProjection, gamepad_first),
+            NT_MEMBER(InputActionProjection, gamepad_second));
+        ok &= c.RegisterArray<std::vector<InputActionProjection>>();
         ok &= register_struct<SettingsProjection>(
             c, NT_MEMBER(SettingsProjection, ui_scale), NT_MEMBER(SettingsProjection, text_scale),
             NT_MEMBER(SettingsProjection, volumes),
@@ -1290,7 +1318,11 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(SettingsProjection, skip_unseen),
             NT_MEMBER(SettingsProjection, skip_after_choices),
             NT_MEMBER(SettingsProjection, touch_gestures_enabled),
-            NT_MEMBER(SettingsProjection, voice_locale));
+            NT_MEMBER(SettingsProjection, voice_locale),
+            NT_MEMBER(SettingsProjection, input_actions),
+            NT_MEMBER(SettingsProjection, capturing_input),
+            NT_MEMBER(SettingsProjection, capture_action),
+            NT_MEMBER(SettingsProjection, capture_gamepad));
         ok &= register_struct<CheckpointProjection>(
             c, NT_MEMBER(CheckpointProjection, available), NT_MEMBER(CheckpointProjection, ready),
             NT_MEMBER(CheckpointProjection, retained),
@@ -1560,6 +1592,41 @@ struct RuntimeUiDataModel::Impl {
             return gateway.dispatch_shell_command(core::RuntimeShellCommand{
                 core::SetRuntimePlayerPreferenceShellCommand{std::move(change)}});
         };
+        const auto binding_slot = [preference](const auto& args, core::InputBindingEditKind kind) {
+            std::string action;
+            bool gamepad;
+            int slot;
+            if (args.size() != 3 || !args[0].GetInto(action) || !args[1].GetInto(gamepad) ||
+                !args[2].GetInto(slot) || slot < 0 || slot > 1)
+                return false;
+            return preference(core::RuntimeInputBindingEdit{kind, std::move(action), gamepad,
+                                                            static_cast<std::uint32_t>(slot)});
+        };
+        ok &=
+            c.BindEventCallback("shell_capture_binding", callback([binding_slot](const auto& args) {
+                                    return binding_slot(args, core::InputBindingEditKind::Capture);
+                                }));
+        ok &= c.BindEventCallback("shell_clear_binding", callback([binding_slot](const auto& args) {
+                                      return binding_slot(args,
+                                                          core::InputBindingEditKind::ClearSlot);
+                                  }));
+        ok &= c.BindEventCallback(
+            "shell_reset_action", callback([preference](const auto& args) {
+                std::string action;
+                return args.size() == 1 && args[0].GetInto(action) &&
+                       preference(core::RuntimeInputBindingEdit{
+                           core::InputBindingEditKind::ResetAction, std::move(action)});
+            }));
+        ok &= c.BindEventCallback("shell_reset_bindings", callback([preference](const auto& args) {
+                                      return args.empty() &&
+                                             preference(core::RuntimeInputBindingEdit{
+                                                 core::InputBindingEditKind::ResetAll});
+                                  }));
+        ok &= c.BindEventCallback("shell_cancel_capture", callback([preference](const auto& args) {
+                                      return args.empty() &&
+                                             preference(core::RuntimeInputBindingEdit{
+                                                 core::InputBindingEditKind::CancelCapture});
+                                  }));
         ok &= c.BindEventCallback(
             "shell_set_volume", callback([preference](const auto& args) {
                 using Bus = core::RuntimeAudioVolumeBus;
@@ -2114,6 +2181,32 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     out.settings.skip_after_choices = preferences.skip_after_choices;
     out.settings.touch_gestures_enabled = preferences.touch_gestures_enabled;
     out.settings.voice_locale = preferences.voice_locale.value_or("");
+    const auto keyboard_name = [](const core::DesktopInputBinding& token) -> std::string {
+        if (const auto* key = std::get_if<core::StageControllerKey>(&token))
+            return std::string(core::stage_controller_key_name(*key));
+        return std::get<core::DesktopWheelBinding>(token) == core::DesktopWheelBinding::Up
+                   ? "wheel_up"
+                   : "wheel_down";
+    };
+    for (const auto& action : view.input_actions) {
+        const auto binding =
+            core::effective_input_binding(view.settings, view.input_actions, action.id);
+        const auto keyboard = [&](std::size_t slot) -> std::string {
+            return slot < binding.keyboard->size() ? keyboard_name((*binding.keyboard)[slot]) : "";
+        };
+        const auto gamepad = [&](std::size_t slot) -> std::string {
+            return slot < binding.gamepad->size()
+                       ? std::string(core::stage_controller_key_name((*binding.gamepad)[slot]))
+                       : "";
+        };
+        out.settings.input_actions.push_back(
+            {action.id, keyboard(0), keyboard(1), gamepad(0), gamepad(1)});
+    }
+    if (view.input_capture) {
+        out.settings.capturing_input = true;
+        out.settings.capture_action = view.input_capture->action;
+        out.settings.capture_gamepad = view.input_capture->gamepad;
+    }
     out.active_locale = view.locale.active_locale;
     out.locale_change_pending = view.locale_change_pending;
     if (view.locale_change_result) {

@@ -85,6 +85,8 @@ struct RuntimeShellViewState {
     bool game_active = false;
     bool profiles_allow_multiple = false;
     std::vector<RuntimeShellProfileView> profiles;
+    InputActionCatalog input_actions = {};
+    std::optional<RuntimeInputBindingEdit> input_capture = std::nullopt;
 };
 
 struct StartGameShellCommand {

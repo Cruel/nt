@@ -173,6 +173,59 @@ TEST_CASE("compiled profile declarations validate typed defaults and references 
     }
 }
 
+TEST_CASE(
+    "compiled custom input actions extend the built-in catalog without changing save identity",
+    "[input-actions]")
+{
+    auto document = fixture("minimal");
+    const auto baseline = decode_compiled_project(document);
+    REQUIRE(baseline);
+    CHECK(baseline.value().input_actions().size() == builtin_input_actions().size());
+    document["inputActions"] = {
+        {"move_left", {{"keyboard", {"a", "left"}}, {"gamepad", {"gamepad_dpad_left"}}}}};
+    const auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    const auto& catalog = decoded.value().input_actions();
+    const auto& action = catalog.back();
+    CHECK(action.id == "move_left");
+    CHECK(action.contexts == (InputActionContext::Controller | InputActionContext::Modal));
+    CHECK(*action.defaults.keyboard ==
+          std::vector<DesktopInputBinding>{StageControllerKey::A, StageControllerKey::Left});
+    CHECK(*action.defaults.gamepad ==
+          std::vector<StageControllerKey>{StageControllerKey::GamepadDpadLeft});
+    CHECK(decoded.value().save_contract() == baseline.value().save_contract());
+    SECTION("reserved action ID")
+    {
+        document["inputActions"]["continue"] = nlohmann::json::object();
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("reserved F10")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"f10"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("wheel cannot be held")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"wheel_up"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("duplicate binding")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"a", "a"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("same-tier default conflict")
+    {
+        document["inputActions"]["move_right"] = {{"keyboard", {"a"}}};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("essential default conflict")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"escape"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("compiled typography wire decodes strictly and resolves effective styles", "[typography]")
 {
     auto document = fixture("minimal");

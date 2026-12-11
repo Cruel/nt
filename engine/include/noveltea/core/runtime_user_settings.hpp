@@ -86,10 +86,26 @@ struct RuntimeVoiceLocaleChange {
     bool operator==(const RuntimeVoiceLocaleChange&) const = default;
 };
 
+enum class InputBindingEditKind : std::uint8_t {
+    Capture,
+    ClearSlot,
+    ResetAction,
+    ResetAll,
+    CancelCapture,
+};
+
+struct RuntimeInputBindingEdit {
+    InputBindingEditKind kind;
+    std::string action = {};
+    bool gamepad = false;
+    std::uint32_t slot = 0;
+    bool operator==(const RuntimeInputBindingEdit&) const = default;
+};
+
 using RuntimePlayerPreferenceChange =
     std::variant<RuntimeAudioVolumeChange, RuntimeTextRevealSpeedChange,
-                 RuntimeAutoAdvanceDelayChange, RuntimePlaybackFlagChange,
-                 RuntimeVoiceLocaleChange>;
+                 RuntimeAutoAdvanceDelayChange, RuntimePlaybackFlagChange, RuntimeVoiceLocaleChange,
+                 RuntimeInputBindingEdit>;
 
 class RuntimeUserSettings {
 public:
@@ -146,6 +162,16 @@ rebind_input_action(const RuntimeUserSettings& settings,
                     std::span<const InputActionDefinition> catalog, std::string_view action,
                     InputBindingOverride replacement);
 
+[[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+edit_input_binding_slot(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog, std::string_view action,
+                        bool gamepad, std::uint32_t slot, std::optional<DesktopInputBinding> token);
+
 [[nodiscard]] RuntimeUserSettings reset_input_actions(const RuntimeUserSettings& settings);
+
+// Validate the effective binding graph without silently displacing a stored assignment.
+[[nodiscard]] Result<void, Diagnostics>
+validate_input_bindings(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog);
 
 } // namespace noveltea::core

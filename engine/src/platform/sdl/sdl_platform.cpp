@@ -235,6 +235,9 @@ bool Platform::initialize(const PlatformConfig& config)
 #if defined(_WIN32) || defined(__APPLE__)
     std::fprintf(stderr, "[platform] starting SDL initialization\n");
 #endif
+#if defined(SDL_PLATFORM_ANDROID)
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     if (!SDL_Init(flags)) {
         std::fprintf(stderr, "[platform] SDL_Init failed: %s\n", SDL_GetError());
         return false;
