@@ -26,6 +26,13 @@ inline constexpr std::uint64_t default_daemon_idle_ms = 10 * 60 * 1000;
 inline constexpr std::size_t default_project_snapshot_budget_bytes = 64 * 1024 * 1024;
 inline constexpr std::size_t default_exact_validation_budget_bytes = 16 * 1024 * 1024;
 
+// Guard unsigned elapsed-time checks against concurrent activity updates.
+[[nodiscard]] constexpr std::uint64_t
+saturating_elapsed_millis(std::uint64_t now_millis, std::uint64_t since_millis) noexcept
+{
+    return now_millis >= since_millis ? now_millis - since_millis : 0;
+}
+
 class FrameDecoder {
 public:
     [[nodiscard]] bool feed(std::span<const std::uint8_t> bytes);

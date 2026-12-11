@@ -1333,8 +1333,10 @@ public:
                 disposable_queues_.fetch_add(1);
                 snapshot_handoffs_.fetch_add(1);
                 assign_disposable_jobs_locked();
+                if (const auto owner = project_owners_.find(owner_worker_id);
+                    owner != project_owners_.end() && !owner->second.retiring)
+                    owner->second.last_activity_millis = now_millis();
             }
-            touch_owner(owner_worker_id);
             touch();
             active_cv_.notify_all();
             disposable_cv_.notify_all();
@@ -3175,9 +3177,11 @@ private:
     {
         std::vector<std::pair<std::uint64_t, bool>> retire;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> pressure_candidates;
-        const auto now = now_millis();
+        std::uint64_t now = 0;
         {
             std::scoped_lock lock(queue_mutex_);
+            // Sample now under queue_mutex_ so concurrent activity updates cannot outpace it.
+            now = now_millis();
             std::size_t non_retiring_owners = 0;
             const auto owner_is_active = [&](std::uint64_t id) {
                 return std::any_of(active_.begin(), active_.end(), [&](const auto& item) {
@@ -3197,7 +3201,8 @@ private:
                     exact_validation_probe_roots_.contains(owner.canonical_root))
                     continue;
                 const bool idle_expired =
-                    now - owner.last_activity_millis >= context_.project_session_idle_ms;
+                    saturating_elapsed_millis(now, owner.last_activity_millis) >=
+                    context_.project_session_idle_ms;
                 if (idle_expired)
                     retire.emplace_back(id, false);
                 else
@@ -3284,9 +3289,9 @@ private:
             std::vector<std::filesystem::path> staged_outputs;
         };
         std::vector<Retirement> retirements;
-        const auto now = now_millis();
         {
             std::scoped_lock lock(queue_mutex_);
+            const auto now = now_millis();
             std::size_t standby_count = std::count_if(
                 disposable_workers_.begin(), disposable_workers_.end(), [](const auto& entry) {
                     return entry.second.state == DisposableWorkerState::starting ||
@@ -3304,11 +3309,12 @@ private:
                 const bool cancellation_expired =
                     active != active_.end() && active->second.cancelled &&
                     active->second.cancellation_requested_millis != 0 &&
-                    now - active->second.cancellation_requested_millis >=
+                    saturating_elapsed_millis(now, active->second.cancellation_requested_millis) >=
                         disposable_cancel_grace_ms;
                 const bool excess_idle_expired =
                     worker.state == DisposableWorkerState::idle && standby_count > 1 &&
-                    now - worker.last_activity_millis >= context_.disposable_extra_idle_ms;
+                    saturating_elapsed_millis(now, worker.last_activity_millis) >=
+                        context_.disposable_extra_idle_ms;
                 if (alive && worker.state != DisposableWorkerState::retiring &&
                     !cancellation_expired && !excess_idle_expired)
                     continue;
@@ -4826,7 +4832,9 @@ private:
                 if (!queued_.empty() || !active_.empty() || owner_work_pending)
                     continue;
             }
-            const auto elapsed = now_millis() - last_activity_millis_.load();
+            const auto now = now_millis();
+            const auto last_activity = last_activity_millis_.load();
+            const auto elapsed = saturating_elapsed_millis(now, last_activity);
             // Exact-result persistence is optional acceleration, so let foreground bursts settle
             // before starting filesystem work. This keeps repeated interactive validations
             // coalesced onto the newest retained result instead of making the idle-maintenance tick

@@ -2546,6 +2546,78 @@ TEST_CASE("daemon idle drain preserves transaction critical sections")
     CHECK(stopped["state"] == "stopped");
 }
 
+TEST_CASE("daemon idle elapsed time saturates instead of underflowing on concurrent updates")
+{
+    using noveltea::tooling::daemon::saturating_elapsed_millis;
+    CHECK(saturating_elapsed_millis(1000, 1001) == 0);
+    CHECK(saturating_elapsed_millis(0, 1) == 0);
+    CHECK(saturating_elapsed_millis(1000, 1000) == 0);
+    CHECK(saturating_elapsed_millis(1250, 1000) == 250);
+}
+
+TEST_CASE("daemon owner survives tight idle-loop ticks during repeated owner completions")
+{
+    auto request = scheduler_context(unique_build("owner-idle-tick-race"));
+    request["daemonIdleMs"] = 120;
+    request["projectSessionIdleMs"] = 60'000;
+    request["action"] = "serve-start";
+    REQUIRE(invoke_daemon(request)["ok"] == true);
+    request["action"] = "serve-ready";
+    REQUIRE(invoke_daemon(request)["ok"] == true);
+
+    auto project = temp_runtime_root("owner-idle-tick-project");
+    write_project_file(project.path / "project.yaml",
+                       "schema: noveltea.project.workspace\nschemaVersion: 1\n");
+
+    std::optional<std::uint64_t> owner_id;
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const auto work =
+            owner_request(request, "owner-tick-" + std::to_string(iteration), project.path);
+        auto pending = std::async(std::launch::async, [work] { return invoke_daemon(work); });
+        if (!owner_id) {
+            REQUIRE(wait_until([&] {
+                owner_id = owner_worker_for_root(daemon_status(request), project.path);
+                return owner_id.has_value();
+            }));
+        }
+
+        auto next = request;
+        next["action"] = "owner-next";
+        next["ownerWorkerId"] = *owner_id;
+        Json taken;
+        REQUIRE(wait_until([&] {
+            taken = invoke_daemon(next);
+            return taken.value("ok", false) && !taken.value("idle", false) &&
+                   !taken.value("stopped", false);
+        }));
+
+        auto complete = request;
+        complete["action"] = "owner-complete";
+        complete["ownerWorkerId"] = *owner_id;
+        complete["token"] = taken["token"];
+        complete["requestOk"] = true;
+        complete["result"] = Json::array({0, "{}", ""});
+        REQUIRE(invoke_daemon(complete)["ok"] == true);
+
+        REQUIRE(pending.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        REQUIRE(pending.get()["ok"] == true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+
+    const auto status = daemon_status(request);
+    CHECK(status["running"] == true);
+    CHECK(status["state"] == "ready");
+    CHECK(status["projectOwnerWorkers"] == 1);
+    CHECK(owner_worker_for_root(status, project.path) == owner_id);
+    CHECK(status["engineeringCounters"]["ownerRetirements"] == 0);
+
+    auto stop = request;
+    stop["action"] = "stop";
+    REQUIRE(invoke_daemon(stop)["ok"] == true);
+    request["action"] = "serve-wait";
+    REQUIRE(invoke_daemon(request)["ok"] == true);
+}
+
 #if defined(_WIN32)
 TEST_CASE("daemon ensure does not spend the startup budget probing an absent endpoint")
 {
