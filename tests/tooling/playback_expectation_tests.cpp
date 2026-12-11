@@ -104,6 +104,7 @@ nlohmann::json run_playback_steps(nlohmann::json project, nlohmann::json steps,
     REQUIRE(result.exit_code == 0);
     const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
     REQUIRE_FALSE(response.is_discarded());
+    INFO(response.dump());
     REQUIRE(response.value("ok", false));
     REQUIRE(response.contains("report"));
     return response["report"];
@@ -190,6 +191,162 @@ TEST_CASE("headless player-loop clamps unavailable history and rejects an empty 
     CHECK(report["steps"][4]["handled"] == true);
     REQUIRE_FALSE(report["steps"][5]["diagnostics"].empty());
     CHECK(report["steps"][5]["diagnostics"][0]["code"] == "settings.unknown_voice_locale");
+}
+
+TEST_CASE("headless player-loop restores room history and quicksave independently of capture",
+          "[player-loop]")
+{
+    auto project = load_minimal_compiled_project();
+    auto& rooms = project["definitions"]["rooms"];
+    auto hall = rooms.front();
+    hall["id"] = "hall";
+    hall["exits"] = nlohmann::json::parse(R"json([{
+      "id":"south-exit","condition":{"kind":"always"},"direction":"south",
+      "label":{"markup":"plain","source":{"kind":"inline","text":"South"}},
+      "onRejected":[],"target":{"kind":"room","id":"start"},"transition":null
+    }])json");
+    rooms.front()["exits"] = nlohmann::json::parse(R"json([{
+      "id":"north-exit","condition":{"kind":"always"},"direction":"north",
+      "label":{"markup":"plain","source":{"kind":"inline","text":"North"}},
+      "onRejected":[],"target":{"kind":"room","id":"hall"},"transition":null
+    }])json");
+    rooms.push_back(std::move(hall));
+    project["roomStageMounts"]["hall"] = nlohmann::json::array();
+    SECTION("structured rollback and rollforward preserve the timeline")
+    {
+        const auto steps = nlohmann::json::parse(R"json([
+          {"index":0,"input":{"type":"navigate","exit":"north-exit"},"expectations":[
+            {"id":"depth","type":"expect-rollback-available","operator":"eq","canRollback":true,
+             "canRollforward":false,"rollbackDepth":1,"rollforwardDepth":0}]},
+          {"index":1,"input":{"type":"rollback","steps":2},"expectations":[
+            {"id":"untouched","type":"current-room","operator":"eq","roomId":"hall"}]},
+          {"index":2,"input":{"type":"rollback","steps":9,"clamp":true},"expectations":[
+            {"id":"restored","type":"current-room","operator":"eq","roomId":"start"},
+            {"id":"future","type":"expect-rollback-available","operator":"eq","canRollback":false,
+             "canRollforward":true,"rollbackDepth":0,"rollforwardDepth":1}]},
+          {"index":3,"input":{"type":"rollforward"},"expectations":[
+            {"id":"forward","type":"current-room","operator":"eq","roomId":"hall"}]},
+          {"index":4,"input":{"type":"rollforward","clamp":true},"expectations":[]}
+        ])json");
+        const auto report = run_playback_steps(project, steps);
+        INFO(report.dump());
+        CHECK(report["passed"] == false);
+        REQUIRE(report["steps"].size() == 5);
+        CHECK(report["steps"][1]["handled"] == false);
+        CHECK(report["steps"][1]["stepsApplied"] == 0);
+        CHECK(report["steps"][2]["stepsApplied"] == 1);
+        CHECK(report["steps"][3]["stepsApplied"] == 1);
+        CHECK(report["steps"][4]["stepsApplied"] == 0);
+        for (const auto& step : report["steps"])
+            for (const auto& expectation : step["expectations"])
+                CHECK(expectation["passed"] == true);
+    }
+    SECTION("quicksave restores with Project rollback disabled")
+    {
+        project["settings"]["rollback"] = {{"enabled", false}};
+        const auto report = run_playback_steps(project, nlohmann::json::parse(R"json([
+          {"index":0,"input":{"type":"quick-save"},"expectations":[]},
+          {"index":1,"input":{"type":"navigate","exit":"north-exit"},"expectations":[]},
+          {"index":2,"input":{"type":"quick-load"},"expectations":[
+            {"id":"restored","type":"current-room","operator":"eq","roomId":"start"},
+            {"id":"disabled","type":"expect-rollback-available","operator":"eq","canRollback":false,
+             "canRollforward":false,"rollbackDepth":0,"rollforwardDepth":0}]}
+        ])json"));
+        INFO(report.dump());
+        CHECK(report["passed"] == true);
+        CHECK(report["steps"][0]["handled"] == true);
+        CHECK(report["steps"][2]["handled"] == true);
+    }
+    SECTION("ordinary tests never attempt rollback snapshot capture")
+    {
+        // A one-byte budget cannot hold any checkpoint: requesting capture
+        // produces a warning, while ordinary runs must never produce it.
+        project["settings"]["rollback"] = {{"enabled", true}, {"memoryBudgetBytes", 1}};
+        const auto steps = nlohmann::json::parse(R"json([
+          {"index":0,"input":{"type":"navigate","exit":"north-exit"},"expectations":[]}
+        ])json");
+        auto final = nlohmann::json::parse(R"json([
+          {"id":"no-capture","type":"diagnostic","operator":"absent","code":"rollback.checkpoint_budget_exceeded"}
+        ])json");
+        CHECK(run_playback_steps(project, steps, final)["passed"] == true);
+        final[0]["operator"] = "present";
+        final.push_back({{"id", "history"},
+                         {"type", "expect-rollback-available"},
+                         {"operator", "eq"},
+                         {"canRollback", false},
+                         {"canRollforward", false}});
+        const auto active = run_playback_steps(project, steps, final);
+        INFO(active.dump());
+        CHECK(active["passed"] == true);
+        project["settings"]["rollback"]["enabled"] = false;
+        final[0]["operator"] = "absent";
+        CHECK(run_playback_steps(project, steps, final)["passed"] == true);
+    }
+}
+
+TEST_CASE("headless player-loop replays a seeded New Game Plus branch and scoped Scene choices",
+          "[player-loop]")
+{
+    auto project = load_minimal_compiled_project();
+    project["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    project["profileProperties"] = {
+        {"count",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    project["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+      "id":"opening","displayName":{"markup":"plain","source":{"id":1,"kind":"message"}},
+      "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
+      "program":{"events":[
+        {"id":"branch","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"branch","kind":"gameplay-effect-batch",
+         "operations":[{"id":"check","kind":"if","condition":{"kind":"profile-unlocked","unlockId":"ending"},
+           "then":[{"id":"yes","kind":"set-profile-property","propertyId":"count","value":7}],
+           "else":[{"id":"no","kind":"set-profile-property","propertyId":"count","value":1}]}]}},
+        {"id":"first","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"first","kind":"choice",
+         "autosaveSafePoint":false,"prompt":null,"options":[
+           {"id":"yes","label":{"markup":"plain","source":{"kind":"message","id":1}},
+            "effects":[],"targetInstructionId":"second"}]}},
+        {"id":"second","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"second","kind":"choice",
+         "autosaveSafePoint":false,"prompt":null,"options":[
+           {"id":"yes","label":{"markup":"plain","source":{"kind":"message","id":1}},
+            "effects":[],"targetInstructionId":"after"}]}},
+        {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"after","kind":"show-text",
+         "autosaveSafePoint":false,"speaker":null,"seenKey":"shared-line",
+         "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"stop","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"stop","kind":"wait-input","skippable":false}}
+      ]},"terminal":{"kind":"complete-game"}
+    }])json");
+    const auto steps = nlohmann::json::parse(R"json([
+      {"index":0,"input":{"type":"set-profile-state","unlocks":["ending"],"seen":[
+        {"kind":"scene-choice","recordId":"opening","stepId":"first","optionId":"yes"}]},
+       "expectations":[
+        {"id":"first","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"first","optionId":"yes"}},
+        {"id":"second","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"second","optionId":"yes"},"seen":false}]},
+      {"index":1,"input":{"type":"advance-time","microseconds":0},"expectations":[
+        {"id":"ng-plus","type":"expect-profile-property","operator":"eq","propertyId":"count","value":7}]},
+      {"index":2,"input":{"type":"scene-choice","option":"yes"},"expectations":[
+        {"id":"still-unseen","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"second","optionId":"yes"},"seen":false}]},
+      {"index":3,"input":{"type":"scene-choice","option":"yes"},"expectations":[
+        {"id":"second-seen","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"second","optionId":"yes"}}]},
+      {"index":4,"input":{"type":"continue"},"expectations":[
+        {"id":"line-seen","type":"expect-seen","operator":"eq","target":{"kind":"scene-text","recordId":"opening","seenKey":"shared-line"}}]}
+    ])json");
+    const auto recorded = run_playback_steps(project, steps);
+    INFO(recorded.dump());
+    REQUIRE(recorded["passed"] == true);
+    const auto replayed = run_playback_steps(project, steps);
+    CHECK(replayed == recorded);
+    const auto fresh =
+        run_playback_steps(project, nlohmann::json::array(), nlohmann::json::parse(R"json([
+      {"id":"ordinary","type":"expect-profile-property","operator":"eq","propertyId":"count","value":1},
+      {"id":"not-seeded","type":"expect-seen","operator":"eq","target":{"kind":"scene-choice","recordId":"opening","stepId":"first","optionId":"yes"},"seen":false}
+    ])json"));
+    INFO(fresh.dump());
+    CHECK(fresh["passed"] == true);
 }
 
 TEST_CASE("native semantic playback evaluates typed expectations after a settled step")

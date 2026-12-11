@@ -607,6 +607,11 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
             "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
     set_tests_properties(native_cli_stage_activity PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+    add_test(NAME native_cli_player_loop
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/player_loop.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+            "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_player_loop PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
     add_test(NAME native_cli_spatial_reference_f
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_f.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" --semantic-only
