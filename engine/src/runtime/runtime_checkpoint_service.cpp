@@ -601,7 +601,8 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
         m_rollback_room_sequence = room_sequence;
         m_rollback_activity_active = activity_active;
     }
-    if (capture_enabled && !rollback_boundary(session)) {
+    if (capture_enabled && facts.presentation_acknowledgements_settled &&
+        !rollback_boundary(session)) {
         if (mutations.structural)
             m_rollback_history.depart();
         m_last_rollback_boundary.reset();

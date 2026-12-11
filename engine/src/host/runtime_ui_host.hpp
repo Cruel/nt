@@ -26,6 +26,10 @@ public:
     virtual void bind_input_sink(RuntimeUiInputSink* sink) noexcept = 0;
     virtual void set_startup_context(core::PersistableValue context) noexcept = 0;
     [[nodiscard]] virtual bool apply_gameplay_ui_values(const RuntimeUiGameplayValues& values) = 0;
+    // Admit a fresh session revision domain atomically; a rejected replacement
+    // must leave the previously published gameplay values intact.
+    [[nodiscard]] virtual bool
+    replace_gameplay_ui_values(const RuntimeUiGameplayValues& values) = 0;
     virtual void clear_gameplay_ui_values() = 0;
     virtual void apply_profile_values(std::optional<RuntimeUiProfileValues>) {}
     // Nullopt means callback failure cannot be certified by this backend.

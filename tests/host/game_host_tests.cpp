@@ -248,6 +248,16 @@ public:
     }
 
     void clear_gameplay_ui_values() override { gameplay_values.reset(); }
+    [[nodiscard]] bool replace_gameplay_ui_values(const RuntimeUiGameplayValues& values) override
+    {
+        if (!accept_gameplay_values || values.revision == 0)
+            return false;
+        gameplay_values = values;
+        startup_context = values.startup_context;
+        if (on_apply_gameplay_ui)
+            on_apply_gameplay_ui();
+        return true;
+    }
     void apply_profile_values(std::optional<RuntimeUiProfileValues> values) override
     {
         profile_values = std::move(values);
@@ -3260,6 +3270,27 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
     CHECK(host.session_generation() == generation);
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
           3);
+    auto* original_session = &host.running_game()->session();
+    auto* original_scripts = host.project_script_runtime();
+    // A late UI admission failure must not retire the predecessor or advance
+    // its generation, even though its structured hydration was successful.
+    runtime_ui.accept_gameplay_values = false;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{2}).accepted());
+    runtime_ui.accept_gameplay_values = true;
+    CHECK(&host.running_game()->session() == original_session);
+    CHECK(host.project_script_runtime() == original_scripts);
+    CHECK(host.session_generation() == generation);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          3);
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    REQUIRE(runtime_ui.gameplay_values);
+    REQUIRE(runtime_ui.gameplay_values->view.room);
+    CHECK(runtime_ui.gameplay_values->view.room->room.text() == "hall");
+    host.enqueue_runtime_input(core::RollbackInput{2});
+    host.enqueue_runtime_input(core::RollforwardInput{2});
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK(host.session_generation() == generation);
     host.enqueue_runtime_input(core::RollbackInput{});
     host.enqueue_runtime_input(core::RollbackInput{});
     REQUIRE(host.dispatch_pending_runtime_inputs());
@@ -3268,6 +3299,19 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
           2);
     REQUIRE(host.runtime_publication()->gameplay_ui.room);
     CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    REQUIRE(host.submit_runtime_ui_shell_command(core::OpenPauseShellCommand{}));
+    REQUIRE(host.submit_runtime_ui_shell_command(core::OpenTextLogShellCommand{}));
+    REQUIRE(host.submit_runtime_ui_shell_command(core::CloseShellScreenCommand{}));
+    REQUIRE(host.submit_runtime_ui_shell_command(core::ResumeGameShellCommand{}));
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          2);
+    const auto second_generation = host.session_generation();
+    host.enqueue_runtime_input(core::RollforwardInput{100});
+    host.enqueue_runtime_input(core::RollbackInput{});
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK(host.session_generation().number() == second_generation.number() + 1);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          1);
     REQUIRE(host.submit_runtime_input(core::RollforwardInput{100}).accepted());
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
           0);
@@ -3277,6 +3321,10 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
                 .accepted());
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
           0);
+    REQUIRE(host.running_game()->session().checkpoint_service().rollback_history().find(1));
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{south.value()}).accepted());
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          1);
 }
 
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")

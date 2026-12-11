@@ -3678,11 +3678,34 @@ TEST_CASE("disabled rollback does not disable the quicksave slot", "[rollback]")
     CHECK_FALSE(fixture.session->checkpoint_service().rollback_history().find(1));
 }
 
+TEST_CASE("Oversized rollback checkpoints warn without disturbing the retained save", "[rollback]")
+{
+    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
+        document["settings"]["rollback"] = {{"memoryBudgetBytes", 1}};
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.accepted());
+    REQUIRE(started.publication);
+    CHECK(std::ranges::any_of(started.diagnostics, [](const auto& diagnostic) {
+        return diagnostic.code == "rollback.checkpoint_budget_exceeded" &&
+               diagnostic.severity == core::ErrorSeverity::Warning;
+    }));
+    CHECK(fixture.session->checkpoint_service().rollback_history().retained_bytes() == 0);
+    REQUIRE(fixture.session->checkpoint_service().latest_checkpoint());
+    REQUIRE(fixture.session->dispatch(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+    CHECK(fixture.saves.has_slot(core::TypedSaveSlotId::quicksave()).value());
+}
+
 TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted or divergent IDs",
           "[rollback]")
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
         document["settings"]["rollback"] = {{"maxSteps", 2}};
+        document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+        document["profileProperties"] = nlohmann::json::parse(R"json({
+            "count":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0}
+        })json");
         auto& opening = document["definitions"]["scenes"][1];
         auto text = nlohmann::json{
             {"id", "repeat"},
@@ -3698,7 +3721,15 @@ TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted o
                                                  {"condition", {{"kind", "always"}}},
                                                  {"targetInstructionId", "repeat"}}})},
             {"fallbackInstructionId", "repeat"}};
-        opening["program"]["events"] = scene_events(nlohmann::json::array({text, branch}));
+        auto progression = nlohmann::json{
+            {"id", "progression"},
+            {"kind", "run-lua"},
+            {"autosaveSafePoint", false},
+            {"mayYield", false},
+            {"source", "assert(Game.profile.set('count', Game.profile.get('count') + 1)); "
+                       "assert(Game.profile.unlock('ending'))"}};
+        opening["program"]["events"] =
+            scene_events(nlohmann::json::array({text, progression, branch}));
         document["flowPrediction"] = nullptr;
     });
     REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
@@ -3706,6 +3737,11 @@ TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted o
     const auto third = dispatch_settled(*fixture.session, core::ContinueInput{});
     REQUIRE(third.diagnostics.empty());
     REQUIRE(third.publication);
+    const auto count = core::ProfilePropertyId::create("count").value();
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto profile = fixture.session->profile_state();
+    CHECK(profile.properties().at(count) == core::PersistableValue{std::int64_t{2}});
+    CHECK(profile.unlocked().contains(ending));
     const auto& log = third.publication->gameplay_ui.text_log;
     REQUIRE(log.entries.size() == 3);
     CHECK(log.entries[0].text == log.entries[1].text);
@@ -3728,6 +3764,7 @@ TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted o
     auto candidate = fixture.session->prepare_rollback_candidate(
         target->id, candidate_scripts, candidate_presentation, fixture.saves);
     REQUIRE(candidate);
+    CHECK(candidate.value()->profile_state() == profile);
     const auto initial = candidate.value()->publish_initial_state();
     REQUIRE(initial.diagnostics.empty());
     REQUIRE(initial.publication);
@@ -3742,6 +3779,9 @@ TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted o
     REQUIRE(diverged.publication);
     CHECK(diverged.publication->gameplay_ui.text_log.entries.back().occurrence_id == 4);
     CHECK_FALSE(diverged.publication->gameplay_ui.text_log.can_rollforward);
+    CHECK(candidate.value()->profile_state().properties().at(count) ==
+          core::PersistableValue{std::int64_t{3}});
+    CHECK(candidate.value()->profile_state().unlocked().contains(ending));
     CHECK_FALSE(candidate.value()->checkpoint_service().rollback_history().find(3));
     CHECK(fixture.session->checkpoint_service().rollback_history().find(3));
 }

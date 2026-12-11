@@ -3735,6 +3735,17 @@ bool RuntimeUI::apply_gameplay_ui_values(const RuntimeUiGameplayValues& values)
     return true;
 }
 
+bool RuntimeUI::replace_gameplay_ui_values(const RuntimeUiGameplayValues& values)
+{
+    if (values.revision == 0)
+        return false;
+    // Revision domains are session-local. Once the candidate is validated,
+    // resetting playback and committing the new projection cannot fail.
+    clear_gameplay_ui_values();
+    commit_gameplay_ui_values(values);
+    return true;
+}
+
 core::Result<RuntimeUiGameplayValues, core::Diagnostics>
 RuntimeUI::prepare_gameplay_ui_values(RuntimeUiGameplayValues values)
 {

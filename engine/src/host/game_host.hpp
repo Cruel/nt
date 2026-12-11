@@ -182,7 +182,7 @@ public:
     [[nodiscard]] bool flush_runtime_presentation(core::Diagnostics* diagnostics = nullptr);
     [[nodiscard]] bool mandatory_assets_pending() const noexcept
     {
-        return m_runtime_presentation.mandatory_assets_pending();
+        return m_pending_rollback_replacement || m_runtime_presentation.mandatory_assets_pending();
     }
     [[nodiscard]] bool mandatory_assets_failed() const noexcept
     {
@@ -357,6 +357,8 @@ public:
 private:
     class RunningGamePresentationPort;
     class RuntimeUiInputAdapter;
+    struct PendingRollbackReplacement;
+    [[nodiscard]] std::optional<runtime::RuntimeDispatchResult> settle_rollback_replacement();
 
     void advance_session_generation() noexcept;
     void advance_backend_generation() noexcept;
@@ -397,7 +399,8 @@ private:
                                                  core::Diagnostics& application_diagnostics);
     [[nodiscard]] bool publish_runtime_publication(const runtime::RuntimePublication& publication,
                                                    std::span<const runtime::RuntimeEvent> events,
-                                                   core::Diagnostics& application_diagnostics);
+                                                   core::Diagnostics& application_diagnostics,
+                                                   bool replace_ui = false);
     [[nodiscard]] bool
     commit_pending_runtime_publication(core::Diagnostics& application_diagnostics);
     [[nodiscard]] core::Result<void, core::Diagnostics> attach_runtime_bindings(bool show_title);
@@ -453,6 +456,7 @@ private:
     std::unique_ptr<script::ScriptRuntime> m_project_scripts;
     std::unique_ptr<RunningGamePresentationPort> m_running_game_presentation_port;
     std::unique_ptr<runtime::RunningGame> m_running_game;
+    std::unique_ptr<PendingRollbackReplacement> m_pending_rollback_replacement;
 };
 
 } // namespace host

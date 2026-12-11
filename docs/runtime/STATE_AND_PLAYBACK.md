@@ -205,8 +205,13 @@ creates a new timeline and reassigns IDs to its loaded log. A row is jumpable
 only when its exact interactive line checkpoint remains behind the live
 cursor; immediate text, notifications and rows without a retained visit do
 not alias unrelated checkpoints. The runtime UI exposes rollback/rollforward
-availability and exact visit jumps, and the host combines adjacent queued
-requests in the same direction before candidate Hydration.
+availability and exact visit jumps. The host combines adjacent queued
+rollback/rollforward requests, including direction changes, by clamping each
+move against the logical timeline before a single candidate Hydration.
+An unchanged final cursor requires no Hydration. The predecessor session and
+Project Lua VM remain available until candidate presentation and UI admission
+complete, including deferred mandatory asset preparation; rejected candidates
+restore the predecessor without changing its history or session generation.
 
 The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
 is distinct from autosave and every numbered manual slot. Typed save/load inputs

@@ -209,6 +209,8 @@ private:
         std::optional<core::CheckpointRuntimeObservation> previous_checkpoint_observation;
         bool composition_cut = false;
         bool room_navigation = false;
+        bool rollback_barrier = false;
+        bool rollback_divergence = false;
     };
 
     struct ControllerReplayLineage {

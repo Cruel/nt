@@ -2434,6 +2434,16 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
         m_kernel->commit_pending_presentation();
         commit_logical_stage_sample();
         finish_controller_recording(true);
+        if (publication.rollback_barrier)
+            m_checkpoint_service.block_rollback();
+        if (publication.rollback_divergence)
+            m_checkpoint_service.diverge_rollback();
+        if (!m_dispatch_active) {
+            // The accepted cut may itself settle at an interactive boundary.
+            // Capture it before the next player input can advance past it.
+            core::append_diagnostics(m_profile_diagnostics, settle_transaction());
+            m_force_publication = true;
+        }
         if (!m_profile_host_admission && !m_dispatch_active && !m_kernel->room_precommit_active())
             core::append_diagnostics(m_profile_diagnostics, m_profile.accept());
         return true;
@@ -2827,12 +2837,21 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         m_kernel->rollback_pending_presentation();
     const bool accepted = result.disposition == RuntimeInputDisposition::Handled &&
                           !has_blocking_diagnostic(result.diagnostics);
-    if (accepted && m_transaction_impacts.contains(MutationImpact::RollbackBarrier))
-        m_checkpoint_service.block_rollback();
-    if (accepted && m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) &&
+    const bool rollback_barrier =
+        accepted && m_transaction_impacts.contains(MutationImpact::RollbackBarrier);
+    const bool rollback_divergence =
+        accepted && m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) &&
         is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input) &&
-        !std::holds_alternative<core::AdvanceDialogueRevealInput>(input))
-        m_checkpoint_service.diverge_rollback();
+        !std::holds_alternative<core::AdvanceDialogueRevealInput>(input);
+    if (m_pending_operation_publication) {
+        m_pending_operation_publication->rollback_barrier |= rollback_barrier;
+        m_pending_operation_publication->rollback_divergence |= rollback_divergence;
+    } else {
+        if (rollback_barrier)
+            m_checkpoint_service.block_rollback();
+        if (rollback_divergence)
+            m_checkpoint_service.diverge_rollback();
+    }
     core::append_diagnostics(result.diagnostics, settle_transaction(accepted));
     if (m_pending_controller_recording && !m_pending_operation_publication &&
         !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
