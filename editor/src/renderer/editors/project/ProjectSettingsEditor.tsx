@@ -149,6 +149,7 @@ const AUDIO_PURPOSE_LABELS: Record<AudioPurpose, string> = {
 type ProjectSettingsCategory =
   | 'general'
   | 'runtime'
+  | 'rollback'
   | 'asset-memory'
   | 'display'
   | 'audio'
@@ -172,6 +173,12 @@ const projectSettingsCategories: readonly CategorizedEditorCategory<ProjectSetti
     label: 'Runtime',
     description: 'Built-in layouts and default runtime resources.',
     icon: LayoutTemplate,
+  },
+  {
+    id: 'rollback',
+    label: 'Rollback',
+    description: 'Runtime history limits and traversal policy.',
+    icon: Gauge,
   },
   {
     id: 'asset-memory',
@@ -240,6 +247,7 @@ function isProjectSettingsCategory(value: unknown): value is ProjectSettingsCate
 }
 
 function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCategory {
+  if (targetId.startsWith('projectSettings.rollback')) return 'rollback';
   if (
     targetId.startsWith('projectSettings.distributionNotices') ||
     targetId.startsWith('projectSettings.field.distributionNotice')
@@ -303,6 +311,8 @@ function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCate
 }
 
 const PROJECT_SETTINGS_FIELD_ANCHORS: Record<string, string> = {
+  '/settings/rollback/maxSteps': 'projectSettings.rollback.maxSteps',
+  '/settings/rollback/memoryBudgetBytes': 'projectSettings.rollback.memoryBudgetBytes',
   '/entrypoint': 'projectSettings.field.entrypoint',
   '/bootstrapModule': 'projectSettings.field.bootstrapModule',
   '/project/name': 'projectSettings.field.projectName',
@@ -429,6 +439,7 @@ interface PendingNumberInputProps {
   optional?: boolean;
   invalid: boolean;
   onCommit: (value: number | undefined) => boolean | Promise<boolean>;
+  onBlur?: () => void;
 }
 
 /** A numeric input may commit the exact raw value it just staged. Keep all
@@ -459,6 +470,7 @@ function PendingNumberInput({
   optional = false,
   invalid,
   onCommit,
+  onBlur,
 }: PendingNumberInputProps) {
   const pending = usePendingInputStore(
     (state) => state.entriesBySaveUnitId[PROJECT_SETTINGS_SAVE_UNIT_ID]?.[path],
@@ -473,6 +485,7 @@ function PendingNumberInput({
       value={rawValue}
       aria-invalid={invalid || Boolean(pending)}
       data-workbench-anchor={PROJECT_SETTINGS_FIELD_ANCHORS[path]}
+      onBlur={onBlur}
       onChange={async (event) => {
         const raw = event.currentTarget.value;
         setPendingInput(PROJECT_SETTINGS_SAVE_UNIT_ID, path, {
@@ -528,6 +541,94 @@ function PendingDecimalInput({ id, path, value, invalid, onCommit }: PendingDeci
         }
       }}
     />
+  );
+}
+
+function RollbackPolicyEditor({
+  project,
+  tabId,
+  fieldInvalid,
+}: {
+  project: AuthoringProject;
+  tabId: string;
+  fieldInvalid: (path: string) => boolean;
+}) {
+  const field = useProjectField({
+    tabId,
+    saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
+    path: '/settings/rollback',
+    label: 'Update Rollback policy',
+    value: toJsonValue(project.settings.rollback ?? {}),
+  });
+  const policy = field.value as NonNullable<AuthoringProject['settings']['rollback']>;
+  const update = (patch: Partial<typeof policy>) => {
+    const next = { ...policy, ...patch };
+    field.change(JSON.parse(JSON.stringify(next)));
+    return field.flush();
+  };
+  const switches = [
+    ['enabled', 'Enable Rollback'],
+    ['allowAcrossChoices', 'Allow across choices'],
+    ['allowAcrossRoomTransitions', 'Allow across Room transitions'],
+    ['allowAcrossStageActivities', 'Allow across Stage activities'],
+  ] as const;
+  return (
+    <Card data-workbench-anchor="projectSettings.rollback">
+      <CardHeader>
+        <CardTitle>Rollback Policy</CardTitle>
+        <CardDescription>
+          Configure the authored policy for Runtime Session history.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {switches.map(([key, label]) => (
+          <label
+            key={key}
+            className="flex items-center gap-2"
+            data-workbench-anchor={`projectSettings.rollback.${key}`}
+          >
+            <Switch
+              checked={policy[key] ?? true}
+              aria-invalid={fieldInvalid(`/settings/rollback/${key}`)}
+              onCheckedChange={(checked) => {
+                void update({ [key]: checked });
+                field.endSession();
+              }}
+            />
+            {label}
+          </label>
+        ))}
+        <div className="grid gap-2 @3xl:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="rollback-max-steps">Maximum history steps (default 100)</Label>
+            <PendingNumberInput
+              id="rollback-max-steps"
+              path="/settings/rollback/maxSteps"
+              value={policy.maxSteps}
+              optional
+              invalid={fieldInvalid('/settings/rollback/maxSteps')}
+              onCommit={(maxSteps) => update({ maxSteps })}
+              onBlur={field.endSession}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="rollback-memory-budget">
+              Memory budget in bytes (default 33554432)
+            </Label>
+            <PendingNumberInput
+              id="rollback-memory-budget"
+              path="/settings/rollback/memoryBudgetBytes"
+              value={policy.memoryBudgetBytes}
+              optional
+              invalid={fieldInvalid('/settings/rollback/memoryBudgetBytes')}
+              onCommit={(memoryBudgetBytes) => update({ memoryBudgetBytes })}
+              onBlur={field.endSession}
+            />
+          </div>
+        </div>
+        <ProjectFieldError field={field} />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -2053,6 +2154,10 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
             </CardContent>
           </Card>
         </>
+      ) : null}
+
+      {activeCategory === 'rollback' ? (
+        <RollbackPolicyEditor project={project} tabId={tab.id} fieldInvalid={fieldInvalid} />
       ) : null}
 
       {activeCategory === 'asset-memory' ? (

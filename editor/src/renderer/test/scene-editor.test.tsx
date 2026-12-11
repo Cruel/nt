@@ -73,6 +73,23 @@ function loadTimelineScene() {
 }
 
 describe('SceneEditor', () => {
+  it('authors Scene Text seen identity and rollback boundaries through native history', async () => {
+    const project = loadTimelineScene();
+    render(<SceneEditor tab={tab} />);
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), {
+      target: { value: 'opening-narration' },
+    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Block rollback' }));
+    const current = () =>
+      (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0];
+    await waitFor(() =>
+      expect(current()).toMatchObject({ seenKey: 'opening-narration', blockRollback: true }),
+    );
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), { target: { value: '' } });
+    await waitFor(() => expect(current()).not.toHaveProperty('seenKey'));
+    expect(current()).toMatchObject({ id: 'opening-text', blockRollback: true });
+  });
+
   it('rebases sibling Event edits and reorder across a held native acknowledgment', async () => {
     const project = loadTimelineScene();
     const held = holdFirstNativeProjectPatch();

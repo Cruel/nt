@@ -218,6 +218,11 @@ export function resolveProjectDiagnosticTarget(
     return target(buildTypographyTab(), 'typography');
   }
   if (collection === 'settings') {
+    if (id === 'rollback')
+      return target(
+        settingsTab,
+        scope ? `projectSettings.rollback.${scope}` : 'projectSettings.rollback',
+      );
     if (id === 'startup') return target(settingsTab, 'projectSettings.startup');
     if (id === 'ui') {
       if (scope === 'systemLayouts' && field)

@@ -17,7 +17,7 @@ is shown beside the active category on ordinary editor widths and becomes a hori
 selector on narrow panes. Only the selected category is rendered, so unrelated controls do not form
 one long settings page.
 
-The Project Settings categories are General, Runtime, Asset Memory, Display, Audio, Cursors, Title Screen, App Identity, Distribution Notices,
+The Project Settings categories are General, Runtime, Rollback, Asset Memory, Display, Audio, Cursors, Title Screen, App Identity, Distribution Notices,
 Integrations, Transitions, and Status. The active category is tab-scoped view state and is restored
 with the tab. Workbench targets and diagnostic links select the owning category before revealing,
 flashing, or focusing a section or field.
@@ -43,6 +43,11 @@ entry has a unique slot, standalone Stage, optional order and viewport bounds,
 visibility, input admission and modal-activity policy. Moving a row changes the
 equal-order tie break without changing its slot. Each list operation is a separate
 undoable Project Settings command and uses the same scoped autosave owner.
+
+Rollback edits the authored Runtime Session history policy at `/settings/rollback`: enablement,
+maximum steps, byte budget, and whether traversal may cross choices, Room transitions, or Stage
+activities. Empty numeric overrides retain the engine defaults. These controls use the same
+undoable Project Settings owner; they do not toggle capture in an individual Live Preview.
 
 The Project owns one canonical Inventory (`inventory`, displayed as `Inventory`). Project Settings
 authors its starting contents directly: adding an Interactable creates an exact declared Interactable

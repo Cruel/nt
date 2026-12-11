@@ -3,6 +3,7 @@ import {
   SemanticNumberInput,
   useSceneEditorFields,
 } from '../scene-dialogue-fields';
+import { SeenTrackingFields } from '../SeenTrackingFields';
 import {
   SceneActivityFields,
   SceneStageMountFields,
@@ -1307,6 +1308,23 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 }
               />
             </Label>
+            {selected.type !== 'comment' && (
+              <label className="flex items-center gap-2">
+                <Switch
+                  checked={selected.blockRollback ?? false}
+                  onCheckedChange={(checked) =>
+                    replaceStep({ ...selected, blockRollback: checked })
+                  }
+                />
+                Block rollback
+              </label>
+            )}
+            {selected.type === 'show-text' && (
+              <SeenTrackingFields
+                value={selected}
+                onChange={(patch) => replaceStep({ ...selected, ...patch })}
+              />
+            )}
             <div className="grid grid-cols-3 gap-3">
               <Label>
                 Timeline track
@@ -2686,6 +2704,17 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                                   },
                                 }
                               : item,
+                          ),
+                        })
+                      }
+                    />
+                    <SeenTrackingFields
+                      value={option}
+                      onChange={(patch) =>
+                        replaceStep({
+                          ...selected,
+                          options: selected.options.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, ...patch } : item,
                           ),
                         })
                       }

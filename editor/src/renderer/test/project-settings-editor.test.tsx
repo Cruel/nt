@@ -160,6 +160,22 @@ beforeEach(() => {
 });
 
 describe('ProjectSettingsEditor', () => {
+  it('authors Rollback policy from sparse settings through native history', async () => {
+    admitNativeRendererCommandFixture(project());
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Rollback');
+    const current = () =>
+      (useProjectStore.getState().document as ReturnType<typeof project>).settings.rollback;
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Rollback' }));
+    await waitFor(() => expect(current()).toEqual({ enabled: false }));
+    fireEvent.change(screen.getByLabelText(/Maximum history steps/), { target: { value: '42' } });
+    await waitFor(() => expect(current()).toMatchObject({ enabled: false, maxSteps: 42 }));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current()).toEqual({ enabled: false }));
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current()).toMatchObject({ maxSteps: 42 }));
+  });
+
   it('never flashes the dirty tab marker through typing, native acknowledgment and scoped Save', async () => {
     const native = admitNativeRendererCommandFixture(project());
     const stop = startProjectConfigurationAutosave();

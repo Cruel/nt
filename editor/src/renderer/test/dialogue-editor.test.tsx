@@ -111,6 +111,32 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('authors Dialogue line seen identity and window/rollback boundaries through native patches', async () => {
+    loadDialogue();
+    render(<DialogueEditor tab={tab} />);
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), {
+      target: { value: 'intro-narration' },
+    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Block rollback' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Clear Dialogue window before line' }));
+    const current = () => {
+      const document = useProjectStore.getState().document as ReturnType<
+        typeof createAuthoringProject
+      >;
+      const block = document.dialogues.intro!.data.blocks[0];
+      return block?.type === 'sequence' ? block.segments[0] : undefined;
+    };
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        seenKey: 'intro-narration',
+        blockRollback: true,
+        clearWindow: true,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), { target: { value: '' } });
+    await waitFor(() => expect(current()).not.toHaveProperty('seenKey'));
+  });
+
   it('keeps inline Dialogue source typing and sibling metadata immediate during held native work', async () => {
     loadDialogue();
     const held = holdFirstNativeProjectPatch();

@@ -113,6 +113,11 @@ serialize transient playback state. Stage configuration and Event timeline/depen
 project contract data and participate in normal validation, dependency metadata, undo/redo, and
 compiled-project generation.
 
+Scene Text, Scene Choice options, Dialogue lines, and Dialogue choice edges expose their seen
+tracking policy and optional stable seen key in their inspectors. Runtime Scene Events and
+Dialogue lines can block Rollback; Dialogue lines can also clear the retained Dialogue Window.
+These edits belong to their authored records and participate in ordinary native command history.
+
 ## ComfyUI Workflow Integration
 
 - `docs/editor/comfyui/WORKFLOW_IMPORT.md` — workflow library sources, manager actions, import guidance, node-title conventions, bindings, outputs, repair, verification, and default resolution.

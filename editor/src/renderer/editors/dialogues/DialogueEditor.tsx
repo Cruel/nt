@@ -3,6 +3,7 @@ import {
   SemanticNumberInput,
   useDialogueEditorFields,
 } from '../scene-dialogue-fields';
+import { SeenTrackingFields } from '../SeenTrackingFields';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import { GameplayCommandListEditor } from '@/components/gameplay-commands/GameplayCommandEditor';
 import { SourceEditor } from '@/components/source/SourceEditor';
@@ -1914,6 +1915,30 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
               </Label>
               {activeSegment.type === 'line' ? (
                 <>
+                  <SeenTrackingFields
+                    value={activeSegment}
+                    onChange={(patch) =>
+                      replaceSegment(activeBlock, { ...activeSegment, ...patch })
+                    }
+                  />
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      checked={activeSegment.blockRollback ?? false}
+                      onCheckedChange={(checked) =>
+                        replaceSegment(activeBlock, { ...activeSegment, blockRollback: checked })
+                      }
+                    />
+                    Block rollback
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      checked={activeSegment.clearWindow ?? false}
+                      onCheckedChange={(checked) =>
+                        replaceSegment(activeBlock, { ...activeSegment, clearWindow: checked })
+                      }
+                    />
+                    Clear Dialogue window before line
+                  </label>
                   <Label>
                     Speaker
                     <Select
@@ -3836,6 +3861,10 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         ))}
                       </Select>
                     </Label>
+                    <SeenTrackingFields
+                      value={edge}
+                      onChange={(patch) => replaceEdge({ ...edge, ...patch })}
+                    />
                     <ConditionEditor
                       condition={edge.condition}
                       project={project}
