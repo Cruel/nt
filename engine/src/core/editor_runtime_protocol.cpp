@@ -1728,10 +1728,9 @@ nlohmann::json encode_save_outcome(const SaveOutcome& value)
         status = "failed";
         break;
     }
-    const std::string slot = value.slot.is_autosave() ? "autosave"
-                             : value.slot.is_quicksave()
-                                 ? "quicksave"
-                                 : "manual-" + std::to_string(value.slot.number());
+    const std::string slot = value.slot.is_manual()
+                                 ? "manual-" + std::to_string(value.slot.number())
+                                 : std::string(value.slot.kind_name());
     return {{"type", "save-outcome"},
             {"slot", slot},
             {"status", std::move(status)},
@@ -5915,16 +5914,16 @@ std::optional<SeenContentId> decode_seen_target(const nlohmann::json& value,
     const auto kind = string_field(value, "kind", diagnostics, path, limits);
     if (!kind)
         return std::nullopt;
-    if (*kind == "dialogue-line" || *kind == "scene-text") {
+    if (*kind == "dialogue-line" || *kind == "scene-text" || *kind == "dialogue-choice" ||
+        *kind == "scene-choice") {
         const bool explicit_key = value.contains("seenKey");
-        exact_fields(value, {"kind", "recordId", explicit_key ? "seenKey" : "itemId"}, diagnostics,
-                     path);
         if (explicit_key) {
+            exact_fields(value, {"kind", "recordId", "seenKey"}, diagnostics, path);
             const auto key = string_field(value, "seenKey", diagnostics, path, limits);
             if (key && key->empty())
                 diagnostics.push_back(
                     error("editor_protocol.invalid_value", "Empty seen key.", path + "/seenKey"));
-            if (*kind == "dialogue-line") {
+            if (*kind == "dialogue-line" || *kind == "dialogue-choice") {
                 const auto record =
                     id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
                 if (record && key && !key->empty())
@@ -5935,31 +5934,33 @@ std::optional<SeenContentId> decode_seen_target(const nlohmann::json& value,
                     return SeenExplicitKey{*record, *key};
             }
         } else if (*kind == "dialogue-line") {
+            exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
             const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
             const auto item =
                 id_field<DialogueSegmentId>(value, "itemId", diagnostics, path, limits);
             if (record && item)
                 return SeenDialogueLine{*record, *item};
-        } else {
+        } else if (*kind == "scene-text") {
+            exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
             const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
             const auto item = id_field<SceneStepId>(value, "itemId", diagnostics, path, limits);
             if (record && item)
                 return SeenSceneText{*record, *item};
+        } else if (*kind == "dialogue-choice") {
+            exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
+            const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+            const auto item = id_field<DialogueEdgeId>(value, "itemId", diagnostics, path, limits);
+            if (record && item)
+                return SeenDialogueChoice{*record, *item};
+        } else {
+            exact_fields(value, {"kind", "recordId", "stepId", "optionId"}, diagnostics, path);
+            const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+            const auto step = id_field<SceneStepId>(value, "stepId", diagnostics, path, limits);
+            const auto option =
+                id_field<SceneChoiceOptionId>(value, "optionId", diagnostics, path, limits);
+            if (record && step && option)
+                return SeenSceneChoice{*record, *step, *option};
         }
-    } else if (*kind == "dialogue-choice") {
-        exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
-        const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
-        const auto item = id_field<DialogueEdgeId>(value, "itemId", diagnostics, path, limits);
-        if (record && item)
-            return SeenDialogueChoice{*record, *item};
-    } else if (*kind == "scene-choice") {
-        exact_fields(value, {"kind", "recordId", "stepId", "optionId"}, diagnostics, path);
-        const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
-        const auto step = id_field<SceneStepId>(value, "stepId", diagnostics, path, limits);
-        const auto option =
-            id_field<SceneChoiceOptionId>(value, "optionId", diagnostics, path, limits);
-        if (record && step && option)
-            return SeenSceneChoice{*record, *step, *option};
     } else
         diagnostics.push_back(error("editor_protocol.invalid_seen_target",
                                     "Unknown seen target kind.", path + "/kind"));

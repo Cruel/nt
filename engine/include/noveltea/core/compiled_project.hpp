@@ -225,6 +225,17 @@ struct Localization {
     std::vector<LocalizationCatalog> catalogs;
     // Additional voice-only locales. They have no Message catalog or font policy.
     std::vector<std::string> audio_locales;
+
+    [[nodiscard]] bool supports_voice_locale(std::string_view locale) const noexcept
+    {
+        for (const auto& audio_locale : audio_locales)
+            if (audio_locale == locale)
+                return true;
+        for (const auto& entry : locales)
+            if (entry.supported && entry.locale == locale)
+                return true;
+        return false;
+    }
 };
 
 struct InventoryDefinition {

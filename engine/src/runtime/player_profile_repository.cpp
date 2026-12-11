@@ -64,15 +64,13 @@ RuntimeUserSettings default_settings(const compiled::AccessibilitySettings& acce
                                      const std::string& text_locale)
 {
     auto defaults = RuntimeUserSettings::defaults();
+    if (auto clamped = defaults.with_accessibility(accessibility))
+        defaults = std::move(clamped).value();
     auto preferences = defaults.preferences();
     preferences.text_locale = text_locale;
     if (auto configured = defaults.with_preferences(std::move(preferences)))
         defaults = std::move(configured).value();
-    auto encoded = encode_runtime_user_settings_text(defaults);
-    if (!encoded)
-        return defaults;
-    auto normalized = decode_runtime_user_settings_text(encoded.value(), accessibility);
-    return normalized ? std::move(normalized).value() : defaults;
+    return defaults;
 }
 RuntimeUserSettings admit_bindings(RuntimeUserSettings settings,
                                    const std::optional<InputActionCatalog>& catalog,
@@ -95,12 +93,11 @@ RuntimeUserSettings admit_bindings(RuntimeUserSettings settings,
 }
 } // namespace
 
-Result<PlayerProfileRepository::ProfileData, Diagnostics>
-PlayerProfileRepository::load_data(PlayerProfileStorage& storage, const PlayerProfileId& id,
-                                   const ProfileDeclarations& declarations,
-                                   const compiled::AccessibilitySettings& accessibility,
-                                   Diagnostics& recovery, const std::string& default_text_locale,
-                                   const std::optional<InputActionCatalog>& action_catalog)
+Result<PlayerProfileRepository::ProfileData, Diagnostics> PlayerProfileRepository::load_data(
+    PlayerProfileStorage& storage, const PlayerProfileId& id,
+    const ProfileDeclarations& declarations, const compiled::AccessibilitySettings& accessibility,
+    Diagnostics& recovery, const std::string& default_text_locale,
+    const std::optional<InputActionCatalog>& action_catalog, bool allow_in_memory_fallback)
 {
     using DataResult = Result<ProfileData, Diagnostics>;
     auto bytes = storage.read(progression_file(id));
@@ -113,13 +110,23 @@ PlayerProfileRepository::load_data(PlayerProfileStorage& storage, const PlayerPr
     if (!state) {
         append_diagnostics(recovery, state.error());
         auto backup = storage.backup(progression_file(id));
-        if (!backup)
-            return DataResult::failure(backup.error());
-        state = Result<PlayerProfileState, Diagnostics>::success(
-            PlayerProfileState::defaults(declarations));
-        auto saved = write_progression(storage, id, state.value());
-        if (!saved)
-            return DataResult::failure(saved.error());
+        if (!backup) {
+            if (!allow_in_memory_fallback)
+                return DataResult::failure(backup.error());
+            // Keep the unreadable file intact on startup until a later explicit publish succeeds.
+            append_diagnostics(recovery, backup.error());
+            state = Result<PlayerProfileState, Diagnostics>::success(
+                PlayerProfileState::defaults(declarations));
+        } else {
+            state = Result<PlayerProfileState, Diagnostics>::success(
+                PlayerProfileState::defaults(declarations));
+            auto saved = write_progression(storage, id, state.value());
+            if (!saved) {
+                if (!allow_in_memory_fallback)
+                    return DataResult::failure(saved.error());
+                append_diagnostics(recovery, saved.error());
+            }
+        }
     }
 
     auto settings = default_settings(accessibility, default_text_locale);
@@ -173,7 +180,7 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
         if (decoded) {
             auto registry = std::move(decoded).value();
             auto data = load_data(storage, registry.active, declarations, accessibility, recovery,
-                                  default_text_locale, action_catalog);
+                                  default_text_locale, action_catalog, true);
             if (!data)
                 return OpenResult::failure(data.error());
             return OpenResult::success(
@@ -209,7 +216,7 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
                             {PlayerProfileState::defaults(declarations),
                              default_settings(accessibility, default_text_locale)})
                       : load_data(storage, active, declarations, accessibility, recovery,
-                                  default_text_locale, action_catalog);
+                                  default_text_locale, action_catalog, true);
     if (!data)
         return OpenResult::failure(data.error());
     if (fresh) {

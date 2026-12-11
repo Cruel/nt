@@ -197,6 +197,16 @@ inline constexpr std::array<std::string_view, static_cast<std::size_t>(StageCont
                                "gamepad_start",
                                "gamepad_select"};
 
+[[nodiscard]] constexpr bool is_gamepad_key(StageControllerKey key) noexcept
+{
+    return key >= StageControllerKey::GamepadSouth && key < StageControllerKey::Count;
+}
+
+[[nodiscard]] constexpr bool is_keyboard_key(StageControllerKey key) noexcept
+{
+    return key > StageControllerKey::Unknown && key < StageControllerKey::GamepadSouth;
+}
+
 [[nodiscard]] constexpr std::string_view stage_controller_key_name(StageControllerKey key) noexcept
 {
     const auto index = static_cast<std::size_t>(key);

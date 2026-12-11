@@ -192,7 +192,7 @@ const core::InputActionDefinition* matching_action(const HostActionRoutingContex
             continue;
         const auto binding =
             core::effective_input_binding(*context.settings, context.catalog, action.id);
-        if (key && *key >= ControllerKey::GamepadSouth) {
+        if (key && core::is_gamepad_key(*key)) {
             if (std::ranges::find(*binding.gamepad, *key) != binding.gamepad->end())
                 return &action;
         } else if (std::ranges::find(*binding.keyboard, token) != binding.keyboard->end()) {
@@ -514,9 +514,9 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             state.claimed = true;
             if (new_press && event.key == NormalizedHostKey::SystemBack)
                 result.cancel_binding_capture = true;
-            else if (new_press && event.controller_key != ControllerKey::Unknown &&
-                     (event.controller_key >= ControllerKey::GamepadSouth) ==
-                         *actions.capture_gamepad)
+            else if (new_press &&
+                     (*actions.capture_gamepad ? core::is_gamepad_key(event.controller_key)
+                                               : core::is_keyboard_key(event.controller_key)))
                 result.captured_binding = event.controller_key;
             consume_semantic_action(result);
             return result;
@@ -565,8 +565,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             const bool navigation = key == ControllerKey::Enter || key == ControllerKey::Escape ||
                                     key == ControllerKey::Tab || key == ControllerKey::Up ||
                                     key == ControllerKey::Down || key == ControllerKey::Left ||
-                                    key == ControllerKey::Right ||
-                                    key >= ControllerKey::GamepadSouth;
+                                    key == ControllerKey::Right || core::is_gamepad_key(key);
             if (navigation) {
                 if (event.kind == NormalizedHostEventKind::KeyDown)
                     m_action_keys[physical_key].claimed = true;

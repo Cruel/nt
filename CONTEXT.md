@@ -297,6 +297,15 @@ A spatially homogeneous presentation root owning one coordinate space (`2D Canva
 A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, text, cameras, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
 _Avoid_: VisualNode, TextNode
 
+**Model Asset**:
+A reusable typed Asset describing imported three-dimensional geometry, its model-local hierarchy, material definitions, and any animation clips.
+
+**Model Occurrence**:
+One visual realization of a Model Asset owned by a Stage Node, with independent presentation state and pose.
+
+**Model Node**:
+A spatial element within a Model Asset's hierarchy, distinct from a Stage Node and addressed within its owning Model Occurrence.
+
 **Stage Controller**:
 A mount-owned Lua behavior attached to a Stage Node (on a Stage or Composition) that drives disposable subtree visuals, bounded transient child nodes, spatial input handling, and gameplay signals or commands across its owning occurrence lifetime without serializing Lua VM state.
 

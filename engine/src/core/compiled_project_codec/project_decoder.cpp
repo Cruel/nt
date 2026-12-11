@@ -971,8 +971,7 @@ ProjectInputActions detail::decode_input_actions(Decoder& decoder, const nlohman
                     token.is_string()
                         ? stage_controller_key_from_name(token.get_ref<const std::string&>())
                         : StageControllerKey::Unknown;
-                if (key == StageControllerKey::Unknown ||
-                    (key >= StageControllerKey::GamepadSouth) != gamepad ||
+                if ((gamepad ? !is_gamepad_key(key) : !is_keyboard_key(key)) ||
                     key == StageControllerKey::F10) {
                     decoder.error("input_action.invalid_declaration",
                                   "Invalid or reserved key token.",

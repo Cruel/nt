@@ -184,20 +184,20 @@ const projectSettingsCategories: readonly CategorizedEditorCategory<ProjectSetti
   },
   {
     id: 'profiles',
-    label: 'Profiles',
-    description: 'Player Profile policy, Unlocks, and typed properties.',
+    label: 'projectSettings.profiles.categoryLabel',
+    description: 'projectSettings.profiles.categoryDescription',
     icon: BadgeInfo,
   },
   {
     id: 'input-actions',
-    label: 'Input Actions',
-    description: 'Custom actions and their default Controller bindings.',
+    label: 'projectSettings.inputActions.categoryLabel',
+    description: 'projectSettings.inputActions.categoryDescription',
     icon: MousePointer2,
   },
   {
     id: 'rollback',
-    label: 'Rollback',
-    description: 'Runtime history limits and traversal policy.',
+    label: 'projectSettings.rollback.categoryLabel',
+    description: 'projectSettings.rollback.categoryDescription',
     icon: Gauge,
   },
   {
@@ -583,11 +583,12 @@ function RollbackPolicyEditor({
   tabId: string;
   fieldInvalid: (path: string) => boolean;
 }) {
+  const { t } = useTranslation('workspace');
   const field = useProjectField({
     tabId,
     saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
     path: '/settings/rollback',
-    label: 'Update Rollback policy',
+    label: t('projectSettings.rollback.updateCommand'),
     value: toJsonValue(project.settings.rollback ?? {}),
   });
   const policy = field.value as NonNullable<AuthoringProject['settings']['rollback']>;
@@ -597,18 +598,16 @@ function RollbackPolicyEditor({
     return field.flush();
   };
   const switches = [
-    ['enabled', 'Enable Rollback'],
-    ['allowAcrossChoices', 'Allow across choices'],
-    ['allowAcrossRoomTransitions', 'Allow across Room transitions'],
-    ['allowAcrossStageActivities', 'Allow across Stage activities'],
+    ['enabled', t('projectSettings.rollback.enabled')],
+    ['allowAcrossChoices', t('projectSettings.rollback.allowAcrossChoices')],
+    ['allowAcrossRoomTransitions', t('projectSettings.rollback.allowAcrossRoomTransitions')],
+    ['allowAcrossStageActivities', t('projectSettings.rollback.allowAcrossStageActivities')],
   ] as const;
   return (
     <Card data-workbench-anchor="projectSettings.rollback">
       <CardHeader>
-        <CardTitle>Rollback Policy</CardTitle>
-        <CardDescription>
-          Configure the authored policy for Runtime Session history.
-        </CardDescription>
+        <CardTitle>{t('projectSettings.rollback.title')}</CardTitle>
+        <CardDescription>{t('projectSettings.rollback.description')}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {switches.map(([key, label]) => (
@@ -630,7 +629,9 @@ function RollbackPolicyEditor({
         ))}
         <div className="grid gap-2 @3xl:grid-cols-2">
           <div className="space-y-1">
-            <Label htmlFor="rollback-max-steps">Maximum history steps (default 100)</Label>
+            <Label htmlFor="rollback-max-steps">
+              {t('projectSettings.rollback.maxStepsLabel')}
+            </Label>
             <PendingNumberInput
               id="rollback-max-steps"
               path="/settings/rollback/maxSteps"
@@ -643,7 +644,7 @@ function RollbackPolicyEditor({
           </div>
           <div className="space-y-1">
             <Label htmlFor="rollback-memory-budget">
-              Memory budget in bytes (default 33554432)
+              {t('projectSettings.rollback.memoryBudgetLabel')}
             </Label>
             <PendingNumberInput
               id="rollback-memory-budget"
@@ -1863,21 +1864,28 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
     navigateToWorkbenchTarget({ tab: buildComfyUiWorkflowsTab() });
   }
 
-  const localizedProjectSettingsCategories = projectSettingsCategories.map((category) =>
-    category.id === 'cursors'
-      ? {
-          ...category,
-          label: t('projectSettings.cursors.categoryLabel'),
-          description: t('projectSettings.cursors.categoryDescription'),
-        }
-      : category.id === 'distribution-notices'
-        ? {
-            ...category,
-            label: t('projectSettings.distributionNotices.categoryLabel'),
-            description: t('projectSettings.distributionNotices.categoryDescription'),
-          }
-        : category,
-  );
+  const localizedProjectSettingsCategories = projectSettingsCategories.map((category) => {
+    if (
+      category.id === 'profiles' ||
+      category.id === 'input-actions' ||
+      category.id === 'rollback' ||
+      category.id === 'cursors'
+    ) {
+      return {
+        ...category,
+        label: t(category.label),
+        description: category.description ? t(category.description) : undefined,
+      };
+    }
+    if (category.id === 'distribution-notices') {
+      return {
+        ...category,
+        label: t('projectSettings.distributionNotices.categoryLabel'),
+        description: t('projectSettings.distributionNotices.categoryDescription'),
+      };
+    }
+    return category;
+  });
 
   return (
     <CategorizedEditorLayout

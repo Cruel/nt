@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -82,11 +83,7 @@ function reconcileDefault(shape: LayoutStateShapeData, required: boolean): Layou
 }
 
 export function clearShapePending(path: string) {
-  const store = usePendingInputStore.getState();
-  for (const key of Object.keys(store.entriesBySaveUnitId[PROJECT_SETTINGS_SAVE_UNIT_ID] ?? {})) {
-    if (key === path || key.startsWith(path + '/'))
-      store.clearPendingInput(PROJECT_SETTINGS_SAVE_UNIT_ID, key);
-  }
+  usePendingInputStore.getState().clearPendingInputsByPrefix(PROJECT_SETTINGS_SAVE_UNIT_ID, path);
 }
 
 function childPath(path: string, ...segments: string[]) {
@@ -102,6 +99,7 @@ function ShapeDefaultField({
   path: string;
   onChange: (value: LayoutPersistableValue) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const canonical = JSON.stringify(value.defaultValue);
   const [draft, setDraft] = useState<string | null>(null);
   const pending = usePendingInputStore((state) =>
@@ -117,7 +115,7 @@ function ShapeDefaultField({
   }
   return (
     <Label>
-      Default value (JSON)
+      {t('stateShape.defaultValueLabel')}
       <Input
         value={raw}
         aria-invalid={parsed === undefined}
@@ -143,7 +141,7 @@ function ShapeDefaultField({
         onBlur={() => setDraft(null)}
       />
       {parsed === undefined && (
-        <span className="text-xs text-destructive">Enter JSON matching this State Shape.</span>
+        <span className="text-xs text-destructive">{t('stateShape.invalidDefault')}</span>
       )}
     </Label>
   );
@@ -162,6 +160,7 @@ export function StateShapeFields({
   requireDefault?: boolean;
   fixedObject?: boolean;
 }) {
+  const { t } = useTranslation('workspace');
   const [fieldId, setFieldId] = useState('');
   const update = (next: LayoutStateShapeData) => onChange(reconcileDefault(next, requireDefault));
   return (
@@ -169,7 +168,7 @@ export function StateShapeFields({
       {!fixedObject && (
         <>
           <Label>
-            State Shape type
+            {t('stateShape.typeLabel')}
             <select
               className="w-full rounded border bg-background p-1"
               value={value.type}
@@ -193,13 +192,13 @@ export function StateShapeFields({
               checked={value.nullable}
               onCheckedChange={(nullable) => update({ ...value, nullable })}
             />
-            Nullable
+            {t('stateShape.nullable')}
           </label>
         </>
       )}
       {value.type === 'array' && (
         <div className="space-y-1 border-l pl-3">
-          <Label>Item shape</Label>
+          <Label>{t('stateShape.itemShape')}</Label>
           <StateShapeFields
             path={childPath(path, 'items')}
             value={value.items}
@@ -211,7 +210,7 @@ export function StateShapeFields({
         <div className="space-y-2 border-l pl-3">
           <div className="flex items-end gap-2">
             <Label className="flex-1">
-              Field ID
+              {t('stateShape.fieldIdLabel')}
               <Input value={fieldId} onChange={(event) => setFieldId(event.target.value)} />
             </Label>
             <Button
@@ -228,7 +227,7 @@ export function StateShapeFields({
                 setFieldId('');
               }}
             >
-              Add field
+              {t('stateShape.addField')}
             </Button>
           </div>
           {Object.entries(value.fields).map(([id, field]) => (
@@ -248,7 +247,7 @@ export function StateShapeFields({
                     });
                   }}
                 >
-                  Remove {id}
+                  {t('stateShape.removeField', { id })}
                 </Button>
               </div>
               <label className="flex items-center gap-2">
@@ -258,7 +257,7 @@ export function StateShapeFields({
                     update({ ...value, fields: { ...value.fields, [id]: { ...field, required } } })
                   }
                 />
-                Required
+                {t('stateShape.required')}
               </label>
               <StateShapeFields
                 path={childPath(path, 'fields', id, 'shape')}
@@ -284,7 +283,7 @@ export function StateShapeFields({
               }
             }}
           />
-          Has default value
+          {t('stateShape.hasDefault')}
         </label>
       )}
       {value.defaultValue !== undefined && (

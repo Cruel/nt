@@ -869,8 +869,24 @@ RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame,
         view.media_slots.push_back({state.slot, state.content, state.visible});
     if (foreground && m_state.active_choice()) {
         const auto* choice = std::get_if<core::DialogueChoiceState>(&*m_state.active_choice());
-        if (choice != nullptr && choice->dialogue == frame.dialogue)
+        if (choice != nullptr && choice->dialogue == frame.dialogue) {
             view.choice = *choice;
+            view.choice_seen_identities.reserve(choice->options.size());
+            for (const auto& option : choice->options) {
+                std::optional<core::SeenContentId> identity;
+                for (const auto& edge : definition->program.edges) {
+                    const auto* choice_edge =
+                        std::get_if<core::compiled::DialogueChoiceEdge>(&edge);
+                    if (choice_edge && choice_edge->id == option.edge) {
+                        identity = core::resolve_seen_content_id(
+                            core::SeenDialogueChoice{choice->dialogue, option.edge},
+                            !choice_edge->seen_tracking, choice_edge->seen_key);
+                        break;
+                    }
+                }
+                view.choice_seen_identities.push_back(std::move(identity));
+            }
+        }
     }
     return core::Result<core::DialogueView, core::Diagnostics>::success(std::move(view));
 }

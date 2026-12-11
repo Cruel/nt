@@ -22,11 +22,9 @@ Diagnostics slot_error(std::string code, std::string message)
 
 std::string slot_filename(TypedSaveSlotId slot)
 {
-    if (slot.is_autosave())
-        return "autosave.ntsav";
-    if (slot.is_quicksave())
-        return "quicksave.ntsav";
-    return "slot-" + std::to_string(slot.number()) + ".ntsav";
+    return (slot.is_manual() ? "slot-" + std::to_string(slot.number())
+                             : std::string(slot.kind_name())) +
+           ".ntsav";
 }
 
 template<class Integer> void append_integer(std::string& output, Integer value)

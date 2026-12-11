@@ -218,13 +218,17 @@ struct References {
                     continue;
                 if (kind == "scene-text")
                     found |= member(&item, "type", "show-text") && matches(item);
-                else if (kind == "scene-choice" && member(&item, "type", "choice") &&
-                         member(&item, "id", str(target, "stepId")))
-                    if (const auto* options = field(&item, "options");
-                        options && options->is_array())
-                        for (const auto& option : options->array_range())
-                            found |=
-                                tracked(option) && member(&option, "id", str(target, "optionId"));
+                else if (kind == "scene-choice" && member(&item, "type", "choice")) {
+                    const bool explicit_key = field(target, "seenKey") != nullptr;
+                    if (explicit_key || member(&item, "id", str(target, "stepId")))
+                        if (const auto* options = field(&item, "options");
+                            options && options->is_array())
+                            for (const auto& option : options->array_range())
+                                found |= tracked(option) &&
+                                         (explicit_key
+                                              ? member(&option, "seenKey", str(target, "seenKey"))
+                                              : member(&option, "id", str(target, "optionId")));
+                }
             }
         }
         if (!found)

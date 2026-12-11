@@ -63,7 +63,7 @@ std::optional<DesktopInputBinding> decode_desktop_token(std::string_view name)
     if (name == "wheel_down")
         return DesktopWheelBinding::Down;
     const auto key = stage_controller_key_from_name(name);
-    if (key == StageControllerKey::Unknown || key >= StageControllerKey::GamepadSouth)
+    if (!is_keyboard_key(key))
         return std::nullopt;
     return key;
 }
@@ -71,7 +71,7 @@ std::optional<DesktopInputBinding> decode_desktop_token(std::string_view name)
 std::optional<StageControllerKey> decode_gamepad_token(std::string_view name)
 {
     const auto key = stage_controller_key_from_name(name);
-    if (key < StageControllerKey::GamepadSouth)
+    if (!is_gamepad_key(key))
         return std::nullopt;
     return key;
 }

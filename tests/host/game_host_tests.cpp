@@ -4456,18 +4456,20 @@ TEST_CASE("GameHost bounds populated Dialogue history and coalesces 100-step tra
     using Clock = std::chrono::steady_clock;
     using Json = nlohmann::json;
     constexpr std::size_t window_entries = 100;
-    constexpr std::size_t history_entries = 101;
+    constexpr std::size_t max_rollback_steps = 100;
+    constexpr std::size_t history_entries = max_rollback_steps + 1;
     // After eviction, even the oldest retained checkpoint has a completely
     // populated 100-entry Window, so deep rewind/forward exercises that cost.
     constexpr std::size_t line_count = 220;
     constexpr std::size_t byte_budget = 32u * 1024u * 1024u;
     const bool byte_eviction = GENERATE(false, true);
     CAPTURE(byte_eviction);
-    // Retain 101 checkpoints for a full 100-step traversal. The separate
-    // tighter-budget run forces byte eviction before the count limit.
+    // Default maxSteps = 100 retains 101 checkpoints for a full 100-step
+    // traversal. The separate tighter-budget run forces byte eviction first.
     const std::size_t limit = byte_eviction ? 1024u * 1024u : byte_budget;
     auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
-    project["settings"]["rollback"] = {{"maxSteps", history_entries}, {"memoryBudgetBytes", limit}};
+    project["settings"]["rollback"] = {{"maxSteps", max_rollback_steps},
+                                       {"memoryBudgetBytes", limit}};
     auto& dialogue = project["definitions"]["dialogues"][0];
     dialogue["presentationMode"] = "nvl";
     dialogue["windowPolicy"] = "append";

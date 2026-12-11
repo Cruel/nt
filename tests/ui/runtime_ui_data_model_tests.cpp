@@ -19,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -243,4 +244,99 @@ TEST_CASE("noveltea data model is opt-in, read-only, current, and context-local"
     menu_document->GetContext()->Update();
     CHECK_FALSE(driver->element("model-game", "gameplay-probe")->IsVisible());
     CHECK_FALSE(driver->element("model-menu", "gameplay-probe")->IsVisible());
+}
+
+TEST_CASE("Data model projects seen state on Dialogue and Scene choices and refreshes on profile "
+          "updates")
+{
+    constexpr const char* kChoiceSeenDocument = R"RML(
+<rml>
+  <head></head>
+  <body data-model="noveltea">
+    <div id="dialogue-choices">
+      <button class="dchoice" data-for="choice : gameplay.dialogue.choices"
+              data-class-seen="choice.seen">{{ choice.label }}</button>
+    </div>
+    <div id="scene-choices">
+      <button class="schoice" data-for="choice : gameplay.scene.choices"
+              data-class-seen="choice.seen">{{ choice.label }}</button>
+    </div>
+  </body>
+</rml>
+)RML";
+
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    auto& ui = fixture.runtime_ui();
+    const auto dialogue_id = noveltea::core::DialogueId::create("opening").value();
+    const auto edge_seen = noveltea::core::DialogueEdgeId::create("yes").value();
+    const auto edge_untracked = noveltea::core::DialogueEdgeId::create("skip").value();
+    const auto scene_id = noveltea::core::SceneId::create("intro").value();
+    const auto step_id = noveltea::core::SceneStepId::create("pick").value();
+    const auto option_keyed = noveltea::core::SceneChoiceOptionId::create("opt-a").value();
+
+    noveltea::RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    values.view.dialogue = noveltea::core::DialogueView{
+        .frame = std::bit_cast<noveltea::core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = dialogue_id,
+        .choice =
+            noveltea::core::DialogueChoiceState{
+                .dialogue = dialogue_id,
+                .block = noveltea::core::DialogueBlockId::create("choose").value(),
+                .options = {{.edge = edge_seen, .label = "Yes", .enabled = true},
+                            {.edge = edge_untracked, .label = "Skip", .enabled = true}}},
+        .choice_seen_identities = {noveltea::core::SeenDialogueChoice{dialogue_id, edge_seen},
+                                   std::nullopt}};
+    values.view.scene = noveltea::core::SceneView{
+        .scene = scene_id,
+        .choice =
+            noveltea::core::SceneChoiceState{
+                .scene = scene_id,
+                .step = step_id,
+                .options = {{.option = option_keyed, .label = "Option A", .enabled = true}}},
+        .choice_seen_identities = {noveltea::core::SeenExplicitKey{scene_id, "shared-opt"}}};
+    auto prepared = ui.prepare_gameplay_ui_values(values);
+    REQUIRE(prepared);
+    ui.commit_gameplay_ui_values(std::move(*prepared.value_if()));
+    REQUIRE(fixture.initialize());
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "choice-seen", kChoiceSeenDocument, "preview://choice-seen.rml", true,
+        policy(noveltea::core::PresentationPlane::GameUi,
+               noveltea::core::LayoutClockDomain::Gameplay,
+               noveltea::core::LayoutInputMode::Normal),
+        1, noveltea::core::MountedLayoutOwner::Gameplay));
+
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* doc = driver->document("choice-seen");
+    REQUIRE(doc);
+    doc->GetContext()->Update();
+
+    auto check_seen = [&](const char* cls, std::vector<bool> expected) {
+        Rml::ElementList raw;
+        doc->GetElementsByClassName(raw, cls);
+        Rml::ElementList elements;
+        for (Rml::Element* element : raw)
+            if (element && !element->HasAttribute("data-for"))
+                elements.push_back(element);
+        REQUIRE(elements.size() == expected.size());
+        for (std::size_t i = 0; i < expected.size(); ++i)
+            CHECK(elements[i]->IsClassSet("seen") == expected[i]);
+    };
+    check_seen("dchoice", {false, false});
+    check_seen("schoice", {false});
+
+    noveltea::RuntimeUiProfileValues profile;
+    profile.seen_content.insert(noveltea::core::SeenDialogueChoice{dialogue_id, edge_seen});
+    profile.seen_content.insert(noveltea::core::SeenExplicitKey{scene_id, "shared-opt"});
+    ui.apply_profile_values(profile);
+    doc->GetContext()->Update();
+    check_seen("dchoice", {true, false});
+    check_seen("schoice", {true});
+
+    ui.apply_profile_values(std::nullopt);
+    doc->GetContext()->Update();
+    check_seen("dchoice", {false, false});
+    check_seen("schoice", {false});
 }

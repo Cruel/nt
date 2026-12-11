@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ProjectFieldError,
   ProjectFieldNumber,
@@ -34,21 +35,22 @@ export function DialogueWindowFields({
   owner: string;
   metaPath: string;
 }) {
+  const { t } = useTranslation('workspace');
   const pending = usePendingInputStore((state) => selectPendingInput(state, owner, metaPath));
   const [editing, setEditing] = useState<string | null>(null);
   const canonical = value.meta === undefined ? '' : JSON.stringify(value.meta);
   return (
     <div className="space-y-2">
       <Label>
-        Presentation mode
+        {t('dialogueWindow.presentationMode')}
         <Input
           value={value.presentationMode ?? ''}
-          placeholder="Inherit"
+          placeholder={t('dialogueWindow.inherit')}
           onChange={(event) => onChange({ presentationMode: event.target.value || undefined })}
         />
       </Label>
       <Label>
-        Window policy
+        {t('dialogueWindow.windowPolicy')}
         <select
           className="w-full rounded border bg-background p-1"
           value={value.windowPolicy ?? ''}
@@ -58,16 +60,16 @@ export function DialogueWindowFields({
             })
           }
         >
-          <option value="">Inherit</option>
-          <option value="replace">Replace</option>
-          <option value="append">Append</option>
+          <option value="">{t('dialogueWindow.inherit')}</option>
+          <option value="replace">{t('dialogueWindow.replace')}</option>
+          <option value="append">{t('dialogueWindow.append')}</option>
         </select>
       </Label>
       <Label>
-        Window metadata (JSON object)
+        {t('dialogueWindow.metadataLabel')}
         <Input
           value={editing ?? pending?.value ?? canonical}
-          placeholder="Inherit"
+          placeholder={t('dialogueWindow.inherit')}
           aria-invalid={Boolean(pending)}
           onChange={(event) => {
             const raw = event.target.value;
@@ -90,7 +92,7 @@ export function DialogueWindowFields({
           onBlur={() => setEditing(null)}
         />
         {pending && (
-          <span className="text-xs text-destructive">Enter a JSON object or clear to inherit.</span>
+          <span className="text-xs text-destructive">{t('dialogueWindow.invalidMetadata')}</span>
         )}
       </Label>
     </div>
@@ -108,6 +110,7 @@ export function DialogueSettingsFields({
   tabId: string;
   data: DialogueData;
 }) {
+  const { t } = useTranslation('workspace');
   const saveUnitId = recordSaveUnitId('dialogues', dialogueId);
   const path = (field: string) => buildJsonPointer(['dialogues', dialogueId, 'data', field]);
   const options = (field: string, label: string) => ({
@@ -119,23 +122,23 @@ export function DialogueSettingsFields({
       optionalProjectFieldCommand(saveUnitId, path(field), label, value),
   });
   const layout = useProjectField({
-    ...options('layout', 'Set Dialogue Layout'),
+    ...options('layout', t('dialogueWindow.commands.setLayout')),
     value: toJsonValue(data.layout ?? null),
   });
   const mode = useProjectField({
-    ...options('presentationMode', 'Set Dialogue presentation mode'),
+    ...options('presentationMode', t('dialogueWindow.commands.setPresentationMode')),
     value: data.presentationMode ?? null,
   });
   const policy = useProjectField({
-    ...options('windowPolicy', 'Set Dialogue window policy'),
+    ...options('windowPolicy', t('dialogueWindow.commands.setWindowPolicy')),
     value: data.windowPolicy ?? null,
   });
   const meta = useProjectField({
-    ...options('meta', 'Set Dialogue metadata'),
+    ...options('meta', t('dialogueWindow.commands.setMetadata')),
     value: toJsonValue(data.meta ?? null),
   });
   const include = useProjectField({
-    ...options('includeChoicesInWindow', 'Set Dialogue choice window inclusion'),
+    ...options('includeChoicesInWindow', t('dialogueWindow.commands.setIncludeChoices')),
     value: data.includeChoicesInWindow ?? false,
   });
   const selected = (layout.value as DialogueData['layout'])?.$ref.id ?? '';
@@ -144,9 +147,9 @@ export function DialogueSettingsFields({
   );
   return (
     <section className="space-y-2 rounded border p-3" data-workbench-anchor="dialogue.window">
-      <h3 className="text-sm font-medium">Dialogue Window</h3>
+      <h3 className="text-sm font-medium">{t('dialogueWindow.title')}</h3>
       <Label>
-        Dialogue Layout override
+        {t('dialogueWindow.layoutOverride')}
         <select
           className="w-full rounded border bg-background p-1"
           value={selected}
@@ -157,9 +160,11 @@ export function DialogueSettingsFields({
             layout.endSession();
           }}
         >
-          <option value="">Project default</option>
+          <option value="">{t('dialogueWindow.projectDefault')}</option>
           {selected && !compatible.some(([id]) => id === selected) && (
-            <option value={selected}>{selected} (unavailable)</option>
+            <option value={selected}>
+              {t('dialogueWindow.unavailableOption', { id: selected })}
+            </option>
           )}
           {compatible.map(([id, record]) => (
             <option key={id} value={id}>
@@ -193,17 +198,17 @@ export function DialogueSettingsFields({
             include.endSession();
           }}
         />
-        Include choices in window
+        {t('dialogueWindow.includeChoices')}
       </label>
       <Label>
-        Maximum window entries
+        {t('dialogueWindow.maxEntries')}
         <ProjectFieldNumber
-          {...options('maxWindowEntries', 'Set Dialogue window limit')}
+          {...options('maxWindowEntries', t('dialogueWindow.commands.setWindowLimit'))}
           value={data.maxWindowEntries ?? null}
           optional
           min={1}
           max={100000}
-          placeholder="100 (default)"
+          placeholder={t('dialogueWindow.defaultMaxPlaceholder')}
         />
       </Label>
       {[layout, mode, policy, meta, include].map((field) => (

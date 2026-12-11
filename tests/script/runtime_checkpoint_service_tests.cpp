@@ -149,7 +149,7 @@ TEST_CASE("structured rollback history clamps movement and forks without mutatin
     const auto state = make_state(project);
     auto save = core::make_save_state(project, state);
     REQUIRE(save);
-    runtime::RuntimeRollbackHistory history({.max_steps = 3, .memory_budget_bytes = 300});
+    runtime::RuntimeRollbackHistory history({.max_steps = 2, .memory_budget_bytes = 400});
     for (const auto value : {1u, 2u, 3u, 4u}) {
         auto entry = save.value();
         entry.random_state = value;
@@ -179,6 +179,16 @@ TEST_CASE("structured rollback history clamps movement and forks without mutatin
     REQUIRE(candidate->capture(save.value(), 100));
     CHECK(candidate->backward_depth() == 2);
     CHECK(candidate->find(5));
+
+    // Schema minimum maxSteps = 1 must still permit one backward rollback step.
+    runtime::RuntimeRollbackHistory minimum({.max_steps = 1, .memory_budget_bytes = 400});
+    REQUIRE(minimum.capture(save.value(), 100));
+    CHECK(minimum.backward_depth() == 0);
+    REQUIRE(minimum.capture(save.value(), 100));
+    CHECK(minimum.backward_depth() == 1);
+    REQUIRE(minimum.capture(save.value(), 100));
+    CHECK(minimum.backward_depth() == 1);
+    CHECK_FALSE(minimum.find(1));
 }
 
 TEST_CASE("structured rollback history evicts by bytes and skips oversized states", "[rollback]")

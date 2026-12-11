@@ -3,6 +3,8 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace noveltea::core {
 
@@ -28,8 +30,33 @@ public:
     }
     [[nodiscard]] Kind kind() const noexcept { return m_kind; }
     [[nodiscard]] std::uint32_t number() const noexcept { return m_number; }
+    [[nodiscard]] bool is_manual() const noexcept { return m_kind == Kind::Manual; }
     [[nodiscard]] bool is_autosave() const noexcept { return m_kind == Kind::Autosave; }
     [[nodiscard]] bool is_quicksave() const noexcept { return m_kind == Kind::Quicksave; }
+    [[nodiscard]] constexpr std::string_view kind_name() const noexcept
+    {
+        switch (m_kind) {
+        case Kind::Manual:
+            return "manual";
+        case Kind::Autosave:
+            return "autosave";
+        case Kind::Quicksave:
+            return "quicksave";
+        }
+        return "manual";
+    }
+    [[nodiscard]] std::string display_label() const
+    {
+        switch (m_kind) {
+        case Kind::Autosave:
+            return "Autosave";
+        case Kind::Quicksave:
+            return "Quicksave";
+        case Kind::Manual:
+            return "Slot " + std::to_string(m_number);
+        }
+        return "Slot " + std::to_string(m_number);
+    }
     auto operator<=>(const TypedSaveSlotId&) const = default;
 
 private:

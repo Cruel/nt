@@ -96,7 +96,7 @@ private:
     [[nodiscard]] static Result<ProfileData, Diagnostics>
     load_data(PlayerProfileStorage&, const PlayerProfileId&, const ProfileDeclarations&,
               const compiled::AccessibilitySettings&, Diagnostics&, const std::string&,
-              const std::optional<InputActionCatalog>&);
+              const std::optional<InputActionCatalog>&, bool allow_in_memory_fallback = false);
     [[nodiscard]] static Result<void, Diagnostics>
     write_new_data(PlayerProfileStorage&, const PlayerProfileId&, const ProfileData&);
     [[nodiscard]] Result<void, Diagnostics> publish_registry(const PlayerProfileRegistry&);

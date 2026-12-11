@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatNumber } from '@/i18n/formatting';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -41,6 +43,7 @@ export function PreviewPlayerControls({
   project: AuthoringProject;
   disabled: boolean;
 }) {
+  const { t, i18n } = useTranslation('workspace');
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [handle, setHandle] = useState<PreviewPlayerHandle | null>(null);
@@ -52,7 +55,7 @@ export function PreviewPlayerControls({
   const epoch = useRef(0);
   const inFlight = useRef(false);
   const seed = parseSeed(seedText);
-  const seen = useMemo(() => seenTargetOptions(project), [project]);
+  const seen = useMemo(() => seenTargetOptions(project, t), [project, t]);
   const locales = useMemo(
     () =>
       [
@@ -177,36 +180,33 @@ export function PreviewPlayerControls({
             size="sm"
             variant="outline"
             disabled={disabled}
-            title="Inspect and seed the isolated preview player"
+            title={t('preview.playerControls.triggerTitle')}
           />
         }
       >
-        Player Profile
+        {t('preview.playerControls.triggerLabel')}
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Preview Player Profile</DialogTitle>
-          <DialogDescription>
-            Only the current Play session is affected. No authored data or real player saves are
-            changed.
-          </DialogDescription>
+          <DialogTitle>{t('preview.playerControls.dialogTitle')}</DialogTitle>
+          <DialogDescription>{t('preview.playerControls.dialogDescription')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="font-medium">Rollback history</h3>
+            <h3 className="font-medium">{t('preview.playerControls.rollbackHistoryTitle')}</h3>
             <Button
               size="sm"
               variant="ghost"
               disabled={busy || disabled}
               onClick={() => void refresh()}
             >
-              Refresh
+              {t('preview.playerControls.refresh')}
             </Button>
           </div>
           {rollback ? (
             <>
               <Label className="flex items-center justify-between">
-                Capture rollback history
+                {t('preview.playerControls.captureRollback')}
                 <Switch
                   checked={rollback.enabled}
                   disabled={
@@ -215,37 +215,51 @@ export function PreviewPlayerControls({
                   onCheckedChange={(enabled) =>
                     void run(
                       { type: 'preview.rollback.setEnabled', enabled },
-                      enabled ? 'Rollback capture enabled.' : 'Rollback history cleared.',
+                      enabled
+                        ? t('preview.playerControls.rollbackEnabledStatus')
+                        : t('preview.playerControls.rollbackClearedStatus'),
                     )
                   }
                 />
               </Label>
               <div className="grid grid-cols-2 gap-1 tabular-nums text-muted-foreground">
                 <span>
-                  Rollback: {rollback.rollbackDepth} (
-                  {rollback.canRollback ? 'available' : 'unavailable'})
+                  {t('preview.playerControls.rollbackSummary', {
+                    depth: rollback.rollbackDepth,
+                    status: rollback.canRollback
+                      ? t('preview.playerControls.available')
+                      : t('preview.playerControls.unavailable'),
+                  })}
                 </span>
                 <span>
-                  Rollforward: {rollback.rollforwardDepth} (
-                  {rollback.canRollforward ? 'available' : 'unavailable'})
+                  {t('preview.playerControls.rollforwardSummary', {
+                    depth: rollback.rollforwardDepth,
+                    status: rollback.canRollforward
+                      ? t('preview.playerControls.available')
+                      : t('preview.playerControls.unavailable'),
+                  })}
                 </span>
                 <span className="col-span-2">
-                  Memory: {rollback.retainedBytes.toLocaleString()} /{' '}
-                  {rollback.memoryBudgetBytes.toLocaleString()} bytes
+                  {t('preview.playerControls.memorySummary', {
+                    retained: formatNumber(rollback.retainedBytes, i18n.resolvedLanguage),
+                    budget: formatNumber(rollback.memoryBudgetBytes, i18n.resolvedLanguage),
+                  })}
                 </span>
               </div>
             </>
           ) : (
             <p className="text-muted-foreground">
-              {busy ? 'Inspecting preview…' : 'Refresh to inspect the current generation.'}
+              {busy
+                ? t('preview.playerControls.inspecting')
+                : t('preview.playerControls.refreshPrompt')}
             </p>
           )}
         </div>
         <div className="space-y-2 border-t pt-3">
-          <h3 className="font-medium">Seed progression</h3>
+          <h3 className="font-medium">{t('preview.playerControls.seedProgressionTitle')}</h3>
           <div className="grid grid-cols-2 gap-2">
             <Label>
-              Unlock
+              {t('preview.playerControls.unlockLabel')}
               <select
                 className={selectClass}
                 value=""
@@ -255,7 +269,7 @@ export function PreviewPlayerControls({
                     updateSeed({ ...seed, unlocks: [...(seed.unlocks ?? []), event.target.value] });
                 }}
               >
-                <option value="">Add unlock</option>
+                <option value="">{t('preview.playerControls.addUnlock')}</option>
                 {Object.keys(project.unlocks ?? {})
                   .filter((id) => !seed?.unlocks?.includes(id))
                   .map((id) => (
@@ -264,7 +278,7 @@ export function PreviewPlayerControls({
               </select>
             </Label>
             <Label>
-              Profile property
+              {t('preview.playerControls.propertyLabel')}
               <select
                 className={selectClass}
                 value=""
@@ -279,7 +293,7 @@ export function PreviewPlayerControls({
                     });
                 }}
               >
-                <option value="">Add property</option>
+                <option value="">{t('preview.playerControls.addProperty')}</option>
                 {Object.keys(project.profileProperties ?? {})
                   .filter((id) => !Object.hasOwn(seed?.properties ?? {}, id))
                   .map((id) => (
@@ -289,7 +303,7 @@ export function PreviewPlayerControls({
             </Label>
           </div>
           <Label>
-            Seen content
+            {t('preview.playerControls.seenContentLabel')}
             <select
               className={selectClass}
               value=""
@@ -302,7 +316,7 @@ export function PreviewPlayerControls({
                   updateSeed({ ...seed, seen: [...(seed.seen ?? []), item.target] });
               }}
             >
-              <option value="">Add tracked content</option>
+              <option value="">{t('preview.playerControls.addTrackedContent')}</option>
               {seen
                 .filter(
                   (item) =>
@@ -318,7 +332,7 @@ export function PreviewPlayerControls({
             </select>
           </Label>
           <Label>
-            Seed JSON
+            {t('preview.playerControls.seedJsonLabel')}
             <textarea
               className="min-h-28 w-full resize-y rounded border bg-background p-2 font-mono"
               value={seedText}
@@ -327,28 +341,31 @@ export function PreviewPlayerControls({
               disabled={inactive}
             />
           </Label>
-          {!seed && <p className="text-destructive">Enter a valid profile seed object.</p>}
+          {!seed && <p className="text-destructive">{t('preview.playerControls.invalidSeed')}</p>}
           <Button
             size="sm"
             disabled={inactive || !seed}
             onClick={() => {
               if (seed)
-                void run({ type: 'preview.profile.seed', ...seed }, 'Preview profile seeded.');
+                void run(
+                  { type: 'preview.profile.seed', ...seed },
+                  t('preview.playerControls.seededStatus'),
+                );
             }}
           >
-            Apply seed
+            {t('preview.playerControls.applySeed')}
           </Button>
         </div>
         <div className="space-y-2 border-t pt-3">
           <Label>
-            Voice locale (apply override)
+            {t('preview.playerControls.voiceLocaleLabel')}
             <select
               className={selectClass}
               value={voice}
               disabled={inactive}
               onChange={(event) => setVoice(event.target.value)}
             >
-              <option value="">Follow text locale</option>
+              <option value="">{t('preview.playerControls.followTextLocale')}</option>
               {locales.map((locale) => (
                 <option key={locale}>{locale}</option>
               ))}
@@ -361,32 +378,29 @@ export function PreviewPlayerControls({
             onClick={() =>
               void run(
                 { type: 'preview.settings.setVoiceLocale', locale: voice || null },
-                'Voice locale applied.',
+                t('preview.playerControls.voiceLocaleAppliedStatus'),
               )
             }
           >
-            Apply voice locale
+            {t('preview.playerControls.applyVoiceLocale')}
           </Button>
         </div>
         <div className="space-y-2 border-t pt-3">
-          <p className="text-muted-foreground">
-            Reset clears the isolated profile, settings, history and save slots, and restarts the
-            preview at the title.
-          </p>
+          <p className="text-muted-foreground">{t('preview.playerControls.resetDescription')}</p>
           <Button
             size="sm"
             variant="outline"
             disabled={inactive}
             onClick={() =>
-              void run({ type: 'preview.profile.reset' }, 'Preview profile and settings reset.')
+              void run({ type: 'preview.profile.reset' }, t('preview.playerControls.resetStatus'))
             }
           >
-            Reset preview profile
+            {t('preview.playerControls.resetButton')}
           </Button>
         </div>
         {error && (
           <p role="alert" className="text-destructive">
-            {error} Refresh before retrying if the runtime has changed.
+            {t('preview.playerControls.errorWithRefresh', { error })}
           </p>
         )}
         {status && <p role="status">{status}</p>}

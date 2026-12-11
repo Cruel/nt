@@ -450,6 +450,14 @@ TEST_CASE("player profile registry recovery scans intact profiles before creatin
     CHECK_FALSE(profiles.registry().profiles.contains(id<PlayerProfileId>("broken")));
     CHECK(profiles.save_slots().read_slot(slot).value() == "intact");
     REQUIRE(storage.write(progression(alpha), "corrupt-state"));
+    storage.fail_backup = true;
+    recovery.clear();
+    auto fallback = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
+    REQUIRE(fallback);
+    CHECK_FALSE(recovery.empty());
+    CHECK(fallback.value().state() == PlayerProfileState::defaults(declarations));
+    CHECK(storage.read(progression(alpha)).value() == std::optional<std::string>{"corrupt-state"});
+    storage.fail_backup = false;
     auto reset = PlayerProfileRepository::open(storage, declarations, accessibility, recovery);
     REQUIRE(reset);
     CHECK(storage.backups == 3);

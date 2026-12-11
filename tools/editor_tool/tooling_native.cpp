@@ -97,21 +97,28 @@ std::filesystem::path filesystem_path_from_utf8(std::string_view value)
 class HeadlessPresentationRuntime final : public noveltea::runtime::PresentationRuntimePort {
 public:
     void bind_drop_sources(const CompiledProject& project, std::string_view locale,
-                           const noveltea::runtime::ScriptSourcePort& sources)
+                           const noveltea::runtime::ScriptSourcePort& sources,
+                           std::optional<std::string> voice_locale = std::nullopt,
+                           bool verify_audio_sources = false)
     {
+        m_project = &project;
+        m_text_locale = std::string(locale);
+        m_voice_locale = std::move(voice_locale);
+        m_verify_audio_sources = verify_audio_sources;
         m_sources = &sources;
-        m_image_paths.clear();
-        m_masks.clear();
-        for (const auto& asset : project.assets()) {
-            const auto* resolved = project.resolve_asset(asset.id, locale);
-            if (resolved && resolved->kind == compiled::AssetKind::Image) {
-                // Compiled asset paths are package-relative, while the source
-                // port requires an explicit project namespace.
-                m_image_paths.emplace(asset.id, resolved->path.starts_with("project:/")
-                                                    ? resolved->path
-                                                    : "project:/" + resolved->path);
-            }
-        }
+        refresh_image_paths();
+    }
+
+    void rebind_project(const CompiledProject& project) noexcept { m_project = &project; }
+
+    void set_voice_locale(std::optional<std::string> locale) { m_voice_locale = std::move(locale); }
+
+    void set_text_locale(std::string_view locale)
+    {
+        if (m_text_locale == locale)
+            return;
+        m_text_locale = std::string(locale);
+        refresh_image_paths();
     }
 
     [[nodiscard]] DropMaskLookup drop_masks(const StageSnapshot&) const override
@@ -159,8 +166,14 @@ public:
     }
 
     [[nodiscard]] Result<void, Diagnostics>
-    reconcile_snapshot(const RuntimePresentationSnapshot&) override
+    reconcile_snapshot(const RuntimePresentationSnapshot& snapshot) override
     {
+        if (m_project) {
+            for (const auto& entry : snapshot.desired_audio) {
+                if (auto verified = verify_audio_asset(entry.asset, entry.purpose); !verified)
+                    return verified;
+            }
+        }
         return Result<void, Diagnostics>::success();
     }
 
@@ -183,8 +196,13 @@ public:
     }
 
     [[nodiscard]] Result<noveltea::runtime::PresentationAcceptance, Diagnostics>
-    accept(const AudioOperation&) override
+    accept(const AudioOperation& operation) override
     {
+        if (operation.action == compiled::AudioAction::Play && operation.asset && m_project) {
+            if (auto verified = verify_audio_asset(*operation.asset, operation.purpose); !verified)
+                return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::failure(
+                    std::move(verified).error());
+        }
         return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
     }
 
@@ -205,6 +223,53 @@ public:
     }
 
 private:
+    void refresh_image_paths()
+    {
+        m_image_paths.clear();
+        m_masks.clear();
+        if (!m_project)
+            return;
+        for (const auto& asset : m_project->assets()) {
+            const auto* resolved = m_project->resolve_asset(asset.id, m_text_locale);
+            if (resolved && resolved->kind == compiled::AssetKind::Image) {
+                // Compiled asset paths are package-relative, while the source
+                // port requires an explicit project namespace.
+                m_image_paths.emplace(asset.id, resolved->path.starts_with("project:/")
+                                                    ? resolved->path
+                                                    : "project:/" + resolved->path);
+            }
+        }
+    }
+
+    [[nodiscard]] Result<void, Diagnostics>
+    verify_audio_asset(const AssetId& asset, compiled::AudioPurpose purpose) const
+    {
+        const auto voice =
+            m_voice_locale ? std::optional<std::string_view>{*m_voice_locale} : std::nullopt;
+        const auto* resolved =
+            m_project->resolve_audio_asset(asset, purpose, m_text_locale, voice);
+        if (!resolved || resolved->kind != compiled::AssetKind::Audio)
+            return Result<void, Diagnostics>::failure(
+                {{.code = "audio.unresolved_asset",
+                  .message = "Audio asset could not be resolved for active locales: " +
+                             asset.text()}});
+        if (m_verify_audio_sources && m_sources) {
+            const auto path = resolved->path.starts_with("project:/")
+                                  ? resolved->path
+                                  : "project:/" + resolved->path;
+            auto bytes = m_sources->read_script_source(path);
+            if (!bytes || bytes.value_if()->empty())
+                return Result<void, Diagnostics>::failure(
+                    {{.code = "audio.missing_asset_source",
+                      .message = "Resolved audio asset source is unavailable: " + resolved->path}});
+        }
+        return Result<void, Diagnostics>::success();
+    }
+
+    const CompiledProject* m_project = nullptr;
+    std::string m_text_locale;
+    std::optional<std::string> m_voice_locale;
+    bool m_verify_audio_sources = false;
     const noveltea::runtime::ScriptSourcePort* m_sources = nullptr;
     std::map<AssetId, std::string> m_image_paths;
     mutable std::map<std::string, std::optional<noveltea::assets::RegionMaskCoverage>> m_masks;
@@ -499,14 +564,20 @@ load_headless_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptR
                            HeadlessPresentationRuntime& presentation, TypedSaveSlotStore& saves,
                            const noveltea::runtime::ScriptSourcePort& sources,
                            noveltea::runtime::RuntimeProfileContext profile = {},
-                           noveltea::runtime::RuntimeBudgetConfiguration budget = {})
+                           noveltea::runtime::RuntimeBudgetConfiguration budget = {},
+                           std::optional<std::string> voice_locale = std::nullopt,
+                           bool verify_audio_sources = false)
 {
     static noveltea::presentation::RuntimePresentationModel presentation_model;
-    presentation.bind_drop_sources(input.package.project(), input.runtime_locale, sources);
-    return noveltea::runtime::RunningGame::create(
+    presentation.bind_drop_sources(input.package.project(), input.runtime_locale, sources,
+                                   std::move(voice_locale), verify_audio_sources);
+    auto game = noveltea::runtime::RunningGame::create(
         std::move(input.package), scripts, scripts, presentation_model, presentation, saves,
         std::move(input.runtime_locale), PersistableValue{PersistableValue::Object{}},
         std::move(profile), budget);
+    if (game)
+        presentation.rebind_project((*game.value_if())->package().project());
+    return game;
 }
 
 const char* export_severity_to_string(PackageExportSeverity severity)
@@ -784,6 +855,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
             sources.add("project:/" + relative, source.get<std::string>());
         }
     }
+    bool has_project_root = false;
     if (const auto root = request.find("projectRoot"); root != request.end() && !root->is_null()) {
         if (!root->is_string())
             return fail("Runtime Test projectRoot must be a string or null.");
@@ -791,6 +863,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
             filesystem_path_from_utf8(json_access::get_or<std::string>(*root, {}));
         if (!sources.mount_project_root(candidate))
             return fail("Runtime Test project root is unavailable.");
+        has_project_root = true;
     }
 
     noveltea::script::ScriptRuntime scripts;
@@ -849,21 +922,17 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     const auto apply_voice_locale =
         [&](const CompiledProject& project,
             const editor::TypedPlaybackVoiceLocaleInput& change) -> Diagnostics {
-        if (change.locale) {
-            const auto& localization = project.localization();
-            if (std::ranges::find(localization.audio_locales, *change.locale) ==
-                    localization.audio_locales.end() &&
-                std::ranges::none_of(localization.locales, [&](const auto& locale) {
-                    return locale.supported && locale.locale == *change.locale;
-                }))
-                return {{.code = "settings.unknown_voice_locale",
-                         .message = "Voice locale is not declared by the compiled Project."}};
-        }
+        if (change.locale && !project.localization().supports_voice_locale(*change.locale))
+            return {{.code = "settings.unknown_voice_locale",
+                     .message = "Voice locale is not declared by the compiled Project."}};
         auto settings = profile.settings().with_preference(RuntimeVoiceLocaleChange{change.locale});
         if (!settings)
             return std::move(settings).error();
         auto saved = profile.save_settings(*settings.value_if());
-        return saved ? Diagnostics{} : std::move(saved).error();
+        if (!saved)
+            return std::move(saved).error();
+        presentation->set_voice_locale(change.locale);
+        return {};
     };
 
     std::vector<editor::TypedPlaybackStepReport> steps;
@@ -904,9 +973,10 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         prestart_profiles.push_back(profile.state());
     }
     std::unique_ptr<noveltea::script::ScriptRuntime> replacement_scripts;
-    auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, *presentation,
-                                              saves, sources, {.repository = &profile},
-                                              {.capture_rollback = needs_rollback});
+    auto runtime = load_headless_running_game(
+        std::move(*input.value_if()), scripts, *presentation, saves, sources,
+        {.repository = &profile}, {.capture_rollback = needs_rollback},
+        profile.settings().preferences().voice_locale, has_project_root);
     if (!runtime)
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   compiled_diagnostics_to_json(runtime.error()));
@@ -1064,8 +1134,9 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
                 !candidate_scripts->freeze_project_hooks())
                 return fail("Load candidate script preparation failed.");
             auto candidate_presentation = std::make_unique<HeadlessPresentationRuntime>();
-            candidate_presentation->bind_drop_sources(running_game.package().project(),
-                                                      running_game.runtime_locale(), sources);
+            candidate_presentation->bind_drop_sources(
+                running_game.package().project(), running_game.runtime_locale(), sources,
+                profile.settings().preferences().voice_locale, has_project_root);
             auto candidate =
                 load ? running_game.prepare_load_candidate(load->slot, *candidate_scripts,
                                                            *candidate_presentation)
@@ -1099,8 +1170,10 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
                 }
             }
         }
-        if (!skip_settle)
+        if (!skip_settle) {
+            presentation->set_text_locale(session().runtime_locale());
             settle_headless_presentation(result);
+        }
         report.handled = result.disposition == noveltea::runtime::RuntimeInputDisposition::Handled;
         if (result.publication)
             final_publication = std::move(result.publication);

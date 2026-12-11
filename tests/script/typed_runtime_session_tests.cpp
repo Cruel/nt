@@ -3760,7 +3760,7 @@ TEST_CASE("Text Log repeated Scene visits jump exactly and never reuse evicted o
           "[rollback]")
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
-        document["settings"]["rollback"] = {{"maxSteps", 2}};
+        document["settings"]["rollback"] = {{"maxSteps", 1}};
         document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
         document["profileProperties"] = nlohmann::json::parse(R"json({
             "count":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0}

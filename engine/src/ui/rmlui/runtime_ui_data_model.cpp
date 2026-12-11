@@ -411,9 +411,12 @@ struct ChoiceProjection {
     std::string id;
     std::string label;
     bool enabled = false;
+    bool seen = false;
+    std::optional<core::SeenContentId> seen_identity;
     std::string get_id() { return id; }
     std::string get_label() { return label; }
     bool get_enabled() { return enabled; }
+    bool get_seen() { return seen; }
 };
 
 struct ActorProjection {
@@ -1148,9 +1151,9 @@ struct RuntimeUiDataModel::Impl {
         bool ok = true;
 #define NT_MEMBER(TYPE, NAME)                                                                      \
     std::pair { #NAME, &TYPE::get_##NAME }
-        ok &= register_struct<ChoiceProjection>(c, NT_MEMBER(ChoiceProjection, id),
-                                                NT_MEMBER(ChoiceProjection, label),
-                                                NT_MEMBER(ChoiceProjection, enabled));
+        ok &= register_struct<ChoiceProjection>(
+            c, NT_MEMBER(ChoiceProjection, id), NT_MEMBER(ChoiceProjection, label),
+            NT_MEMBER(ChoiceProjection, enabled), NT_MEMBER(ChoiceProjection, seen));
         ok &= register_struct<ActorProjection>(
             c, NT_MEMBER(ActorProjection, character_id), NT_MEMBER(ActorProjection, instance_id),
             NT_MEMBER(ActorProjection, pose_id), NT_MEMBER(ActorProjection, expression_id),
@@ -1857,12 +1860,32 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
         !view.scene && !view.dialogue && view.room && !view.room->description.empty();
 
     if (view.scene && view.scene->choice) {
-        for (const auto& option : view.scene->choice->options)
-            out.scene.choices.push_back({option.option.text(), option.label, option.enabled});
+        const auto& choice = *view.scene->choice;
+        for (std::size_t index = 0; index < choice.options.size(); ++index) {
+            const auto& option = choice.options[index];
+            std::optional<core::SeenContentId> seen_identity =
+                index < view.scene->choice_seen_identities.size()
+                    ? view.scene->choice_seen_identities[index]
+                    : std::optional<core::SeenContentId>{
+                          core::SeenSceneChoice{choice.scene, choice.step, option.option}};
+            const bool seen = seen_identity && m_impl->seen_content.contains(*seen_identity);
+            out.scene.choices.push_back({option.option.text(), option.label, option.enabled, seen,
+                                         std::move(seen_identity)});
+        }
     }
     if (view.dialogue && view.dialogue->choice) {
-        for (const auto& option : view.dialogue->choice->options)
-            out.dialogue.choices.push_back({option.edge.text(), option.label, option.enabled});
+        const auto& choice = *view.dialogue->choice;
+        for (std::size_t index = 0; index < choice.options.size(); ++index) {
+            const auto& option = choice.options[index];
+            std::optional<core::SeenContentId> seen_identity =
+                index < view.dialogue->choice_seen_identities.size()
+                    ? view.dialogue->choice_seen_identities[index]
+                    : std::optional<core::SeenContentId>{
+                          core::SeenDialogueChoice{choice.dialogue, option.edge}};
+            const bool seen = seen_identity && m_impl->seen_content.contains(*seen_identity);
+            out.dialogue.choices.push_back(
+                {option.edge.text(), option.label, option.enabled, seen, std::move(seen_identity)});
+        }
     }
     out.dialogue.available = view.dialogue.has_value();
     out.dialogue.foreground = view.dialogue && !view.scene;
@@ -2152,6 +2175,13 @@ void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>
     for (auto& entry : dialogue.window_entries)
         update_seen(entry);
     update_seen(dialogue.previous_line);
+    const auto update_choice_seen = [&](std::vector<ChoiceProjection>& choices) {
+        for (auto& choice : choices)
+            choice.seen =
+                choice.seen_identity && m_impl->seen_content.contains(*choice.seen_identity);
+    };
+    update_choice_seen(dialogue.choices);
+    update_choice_seen(m_impl->projection.gameplay.scene.choices);
     Value::Object properties;
     Value::Object unlocked;
     Value::Array unlocks;
@@ -2345,13 +2375,9 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     for (std::size_t i = 0; i < view.slots.size(); ++i) {
         const auto& slot = view.slots[i];
         SaveSlotProjection target;
-        target.kind = slot.slot.is_autosave()    ? "autosave"
-                      : slot.slot.is_quicksave() ? "quicksave"
-                                                 : "manual";
+        target.kind = std::string(slot.slot.kind_name());
         target.number = slot.slot.number();
-        target.label = slot.slot.is_autosave()    ? "Autosave"
-                       : slot.slot.is_quicksave() ? "Quicksave"
-                                                  : "Slot " + std::to_string(slot.slot.number());
+        target.label = slot.slot.display_label();
         target.occupied = slot.occupied;
         target.has_metadata = slot.metadata.has_value();
         target.detail = slot.occupied ? "Occupied" : "Empty";

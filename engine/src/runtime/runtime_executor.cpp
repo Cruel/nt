@@ -3540,12 +3540,37 @@ core::Result<core::SceneView, core::Diagnostics> RuntimeExecutor::scene_view() c
                          .choice = std::nullopt,
                          .layouts = {},
                          .desired_audio = m_state.desired_audio()};
-    if (m_state.active_choice())
-        view.choice =
-            std::get_if<core::SceneChoiceState>(&*m_state.active_choice())
-                ? std::optional<core::SceneChoiceState>{*std::get_if<core::SceneChoiceState>(
-                      &*m_state.active_choice())}
-                : std::nullopt;
+    if (m_state.active_choice()) {
+        if (const auto* choice = std::get_if<core::SceneChoiceState>(&*m_state.active_choice())) {
+            view.choice = *choice;
+            view.choice_seen_identities.reserve(choice->options.size());
+            const core::compiled::ChoiceSceneInstruction* compiled_step = nullptr;
+            if (const auto* scene = m_project.find_scene(choice->scene)) {
+                for (const auto& instruction : scene->program.instructions) {
+                    if (const auto* step =
+                            std::get_if<core::compiled::ChoiceSceneInstruction>(&instruction);
+                        step && step->id == choice->step) {
+                        compiled_step = step;
+                        break;
+                    }
+                }
+            }
+            for (const auto& option : choice->options) {
+                std::optional<core::SeenContentId> identity;
+                if (compiled_step) {
+                    for (const auto& candidate : compiled_step->options) {
+                        if (candidate.id == option.option) {
+                            identity = core::resolve_seen_content_id(
+                                core::SeenSceneChoice{choice->scene, choice->step, option.option},
+                                !candidate.seen_tracking, candidate.seen_key);
+                            break;
+                        }
+                    }
+                }
+                view.choice_seen_identities.push_back(std::move(identity));
+            }
+        }
+    }
     for (const auto& actor : m_state.actors()) {
         const auto* scene_key = std::get_if<core::SceneActorKey>(&actor.key);
         if (scene_key != nullptr && scene_key->owner == owner)

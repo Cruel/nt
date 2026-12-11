@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,16 +17,14 @@ import {
 import { layoutPersistableValueSchema } from '../../../shared/project-schema/authoring-layouts';
 import { parseSceneData } from '../../../shared/project-schema/authoring-scenes';
 import { parseDialogueData } from '../../../shared/project-schema/authoring-dialogues';
+import type { TFunction } from 'i18next';
 import type { z } from 'zod';
 
 type SeenTarget = z.infer<typeof testSeenTargetSchema>;
 type Seed = NonNullable<TestStepData['setProfileState']>;
 
 export function clearPlayerLoopDrafts(owner: string, path: string) {
-  const store = usePendingInputStore.getState();
-  for (const key of Object.keys(store.entriesBySaveUnitId[owner] ?? {})) {
-    if (key === path || key.startsWith(path + '/')) store.clearPendingInput(owner, key);
-  }
+  usePendingInputStore.getState().clearPendingInputsByPrefix(owner, path);
 }
 
 export function expectationDraftPath(testId: string, family: string, expectationId: string) {
@@ -34,7 +33,10 @@ export function expectationDraftPath(testId: string, family: string, expectation
 
 export function seenTargetOptions(
   project: AuthoringProject,
+  t?: TFunction<'workspace'>,
 ): { label: string; target: SeenTarget }[] {
+  const tr = (key: string, values: Record<string, string>, fallback: string) =>
+    t ? t(key, values) : fallback;
   const result: { label: string; target: SeenTarget }[] = [];
   for (const [recordId, record] of Object.entries(project.dialogues)) {
     const data = parseDialogueData(record.data);
@@ -44,12 +46,20 @@ export function seenTargetOptions(
       for (const segment of block.segments) {
         if (segment.type !== 'line' || segment.seenTracking === 'never') continue;
         result.push({
-          label: `Dialogue ${recordId} / ${segment.id}`,
+          label: tr(
+            'tests.playerLoop.targetDialogueLine',
+            { recordId, itemId: segment.id },
+            `Dialogue ${recordId} / ${segment.id}`,
+          ),
           target: { kind: 'dialogue-line', recordId, itemId: segment.id },
         });
         if (segment.seenKey)
           result.push({
-            label: `Dialogue ${recordId} / key: ${segment.seenKey}`,
+            label: tr(
+              'tests.playerLoop.targetDialogueLineKey',
+              { recordId, seenKey: segment.seenKey },
+              `Dialogue ${recordId} / key: ${segment.seenKey}`,
+            ),
             target: { kind: 'dialogue-line', recordId, seenKey: segment.seenKey },
           });
       }
@@ -57,9 +67,22 @@ export function seenTargetOptions(
     for (const edge of data.edges) {
       if (edge.kind !== 'choice' || edge.seenTracking === 'never') continue;
       result.push({
-        label: `Dialogue choice ${recordId} / ${edge.id}`,
+        label: tr(
+          'tests.playerLoop.targetDialogueChoice',
+          { recordId, itemId: edge.id },
+          `Dialogue choice ${recordId} / ${edge.id}`,
+        ),
         target: { kind: 'dialogue-choice', recordId, itemId: edge.id },
       });
+      if (edge.seenKey)
+        result.push({
+          label: tr(
+            'tests.playerLoop.targetDialogueChoiceKey',
+            { recordId, seenKey: edge.seenKey },
+            `Dialogue choice ${recordId} / key: ${edge.seenKey}`,
+          ),
+          target: { kind: 'dialogue-choice', recordId, seenKey: edge.seenKey },
+        });
     }
   }
   for (const [recordId, record] of Object.entries(project.scenes)) {
@@ -69,12 +92,20 @@ export function seenTargetOptions(
       if (event.type === 'comment' || !event.enabled) continue;
       if (event.type === 'show-text' && event.seenTracking !== 'never') {
         result.push({
-          label: `Scene Text ${recordId} / ${event.id}`,
+          label: tr(
+            'tests.playerLoop.targetSceneText',
+            { recordId, itemId: event.id },
+            `Scene Text ${recordId} / ${event.id}`,
+          ),
           target: { kind: 'scene-text', recordId, itemId: event.id },
         });
         if (event.seenKey)
           result.push({
-            label: `Scene Text ${recordId} / key: ${event.seenKey}`,
+            label: tr(
+              'tests.playerLoop.targetSceneTextKey',
+              { recordId, seenKey: event.seenKey },
+              `Scene Text ${recordId} / key: ${event.seenKey}`,
+            ),
             target: { kind: 'scene-text', recordId, seenKey: event.seenKey },
           });
       }
@@ -82,9 +113,22 @@ export function seenTargetOptions(
         for (const option of event.options) {
           if (option.seenTracking === 'never') continue;
           result.push({
-            label: `Scene choice ${recordId} / ${event.id} / ${option.id}`,
+            label: tr(
+              'tests.playerLoop.targetSceneChoice',
+              { recordId, stepId: event.id, optionId: option.id },
+              `Scene choice ${recordId} / ${event.id} / ${option.id}`,
+            ),
             target: { kind: 'scene-choice', recordId, stepId: event.id, optionId: option.id },
           });
+          if (option.seenKey)
+            result.push({
+              label: tr(
+                'tests.playerLoop.targetSceneChoiceKey',
+                { recordId, seenKey: option.seenKey },
+                `Scene choice ${recordId} / key: ${option.seenKey}`,
+              ),
+              target: { kind: 'scene-choice', recordId, seenKey: option.seenKey },
+            });
         }
       }
     }
@@ -103,7 +147,8 @@ function SeenTargetPicker({
   label: string;
   onChange: (value: SeenTarget) => void;
 }) {
-  const options = seenTargetOptions(project);
+  const { t } = useTranslation('workspace');
+  const options = seenTargetOptions(project, t);
   const current = value ? JSON.stringify(value) : '';
   return (
     <Label>
@@ -119,10 +164,12 @@ function SeenTargetPicker({
         }}
       >
         <option value="" disabled>
-          Choose tracked content
+          {t('tests.playerLoop.chooseTrackedContent')}
         </option>
         {current && !options.some((option) => JSON.stringify(option.target) === current) && (
-          <option value={current}>{current} (missing)</option>
+          <option value={current}>
+            {t('tests.playerLoop.missingTargetOption', { target: current })}
+          </option>
         )}
         {options.map((option) => (
           <option key={JSON.stringify(option.target)} value={JSON.stringify(option.target)}>
@@ -149,6 +196,7 @@ function JsonValueField<T>({
   parse: (raw: unknown) => T;
   onChange: (value: T) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const pending = usePendingInputStore((state) => selectPendingInput(state, owner, path));
   const [editing, setEditing] = useState<string | null>(null);
   return (
@@ -170,7 +218,9 @@ function JsonValueField<T>({
         }}
         onBlur={() => setEditing(null)}
       />
-      {pending && <span className="text-xs text-destructive">Enter a valid JSON value.</span>}
+      {pending && (
+        <span className="text-xs text-destructive">{t('tests.playerLoop.invalidJson')}</span>
+      )}
     </Label>
   );
 }
@@ -186,10 +236,11 @@ export function ProfileSeedFields({
   onChange: (value: Seed) => void;
   recovery: { owner: string; path: string };
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="space-y-2">
       <Label>
-        Seed Unlock
+        {t('tests.playerLoop.seedUnlock')}
         <select
           className="w-full rounded border bg-background p-1"
           value=""
@@ -198,7 +249,7 @@ export function ProfileSeedFields({
               onChange({ ...value, unlocks: [...(value.unlocks ?? []), event.target.value] });
           }}
         >
-          <option value="">Add Unlock</option>
+          <option value="">{t('tests.playerLoop.addUnlock')}</option>
           {Object.keys(project.unlocks ?? {})
             .filter((id) => !value.unlocks?.includes(id))
             .map((id) => (
@@ -215,11 +266,11 @@ export function ProfileSeedFields({
             onChange({ ...value, unlocks: value.unlocks?.filter((_, i) => i !== index) })
           }
         >
-          Remove Unlock {id}
+          {t('tests.playerLoop.removeUnlock', { id })}
         </Button>
       ))}
       <Label>
-        Seed Profile Property
+        {t('tests.playerLoop.seedProperty')}
         <select
           className="w-full rounded border bg-background p-1"
           value=""
@@ -233,7 +284,7 @@ export function ProfileSeedFields({
               });
           }}
         >
-          <option value="">Add Profile Property</option>
+          <option value="">{t('tests.playerLoop.addProperty')}</option>
           {Object.keys(project.profileProperties ?? {})
             .filter((id) => !Object.hasOwn(value.properties ?? {}, id))
             .map((id) => (
@@ -248,7 +299,7 @@ export function ProfileSeedFields({
             <JsonValueField
               owner={recovery.owner}
               path={path}
-              label={`Seed ${id} (JSON)`}
+              label={t('tests.playerLoop.seedPropertyJson', { id })}
               value={property}
               parse={(raw) => layoutPersistableValueSchema.parse(raw)}
               onChange={(next) =>
@@ -268,14 +319,14 @@ export function ProfileSeedFields({
                 });
               }}
             >
-              Remove Property {id}
+              {t('tests.playerLoop.removeProperty', { id })}
             </Button>
           </div>
         );
       })}
       <SeenTargetPicker
         project={project}
-        label="Seed seen target"
+        label={t('tests.playerLoop.seedSeenTarget')}
         onChange={(target) => {
           if (!(value.seen ?? []).some((item) => JSON.stringify(item) === JSON.stringify(target)))
             onChange({ ...value, seen: [...(value.seen ?? []), target] });
@@ -289,7 +340,7 @@ export function ProfileSeedFields({
             variant="outline"
             onClick={() => onChange({ ...value, seen: value.seen?.filter((_, i) => i !== index) })}
           >
-            Remove seen target {index + 1}
+            {t('tests.playerLoop.removeSeenTarget', { index: index + 1 })}
           </Button>
         </div>
       ))}
@@ -308,6 +359,7 @@ export function PlayerLoopStepFields({
   step: TestStepData;
   onChange: (patch: Partial<TestStepData>) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const owner = recordSaveUnitId('tests', testId);
   const path = buildJsonPointer(['tests', testId, 'data', 'steps', '@' + step.id]);
   if (step.input === 'rollback' || step.input === 'rollforward') {
@@ -316,14 +368,14 @@ export function PlayerLoopStepFields({
     return (
       <div className="space-y-2">
         <Label>
-          Traversal steps
+          {t('tests.playerLoop.traversalSteps')}
           <AuthoredMemberNumber
             collection="tests"
             recordId={testId}
             family="steps"
             memberId={step.id}
             field={key + '/steps'}
-            label="Traversal steps"
+            label={t('tests.playerLoop.traversalSteps')}
             mode="integer"
             min={1}
             value={value.steps}
@@ -335,7 +387,7 @@ export function PlayerLoopStepFields({
             checked={value.clamp}
             onCheckedChange={(clamp) => onChange({ [key]: { ...value, clamp } })}
           />
-          Clamp to available history
+          {t('tests.playerLoop.clampHistory')}
         </label>
       </div>
     );
@@ -359,14 +411,18 @@ export function PlayerLoopStepFields({
     ].sort();
     return (
       <Label>
-        Voice locale
+        {t('tests.playerLoop.voiceLocale')}
         <select
           className="w-full rounded border bg-background p-1"
           value={value ?? ''}
           onChange={(event) => onChange({ setVoiceLocale: { locale: event.target.value || null } })}
         >
-          <option value="">Follow text locale</option>
-          {value && !locales.includes(value) && <option value={value}>{value} (undeclared)</option>}
+          <option value="">{t('tests.playerLoop.followTextLocale')}</option>
+          {value && !locales.includes(value) && (
+            <option value={value}>
+              {t('tests.playerLoop.undeclaredLocale', { locale: value })}
+            </option>
+          )}
           {locales.map((locale) => (
             <option key={locale}>{locale}</option>
           ))}
@@ -390,6 +446,7 @@ export function PlayerLoopExpectationFields({
   value: TestExpectationData;
   onChange: (patch: Partial<TestExpectationData>) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const owner = recordSaveUnitId('tests', testId);
   const path = expectationDraftPath(testId, family, value.id);
   if (value.type === 'expect-rollback-available')
@@ -403,7 +460,9 @@ export function PlayerLoopExpectationFields({
                 onChange({ rollbackAvailable: { ...value.rollbackAvailable, [key]: checked } })
               }
             />
-            {key === 'canRollback' ? 'Can rollback' : 'Can rollforward'}
+            {key === 'canRollback'
+              ? t('tests.playerLoop.canRollback')
+              : t('tests.playerLoop.canRollforward')}
           </label>
         ))}
         {(['rollbackDepth', 'rollforwardDepth'] as const).map((key) => (
@@ -421,7 +480,9 @@ export function PlayerLoopExpectationFields({
                   });
                 }}
               />
-              {key === 'rollbackDepth' ? 'Check rollback depth' : 'Check rollforward depth'}
+              {key === 'rollbackDepth'
+                ? t('tests.playerLoop.checkRollbackDepth')
+                : t('tests.playerLoop.checkRollforwardDepth')}
             </label>
             {value.rollbackAvailable[key] !== undefined && (
               <AuthoredMemberNumber
@@ -431,7 +492,9 @@ export function PlayerLoopExpectationFields({
                 memberId={value.id}
                 field={key}
                 label={
-                  key === 'rollbackDepth' ? 'Expected rollback depth' : 'Expected rollforward depth'
+                  key === 'rollbackDepth'
+                    ? t('tests.playerLoop.expectedRollbackDepth')
+                    : t('tests.playerLoop.expectedRollforwardDepth')
                 }
                 mode="integer"
                 min={0}
@@ -449,7 +512,7 @@ export function PlayerLoopExpectationFields({
     return (
       <div className="space-y-2">
         <Label>
-          Expected Unlock ID
+          {t('tests.playerLoop.expectedUnlockId')}
           <select
             className="w-full rounded border bg-background p-1"
             value={value.profileUnlocked.id}
@@ -472,7 +535,7 @@ export function PlayerLoopExpectationFields({
               onChange({ profileUnlocked: { ...value.profileUnlocked, unlocked } })
             }
           />
-          Unlocked
+          {t('tests.playerLoop.unlocked')}
         </label>
       </div>
     );
@@ -480,7 +543,7 @@ export function PlayerLoopExpectationFields({
     return (
       <div className="space-y-2">
         <Label>
-          Expected Profile Property ID
+          {t('tests.playerLoop.expectedPropertyId')}
           <select
             className="w-full rounded border bg-background p-1"
             value={value.profileProperty.id}
@@ -505,7 +568,7 @@ export function PlayerLoopExpectationFields({
         <JsonValueField
           owner={owner}
           path={path + '/profileProperty/value'}
-          label="Expected Profile Property value (JSON)"
+          label={t('tests.playerLoop.expectedPropertyValue')}
           value={value.profileProperty.value}
           parse={(raw) => layoutPersistableValueSchema.parse(raw)}
           onChange={(next) =>
@@ -519,7 +582,7 @@ export function PlayerLoopExpectationFields({
       <div className="space-y-2">
         <SeenTargetPicker
           project={project}
-          label="Expected seen target"
+          label={t('tests.playerLoop.expectedSeenTarget')}
           value={value.seenContent.target}
           onChange={(target) => onChange({ seenContent: { ...value.seenContent, target } })}
         />
@@ -528,7 +591,7 @@ export function PlayerLoopExpectationFields({
             checked={value.seenContent.seen}
             onCheckedChange={(seen) => onChange({ seenContent: { ...value.seenContent, seen } })}
           />
-          Seen
+          {t('tests.playerLoop.seen')}
         </label>
       </div>
     );

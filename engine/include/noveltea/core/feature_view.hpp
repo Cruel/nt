@@ -4,6 +4,7 @@
 
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/flow.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/session_operation_id.hpp"
 
 #include <optional>
@@ -35,6 +36,7 @@ struct SceneView {
     std::vector<ActorView> actors;
     std::optional<PresentedTextState> text;
     std::optional<SceneChoiceState> choice;
+    std::vector<std::optional<SeenContentId>> choice_seen_identities = {};
     std::vector<SceneLayoutView> layouts;
     std::vector<DesiredAudioInstance> desired_audio;
 };
@@ -46,6 +48,7 @@ struct DialogueView {
     double reveal_progress = 0.0;
     std::optional<PresentedTextState> line;
     std::optional<DialogueChoiceState> choice;
+    std::vector<std::optional<SeenContentId>> choice_seen_identities = {};
     struct StageSlot {
         DialogueStageSlotId slot;
         std::optional<compiled::DialogueStageSlotState> presentation;

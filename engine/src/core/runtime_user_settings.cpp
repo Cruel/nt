@@ -287,7 +287,7 @@ edit_input_binding_slot(const RuntimeUserSettings& settings,
     };
     if (gamepad) {
         const auto* key = token ? std::get_if<StageControllerKey>(&*token) : nullptr;
-        if (token && (!key || *key < StageControllerKey::GamepadSouth))
+        if (token && (!key || !is_gamepad_key(*key)))
             return Result<RuntimeUserSettings, Diagnostics>::failure(
                 {{.code = "input_action.invalid_device", .message = "Expected a gamepad key."}});
         replacement.gamepad = edit(*effective.gamepad, key ? std::optional{*key} : std::nullopt);
@@ -426,14 +426,11 @@ RuntimeUserSettings::with_preferences(RuntimePlayerPreferences preferences) cons
         return fail("voiceLocale", "Voice locale must not be empty.");
     const auto valid_keyboard = [](const DesktopInputBinding& token) {
         if (const auto* key = std::get_if<StageControllerKey>(&token))
-            return *key > StageControllerKey::Unknown && *key < StageControllerKey::GamepadSouth &&
-                   *key != StageControllerKey::F10;
+            return is_keyboard_key(*key) && *key != StageControllerKey::F10;
         const auto wheel = std::get<DesktopWheelBinding>(token);
         return wheel == DesktopWheelBinding::Up || wheel == DesktopWheelBinding::Down;
     };
-    const auto valid_gamepad = [](StageControllerKey key) {
-        return key >= StageControllerKey::GamepadSouth && key < StageControllerKey::Count;
-    };
+    const auto valid_gamepad = [](StageControllerKey key) { return is_gamepad_key(key); };
     const auto valid_device = [](const auto& bindings, auto valid_token) {
         if (!bindings)
             return true;

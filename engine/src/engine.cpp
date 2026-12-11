@@ -1953,12 +1953,7 @@ Engine::Impl::set_runtime_player_preference(const core::RuntimePlayerPreferenceC
     const auto previous_voice = current.preferences().voice_locale;
     if (voice_changed) {
         const auto& localization = game->package().project().localization();
-        if (voice &&
-            std::ranges::find(localization.audio_locales, *voice) ==
-                localization.audio_locales.end() &&
-            !std::ranges::any_of(localization.locales, [&](const auto& locale) {
-                return locale.supported && locale.locale == *voice;
-            })) {
+        if (voice && !localization.supports_voice_locale(*voice)) {
             return Result::failure({{.code = "runtime_shell.voice_locale_unsupported",
                                      .message = "Requested voice locale is not packaged."}});
         }

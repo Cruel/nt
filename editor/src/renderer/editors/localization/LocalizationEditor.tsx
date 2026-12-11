@@ -454,20 +454,21 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
       Object.hasOwn(localization.locales, locale) ||
       (localization.audioLocales ?? []).includes(locale)
     ) {
-      setVoiceLocaleError('Enter a unique BCP 47 locale that is not a text locale.');
+      setVoiceLocaleError(t('localizationEditor.voiceLocales.errors.invalidOrDuplicate'));
       return;
     }
     setVoiceLocaleBusy(true);
     try {
       const result = await executeCommand(() => {
         const current = useProjectStore.getState().document;
-        if (!isAuthoringProjectView(current)) throw new Error('No Project is open.');
+        if (!isAuthoringProjectView(current))
+          throw new Error(t('localizationEditor.voiceLocales.errors.noProject'));
         const config = current.localization;
         if (Object.hasOwn(config.locales, locale) || config.audioLocales?.includes(locale))
-          throw new Error('The locale is already declared.');
+          throw new Error(t('localizationEditor.voiceLocales.errors.alreadyDeclared'));
         return {
           type: 'project.applyPatch',
-          label: 'Declare voice-only locale',
+          label: t('localizationEditor.voiceLocales.commands.add'),
           payload: [
             {
               op: config.audioLocales === undefined ? 'add' : 'replace',
@@ -480,7 +481,10 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
         };
       });
       setVoiceLocaleError(
-        result.ok ? null : (result.diagnostics[0]?.message ?? 'Voice-only locale edit failed.'),
+        result.ok
+          ? null
+          : (result.diagnostics[0]?.message ??
+              t('localizationEditor.voiceLocales.errors.editFailed')),
       );
       if (result.ok) setNewVoiceLocale('');
     } finally {
@@ -493,12 +497,13 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     try {
       const result = await executeCommand(() => {
         const current = useProjectStore.getState().document;
-        if (!isAuthoringProjectView(current)) throw new Error('No Project is open.');
+        if (!isAuthoringProjectView(current))
+          throw new Error(t('localizationEditor.voiceLocales.errors.noProject'));
         const config = current.localization;
         if (!config.audioLocales?.includes(locale))
-          throw new Error('The locale is no longer declared.');
+          throw new Error(t('localizationEditor.voiceLocales.errors.notDeclared'));
         if (Object.keys(config.assets[locale] ?? {}).length > 0)
-          throw new Error('Remove localized Asset mappings first.');
+          throw new Error(t('localizationEditor.voiceLocales.errors.removeMappingsFirst'));
         const patches: unknown[] = [];
         if (Object.hasOwn(config.assets, locale))
           patches.push({
@@ -513,14 +518,17 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
         );
         return {
           type: 'project.applyPatch',
-          label: 'Remove voice-only locale',
+          label: t('localizationEditor.voiceLocales.commands.remove'),
           payload: patches,
           originSaveUnitId: SAVE_UNIT_IDS.localization,
           persistencePolicy: 'manual-save',
         };
       });
       setVoiceLocaleError(
-        result.ok ? null : (result.diagnostics[0]?.message ?? 'Voice-only locale edit failed.'),
+        result.ok
+          ? null
+          : (result.diagnostics[0]?.message ??
+              t('localizationEditor.voiceLocales.errors.editFailed')),
       );
     } finally {
       setVoiceLocaleBusy(false);
@@ -1766,14 +1774,13 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
               className="space-y-2 rounded border p-4"
               data-workbench-anchor="localization.audioLocales"
             >
-              <h3 className="font-medium">Voice-only locales</h3>
+              <h3 className="font-medium">{t('localizationEditor.voiceLocales.title')}</h3>
               <p className="text-xs text-muted-foreground">
-                Declare languages for localized audio without creating text translation targets.
-                Each requires an Audio Asset variant before validation can pass.
+                {t('localizationEditor.voiceLocales.description')}
               </p>
               <div className="flex items-end gap-2">
                 <Label className="flex-1">
-                  Voice-only locale
+                  {t('localizationEditor.voiceLocales.inputLabel')}
                   <Input
                     value={newVoiceLocale}
                     onChange={(event) => setNewVoiceLocale(event.target.value)}
@@ -1784,7 +1791,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                   disabled={voiceLocaleBusy || !newVoiceLocale.trim()}
                   onClick={() => void addVoiceLocale()}
                 >
-                  Add voice-only locale
+                  {t('localizationEditor.voiceLocales.addButton')}
                 </Button>
               </div>
               {(localization.audioLocales ?? []).map((locale) => (
@@ -1799,7 +1806,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                         setSurface('assets');
                       }}
                     >
-                      Audio variants
+                      {t('localizationEditor.voiceLocales.audioVariants')}
                     </Button>
                     <Button
                       variant="outline"
@@ -1809,12 +1816,12 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                       }
                       title={
                         Object.keys(localization.assets[locale] ?? {}).length > 0
-                          ? 'Remove localized Asset mappings first'
+                          ? t('localizationEditor.voiceLocales.removeMappingsFirst')
                           : undefined
                       }
                       onClick={() => void removeVoiceLocale(locale)}
                     >
-                      Remove {locale}
+                      {t('localizationEditor.voiceLocales.removeButton', { locale })}
                     </Button>
                   </div>
                 </div>

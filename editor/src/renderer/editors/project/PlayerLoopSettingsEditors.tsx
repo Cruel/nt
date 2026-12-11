@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { optionalProjectFieldCommand } from '@/commands/optional-project-field';
 import { ProjectFieldError, useProjectField } from '@/commands/use-project-field';
 import { Button } from '@/components/ui/button';
@@ -21,12 +22,14 @@ type Unlock = NonNullable<AuthoringProject['unlocks']>[string];
 type Bindings = NonNullable<AuthoringProject['inputActions']>[string];
 
 function NewDeclaration({
-  label,
+  idLabel,
+  addLabel,
   ids,
   validId = isValidEntityId,
   onAdd,
 }: {
-  label: string;
+  idLabel: string;
+  addLabel: string;
   ids: readonly string[];
   validId?: (id: string) => boolean;
   onAdd: (id: string) => void;
@@ -36,7 +39,7 @@ function NewDeclaration({
   return (
     <div className="flex items-end gap-2">
       <Label className="flex-1">
-        {label} ID
+        {idLabel}
         <Input value={id} onChange={(event) => setId(event.target.value)} />
       </Label>
       <Button
@@ -47,7 +50,7 @@ function NewDeclaration({
           setId('');
         }}
       >
-        Add {label}
+        {addLabel}
       </Button>
     </div>
   );
@@ -84,18 +87,24 @@ export function PlayerProfileSettingsEditor({
   project: AuthoringProject;
   tabId: string;
 }) {
+  const { t } = useTranslation('workspace');
   const profiles = useSettingsMap(
     tabId,
     '/profiles',
     project.profiles ?? { allowMultiple: true },
-    'Update Profile policy',
+    t('projectSettings.profiles.updatePolicyCommand'),
   );
-  const unlocks = useSettingsMap(tabId, '/unlocks', project.unlocks ?? {}, 'Edit Profile Unlocks');
+  const unlocks = useSettingsMap(
+    tabId,
+    '/unlocks',
+    project.unlocks ?? {},
+    t('projectSettings.profiles.editUnlocksCommand'),
+  );
   const properties = useSettingsMap(
     tabId,
     '/profileProperties',
     project.profileProperties ?? {},
-    'Edit Profile Properties',
+    t('projectSettings.profiles.editPropertiesCommand'),
   );
   const messageKeys = Object.values(project.localization.messages)
     .flatMap((message) => (message.kind === 'named' ? [message.key] : []))
@@ -108,7 +117,7 @@ export function PlayerProfileSettingsEditor({
     <div className="space-y-4" data-workbench-anchor="projectSettings.profiles">
       <Card>
         <CardHeader>
-          <CardTitle>Player Profiles</CardTitle>
+          <CardTitle>{t('projectSettings.profiles.title')}</CardTitle>
         </CardHeader>
         <CardContent>
           <label className="flex items-center gap-2">
@@ -116,18 +125,19 @@ export function PlayerProfileSettingsEditor({
               checked={profiles.value.allowMultiple}
               onCheckedChange={(allowMultiple) => profiles.change({ allowMultiple })}
             />
-            Allow multiple Player Profiles
+            {t('projectSettings.profiles.allowMultiple')}
           </label>
           <ProjectFieldError field={profiles.field} />
         </CardContent>
       </Card>
       <Card data-workbench-anchor="projectSettings.unlocks">
         <CardHeader>
-          <CardTitle>Unlocks</CardTitle>
+          <CardTitle>{t('projectSettings.profiles.unlocksTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <NewDeclaration
-            label="Unlock"
+            idLabel={t('projectSettings.profiles.unlockIdLabel')}
+            addLabel={t('projectSettings.profiles.addUnlock')}
             ids={Object.keys(unlocks.value)}
             onAdd={(id) => unlocks.change({ ...unlocks.value, [id]: { kind: 'custom' } })}
           />
@@ -140,11 +150,11 @@ export function PlayerProfileSettingsEditor({
                   size="sm"
                   onClick={() => unlocks.change(without(unlocks.value, id))}
                 >
-                  Remove {id}
+                  {t('projectSettings.profiles.removeEntry', { id })}
                 </Button>
               </div>
               <Label>
-                Category
+                {t('projectSettings.profiles.category')}
                 <select
                   className="w-full rounded border bg-background p-1"
                   value={unlock.kind}
@@ -159,7 +169,9 @@ export function PlayerProfileSettingsEditor({
               </Label>
               {(['title', 'description'] as const).map((key) => (
                 <Label key={key}>
-                  {key === 'title' ? 'Title Message' : 'Description Message'}
+                  {key === 'title'
+                    ? t('projectSettings.profiles.titleMessage')
+                    : t('projectSettings.profiles.descriptionMessage')}
                   <select
                     className="w-full rounded border bg-background p-1"
                     value={unlock[key]?.$message ?? ''}
@@ -169,9 +181,11 @@ export function PlayerProfileSettingsEditor({
                       })
                     }
                   >
-                    <option value="">None</option>
+                    <option value="">{t('projectSettings.profiles.none')}</option>
                     {unlock[key] && !messageKeys.includes(unlock[key].$message) && (
-                      <option value={unlock[key].$message}>{unlock[key].$message} (missing)</option>
+                      <option value={unlock[key].$message}>
+                        {t('projectSettings.profiles.missingOption', { id: unlock[key].$message })}
+                      </option>
                     )}
                     {messageKeys.map((message) => (
                       <option key={message}>{message}</option>
@@ -180,7 +194,7 @@ export function PlayerProfileSettingsEditor({
                 </Label>
               ))}
               <Label>
-                Asset
+                {t('projectSettings.profiles.asset')}
                 <select
                   className="w-full rounded border bg-background p-1"
                   value={unlock.asset?.$ref.id ?? ''}
@@ -192,9 +206,11 @@ export function PlayerProfileSettingsEditor({
                     })
                   }
                 >
-                  <option value="">None</option>
+                  <option value="">{t('projectSettings.profiles.none')}</option>
                   {unlock.asset && !project.assets[unlock.asset.$ref.id] && (
-                    <option value={unlock.asset.$ref.id}>{unlock.asset.$ref.id} (missing)</option>
+                    <option value={unlock.asset.$ref.id}>
+                      {t('projectSettings.profiles.missingOption', { id: unlock.asset.$ref.id })}
+                    </option>
                   )}
                   {Object.entries(project.assets).map(([assetId, asset]) => (
                     <option key={assetId} value={assetId}>
@@ -210,11 +226,12 @@ export function PlayerProfileSettingsEditor({
       </Card>
       <Card data-workbench-anchor="projectSettings.profileProperties">
         <CardHeader>
-          <CardTitle>Profile Properties</CardTitle>
+          <CardTitle>{t('projectSettings.profiles.propertiesTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <NewDeclaration
-            label="Property"
+            idLabel={t('projectSettings.profiles.propertyIdLabel')}
+            addLabel={t('projectSettings.profiles.addProperty')}
             ids={Object.keys(properties.value)}
             onAdd={(id) =>
               properties.change({ ...properties.value, [id]: defaultStateShape('boolean', true) })
@@ -232,7 +249,7 @@ export function PlayerProfileSettingsEditor({
                     properties.change(without(properties.value, id));
                   }}
                 >
-                  Remove {id}
+                  {t('projectSettings.profiles.removeEntry', { id })}
                 </Button>
               </div>
               <StateShapeFields
@@ -261,11 +278,12 @@ export function InputActionSettingsEditor({
   project: AuthoringProject;
   tabId: string;
 }) {
+  const { t } = useTranslation('workspace');
   const actions = useSettingsMap(
     tabId,
     '/inputActions',
     project.inputActions ?? {},
-    'Edit custom Input Actions',
+    t('projectSettings.inputActions.editCommand'),
   );
   const update = (id: string, device: keyof Bindings, slot: number, key: string) => {
     const bindings = actions.value[id]!;
@@ -277,11 +295,12 @@ export function InputActionSettingsEditor({
   return (
     <Card data-workbench-anchor="projectSettings.inputActions">
       <CardHeader>
-        <CardTitle>Custom Input Actions</CardTitle>
+        <CardTitle>{t('projectSettings.inputActions.title')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         <NewDeclaration
-          label="Action"
+          idLabel={t('projectSettings.inputActions.actionIdLabel')}
+          addLabel={t('projectSettings.inputActions.addAction')}
           ids={Object.keys(actions.value)}
           validId={isValidLayoutContractId}
           onAdd={(id) => actions.change({ ...actions.value, [id]: {} })}
@@ -295,21 +314,23 @@ export function InputActionSettingsEditor({
                 size="sm"
                 onClick={() => actions.change(without(actions.value, id))}
               >
-                Remove {id}
+                {t('projectSettings.inputActions.removeEntry', { id })}
               </Button>
             </div>
             {(['keyboard', 'gamepad'] as const).map((device) => (
               <div key={device} className="grid grid-cols-2 gap-2">
                 {[0, 1].map((slot) => (
                   <Label key={slot}>
-                    {device === 'keyboard' ? 'Keyboard' : 'Gamepad'} binding {slot + 1}
+                    {device === 'keyboard'
+                      ? t('projectSettings.inputActions.keyboardBinding', { slot: slot + 1 })
+                      : t('projectSettings.inputActions.gamepadBinding', { slot: slot + 1 })}
                     <select
                       className="w-full rounded border bg-background p-1"
                       value={bindings[device]?.[slot] ?? ''}
                       disabled={slot === 1 && !bindings[device]?.[0]}
                       onChange={(event) => update(id, device, slot, event.target.value)}
                     >
-                      <option value="">None</option>
+                      <option value="">{t('projectSettings.inputActions.none')}</option>
                       {(device === 'keyboard' ? keyboardKeys : gamepadKeys).map((key) => (
                         <option
                           key={key}
@@ -339,8 +360,9 @@ export function DialogueMetadataSettingsEditor({
   project: AuthoringProject;
   tabId: string;
 }) {
+  const { t } = useTranslation('workspace');
   const path = '/settings/dialogueLineMetaShape';
-  const label = 'Edit Dialogue line metadata State Shape';
+  const label = t('projectSettings.dialogueMetadata.editCommand');
   const field = useProjectField({
     tabId,
     saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
@@ -358,7 +380,7 @@ export function DialogueMetadataSettingsEditor({
   return (
     <Card data-workbench-anchor="projectSettings.dialogueLineMetaShape">
       <CardHeader>
-        <CardTitle>Dialogue line metadata</CardTitle>
+        <CardTitle>{t('projectSettings.dialogueMetadata.title')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
         <label className="flex items-center gap-2">
@@ -369,7 +391,7 @@ export function DialogueMetadataSettingsEditor({
               change(enabled ? defaultStateShape('object') : null);
             }}
           />
-          Declare Dialogue line metadata State Shape
+          {t('projectSettings.dialogueMetadata.declareSwitch')}
         </label>
         {shape && <StateShapeFields path={path} value={shape} fixedObject onChange={change} />}
         <ProjectFieldError field={field} />

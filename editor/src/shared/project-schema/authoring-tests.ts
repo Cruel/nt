@@ -87,6 +87,13 @@ export const testSeenTargetSchema = z.union([
     })
     .strict(),
   z
+    .object({
+      kind: z.literal('dialogue-choice'),
+      recordId: entityIdSchema,
+      seenKey: z.string().min(1),
+    })
+    .strict(),
+  z
     .object({ kind: z.literal('scene-text'), recordId: entityIdSchema, itemId: entityIdSchema })
     .strict(),
   z
@@ -98,6 +105,13 @@ export const testSeenTargetSchema = z.union([
       recordId: entityIdSchema,
       stepId: entityIdSchema,
       optionId: entityIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('scene-choice'),
+      recordId: entityIdSchema,
+      seenKey: z.string().min(1),
     })
     .strict(),
 ]);
@@ -615,8 +629,10 @@ function validateSeenTarget(
         (event) =>
           event.type === 'choice' &&
           event.enabled &&
-          event.id === target.stepId &&
-          event.options.some((option) => option.id === target.optionId && tracked(option)),
+          ('seenKey' in target
+            ? event.options.some((option) => tracked(option) && option.seenKey === target.seenKey)
+            : event.id === target.stepId &&
+              event.options.some((option) => option.id === target.optionId && tracked(option))),
       );
   }
   if (!found)

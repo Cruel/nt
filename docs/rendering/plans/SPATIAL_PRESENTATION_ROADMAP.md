@@ -1,27 +1,29 @@
-# Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
+# Spatial Presentation Runtime & Authoring Roadmap
 
 **Status:** Active — Phases 1–4, the Room–Stage milestone, and Phase 5A are all accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`; ADR `0005` is accepted. Phase 3 (`#718`, `#719`–`#725`, `#741`) is accepted on 2026-12-10 with native Fixture D, live portrait semantic replay (`af041e86e`), 15/15 WebGL2/WASM preview pixel parity (`24cff9921`), and CI Web/Android/Editor builds (`48525815672`) recorded in its [certification ledger](../../architecture/certifications/spatial-phase3-certification.md); ADR `0007` is accepted. Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`#727`, `#728`–`#736`) is accepted at implementation revision `c48bbc6de` with its [certification ledger](../../architecture/certifications/room-stage-certification.md) and ADR `0008` accepted. Phase 4 (`#748`, `#749`–`#756`, ADR `0010` accepted) is accepted at implementation revision `8e3519b0c` under the [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md) (`#757` closed as unnecessary). Phase 5A (`#758`, `#759`–`#767`) is accepted at certified implementation `68903b2b9` on 2026-12-11; its [V2 certification ledger](../../architecture/certifications/spatial-phase5a-certification.md) records all six witnesses, 1,910/1,910 native registrations, 44/44 Feature Lab Tests, Editor/Web qualification and matched rendering/history gates; ADR `0011` is accepted. Phase 5B and 5C remain separate convergence boundaries.
-**Last updated:** 2026-12-11 (Phase 5A V2 accepted; Phase 5B and 5C remain separate).
+**Last updated:** 2026-12-11 (3D model/animation work organized into four focused specs, with explicit grilling and implementation dependencies; Phase 5A V2 accepted).
 
 **Integration branch:** `refactor/spatial-presentation` is the long-lived base for the entire roadmap, including subsequent phases and the 3D track. Base implementation work on it and integrate independently green slices back into it. Phase acceptance closes the corresponding tracker issues and records the certified revision on this branch; it does not automatically merge the refactor into `master`. Keep `master` stable; promotion of the refactor to `master` requires a separate explicit decision.
 
 ## Purpose & How to Use This Roadmap Across Sessions
 
-This document is the durable multi-phase handoff for NovelTea's transition to a unified spatial presentation runtime, expressive motion/typography stack, programmable stages, native editor viewport, and opt-in 3D capabilities.
+This document is the durable development handoff for NovelTea's transition to a unified spatial presentation runtime, expressive motion/typography stack, programmable stages, native editor viewport, and opt-in 3D capabilities.
 
-It exists so that each future phase (**Phase 2**, **Phase 3**, **Phase 4**, **Phase 5**, and the parallel **3D Track**) can be grilled, specified, and ticketed in a **fresh conversation** with complete product context, settled architectural invariants, exact Phase 1+ code seams, and concrete open design questions — without relying on prior chat history.
+It exists so that each upcoming spec can be grilled, specified, and ticketed in a **fresh conversation** with complete product context, settled architectural invariants, existing code seams, and concrete open design questions — without relying on prior chat history.
 
-### Starting a Fresh Session for a Future Phase
+**Planning vocabulary:** A **track** groups related development directions; a **spec** is one cohesive grilling/specification and delivery boundary with its own implementation tickets and V2 certification owner; a **ticket** is an independently verifiable implementation slice (normally V1). Dependencies, not numbering, determine readiness. Retain historical Phase 1–5 labels and references for existing issues, ADRs and certification evidence, but organize new work into named specs rather than additional numbered phases. The 3D track uses spec identifiers 3DA–3DD; these are roadmap labels, not GitHub issue numbers.
 
-When starting `grill-with-docs` for any future phase after its prerequisite phase closes, point the agent at:
+### Starting a Fresh Session for an Upcoming Spec
 
-1. This file (`docs/rendering/plans/SPATIAL_PRESENTATION_ROADMAP.md`) — overall vision, phase boundaries, seams, and that phase's pre-grilling decision frontier.
+When starting `grill-with-docs` for a spec whose design prerequisites are satisfied, point the agent at:
+
+1. This file (`docs/rendering/plans/SPATIAL_PRESENTATION_ROADMAP.md`) — overall vision, spec boundaries, dependencies, seams, and the relevant pre-grilling decision frontier.
 2. `CONTEXT.md` — canonical domain glossary.
 3. `docs/adr/0003-spatial-presentation-runtime.md` — unified `Stage` / `Stage Node` architecture, identity, state/invariance, and Feature Contract vs. Feature Module invariants.
 4. `docs/adr/0004-native-editor-viewport-authority.md` — native `FocusedPreviewPresenter`, `NOVELTEA_ENABLE_EDITOR_VIEWPORT`, speculative viewport drag transactions, and `CommandBus` / `Ctrl+Z` authority.
 5. `docs/architecture/SPATIAL_STAGE_CONTRACTS.md` — implemented backend-neutral spatial contracts, math, `flatten`, `FeatureContractGraph`, and Room lowering status.
 6. `docs/rendering/OVERVIEW.md` — implemented `RenderHost`, `RenderPassContext`, `RenderSurface` pool, and rendering contracts.
-7. Phase-specific existing docs as noted under each phase below (e.g., `docs/rendering/ANIMATION_AND_TWEENING.md`, `docs/rendering/TEXT_IMPLEMENTATION.md`, `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md`).
+7. Spec-specific existing docs as noted below (e.g., `docs/rendering/ANIMATION_AND_TWEENING.md`, `docs/rendering/TEXT_IMPLEMENTATION.md`, `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md`).
 
 Then run the standard loop: **`grill-with-docs` → `to-spec` → `to-tickets` → implement continuously green → update this roadmap with reality-driven adjustments → close parent spec**.
 
@@ -65,7 +67,7 @@ These constraints are non-negotiable across Phases 1–5 and the 3D Track (unles
 
 ---
 
-## Multi-Phase Overview & Dependency Map
+## Roadmap Overview & Dependency Map
 
 ```mermaid
 flowchart LR
@@ -75,7 +77,7 @@ flowchart LR
 
     P1["<b>Phase 1 — ACCEPTED (#652)</b><br/>Unified Stage / Stage Node Runtime<br/>Native Editor Viewport (#653–#662)<br/>Correctness + certification (#663–#664)"]:::done
 
-    CLEANUP["<b>Post-Phase-1 Cleanup (#665–#666)</b><br/>bgfx submission / surface execution<br/>Stage feature realization"]:::next
+    CLEANUP["<b>Post-Phase-1 Cleanup — CLOSED (#665–#666)</b><br/>bgfx submission / surface execution<br/>Stage feature realization"]:::done
 
     P2["<b>Phase 2 — ACCEPTED (#677/#687)</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Native Room cutover / WebGL2 deletion"]:::done
 
@@ -85,7 +87,14 @@ flowchart LR
 
     P4["<b>Phase 4 — ACCEPTED (#748/#756)</b><br/>Stage Controller · DesiredMountedStage<br/>Modal Stage Activity · Mock Outcomes<br/>CPU Spatial Clickability (#749–#756)"]:::done
 
-    T3D["<b>3D & Rich-Media Track — PARALLEL AFTER CLEANUP</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>3D AudioSource · Spine / Live2D Modules"]:::next
+    subgraph T3D["3D & Rich-Media Track — model specs"]
+        D3A["<b>3DA — READY FOR GRILLING</b><br/>Model Foundation · Static glTF · Node Animation"]:::next
+        D3B["<b>3DB — Lighting & Materials</b><br/>Lights · Stylized Shading · Shadows"]:::next
+        D3C["<b>3DC — Animated Models</b><br/>Skinning · Morphs · Playback"]:::next
+        D3D["<b>3DD — Humanoid Characters</b><br/>VRM/VRMA · Gaze · Spring Bones · IK"]:::next
+        D3A --> D3B --> D3D
+        D3A --> D3C --> D3D
+    end
 
     P5A["<b>Phase 5A — ACCEPTED (#758/#767)</b><br/>Player Profiles · Settings V1 · Input Actions<br/>Rollback · Auto/Skip/Hide · Dialogue Window"]:::done
 
@@ -96,11 +105,10 @@ flowchart LR
     P1 --> CLEANUP --> P2 --> P3 --> RS --> P4
     P4 --> P5A --> P5C
     P4 --> P5B --> P5C
-    CLEANUP -.-> T3D
-    T3D -.-> P5C
+    CLEANUP --> D3A
 ```
 
-| Phase | Tracking | Prerequisite | Core Focus | Primary Exit Proof |
+| Spec / historical phase | Tracking | Prerequisite | Core Focus | Primary Exit Proof |
 |---|---|---|---|---|
 | **Phase 1** | `Cruel/nt#652` (`#653`–`#664`) | None *(accepted)* | Unified `Stage`/`Stage Node` runtime, `RenderHost`, `2D Canvas` (`zpos`/`zzoom`/`flatten`), `3D World` tracer bullet + diegetic `LayoutSurface`, `sc2:` save cutover, `ViewportEditOverlay`, internal Lua probe, zero legacy 5-family runtime. | Unchanged `feature-lab` 100% green, YAML-authored Fixtures A & B with rendered-pixel assertions, 2D perf parity vs. `#653` baseline (`docs/architecture/certifications/spatial-reference-fixtures.md`), legacy 5-family runtime deleted; final review fixes and certification complete. |
 | **Post-Phase-1 cleanup** | `#665` → `#666` | Phase 1 certified on the integration branch and closed (`#652`) | Deepen bgfx geometry submission/surface execution/composition, then Stage feature realization with one publication authority. | Reduced coupling, preserved ownership and interfaces, pixel/performance parity and six-library policy. |
@@ -108,14 +116,17 @@ flowchart LR
 | **Phase 3** | `Cruel/nt#718` (`#719`–`#725`, `#741`), accepted | Phase 2 (`#687`) & Linux CLI rendering (`#716`); `#724` also gated by `#715` | Single-file `typography.yaml` (`Font Family` & `Text Style`), hybrid `R8` subpixel-X grayscale + FreeType SDF atlas, 5-attribute per-glyph `active-text` shaders, atomic BBCode v1, Stage `Text` attachment. | Rendered-pixel Reference Fixture D across Latin/CJK/RTL, Stage `Text` in `2D Canvas` and `3D World`, migrated `feature-lab` 100% green, font-coverage CLI validation & `noveltea render text-style`, 15/15 WebGL2/WASM preview pixel parity, ADR `0007` accepted. |
 | **Room–Stage Milestone** | `Cruel/nt#727` (`#728`–`#736`), accepted | Phase 3 certification (`#725`, which includes `#715` & `#716`) | Inline Room Stage shortcut & atomic legacy Room spatial retirement, Stage `continuity: room-local \| continuous` + `ContinuousStagePresentationOwner`, Stage-wide presence + three-state `Reachability`, decoupled Character appearances, layered pure `resolve` hooks, `ShaderRole::Transition` + `CameraBlend`/`CameraTrack`, unified 2D/3D `Input Region` masks (`hitTolerance` + `HotspotOverlay`), unified 2D/3D `Drop Surface`s, `RoomEditor`/`StageEditor`/`Hotspot Focus` cutover. | Rendered-pixel Reference Fixture E across inline 2D & continuous multi-Room 2.5D/3D sets, migrated `feature-lab` 100% green, `#653` 2D perf parity, `#684` legacy parity backlog retired, ADR `0008` accepted. |
 | **Phase 4** | `Cruel/nt#748` (`#749`–`#756`), accepted | `#736` (accepted; gate satisfied) | Mount-owned Lua `Stage Controller` (isolated presentation-side `ScriptRuntime`, split Ambient batched vs. Activity read-only authority, bounded `spawn_*` + disposable SFX), Session-wide `DesiredMountedStage` overlays, single-owner viewport-mounted modal `Stage Activity` (`run-stage-activity`, pre-entry checkpoint, `CausalBarrier`), headless `stage-activity-outcome` mocks, three-state CPU spatial clickability verification + test-run warnings, Neutral/Play/Paused Preview & Editor Workbench. | Permanent Reference Fixture F (3D corner compass, modal 3D/2D `Stage Activity` live + Replay + Rollback + mock parity, three-state clickability + fault quarantine), six-axis invariance, `feature-lab` 100% green, `#653` `--check-phase4-gates` parity, ADR `0010` accepted. |
-| **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, 3D positional `AudioSource` attachment, bgfx particles, additive `Stage Node` primitives (`BlendMode`, `AlphaMask`/clipping, `ColorMatrix`/blur), 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
+| **3DA — Model Foundation** | TBD *(ready for grilling)* | Phase 1 (`#652`) and cleanup `#665`–`#666` (closed); no Phase 5 completion gate | Static glTF Model Assets, model-local transforms and rigid animation, native CLI and editor tooling. | Static and articulated prop witnesses; asset admission, lifetime, deterministic playback and native/Web preview parity. |
+| **3DB — Lighting & Materials** | TBD *(later grilling)* | Stable, substantially implemented 3DA geometry/material contracts | Lights, stylized materials, bounded glTF shading and optional shadows. | Representative lit scene witnesses, render pass correctness, platform and 2D parity. |
+| **3DC — Animated Models** | TBD *(later grilling)* | Stable, substantially implemented 3DA hierarchy/animation contracts | Skinning, morph targets, playback/blending and Character Presentation Profiles. | Animated model and expression witnesses, six-axis invariance and bounded resource cost. |
+| **3DD — Humanoid Characters** | TBD *(later grilling)* | Stable, substantially implemented 3DB/3DC contracts | VRM/VRMA, retargeting, MToon, gaze, spring bones, IK and advanced character motion. | Representative humanoid assets, explicit extension coverage and animation/character integration witnesses. |
 | **Phase 5A** | `Cruel/nt#758` (`#759`–`#767`), accepted | Phase 4 (`#756`, accepted) | Multi-profile `Player Profile` isolation & typed `PlayerProfileState`, atomic `RuntimeUserSettings` V1 expansion (5 audio bus volumes, playback prefs, purpose-aware `voiceLocale`, override-only `Input Action`s), bounded in-memory `Rollback`/`Rollforward` + `Quicksave`, `Hide UI`/`Auto-Advance`/`Skip` (`[pause lock]` seen/unseen), dedicated `SystemLayoutRole::Dialogue` & retained `Dialogue Window`, Android/mobile gestures, Editor workbench & headless CLI tests. | V2 gate `#767`: cross-feature witness matrix (Profile switch × pending saves, repeated-line Rollback × completed `Stage Activity`, mixed localized/Lua `Dialogue Window`, active voice + input arbitration), migrated `feature-lab` 100% green, Web/WASM smoke, `#653` 2D parity + long-history witness, ADR `0011` accepted. |
 | **Phase 5B** | `Cruel/nt#768` (`#769`–`#776`) | Phase 4 (`#756`, accepted); Wave 2 `#771`/`#772` also gated on `#761` (`#766` already closed) | Owner-scoped `Audio Filter` DSP (`HPF → LPF → Reverb`, parallel wet-to-wet order crossfade, deterministic Freeverb, isolated `UiSound`), orthogonal smooth bus ducking (`0 → 1` / `1 → 0`), continuous streamed `audioLoop` + `startMs` + generation-tagged `Disposable` `audio.seek` + `128 MiB` PCM-budgeted Electron waveform scrubber, unified speaker-attributed `Speech Signal` (`auto \| voice \| text`) for `CharacterAutomaticSpeaking` & `speech-reactive` `Reactive Driver`. | V2 gate `#776`: minimal synthetic joint 6-axis fixture (pinning integrated Phase 5A `#763` Rollback × 5B DSP/loop reconstruction), audio-enabled idle-DSP probe + matched `#653` 2D parity, extended Web/WASM smoke, migrated `feature-lab` 100% green, ADR `0012` accepted. |
 | **Phase 5C** | TBD *(grill after 5A & 5B schemas land)* | Phases 5A & 5B | Canonical normalized sparse Dialogue/Scene YAML shorthands (shared by CLI, `noveltea format`, and Editor), inline `[icon]` in `ActiveText` / BBCode v1 (`TextEngine` + `FeatureContractGraph`), `feature-lab` & Agent Kit alignment. | Permanent **Reference Fixture G** exercising the complete commercial VN loop (5A + 5B + `[icon]`) authored in canonical sparse YAML, plus format round-trip and `#653` 2D parity verification. |
 
 ---
 
-## Detailed Phase Plans & Pre-Grilling Frontiers
+## Detailed Plans & Pre-Grilling Frontiers
 
 **Inter-phase CLI rendering initiative:** Complete [#707 and the Linux CLI rendering plan](CLI_RENDERING_PLAN.md) (`#716` Linux production qualification) after Phase 2 certification (`#687`) and before Phase 3 implementation (`#719`, `#720`). Phase 3 grilling/specification may overlap. `#715` (native editor focused-preparation migration, blocked by `#716`) gates Phase 3's Electron Typography & Stage Text editor ticket (`#724`), while `#717` (Windows/macOS rendering) remains an independent follow-up. New Feature Contracts and Feature Modules extend canonical focused preparation/realization and relevant focused-render witnesses, not CLI-specific traversal. Phase 4 defines static controller semantics. Preserve historical Phase 1/2 certification evidence.
 
@@ -278,20 +289,60 @@ flowchart LR
 
 ---
 
-### Parallel 3D & Rich-Media Track (Can Proceed Independently After Phase 1 Closure and Cleanup `#665`–`#666`)
+### Parallel 3D & Rich-Media Track (Specs 3DA–3DD)
 
 **Primary Goals:**
 Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly through Phase 1's `RenderHost`, `FeatureContractGraph`, and `compiledFeatures` seams — without ever bloating core presentation or 2D-only projects.
 
-**Planned Scope (Best Split Into Focused Specs When Prioritized):**
-- **`.glb` / `.gltf` 2.0 Model Asset Pipeline & `Model` Feature Module:**
-  - Native asset import/validation/packaging of static (and later skeletal) glTF 2.0 binary `.glb` assets into `AssetManager` + `FeatureContractGraph` (`compiledFeatures` gating via `spatial-3d` / `model-3d`).
-  - GPU vertex/index/material preparation through `RenderHost` with full `MandatoryAssetGate` and `AssetLease<T>` safety.
-- **Modular `CharacterPresentationProfile` Realization Backends:**
-  - `model-3d` (skeletal 3D character poses/expressions/animations), Spine, and Live2D realizations plugged in as optional engine-layer Feature Modules underneath the existing semantic `Character` model.
-- **2.5D/3D `Light` Attachments & Shadow Passes:**
-  - `Light` attachment on `Stage Node` (ambient/hemisphere, directional, point, spot) inheriting node transforms.
-  - Stylized VN-appropriate lighting (cel/toon, rim light, simple Lambert/Blinn-Phong or minimal glTF shading) plus optional shadow-map `Render Surface` passes scheduled through `RenderHost`'s acyclic pass DAG.
+**Scheduling:** Phase 1 and cleanup `#665`–`#666` are closed; Phase 4 is accepted. Grilling, specification and independently green implementation of the 3D model track may begin now, concurrently with Phase 5A–5C. Neither track is a blanket prerequisite of the other. Phase 5C's Fixture G remains a commercial VN-loop fixture, not a 3D-track certification gate. Coordinate changes to shared authoring schemas, compiled-project wire, Feature Contracts, asset residency, preview protocols, Save Contracts and Feature Lab; rebase or serialize overlapping atomic cutovers rather than maintain parallel schema versions.
+
+**Grilling order and delivery boundaries:** Grill **3DA only now**. Consider 3DB–3DD requirements as forward design constraints, not detailed implementation commitments or tickets. Each spec has a separate parent issue, implementation ticket set and V2 certification owner. Begin 3DB and 3DC grilling once their relevant 3DA contracts are stable and exercised in a substantial implementation (not necessarily after 3DA's final V2 gate). Their implementation can overlap on independently green integrated foundations; identify any remaining upstream acceptance dependencies in their tickets. Begin 3DD grilling when relevant 3DB/3DC material, skinning and expression contracts are similarly proven. Do not require full lighting to implement general skeletal animation. No 3D spec is a blanket prerequisite for Phase 5 or vice versa.
+
+#### Spec 3DA — Model Foundation
+
+**Status:** Grilling in progress — round 1 foundational decisions accepted; animation backend evaluation and remaining design frontier open.
+
+- Static glTF 2.0 Model Assets (`.glb` preferred, `.gltf` with resolved dependencies): native import, validation, packaging, typed asset identity, model-local hierarchies, triangle geometry, bounds, UVs/normals/colors, textures, multiple primitives/materials and an unlit baseline.
+- GPU vertex/index/material preparation through `RenderHost`; `AssetManager`, `FeatureContractGraph`, `compiledFeatures`, `MandatoryAssetGate` and `AssetLease<T>` integration. Share persistent geometry between occurrences; preserve 2D-only feature gating.
+- Model-local node transforms and rigid animation: named targets, independently movable parts, transform overrides, glTF TRS clips, playback/seek/loop policy, Motion Track and Stage Controller interaction, explicit gameplay Input Regions. Model-local nodes are not implicitly Stage Nodes; grill addressing and ownership.
+- Native CLI inspection, validation and render feedback; editor placement, bounds and selection. See [Model format research](MODEL_FORMAT_RESEARCH.md) for open-format/AI-authoring rationale and candidate tooling. External procedural scripts and generative 3D exporters are authoring workflows, not player dependencies.
+- Forward constraints: material and vertex contracts suitable for future lighting, skinning and morphs; stable target identity and clip/time ownership suitable for later animation. Avoid speculative runtime implementations of those later features.
+
+**Accepted foundational decisions (3DA grilling, round 1):**
+- Separate `Model` attachment and typed Model Asset; retain primitive `Mesh`. Model Nodes remain model-local, independently addressable within a Model Occurrence, not implicit Stage Nodes.
+- Prefer self-contained GLB as packaged model source; editable Projects may use glTF with bounded local dependencies resolved by native compilation/packaging. No new public proprietary mesh format. External authoring sources use existing Asset attachments.
+- Accept conventional glTF materials with a diagnosed unlit fallback; base color, texture, vertex colors, alpha modes, double-sidedness, UVs and sampling are in scope. Preserve relevant source data for subsequent lighting support.
+- Compiler-derived `model-3d` implies `spatial-3d`; primitive-only 3D and ordinary 2D players need not include model processing. Native graphics-free authoring inspection/validation is available regardless of player feature closure.
+- Evaluate cgltf as the bounded parser under dependency policy. Keep gameplay Input Regions explicit; imported geometry does not automatically become gameplay picking or collision.
+- Reject unsupported structural/deformation capabilities; material fallback is explicitly diagnosed. Rigid TRS is in scope; supported feature matrix will be finalized after considering animation backend capabilities.
+- Maintainer requests evaluation of Ozz Animation for advanced animation behind a replaceable NovelTea-owned boundary. See [animation backend research](MODEL_FORMAT_RESEARCH.md#animation-evaluation-ozz-animation). Its inclusion in 3DA versus later specs, prepared-data strategy and exact capability scope remain open decisions, not dependency admission.
+
+#### Spec 3DB — Lighting & Materials
+
+**Grill after:** 3DA's geometry and material contracts are substantially implemented.
+
+- `Light` attachment on `Stage Node` (ambient/hemisphere, directional, point, spot) inheriting node transforms.
+- Normal-aware rendering, stylized VN-appropriate cel/toon and rim lighting, simple Lambert/Blinn-Phong or bounded glTF metallic-roughness shading; decide PBR subset, normal maps and emissive support.
+- Optional shadow-map `Render Surface` passes through `RenderHost`'s acyclic pass DAG; light/frustum editor gizmos.
+
+#### Spec 3DC — Animated Models
+
+**Grill after:** 3DA's model hierarchy, target addressing and clip/time contracts are substantially implemented. May proceed in parallel with 3DB.
+
+- glTF skins, joints, inverse bind matrices, vertex weights, named clips, deterministic sampling, playback and basic animation blending.
+- Morph targets, animated morph weights, facial expression bindings and mouth-shape controls; define composition with skinning.
+- Integrate `model-3d` realization under existing semantic `CharacterPresentationProfile`s. Automatic speech-driven expressions should use Phase 5B's unified Speech Signal once available, not introduce a competing system; basic morph support is independent of Phase 5.
+
+#### Spec 3DD — Humanoid Characters
+
+**Grill after:** Relevant 3DB and 3DC contracts are substantially implemented.
+
+- VRM 1.0 humanoid mappings, standardized expressions, gaze, avatar metadata, MToon shading and VRMA retargeted animation using the common glTF pipeline, not a separate renderer.
+- VRM spring bones, bounded IK, advanced animation blending/layering and higher-level motion controls; define deterministic versus disposable simulation, replay, rollback and scrub behavior.
+- Specify supported extension subsets and admission diagnostics; do not claim full VRM conformance for partial implementation. Pull basic crossfades into earlier specs where their acceptance requires them.
+
+**Other Rich-Media Work (separate specs when prioritized):**
+- **Spine and Live2D Character Presentation Backends:** Optional engine-layer Feature Modules underneath the existing semantic `Character` model, separate from the four glTF/model specs.
 - **Particle Feature Module (bgfx):**
   - Declarative particle emitter attachment on `Stage Node` (2D and 3D rain, snow, petals, dust motes, embers) using transient GPU buffers and strictly `Disposable` simulation state (resetting cleanly on Load/Rollback, snapping neutrally on scrub).
 - **3D Positional `AudioSource` Attachment & Spatial Audio Binding:**
@@ -307,7 +358,7 @@ Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly t
 - `apps/editor_preview/viewport_edit_overlay.{hpp,cpp}` and `viewport_edit_bridge.cpp` (`#661`).
 
 **Pre-Grilling Decision Frontier for the 3D Track:**
-1. **Priority order:** Which slice delivers the highest immediate VN diorama value first — static `.glb` room props/environments, stylized `Light`s + shadows, bgfx particles, or skeletal `model-3d` / Spine / Live2D characters? The required Feature Module cleanup is tracked separately by `#665`–`#666`.
+1. **Spec boundaries and parallelism:** Start with 3DA only, then 3DB and 3DC when their relevant 3DA contracts are proven, then 3DD. Decide separately where independent particles, positional audio, Spine/Live2D and free-roam helpers enter the schedule; coordinate positional audio with Phase 5B's audio contracts when applicable. The Feature Module cleanup `#665`–`#666` is closed.
 2. **Shading model & `Mesh::material`:** Unlit + stylized cel/rim lighting vs. a bounded glTF metallic-roughness PBR subset (activating `core::Mesh::material` / `engine-3d` Material role and managing shader variant/compile-time budget across Linux, Web/GLES, and Android).
 3. **Feature gating granularity:** Keep everything under `spatial-3d` or split heavier optional runtimes (`spine`, `live2d`, `model-3d-skeletal`) into separate `compiledFeatures` flags so player templates stay lean?
 4. **Asset size, diegetic surfaces & mobile/Web budgets:** Texture/mesh compression, glTF subset validation (rejected extensions), authored logical dimensions for diegetic `LayoutSurface`s, and memory-residency budgets on Web and Android.

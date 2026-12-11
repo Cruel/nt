@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
@@ -14,22 +15,23 @@ export function SeenTrackingFields({
   value: SeenTrackingData;
   onChange: (patch: SeenTrackingData) => void;
 }) {
+  const { t } = useTranslation('workspace');
   return (
     <div className="grid gap-2">
       <Label>
-        Seen tracking
+        {t('seenTracking.label')}
         <Select
           value={value.seenTracking ?? 'normal'}
           onValueChange={(tracking) =>
             onChange({ seenTracking: tracking === 'never' ? 'never' : 'normal' })
           }
         >
-          <SelectItem value="normal">Track seen content</SelectItem>
-          <SelectItem value="never">Never track</SelectItem>
+          <SelectItem value="normal">{t('seenTracking.trackNormal')}</SelectItem>
+          <SelectItem value="never">{t('seenTracking.neverTrack')}</SelectItem>
         </Select>
       </Label>
       <Label>
-        Seen key (optional)
+        {t('seenTracking.keyLabel')}
         <Input
           value={value.seenKey ?? ''}
           onChange={(event) => onChange({ seenKey: event.currentTarget.value || undefined })}

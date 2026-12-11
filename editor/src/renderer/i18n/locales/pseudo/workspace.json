@@ -548,7 +548,10 @@
       "empty": "⟦No Visuals match your search.⟧"
     }
   },
-  "rmluiDebugger": { "title": "⟦RmlUi Debugger⟧", "context": "⟦Inspected context⟧" },
+  "rmluiDebugger": {
+    "title": "⟦RmlUi Debugger⟧",
+    "context": "⟦Inspected context⟧"
+  },
   "debugReport": {
     "export": "⟦Export Debug Report⟧",
     "exporting": "⟦Exporting Debug Report…⟧"
@@ -992,6 +995,27 @@
       "localeExists": "⟦{{locale}} already exists.⟧",
       "invalidSemanticKey": "⟦Enter a valid semantic key.⟧",
       "semanticKeyExists": "⟦{{key}} already exists.⟧"
+    },
+    "voiceLocales": {
+      "title": "⟦Voice-only locales⟧",
+      "description": "⟦Declare languages for localized audio without creating text translation targets. Each requires an Audio Asset variant before validation can pass.⟧",
+      "inputLabel": "⟦Voice-only locale⟧",
+      "addButton": "⟦Add voice-only locale⟧",
+      "audioVariants": "⟦Audio variants⟧",
+      "removeButton": "⟦Remove {{locale}}⟧",
+      "removeMappingsFirst": "⟦Remove localized Asset mappings first⟧",
+      "commands": {
+        "add": "⟦Declare voice-only locale⟧",
+        "remove": "⟦Remove voice-only locale⟧"
+      },
+      "errors": {
+        "invalidOrDuplicate": "⟦Enter a unique BCP 47 locale that is not a text locale.⟧",
+        "noProject": "⟦No Project is open.⟧",
+        "alreadyDeclared": "⟦The locale is already declared.⟧",
+        "notDeclared": "⟦The locale is no longer declared.⟧",
+        "removeMappingsFirst": "⟦Remove localized Asset mappings first.⟧",
+        "editFailed": "⟦Voice-only locale edit failed.⟧"
+      }
     }
   },
   "localizationPreviewLocale": {
@@ -1065,7 +1089,9 @@
       "historyGap": "⟦Earlier profiler history was discarded.⟧",
       "error": "⟦Asset profiler data is unavailable.⟧"
     },
-    "actions": { "openPlay": "⟦Open Play⟧" },
+    "actions": {
+      "openPlay": "⟦Open Play⟧"
+    },
     "prediction": {
       "liveTitle": "⟦Live runtime plan⟧",
       "staticTitle": "⟦Static prediction structure⟧",
@@ -1112,7 +1138,10 @@
         "expected-next": "⟦Expected next⟧",
         "possible-next": "⟦Possible next⟧"
       },
-      "costEstimateKinds": { "metadata": "⟦metadata⟧", "conservative": "⟦conservative⟧" },
+      "costEstimateKinds": {
+        "metadata": "⟦metadata⟧",
+        "conservative": "⟦conservative⟧"
+      },
       "targetKinds": {
         "asset": "⟦Asset⟧",
         "scene": "⟦Scene⟧",
@@ -1126,7 +1155,10 @@
         "prospective-room-entry": "⟦Prospective Room entry⟧",
         "resident-room-context": "⟦Current Room actions⟧"
       },
-      "edgeKinds": { "deterministic": "⟦Deterministic⟧", "alternative": "⟦Alternative⟧" },
+      "edgeKinds": {
+        "deterministic": "⟦Deterministic⟧",
+        "alternative": "⟦Alternative⟧"
+      },
       "edgeReasons": {
         "successor": "⟦Successor⟧",
         "condition-true": "⟦Condition true⟧",
@@ -1158,7 +1190,11 @@
     "simulation": {
       "label": "⟦Simulated memory policy⟧",
       "peakEpoch": "⟦Peaks are measured since the last policy change.⟧",
-      "targets": { "desktop": "⟦Desktop⟧", "android": "⟦Android⟧", "web": "⟦Web⟧" }
+      "targets": {
+        "desktop": "⟦Desktop⟧",
+        "android": "⟦Android⟧",
+        "web": "⟦Web⟧"
+      }
     },
     "metrics": {
       "assetRam": "⟦Asset RAM⟧",
@@ -1293,7 +1329,9 @@
         "failed": "⟦Failed⟧",
         "reloaded": "⟦Reloaded after removal⟧"
       },
-      "types": { "all": "⟦All types⟧" },
+      "types": {
+        "all": "⟦All types⟧"
+      },
       "sorts": {
         "default": "⟦Default order⟧",
         "identity": "⟦Asset identity⟧",
@@ -1420,7 +1458,44 @@
         "ready": "⟦Current state is checkpoint-safe.⟧"
       }
     },
-    "show": "⟦Show Preview⟧"
+    "show": "⟦Show Preview⟧",
+    "playerControls": {
+      "triggerTitle": "⟦Inspect and seed the isolated preview player⟧",
+      "triggerLabel": "⟦Player Profile⟧",
+      "dialogTitle": "⟦Preview Player Profile⟧",
+      "dialogDescription": "⟦Only the current Play session is affected. No authored data or real player saves are changed.⟧",
+      "rollbackHistoryTitle": "⟦Rollback history⟧",
+      "refresh": "⟦Refresh⟧",
+      "captureRollback": "⟦Capture rollback history⟧",
+      "rollbackEnabledStatus": "⟦Rollback capture enabled.⟧",
+      "rollbackClearedStatus": "⟦Rollback history cleared.⟧",
+      "available": "⟦available⟧",
+      "unavailable": "⟦unavailable⟧",
+      "rollbackSummary": "⟦Rollback: {{depth}} ({{status}})⟧",
+      "rollforwardSummary": "⟦Rollforward: {{depth}} ({{status}})⟧",
+      "memorySummary": "⟦Memory: {{retained}} / {{budget}} bytes⟧",
+      "inspecting": "⟦Inspecting preview…⟧",
+      "refreshPrompt": "⟦Refresh to inspect the current generation.⟧",
+      "seedProgressionTitle": "⟦Seed progression⟧",
+      "unlockLabel": "⟦Unlock⟧",
+      "addUnlock": "⟦Add unlock⟧",
+      "propertyLabel": "⟦Profile property⟧",
+      "addProperty": "⟦Add property⟧",
+      "seenContentLabel": "⟦Seen content⟧",
+      "addTrackedContent": "⟦Add tracked content⟧",
+      "seedJsonLabel": "⟦Seed JSON⟧",
+      "invalidSeed": "⟦Enter a valid profile seed object.⟧",
+      "applySeed": "⟦Apply seed⟧",
+      "seededStatus": "⟦Preview profile seeded.⟧",
+      "voiceLocaleLabel": "⟦Voice locale (apply override)⟧",
+      "followTextLocale": "⟦Follow text locale⟧",
+      "applyVoiceLocale": "⟦Apply voice locale⟧",
+      "voiceLocaleAppliedStatus": "⟦Voice locale applied.⟧",
+      "resetDescription": "⟦Reset clears the isolated profile, settings, history and save slots, and restarts the preview at the title.⟧",
+      "resetButton": "⟦Reset preview profile⟧",
+      "resetStatus": "⟦Preview profile and settings reset.⟧",
+      "errorWithRefresh": "⟦{{error}} Refresh before retrying if the runtime has changed.⟧"
+    }
   },
   "projectSettings": {
     "autosaveFailed": "⟦Project settings could not be saved automatically⟧",
@@ -1474,6 +1549,58 @@
       "forceDeleteDescription": "⟦This cursor still has known references. Force Delete removes only the cursor definition; Project defaults, Hotspots, RCSS, and Lua source are not silently retargeted. Validation will continue to report the dangling references until you repair them.⟧",
       "cancel": "⟦Cancel⟧",
       "forceDelete": "⟦Force Delete⟧"
+    },
+    "profiles": {
+      "categoryLabel": "⟦Profiles⟧",
+      "categoryDescription": "⟦Player Profile policy, Unlocks, and typed properties.⟧",
+      "title": "⟦Player Profiles⟧",
+      "allowMultiple": "⟦Allow multiple Player Profiles⟧",
+      "updatePolicyCommand": "⟦Update Profile policy⟧",
+      "unlocksTitle": "⟦Unlocks⟧",
+      "editUnlocksCommand": "⟦Edit Profile Unlocks⟧",
+      "unlockIdLabel": "⟦Unlock ID⟧",
+      "addUnlock": "⟦Add Unlock⟧",
+      "removeEntry": "⟦Remove {{id}}⟧",
+      "category": "⟦Category⟧",
+      "titleMessage": "⟦Title Message⟧",
+      "descriptionMessage": "⟦Description Message⟧",
+      "none": "⟦None⟧",
+      "missingOption": "⟦{{id}} (missing)⟧",
+      "asset": "⟦Asset⟧",
+      "propertiesTitle": "⟦Profile Properties⟧",
+      "editPropertiesCommand": "⟦Edit Profile Properties⟧",
+      "propertyIdLabel": "⟦Property ID⟧",
+      "addProperty": "⟦Add Property⟧"
+    },
+    "inputActions": {
+      "categoryLabel": "⟦Input Actions⟧",
+      "categoryDescription": "⟦Custom actions and their default Controller bindings.⟧",
+      "title": "⟦Custom Input Actions⟧",
+      "editCommand": "⟦Edit custom Input Actions⟧",
+      "actionIdLabel": "⟦Action ID⟧",
+      "addAction": "⟦Add Action⟧",
+      "removeEntry": "⟦Remove {{id}}⟧",
+      "keyboardBinding": "⟦Keyboard binding {{slot}}⟧",
+      "gamepadBinding": "⟦Gamepad binding {{slot}}⟧",
+      "none": "⟦None⟧"
+    },
+    "rollback": {
+      "categoryLabel": "⟦Rollback⟧",
+      "categoryDescription": "⟦Runtime history limits and traversal policy.⟧",
+      "title": "⟦Rollback Policy⟧",
+      "description": "⟦Configure the authored policy for Runtime Session history.⟧",
+      "updateCommand": "⟦Update Rollback policy⟧",
+      "enabled": "⟦Enable Rollback⟧",
+      "allowAcrossChoices": "⟦Allow across choices⟧",
+      "allowAcrossRoomTransitions": "⟦Allow across Room transitions⟧",
+      "allowAcrossStageActivities": "⟦Allow across Stage activities⟧",
+      "maxStepsLabel": "⟦Maximum history steps (default 100)⟧",
+      "memoryBudgetLabel": "⟦Memory budget in bytes (default 33554432)⟧"
+    },
+    "dialogueMetadata": {
+      "title": "⟦Dialogue line metadata⟧",
+      "editCommand": "⟦Edit Dialogue line metadata State Shape⟧",
+      "declareSwitch": "⟦Declare Dialogue line metadata State Shape⟧"
     }
   },
   "hookRegistryResolution": {
@@ -2252,7 +2379,46 @@
     "testRunFailed": "⟦Test run failed⟧",
     "suiteCompleted": "⟦Test suite completed⟧",
     "suiteCompletedWithFailures": "⟦Test suite completed with failures⟧",
-    "suiteFailed": "⟦Test suite failed⟧"
+    "suiteFailed": "⟦Test suite failed⟧",
+    "playerLoop": {
+      "targetDialogueLine": "⟦Dialogue {{recordId}} / {{itemId}}⟧",
+      "targetDialogueLineKey": "⟦Dialogue {{recordId}} / key: {{seenKey}}⟧",
+      "targetDialogueChoice": "⟦Dialogue choice {{recordId}} / {{itemId}}⟧",
+      "targetDialogueChoiceKey": "⟦Dialogue choice {{recordId}} / key: {{seenKey}}⟧",
+      "targetSceneText": "⟦Scene Text {{recordId}} / {{itemId}}⟧",
+      "targetSceneTextKey": "⟦Scene Text {{recordId}} / key: {{seenKey}}⟧",
+      "targetSceneChoice": "⟦Scene choice {{recordId}} / {{stepId}} / {{optionId}}⟧",
+      "targetSceneChoiceKey": "⟦Scene choice {{recordId}} / key: {{seenKey}}⟧",
+      "chooseTrackedContent": "⟦Choose tracked content⟧",
+      "missingTargetOption": "⟦{{target}} (missing)⟧",
+      "invalidJson": "⟦Enter a valid JSON value.⟧",
+      "seedUnlock": "⟦Seed Unlock⟧",
+      "addUnlock": "⟦Add Unlock⟧",
+      "removeUnlock": "⟦Remove Unlock {{id}}⟧",
+      "seedProperty": "⟦Seed Profile Property⟧",
+      "addProperty": "⟦Add Profile Property⟧",
+      "seedPropertyJson": "⟦Seed {{id}} (JSON)⟧",
+      "removeProperty": "⟦Remove Property {{id}}⟧",
+      "seedSeenTarget": "⟦Seed seen target⟧",
+      "removeSeenTarget": "⟦Remove seen target {{index}}⟧",
+      "traversalSteps": "⟦Traversal steps⟧",
+      "clampHistory": "⟦Clamp to available history⟧",
+      "voiceLocale": "⟦Voice locale⟧",
+      "followTextLocale": "⟦Follow text locale⟧",
+      "undeclaredLocale": "⟦{{locale}} (undeclared)⟧",
+      "canRollback": "⟦Can rollback⟧",
+      "canRollforward": "⟦Can rollforward⟧",
+      "checkRollbackDepth": "⟦Check rollback depth⟧",
+      "checkRollforwardDepth": "⟦Check rollforward depth⟧",
+      "expectedRollbackDepth": "⟦Expected rollback depth⟧",
+      "expectedRollforwardDepth": "⟦Expected rollforward depth⟧",
+      "expectedUnlockId": "⟦Expected Unlock ID⟧",
+      "unlocked": "⟦Unlocked⟧",
+      "expectedPropertyId": "⟦Expected Profile Property ID⟧",
+      "expectedPropertyValue": "⟦Expected Profile Property value (JSON)⟧",
+      "expectedSeenTarget": "⟦Expected seen target⟧",
+      "seen": "⟦Seen⟧"
+    }
   },
   "features": {
     "title": "⟦Features⟧",
@@ -2278,5 +2444,47 @@
     "addProperty": "⟦Add Property⟧",
     "removeProperty": "⟦Remove⟧",
     "invalidProperty": "⟦Missing Property declaration⟧"
+  },
+  "stateShape": {
+    "defaultValueLabel": "⟦Default value (JSON)⟧",
+    "invalidDefault": "⟦Enter JSON matching this State Shape.⟧",
+    "typeLabel": "⟦State Shape type⟧",
+    "nullable": "⟦Nullable⟧",
+    "itemShape": "⟦Item shape⟧",
+    "fieldIdLabel": "⟦Field ID⟧",
+    "addField": "⟦Add field⟧",
+    "removeField": "⟦Remove {{id}}⟧",
+    "required": "⟦Required⟧",
+    "hasDefault": "⟦Has default value⟧"
+  },
+  "seenTracking": {
+    "label": "⟦Seen tracking⟧",
+    "trackNormal": "⟦Track seen content⟧",
+    "neverTrack": "⟦Never track⟧",
+    "keyLabel": "⟦Seen key (optional)⟧"
+  },
+  "dialogueWindow": {
+    "title": "⟦Dialogue Window⟧",
+    "presentationMode": "⟦Presentation mode⟧",
+    "inherit": "⟦Inherit⟧",
+    "windowPolicy": "⟦Window policy⟧",
+    "replace": "⟦Replace⟧",
+    "append": "⟦Append⟧",
+    "metadataLabel": "⟦Window metadata (JSON object)⟧",
+    "invalidMetadata": "⟦Enter a JSON object or clear to inherit.⟧",
+    "layoutOverride": "⟦Dialogue Layout override⟧",
+    "projectDefault": "⟦Project default⟧",
+    "unavailableOption": "⟦{{id}} (unavailable)⟧",
+    "includeChoices": "⟦Include choices in window⟧",
+    "maxEntries": "⟦Maximum window entries⟧",
+    "defaultMaxPlaceholder": "⟦100 (default)⟧",
+    "commands": {
+      "setLayout": "⟦Set Dialogue Layout⟧",
+      "setPresentationMode": "⟦Set Dialogue presentation mode⟧",
+      "setWindowPolicy": "⟦Set Dialogue window policy⟧",
+      "setMetadata": "⟦Set Dialogue metadata⟧",
+      "setIncludeChoices": "⟦Set Dialogue choice window inclusion⟧",
+      "setWindowLimit": "⟦Set Dialogue window limit⟧"
+    }
   }
 }

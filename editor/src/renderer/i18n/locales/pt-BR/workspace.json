@@ -548,7 +548,10 @@
       "empty": "Nenhum visual corresponde à busca."
     }
   },
-  "rmluiDebugger": { "title": "Depurador RmlUi", "context": "Contexto inspecionado" },
+  "rmluiDebugger": {
+    "title": "Depurador RmlUi",
+    "context": "Contexto inspecionado"
+  },
   "debugReport": {
     "export": "Exportar relatório de depuração",
     "exporting": "Exportando relatório de depuração…"
@@ -992,6 +995,27 @@
       "localeExists": "{{locale}} já existe.",
       "invalidSemanticKey": "Insira uma chave semântica válida.",
       "semanticKeyExists": "{{key}} já existe."
+    },
+    "voiceLocales": {
+      "title": "Idiomas somente de voz",
+      "description": "Declare idiomas para áudio localizado sem criar alvos de tradução de texto. Cada um requer uma variante de Asset de Áudio antes que a validação passe.",
+      "inputLabel": "Idioma somente de voz",
+      "addButton": "Adicionar idioma somente de voz",
+      "audioVariants": "Variantes de áudio",
+      "removeButton": "Remover {{locale}}",
+      "removeMappingsFirst": "Remova primeiro os mapeamentos de Asset localizados",
+      "commands": {
+        "add": "Declarar idioma somente de voz",
+        "remove": "Remover idioma somente de voz"
+      },
+      "errors": {
+        "invalidOrDuplicate": "Informe um código BCP 47 único que não seja um idioma de texto.",
+        "noProject": "Nenhum Projeto está aberto.",
+        "alreadyDeclared": "O idioma já está declarado.",
+        "notDeclared": "O idioma não está mais declarado.",
+        "removeMappingsFirst": "Remova primeiro os mapeamentos de Asset localizados.",
+        "editFailed": "Falha ao editar idioma somente de voz."
+      }
     }
   },
   "localizationPreviewLocale": {
@@ -1065,7 +1089,9 @@
       "historyGap": "O histórico anterior do analisador foi descartado.",
       "error": "Os dados do analisador de recursos não estão disponíveis."
     },
-    "actions": { "openPlay": "Abrir Jogar" },
+    "actions": {
+      "openPlay": "Abrir Jogar"
+    },
     "prediction": {
       "liveTitle": "Plano de runtime ao vivo",
       "staticTitle": "Estrutura estática de predição",
@@ -1112,7 +1138,10 @@
         "expected-next": "Próximo esperado",
         "possible-next": "Próximo possível"
       },
-      "costEstimateKinds": { "metadata": "por metadados", "conservative": "conservadora" },
+      "costEstimateKinds": {
+        "metadata": "por metadados",
+        "conservative": "conservadora"
+      },
       "targetKinds": {
         "asset": "Recurso",
         "scene": "Cena",
@@ -1126,7 +1155,10 @@
         "prospective-room-entry": "Entrada prospectiva na Sala",
         "resident-room-context": "Ações da Sala atual"
       },
-      "edgeKinds": { "deterministic": "Determinística", "alternative": "Alternativa" },
+      "edgeKinds": {
+        "deterministic": "Determinística",
+        "alternative": "Alternativa"
+      },
       "edgeReasons": {
         "successor": "Sucessor",
         "condition-true": "Condição verdadeira",
@@ -1158,7 +1190,11 @@
     "simulation": {
       "label": "Política de memória simulada",
       "peakEpoch": "Os picos são medidos desde a última mudança de política.",
-      "targets": { "desktop": "Desktop", "android": "Android", "web": "Web" }
+      "targets": {
+        "desktop": "Desktop",
+        "android": "Android",
+        "web": "Web"
+      }
     },
     "metrics": {
       "assetRam": "RAM de recursos",
@@ -1183,7 +1219,11 @@
       "assetStates": "Estados atuais",
       "prefetchOutcomes": "Resultados de prefetch"
     },
-    "columns": { "domain": "Domínio", "current": "Atual / orçamento", "peak": "Pico / orçamento" },
+    "columns": {
+      "domain": "Domínio",
+      "current": "Atual / orçamento",
+      "peak": "Pico / orçamento"
+    },
     "gpuDetails": {
       "ordinaryTextures": "Texturas comuns",
       "renderTargets": "Alvos de renderização"
@@ -1289,7 +1329,9 @@
         "failed": "Falhou",
         "reloaded": "Recarregado após remoção"
       },
-      "types": { "all": "Todos os tipos" },
+      "types": {
+        "all": "Todos os tipos"
+      },
       "sorts": {
         "default": "Ordem padrão",
         "identity": "Identidade do recurso",
@@ -1463,7 +1505,44 @@
         "ready": "O estado atual é seguro para checkpoint."
       }
     },
-    "show": "Mostrar prévia"
+    "show": "Mostrar prévia",
+    "playerControls": {
+      "triggerTitle": "Inspecionar e inicializar o jogador isolado da prévia",
+      "triggerLabel": "Perfil de Jogador",
+      "dialogTitle": "Perfil de Jogador da Prévia",
+      "dialogDescription": "Apenas a sessão de Execução atual é afetada. Nenhum dado autoral ou salvamento real do jogador é alterado.",
+      "rollbackHistoryTitle": "Histórico de rollback",
+      "refresh": "Atualizar",
+      "captureRollback": "Capturar histórico de rollback",
+      "rollbackEnabledStatus": "Captura de rollback ativada.",
+      "rollbackClearedStatus": "Histórico de rollback limpo.",
+      "available": "disponível",
+      "unavailable": "indisponível",
+      "rollbackSummary": "Rollback: {{depth}} ({{status}})",
+      "rollforwardSummary": "Rollforward: {{depth}} ({{status}})",
+      "memorySummary": "Memória: {{retained}} / {{budget}} bytes",
+      "inspecting": "Inspecionando prévia…",
+      "refreshPrompt": "Atualize para inspecionar a geração atual.",
+      "seedProgressionTitle": "Inicializar progressão",
+      "unlockLabel": "Desbloqueio",
+      "addUnlock": "Adicionar desbloqueio",
+      "propertyLabel": "Propriedade do perfil",
+      "addProperty": "Adicionar propriedade",
+      "seenContentLabel": "Conteúdo visto",
+      "addTrackedContent": "Adicionar conteúdo rastreado",
+      "seedJsonLabel": "JSON de inicialização",
+      "invalidSeed": "Informe um objeto de inicialização de perfil válido.",
+      "applySeed": "Aplicar inicialização",
+      "seededStatus": "Perfil da prévia inicializado.",
+      "voiceLocaleLabel": "Idioma de voz (aplicar substituição)",
+      "followTextLocale": "Seguir idioma do texto",
+      "applyVoiceLocale": "Aplicar idioma de voz",
+      "voiceLocaleAppliedStatus": "Idioma de voz aplicado.",
+      "resetDescription": "Redefinir limpa o perfil isolado, configurações, histórico e slots de salvamento e reinicia a prévia no título.",
+      "resetButton": "Redefinir perfil da prévia",
+      "resetStatus": "Perfil e configurações da prévia redefinidos.",
+      "errorWithRefresh": "{{error}} Atualize antes de tentar novamente se o runtime mudou."
+    }
   },
   "projectSettings": {
     "autosaveFailed": "Não foi possível salvar automaticamente as configurações do Projeto",
@@ -1517,6 +1596,58 @@
       "forceDeleteDescription": "Este cursor ainda possui referências conhecidas. Forçar Exclusão remove apenas a definição do cursor; padrões do Projeto, Hotspots, RCSS e fonte Lua não são redirecionados silenciosamente. A validação continuará relatando as referências pendentes até que sejam corrigidas.",
       "cancel": "Cancelar",
       "forceDelete": "Forçar exclusão"
+    },
+    "profiles": {
+      "categoryLabel": "Perfis",
+      "categoryDescription": "Política de Perfil de Jogador, Desbloqueios e propriedades tipadas.",
+      "title": "Perfis de Jogador",
+      "allowMultiple": "Permitir múltiplos Perfis de Jogador",
+      "updatePolicyCommand": "Atualizar política de Perfil",
+      "unlocksTitle": "Desbloqueios",
+      "editUnlocksCommand": "Editar Desbloqueios do Perfil",
+      "unlockIdLabel": "ID do Desbloqueio",
+      "addUnlock": "Adicionar Desbloqueio",
+      "removeEntry": "Remover {{id}}",
+      "category": "Categoria",
+      "titleMessage": "Mensagem de Título",
+      "descriptionMessage": "Mensagem de Descrição",
+      "none": "Nenhum",
+      "missingOption": "{{id}} (ausente)",
+      "asset": "Asset",
+      "propertiesTitle": "Propriedades do Perfil",
+      "editPropertiesCommand": "Editar Propriedades do Perfil",
+      "propertyIdLabel": "ID da Propriedade",
+      "addProperty": "Adicionar Propriedade"
+    },
+    "inputActions": {
+      "categoryLabel": "Ações de Entrada",
+      "categoryDescription": "Ações personalizadas e seus atalhos padrão de Controle.",
+      "title": "Ações de Entrada Personalizadas",
+      "editCommand": "Editar Ações de Entrada personalizadas",
+      "actionIdLabel": "ID da Ação",
+      "addAction": "Adicionar Ação",
+      "removeEntry": "Remover {{id}}",
+      "keyboardBinding": "Atalho de teclado {{slot}}",
+      "gamepadBinding": "Atalho de controle {{slot}}",
+      "none": "Nenhum"
+    },
+    "rollback": {
+      "categoryLabel": "Rollback",
+      "categoryDescription": "Limites de histórico em tempo de execução e política de retrocesso.",
+      "title": "Política de Rollback",
+      "description": "Configure a política autoral para o histórico da Sessão em Tempo de Execução.",
+      "updateCommand": "Atualizar política de Rollback",
+      "enabled": "Ativar Rollback",
+      "allowAcrossChoices": "Permitir entre escolhas",
+      "allowAcrossRoomTransitions": "Permitir entre transições de Sala",
+      "allowAcrossStageActivities": "Permitir entre Atividades de Stage",
+      "maxStepsLabel": "Máximo de passos no histórico (padrão 100)",
+      "memoryBudgetLabel": "Orçamento de memória em bytes (padrão 33554432)"
+    },
+    "dialogueMetadata": {
+      "title": "Metadados de linha de Diálogo",
+      "editCommand": "Editar State Shape de metadados de linha de Diálogo",
+      "declareSwitch": "Declarar State Shape de metadados de linha de Diálogo"
     }
   },
   "hookRegistryResolution": {
@@ -2295,7 +2426,46 @@
     "testRunFailed": "Falha ao executar o teste",
     "suiteCompleted": "Suíte de testes concluída",
     "suiteCompletedWithFailures": "Suíte de testes concluída com falhas",
-    "suiteFailed": "Falha na suíte de testes"
+    "suiteFailed": "Falha na suíte de testes",
+    "playerLoop": {
+      "targetDialogueLine": "Diálogo {{recordId}} / {{itemId}}",
+      "targetDialogueLineKey": "Diálogo {{recordId}} / chave: {{seenKey}}",
+      "targetDialogueChoice": "Escolha de Diálogo {{recordId}} / {{itemId}}",
+      "targetDialogueChoiceKey": "Escolha de Diálogo {{recordId}} / chave: {{seenKey}}",
+      "targetSceneText": "Texto de Cena {{recordId}} / {{itemId}}",
+      "targetSceneTextKey": "Texto de Cena {{recordId}} / chave: {{seenKey}}",
+      "targetSceneChoice": "Escolha de Cena {{recordId}} / {{stepId}} / {{optionId}}",
+      "targetSceneChoiceKey": "Escolha de Cena {{recordId}} / chave: {{seenKey}}",
+      "chooseTrackedContent": "Escolher conteúdo rastreado",
+      "missingTargetOption": "{{target}} (ausente)",
+      "invalidJson": "Informe um valor JSON válido.",
+      "seedUnlock": "Inicializar Desbloqueio",
+      "addUnlock": "Adicionar Desbloqueio",
+      "removeUnlock": "Remover Desbloqueio {{id}}",
+      "seedProperty": "Inicializar Propriedade do Perfil",
+      "addProperty": "Adicionar Propriedade do Perfil",
+      "seedPropertyJson": "Inicializar {{id}} (JSON)",
+      "removeProperty": "Remover Propriedade {{id}}",
+      "seedSeenTarget": "Inicializar alvo visto",
+      "removeSeenTarget": "Remover alvo visto {{index}}",
+      "traversalSteps": "Passos de percurso",
+      "clampHistory": "Limitar ao histórico disponível",
+      "voiceLocale": "Idioma de voz",
+      "followTextLocale": "Seguir idioma do texto",
+      "undeclaredLocale": "{{locale}} (não declarado)",
+      "canRollback": "Pode retroceder",
+      "canRollforward": "Pode avançar no histórico",
+      "checkRollbackDepth": "Verificar profundidade de rollback",
+      "checkRollforwardDepth": "Verificar profundidade de rollforward",
+      "expectedRollbackDepth": "Profundidade de rollback esperada",
+      "expectedRollforwardDepth": "Profundidade de rollforward esperada",
+      "expectedUnlockId": "ID de Desbloqueio esperado",
+      "unlocked": "Desbloqueado",
+      "expectedPropertyId": "ID de Propriedade do Perfil esperado",
+      "expectedPropertyValue": "Valor esperado da Propriedade do Perfil (JSON)",
+      "expectedSeenTarget": "Alvo visto esperado",
+      "seen": "Visto"
+    }
   },
   "features": {
     "title": "Features",
@@ -2321,5 +2491,47 @@
     "addProperty": "Adicionar Property",
     "removeProperty": "Remover",
     "invalidProperty": "Declaração de Property ausente"
+  },
+  "stateShape": {
+    "defaultValueLabel": "Valor padrão (JSON)",
+    "invalidDefault": "Informe um JSON compatível com este State Shape.",
+    "typeLabel": "Tipo de State Shape",
+    "nullable": "Anulável",
+    "itemShape": "Formato do item",
+    "fieldIdLabel": "ID do campo",
+    "addField": "Adicionar campo",
+    "removeField": "Remover {{id}}",
+    "required": "Obrigatório",
+    "hasDefault": "Possui valor padrão"
+  },
+  "seenTracking": {
+    "label": "Rastreamento de conteúdo visto",
+    "trackNormal": "Rastrear conteúdo visto",
+    "neverTrack": "Nunca rastrear",
+    "keyLabel": "Chave de visto (opcional)"
+  },
+  "dialogueWindow": {
+    "title": "Janela de Diálogo",
+    "presentationMode": "Modo de apresentação",
+    "inherit": "Herdar",
+    "windowPolicy": "Política da janela",
+    "replace": "Substituir",
+    "append": "Acrescentar",
+    "metadataLabel": "Metadados da janela (objeto JSON)",
+    "invalidMetadata": "Informe um objeto JSON ou limpe para herdar.",
+    "layoutOverride": "Substituição de Layout de Diálogo",
+    "projectDefault": "Padrão do projeto",
+    "unavailableOption": "{{id}} (indisponível)",
+    "includeChoices": "Incluir escolhas na janela",
+    "maxEntries": "Máximo de entradas na janela",
+    "defaultMaxPlaceholder": "100 (padrão)",
+    "commands": {
+      "setLayout": "Definir Layout do Diálogo",
+      "setPresentationMode": "Definir modo de apresentação do Diálogo",
+      "setWindowPolicy": "Definir política de janela do Diálogo",
+      "setMetadata": "Definir metadados do Diálogo",
+      "setIncludeChoices": "Definir inclusão de escolhas na janela do Diálogo",
+      "setWindowLimit": "Definir limite da janela do Diálogo"
+    }
   }
 }

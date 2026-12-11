@@ -274,8 +274,9 @@ bool RuntimeRollbackHistory::capture(core::SaveState state, std::size_t accounte
     if (m_limits.max_steps == 0 || accounted_bytes > m_limits.memory_budget_bytes ||
         m_next_id == std::numeric_limits<std::uint64_t>::max())
         return false;
+    // m_entries retains the current settled checkpoint plus up to max_steps backward steps.
     while (!m_entries.empty() &&
-           (m_entries.size() >= m_limits.max_steps ||
+           (m_entries.size() > m_limits.max_steps ||
             m_retained_bytes > m_limits.memory_budget_bytes - accounted_bytes)) {
         m_retained_bytes -= m_entries.front().accounted_bytes;
         m_entries.pop_front();

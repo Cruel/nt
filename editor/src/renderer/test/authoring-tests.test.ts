@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { defaultSceneData, defaultSceneStep } from '../../shared/project-schema/authoring-scenes';
 import {
   defaultTestData,
@@ -338,6 +339,98 @@ describe('authoring tests schema', () => {
         }),
       ]),
     );
+  });
+
+  it('accepts and validates explicit seenKey targets on Dialogue and Scene choices', () => {
+    const project = createAuthoringProject();
+    const inline = (text: string) => ({
+      markup: 'plain' as const,
+      source: { kind: 'inline' as const, text },
+    });
+    project.dialogues.opening = {
+      id: 'opening',
+      label: 'Opening',
+      data: {
+        ...defaultDialogueData('Opening'),
+        entryBlockId: 'choose',
+        blocks: [{ id: 'choose', type: 'choice', label: 'Choose' }],
+        edges: [
+          {
+            id: 'yes',
+            kind: 'choice',
+            fromBlockId: 'choose',
+            toBlockId: 'choose',
+            label: inline('Yes'),
+            effects: [],
+            logged: true,
+            autosaveSafePoint: false,
+            seenKey: 'dialogue-choice-key',
+          },
+        ],
+        completion: { kind: 'end' },
+      },
+    };
+    project.scenes.after = {
+      id: 'after',
+      label: 'After',
+      data: {
+        ...defaultSceneData('After'),
+        events: [
+          {
+            ...defaultSceneStep('choice', 'pick'),
+            type: 'choice',
+            prompt: null,
+            options: [
+              {
+                id: 'opt-a',
+                label: inline('Option A'),
+                effects: [],
+                targetStepId: 'pick',
+                seenKey: 'scene-choice-key',
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const data = defaultTestData('ChoiceSeenKeys');
+    data.steps = [
+      {
+        ...defaultTestStep('set-profile-state'),
+        id: 'start',
+        setProfileState: {
+          seen: [
+            { kind: 'dialogue-choice', recordId: 'opening', seenKey: 'dialogue-choice-key' },
+            { kind: 'scene-choice', recordId: 'after', seenKey: 'scene-choice-key' },
+          ],
+        },
+        expectations: [
+          {
+            ...defaultTestExpectation('expect-seen', 'eq'),
+            id: 'd-choice-key',
+            seenContent: {
+              target: {
+                kind: 'dialogue-choice',
+                recordId: 'opening',
+                seenKey: 'dialogue-choice-key',
+              },
+              seen: true,
+            },
+          },
+          {
+            ...defaultTestExpectation('expect-seen', 'eq'),
+            id: 's-choice-key',
+            seenContent: {
+              target: { kind: 'scene-choice', recordId: 'after', seenKey: 'scene-choice-key' },
+              seen: true,
+            },
+          },
+        ],
+      },
+    ];
+    project.tests.choice_seen = { id: 'choice_seen', label: 'ChoiceSeenKeys', data };
+    expect(parseTestData(data)).not.toBeNull();
+    expect(validateTestData(project, 'choice_seen', project.tests.choice_seen)).toEqual([]);
   });
 
   it('strictly rejects retired generic assertion payloads', () => {

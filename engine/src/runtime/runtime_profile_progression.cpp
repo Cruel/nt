@@ -41,7 +41,7 @@ std::optional<core::SeenContentId> resolve_profile_seen_target(const core::Compi
                             return canonical(target, option);
     } else if (const auto* key = std::get_if<SeenExplicitKey>(&target)) {
         if (const auto* id = std::get_if<DialogueId>(&key->record_id)) {
-            if (const auto* dialogue = project.find_dialogue(*id))
+            if (const auto* dialogue = project.find_dialogue(*id)) {
                 for (const auto& block : dialogue->program.blocks)
                     if (const auto* sequence = std::get_if<compiled::DialogueSequenceBlock>(&block))
                         for (const auto& segment : sequence->segments)
@@ -49,11 +49,21 @@ std::optional<core::SeenContentId> resolve_profile_seen_target(const core::Compi
                                     std::get_if<compiled::DialogueLineSegment>(&segment);
                                 content && content->seen_tracking && content->seen_key == key->key)
                                 return target;
+                for (const auto& edge : dialogue->program.edges)
+                    if (const auto* content = std::get_if<compiled::DialogueChoiceEdge>(&edge);
+                        content && content->seen_tracking && content->seen_key == key->key)
+                        return target;
+            }
         } else if (const auto* scene = project.find_scene(std::get<SceneId>(key->record_id))) {
-            for (const auto& instruction : scene->program.instructions)
+            for (const auto& instruction : scene->program.instructions) {
                 if (const auto* content = std::get_if<compiled::ShowTextInstruction>(&instruction);
                     content && content->seen_tracking && content->seen_key == key->key)
                     return target;
+                if (const auto* step = std::get_if<compiled::ChoiceSceneInstruction>(&instruction))
+                    for (const auto& option : step->options)
+                        if (option.seen_tracking && option.seen_key == key->key)
+                            return target;
+            }
         }
     }
     return std::nullopt;

@@ -415,6 +415,133 @@ TEST_CASE("headless player-loop resolves Dialogue line aliases and choice identi
             CHECK(expectation["passed"] == true);
 }
 
+TEST_CASE("headless player-loop accepts explicit seenKey on dialogue and scene choices",
+          "[player-loop]")
+{
+    auto project = load_minimal_compiled_project();
+    project["entrypoint"] = {{"kind", "dialogue"},
+                             {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
+    project["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+      "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+      "settings":{"logMode":"everything","showDisabledChoices":true},
+      "completion":{"kind":"scene","scene":{"kind":"scene","id":"after"}},
+      "program":{"entryBlockId":"start","edges":[
+        {"id":"yes","kind":"choice","fromBlockId":"start","toBlockId":"next",
+         "label":{"markup":"plain","source":{"kind":"inline","text":"Yes"}},
+         "effects":[],"logged":true,"autosaveSafePoint":false,"seenKey":"shared-choice"}],
+        "blocks":[{"id":"start","kind":"choice"},
+          {"id":"next","kind":"sequence","defaultSpeaker":null,"segments":[
+            {"id":"line","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+             "logged":true,"showOnce":false,"speaker":null,
+             "text":{"markup":"plain","source":{"kind":"inline","text":"Next"}}}
+          ]}]}
+    }])json");
+    project["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+      "id":"after","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
+      "program":{"events":[
+        {"id":"pick","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{
+          "id":"pick","kind":"choice","prompt":null,"autosaveSafePoint":false,
+          "options":[
+            {"id":"opt-a","label":{"markup":"plain","source":{"kind":"inline","text":"A"}},
+             "effects":[],"seenKey":"scene-choice-key","targetInstructionId":"done"}
+          ]}},
+        {"id":"done","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{
+          "id":"done","kind":"show-text","speaker":null,"autosaveSafePoint":false,"wait":"input",
+          "text":{"markup":"plain","source":{"kind":"inline","text":"Done"}}}}
+      ]},"terminal":{"kind":"complete-game"}
+    }])json");
+    const auto steps = nlohmann::json::parse(R"json([
+      {"index":0,"input":{"type":"set-profile-state","seen":[
+        {"kind":"dialogue-choice","recordId":"opening","seenKey":"shared-choice"},
+        {"kind":"scene-choice","recordId":"after","seenKey":"scene-choice-key"}]},
+       "expectations":[
+         {"id":"d-key","type":"expect-seen","operator":"eq",
+          "target":{"kind":"dialogue-choice","recordId":"opening","seenKey":"shared-choice"}},
+         {"id":"d-item","type":"expect-seen","operator":"eq",
+          "target":{"kind":"dialogue-choice","recordId":"opening","itemId":"yes"}},
+         {"id":"s-key","type":"expect-seen","operator":"eq",
+          "target":{"kind":"scene-choice","recordId":"after","seenKey":"scene-choice-key"}},
+         {"id":"s-item","type":"expect-seen","operator":"eq",
+          "target":{"kind":"scene-choice","recordId":"after","stepId":"pick","optionId":"opt-a"}}]}
+    ])json");
+    const auto report = run_playback_steps(project, steps);
+    INFO(report.dump());
+    CHECK(report["passed"] == true);
+}
+
+TEST_CASE("headless set-voice-locale drives purpose-aware Voice asset resolution", "[player-loop]")
+{
+    ProjectRootFixture project_root;
+    std::filesystem::create_directories(project_root.root() / "assets");
+    {
+        std::ofstream en_voice(project_root.root() / "assets" / "voice_en.ogg", std::ios::binary);
+        REQUIRE(en_voice.good());
+        en_voice << "OggS-en";
+    }
+    auto project = load_minimal_compiled_project();
+    project["flowPrediction"] = nullptr;
+    project["localization"]["audioLocales"] = nlohmann::json::array({"ja"});
+    project["resources"]["assets"] = nlohmann::json::parse(R"json([
+      {"id":"voice-line","kind":"audio","path":"assets/voice_en.ogg","aliases":[],
+       "localized":[{"locale":"ja","state":"variant","asset":{"kind":"asset","id":"voice-line-ja"}}]},
+      {"id":"voice-line-ja","kind":"audio","path":"assets/voice_ja_missing.ogg","aliases":[]}
+    ])json");
+    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "voice"}}}};
+    project["definitions"]["scenes"] = nlohmann::json::parse(R"json([{
+      "id":"voice","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+      "inputs":[],"outcomes":[],"stage":{"kind":"staged-room","room":{"kind":"room","id":"start"}},
+      "program":{"events":[
+        {"id":"say","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{
+          "id":"say","kind":"audio-cue","action":"play","purpose":"voice",
+          "lifetime":"one-shot","owner":"invocation","instanceId":null,"replacementGroup":null,
+          "asset":{"kind":"asset","id":"voice-line"},"fadeMs":0,"gain":1.0,"pan":0.0,
+          "panSource":null,"pausePolicy":"gameplay","causality":"causal","synchronized":false,
+          "skipBehavior":"suppress","waitForCompletion":false}},
+        {"id":"hold","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{
+          "id":"hold","kind":"show-text","speaker":null,"autosaveSafePoint":false,"wait":"input",
+          "text":{"markup":"plain","source":{"kind":"inline","text":"Spoken"}}}}
+      ]},"terminal":{"kind":"complete-game"}
+    }])json");
+
+    const auto run_with_voice = [&](nlohmann::json voice_locale) {
+        const nlohmann::json request = {
+            {"project", project},
+            {"projectRoot", project_root.root().string()},
+            {"spec",
+             {{"schema", "noveltea.editor.playback"},
+              {"version", 1},
+              {"id", "voice-locale"},
+              {"steps",
+               nlohmann::json::array({
+                   {{"index", 0},
+                    {"input", {{"type", "set-voice-locale"}, {"locale", std::move(voice_locale)}}},
+                    {"expectations", nlohmann::json::array()}},
+               })},
+              {"finalExpectations", nlohmann::json::array()}}},
+        };
+        const auto result = noveltea::tooling::run_headless_test(request.dump());
+        INFO(result.response_json);
+        REQUIRE(result.exit_code == 0);
+        const auto response = nlohmann::json::parse(result.response_json, nullptr, false);
+        REQUIRE(response.value("ok", false));
+        return response["report"];
+    };
+
+    const auto en_report = run_with_voice(nullptr);
+    INFO(en_report.dump());
+    CHECK(en_report["passed"] == true);
+
+    const auto ja_report = run_with_voice("ja");
+    INFO(ja_report.dump());
+    CHECK(ja_report["passed"] == false);
+}
+
 TEST_CASE("native semantic playback evaluates typed expectations after a settled step")
 {
     const auto report = run_playback(nlohmann::json::array(

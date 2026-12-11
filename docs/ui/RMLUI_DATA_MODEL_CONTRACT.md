@@ -98,7 +98,9 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 
 Collection members are exact:
 
-- `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`.
+- `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`, `seen`
+  (live active-profile membership of the choice's authored identity, including explicit seen keys;
+  false for untracked choices or no profile).
 - `gameplay.dialogue.window_entries[]` and `gameplay.dialogue.previous_line`: `available`,
   `sequence`, `kind` (`line` or `choice`), `is_current`, `age` (sequence distance from the newest
   entry), `seen` (live active-profile membership of the entry's authored identity, including
