@@ -530,7 +530,6 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
             core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation;
         return result;
     }
-    snap_audio_filters();
     auto advanced = m_coordinator.fast_forward_one();
     if (!advanced) {
         result.diagnostics = std::move(advanced).error();
@@ -549,6 +548,9 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
         !advanced_value->operation)
         return result;
 
+    // Ordinary pointer input also probes this path. Only an actual Skip
+    // may interrupt admitted Audio Filter ramps.
+    snap_audio_filters();
     const auto operation = *advanced_value->operation;
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
         m_audio.snap_operation(*audio);

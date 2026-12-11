@@ -34,7 +34,12 @@ export type AudioPanSource = z.infer<typeof audioPanSourceSchema>;
 export const audioFilterKindValues = ['high-pass', 'low-pass', 'reverb'] as const;
 export const audioFilterOwnerValues = ['scene', 'dialogue', 'current-room', 'session'] as const;
 const filterablePurposeValues = ['music', 'ambience', 'voice', 'sound-effect'] as const;
-const unit = z.number().finite().min(0).max(1);
+export const audioFilterBounds = {
+  fadeMs: [0, 30_000],
+  cutoffHz: [20, 20_000],
+  unit: [0, 1],
+} as const;
+const unit = z.number().finite().min(audioFilterBounds.unit[0]).max(audioFilterBounds.unit[1]);
 const passOrder = z.union([z.literal(2), z.literal(4)]);
 
 // Authored targets omit instanceOwner to select the declaring owner (or Session for BGM).
@@ -76,7 +81,7 @@ export function audioFilterMutationSchemaFor<Shape extends z.ZodRawShape, Target
   target: Target,
   compiled = false,
 ) {
-  const fadeMs = z.number().int().min(0).max(30_000);
+  const fadeMs = z.number().int().min(audioFilterBounds.fadeMs[0]).max(audioFilterBounds.fadeMs[1]);
   const common = { ...base, target, fadeMs: compiled ? fadeMs : fadeMs.default(0) };
   return z.discriminatedUnion('action', [
     z.discriminatedUnion('filterKind', [
@@ -85,7 +90,11 @@ export function audioFilterMutationSchemaFor<Shape extends z.ZodRawShape, Target
         action: z.literal('upsert'),
         filterKind: z.enum(['high-pass', 'low-pass']),
         params: strict({
-          cutoffHz: z.number().finite().min(20).max(20_000),
+          cutoffHz: z
+            .number()
+            .finite()
+            .min(audioFilterBounds.cutoffHz[0])
+            .max(audioFilterBounds.cutoffHz[1]),
           order: compiled ? passOrder : passOrder.default(2),
           wet: compiled ? unit : unit.default(1),
         }),

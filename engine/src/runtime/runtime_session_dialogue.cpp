@@ -169,11 +169,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
             }
             record_structural_mutation();
             if (source.desired_audio_filters() != m_kernel->state().desired_audio_filters()) {
-                std::optional<core::RoomPresentationResolution> source_room;
-                if (m_kernel->room_presentation())
-                    source_room = *m_kernel->room_presentation();
-                m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
-                                                     std::move(source), std::move(source_room));
+                stage_spatial_cut(std::move(source));
                 m_dialogue_filter_resume = core::RuntimeInputMessage{input};
                 return {};
             }

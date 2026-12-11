@@ -1047,12 +1047,17 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
     if (!has_blocking_diagnostic(diagnostics) && !m_kernel->pending_presentation_operation() &&
         !m_kernel->room_precommit_active() &&
         source_state.desired_audio_filters() != m_kernel->state().desired_audio_filters()) {
-        std::optional<core::RoomPresentationResolution> source_room;
-        if (m_kernel->room_presentation())
-            source_room = *m_kernel->room_presentation();
-        m_kernel->stage_pending_presentation(PendingSpatialCutOperation{}, std::move(source_state),
-                                             std::move(source_room));
+        stage_spatial_cut(std::move(source_state));
     }
+}
+
+void RuntimeSession::stage_spatial_cut(core::SessionState source_state)
+{
+    std::optional<core::RoomPresentationResolution> source_room;
+    if (m_kernel->room_presentation())
+        source_room = *m_kernel->room_presentation();
+    m_kernel->stage_pending_presentation(PendingSpatialCutOperation{}, std::move(source_state),
+                                         std::move(source_room));
 }
 
 void RuntimeSession::attach_command_context(core::Diagnostics& diagnostics,
@@ -1292,12 +1297,7 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                            !m_kernel->room_precommit_active() &&
                            source_state.desired_audio_filters() !=
                                m_kernel->state().desired_audio_filters()) {
-                    std::optional<core::RoomPresentationResolution> source_room;
-                    if (m_kernel->room_presentation())
-                        source_room = *m_kernel->room_presentation();
-                    m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
-                                                         std::move(source_state),
-                                                         std::move(source_room));
+                    stage_spatial_cut(std::move(source_state));
                 }
             } else if constexpr (std::is_same_v<T, runtime::UpsertMountedStageCommand> ||
                                  std::is_same_v<T, runtime::RemoveMountedStageCommand>) {
@@ -1320,12 +1320,7 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                 } else if (!pending && !m_kernel->room_precommit_active() &&
                            source_state.desired_mounted_stages() !=
                                m_kernel->state().desired_mounted_stages()) {
-                    std::optional<core::RoomPresentationResolution> source_room;
-                    if (m_kernel->room_presentation())
-                        source_room = *m_kernel->room_presentation();
-                    m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
-                                                         std::move(source_state),
-                                                         std::move(source_room));
+                    stage_spatial_cut(std::move(source_state));
                 }
             } else if constexpr (std::is_same_v<T, runtime::UpsertMountedLayoutCommand>) {
                 if (payload.entrance && m_kernel->pending_presentation_operation()) {
@@ -4178,12 +4173,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                    m_kernel->state().desired_mounted_stages() ||
                                candidate.mounted_layouts() != m_kernel->state().mounted_layouts() ||
                                candidate.desired_audio() != m_kernel->state().desired_audio()) {
-                        std::optional<core::RoomPresentationResolution> source_room;
-                        if (m_kernel->room_presentation())
-                            source_room = *m_kernel->room_presentation();
-                        m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
-                                                             m_kernel->state(),
-                                                             std::move(source_room));
+                        stage_spatial_cut(m_kernel->state());
                     }
                     m_kernel->state() = std::move(candidate);
                     m_pending_controller_recording =

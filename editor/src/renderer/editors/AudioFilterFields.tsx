@@ -1,7 +1,10 @@
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { SemanticIdInput, SemanticNumberInput } from './scene-dialogue-fields';
-import type { AudioFilterFieldsData } from '../../shared/project-schema/authoring-audio';
+import {
+  audioFilterBounds,
+  type AudioFilterFieldsData,
+} from '../../shared/project-schema/authoring-audio';
 
 type Target = AudioFilterFieldsData['target'];
 type Kind = AudioFilterFieldsData['filterKind'];
@@ -204,8 +207,7 @@ export function AudioFilterFields({
           'Fade (ms)',
           ['fadeMs'],
           value.fadeMs,
-          0,
-          30_000,
+          ...audioFilterBounds.fadeMs,
           (fadeMs) => onChange({ ...value, fadeMs }),
           true,
         )}
@@ -215,8 +217,7 @@ export function AudioFilterFields({
               'Cutoff (Hz)',
               ['params', 'cutoffHz'],
               value.params.cutoffHz,
-              20,
-              20_000,
+              ...audioFilterBounds.cutoffHz,
               (cutoffHz) => onChange({ ...value, params: { ...value.params, cutoffHz } }),
             )}
             <Label>
@@ -235,7 +236,7 @@ export function AudioFilterFields({
                 <SelectItem value="4">4 (24 dB/oct)</SelectItem>
               </Select>
             </Label>
-            {number('Wet', ['params', 'wet'], value.params.wet, 0, 1, (wet) =>
+            {number('Wet', ['params', 'wet'], value.params.wet, ...audioFilterBounds.unit, (wet) =>
               onChange({ ...value, params: { ...value.params, wet } }),
             )}
           </>
@@ -248,8 +249,7 @@ export function AudioFilterFields({
                   field === 'roomSize' ? 'Room size' : field[0]!.toUpperCase() + field.slice(1),
                   ['params', field],
                   value.params[field],
-                  0,
-                  1,
+                  ...audioFilterBounds.unit,
                   (next) => onChange({ ...value, params: { ...value.params, [field]: next } }),
                 )}
               </div>

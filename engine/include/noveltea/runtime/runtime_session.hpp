@@ -350,6 +350,7 @@ private:
                             std::vector<core::RuntimeObservation>& observations,
                             core::Diagnostics& diagnostics,
                             std::chrono::milliseconds elapsed = std::chrono::milliseconds{0});
+    void stage_spatial_cut(core::SessionState source_state);
     [[nodiscard]] core::Diagnostics execute_deferred_command(const DeferredRuntimeCommand& command);
     [[nodiscard]] bool
     source_owner_is_current(const DeferredRuntimeCommand& command) const noexcept;

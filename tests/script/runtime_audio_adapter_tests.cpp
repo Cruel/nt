@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -1835,12 +1836,40 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
     REQUIRE(fake->bus_filter_updates.size() == 3);
     CHECK_FALSE(fake->bus_filter_updates.back().second.parameters);
     CHECK(fake->bus_filter_updates.back().second.fade_ms == 180);
-    (void)bridge.fast_forward_one();
+    const auto bus_updates = fake->bus_filter_updates.size();
+    const auto voice_updates = fake->voice_filter_updates.size();
+    const auto idle = bridge.fast_forward_one();
+    REQUIRE(idle.diagnostics.empty());
+    CHECK(idle.disposition == core::PresentationFastForwardDisposition::Idle);
+    CHECK(fake->bus_filter_updates.size() == bus_updates);
+    CHECK(fake->voice_filter_updates.size() == voice_updates);
+
+    const auto behavior =
+        GENERATE(core::compiled::AudioSkipBehavior::Stop, core::compiled::AudioSkipBehavior::Play);
+    REQUIRE(bridge.accept(core::AudioOperation{.id = core::AudioOperationId::from_number(91),
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::SoundEffect,
+                                               .audio_owner = owner,
+                                               .asset = asset,
+                                               .skip_behavior = behavior}));
+    const auto advanced = bridge.fast_forward_one();
+    REQUIRE(advanced.diagnostics.empty());
+    const bool skippable = behavior == core::compiled::AudioSkipBehavior::Stop;
+    CHECK(advanced.disposition ==
+          (skippable ? core::PresentationFastForwardDisposition::CompletedSkippableOperation
+                     : core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation));
     CHECK(std::ranges::any_of(fake->bus_filter_updates, [](const auto& entry) {
-        return entry.first == AudioBus::Music &&
-               entry.second.kind == core::AudioFilterKind::LowPass && !entry.second.parameters &&
-               entry.second.transition == AudioFilterTransition::Snap;
-    }));
+              return entry.first == AudioBus::Music &&
+                     entry.second.kind == core::AudioFilterKind::LowPass &&
+                     !entry.second.parameters &&
+                     entry.second.transition == AudioFilterTransition::Snap;
+          }) == skippable);
+    if (!skippable) {
+        CHECK(fake->bus_filter_updates.size() == bus_updates);
+        CHECK(fake->voice_filter_updates.size() == voice_updates);
+    } else {
+        CHECK(fake->voice_filter_updates.size() > voice_updates);
+    }
 
     auto skipped = cleared;
     skipped.revision = core::PresentationSnapshotRevision::from_number(4);
