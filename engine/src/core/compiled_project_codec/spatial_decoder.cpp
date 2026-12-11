@@ -501,6 +501,11 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
         if (!decoder.object(value, path,
                             {"type", "property", "parameter", "clock", "frequencyHz", "amplitude"}))
             return std::nullopt;
+    } else if (type == "speech-reactive") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "source", "speaker",
+                             "threshold", "gain", "attackMs", "releaseMs", "amplitude"}))
+            return std::nullopt;
     } else {
         decoder.error(k_code_variant, "Unknown Reactive Driver type.", path);
         return std::nullopt;
@@ -549,8 +554,38 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
         result.filter = ReactiveSmoothDamp{
             numeric("smoothTimeMs"),
             field(value, "maxSpeed") ? std::optional{numeric("maxSpeed")} : std::nullopt};
-    else
+    else if (type == "noise-drift")
         result.filter = NoiseDrift{numeric("frequencyHz"), channel_value("amplitude")};
+    else {
+        SpeechReactive speech;
+        if (const auto* item = field(value, "source")) {
+            auto mode = decoder.enumeration<SpeechSyncMode>(*item, pointer_child(path, "source"),
+                                                            {{"auto", SpeechSyncMode::Auto},
+                                                             {"voice", SpeechSyncMode::Voice},
+                                                             {"text", SpeechSyncMode::Text}});
+            if (!mode)
+                return std::nullopt;
+            speech.source = *mode;
+        }
+        if (const auto* item = field(value, "speaker"); item && !item->is_null()) {
+            speech.speaker = decoder.id<CharacterId>(*item, pointer_child(path, "speaker"));
+            if (!speech.speaker)
+                return std::nullopt;
+        }
+        for (const auto& [name, target] : {std::pair{"threshold", &speech.threshold},
+                                           {"gain", &speech.gain},
+                                           {"attackMs", &speech.attack_ms},
+                                           {"releaseMs", &speech.release_ms}}) {
+            if (const auto* item = field(value, name)) {
+                const auto parsed = decoder.finite_number(*item, pointer_child(path, name));
+                if (!parsed)
+                    return std::nullopt;
+                *target = *parsed;
+            }
+        }
+        speech.amplitude = channel_value("amplitude");
+        result.filter = std::move(speech);
+    }
     if (!valid_reactive_driver(result)) {
         decoder.error("spatial.invalid_reactive_driver", "Invalid Reactive Driver parameters.",
                       path);

@@ -1185,6 +1185,10 @@ private:
                 const auto location = item(path, i);
                 for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
                     const auto& driver = node.reactive_drivers[j];
+                    if (const auto* speech = std::get_if<SpeechReactive>(&driver.filter);
+                        speech && speech->speaker)
+                        require(m_characters, *speech->speaker, "character",
+                                item(location + "/reactiveDrivers", j) + "/speaker");
                     if (driver.property != ReactiveProperty::MaterialParameter)
                         continue;
                     std::size_t matches = 0;
@@ -3115,9 +3119,17 @@ private:
                               "Automatic blink interval must be positive.",
                               profile_path + "/automaticAnimations/blink/intervalMs");
                 }
-                if (profile.automatic_animations.speaking)
+                if (profile.automatic_animations.speaking) {
                     validate_automatic(*profile.automatic_animations.speaking,
                                        profile_path + "/automaticAnimations/speaking");
+                    const auto& speaking = *profile.automatic_animations.speaking;
+                    if (speaking.sync_mode > SpeechSyncMode::Always ||
+                        !std::isfinite(speaking.voice_threshold) ||
+                        speaking.voice_threshold < .005 || speaking.voice_threshold > .5)
+                        error("compiled_project.invalid_character_animation_clip",
+                              "Invalid automatic speaking synchronization.",
+                              profile_path + "/automaticAnimations/speaking");
+                }
             }
             const auto validate_overrides = [&](const auto& entry, const std::string& entry_path) {
                 std::unordered_set<CharacterPresentationProfileId> seen_profiles;
@@ -4885,6 +4897,14 @@ private:
                         } else if constexpr (std::is_same_v<T, AudioCueInstruction>) {
                             const bool playing = instruction.action == AudioAction::Play ||
                                                  instruction.action == AudioAction::FadeIn;
+                            if (instruction.speaker)
+                                require(m_characters, *instruction.speaker, "character",
+                                        instruction_path + "/speaker");
+                            if ((instruction.speaker || !instruction.speech_sync) &&
+                                (!playing || instruction.purpose != AudioPurpose::Voice))
+                                error("compiled_project.invalid_audio_cue",
+                                      "Speech options require Voice playback.",
+                                      instruction_path + "/speaker");
                             if (playing != instruction.asset.has_value())
                                 error("compiled_project.invalid_audio_cue",
                                       playing

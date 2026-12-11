@@ -7,6 +7,7 @@
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 
 #include <memory>
@@ -64,6 +65,8 @@ public:
     [[nodiscard]] bool direct_render_enabled() const noexcept { return m_direct_render_enabled; }
     [[nodiscard]] bool has_font_lease() const noexcept;
     [[nodiscard]] core::ActiveTextPresentationPhase presentation_phase() const noexcept;
+    void append_speech_signal(core::SpeechSignalFrame& frame,
+                              const core::TypedRuntimeUIViewState* view, bool gameplay_paused);
 
 private:
     struct FontBinding {
@@ -98,6 +101,9 @@ private:
     bool m_no_wait_emitted = false;
     bool m_dialogue_cursor_owned = false;
     bool m_direct_render_enabled = true;
+    std::optional<core::CharacterId> m_speech_speaker;
+    bool m_speech_has_line = false;
+    core::SpeechSignalFrame m_speech_resets;
 };
 
 } // namespace noveltea::ui::rmlui

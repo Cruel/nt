@@ -1301,11 +1301,11 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
     std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,
     bool await_completion, core::compiled::AudioCausality causality,
     core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
-    std::optional<std::uint64_t> start_ms) const
+    std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker, bool speech_sync) const
 {
     if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
         using Result = core::Result<void, core::Diagnostics>;
-        if (await_completion || start_ms || !m_controller_batch || !m_controller_batch->active() ||
+        if (await_completion || start_ms || speaker || !speech_sync || !m_controller_batch || !m_controller_batch->active() ||
             !can_command(RuntimeCapabilityGroup::Audio))
             return Result::failure(denied("Controller awaited audio"));
         auto gateway = require_query(RuntimeCapabilityGroup::Audio, "Controller audio");
@@ -1321,7 +1321,7 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_audio(action, purpose, std::move(asset), fade,
                                                             gain, pan, await_completion, causality,
-                                                            pause_policy, skip_behavior, start_ms);
+                                                            pause_policy, skip_behavior, start_ms, std::move(speaker), speech_sync);
                           });
 }
 

@@ -944,7 +944,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
                      "owner", "pan", "panSource", "pausePolicy", "purpose", "replacementGroup",
-                     "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs");
+                     "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs", "speaker", "speechSync");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* asset_value = decoder.member(value, "asset", pointer);
         const auto* purpose_value = decoder.member(value, "purpose", pointer);
@@ -1126,6 +1126,20 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         }
         AudioInstructionWait wait = *waits ? AudioInstructionWait{AudioCompletionWait{}}
                                            : AudioInstructionWait{ImmediateWait{}};
+        std::optional<CharacterId> speaker;
+        if (const auto* field = json_access::member(value, "speaker"); field && !field->is_null()) {
+            speaker = decode_reference<CharacterId>(decoder, *field,
+                                                    pointer_child(pointer, "speaker"), "character");
+            if (!speaker)
+                return std::nullopt;
+        }
+        bool speech_sync = true;
+        if (const auto* field = json_access::member(value, "speechSync")) {
+            auto parsed = decoder.boolean(*field, pointer_child(pointer, "speechSync"));
+            if (!parsed)
+                return std::nullopt;
+            speech_sync = *parsed;
+        }
         return AudioCueInstruction{std::move(*id),
                                    std::move(condition),
                                    *owner,
@@ -1145,7 +1159,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                                    std::move(instance_id),
                                    std::move(replacement_group),
                                    loop_range,
-                                   start_ms};
+                                   start_ms,
+                                   std::move(speaker),
+                                   speech_sync};
     }
     if (*kind == "gameplay-effect-batch") {
         SCENE_FIELDS("operations");

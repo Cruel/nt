@@ -386,6 +386,10 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain", "pan",
                    "panSource", "fadeMs", "waitForCompletion", "causality", "synchronized",
                    "skipBehavior", "instanceId", "replacementGroup", "startMs", "loopRange"}));
+        if (step.contains("speaker") && !step.at("speaker").is_null())
+            result.update(fields(step, {"speaker"}));
+        if (!step.value("speechSync", true))
+            result["speechSync"] = false;
     } else if (type == "audio-filter") {
         result["owner"] = step.at("owner");
         result.update(lower_audio_filter_fields(step));

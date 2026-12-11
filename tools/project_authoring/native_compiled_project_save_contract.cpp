@@ -213,6 +213,27 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                                 canonicalize_styles(type);
                 }
             }
+    const auto normalize_speaking = [](Json& character) {
+        if (!character.contains("profiles"))
+            return;
+        for (auto& profile : character.at("profiles")) {
+            if (!profile.contains("automaticAnimations"))
+                continue;
+            auto& automatic = profile.at("automaticAnimations");
+            if (!automatic.contains("speaking") || !automatic.at("speaking").is_object())
+                continue;
+            auto& speaking = automatic.at("speaking");
+            if (speaking.value("syncMode", "auto") == "auto")
+                speaking.erase("syncMode");
+            if (speaking.value("voiceThreshold", .04) == .04)
+                speaking.erase("voiceThreshold");
+        }
+    };
+    for (auto& character : projection["definitions"]["characters"])
+        normalize_speaking(character);
+    for (auto& archetype : projection["archetypes"])
+        if (archetype.value("instanceKind", "") == "character")
+            normalize_speaking(archetype.at("configuration"));
     const auto serialized =
         canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};

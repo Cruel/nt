@@ -38,6 +38,36 @@ TEST_CASE("Focused text playback advances pages using native wait and lock seman
     CHECK(preview.state.reveal_progress == 0.0f);
 }
 
+TEST_CASE("Speech cadence is bounded and only active during live glyph delivery", "[speech-signal]")
+{
+    ActiveTextPlaybackState state;
+    state.phase = ActiveTextPlaybackPhase::Revealing;
+    state.reveal_progress = .25F;
+    state.elapsed_seconds = .03F;
+    const auto level = active_text_speech_activity(state, false);
+    CHECK(level > .3);
+    CHECK(level <= 1);
+    CHECK(active_text_speech_activity(state, false) == level);
+    CHECK(active_text_speech_activity(state, true) == 0);
+    state.pause_remaining = .1F;
+    CHECK(active_text_speech_activity(state, false) == 0);
+    state.locked = true;
+    CHECK(active_text_speech_activity(state, false) == 0);
+    state.pause_remaining = 0;
+    state.locked = false;
+    state.inline_wait = true;
+    CHECK(active_text_speech_activity(state, false) == 0);
+    state.inline_wait = false;
+    state.pacing_complete = true;
+    CHECK(active_text_speech_activity(state, false) == 0);
+    state.pacing_complete = false;
+    state.reveal_progress = 1;
+    CHECK(active_text_speech_activity(state, false) == 0);
+    state.reveal_progress = .5F;
+    state.phase = ActiveTextPlaybackPhase::AwaitingContinue;
+    CHECK(active_text_speech_activity(state, false) == 0);
+}
+
 TEST_CASE("ActiveTextPlayback starts empty for empty text")
 {
     const auto state = update_active_text_playback({}, ActiveTextPlaybackInput{});

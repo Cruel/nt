@@ -101,6 +101,20 @@ void RuntimeAudioAdapter::set_mix_settings(core::compiled::AudioMixSettings sett
     refresh_mix_and_pause();
 }
 
+core::SpeechSignalFrame RuntimeAudioAdapter::take_speech_frame()
+{
+    auto result = std::exchange(m_speech_resets, {});
+    for (const auto& active : m_active) {
+        if (active.purpose != core::compiled::AudioPurpose::Voice || !active.speech_sync ||
+            active.stopping || active.locale_suspended ||
+            should_pause(active.pause_policy, active.owner))
+            continue;
+        if (const auto sample = m_audio.track_voice_rms(active.track))
+            result.include_voice(active.speaker, sample->rms);
+    }
+    return result;
+}
+
 void RuntimeAudioAdapter::set_gameplay_paused(bool paused) noexcept
 {
     if (m_gameplay_paused == paused)
@@ -260,6 +274,8 @@ void RuntimeAudioAdapter::cancel_owner(const core::PresentationOwner& owner) noe
     for (const auto& active : m_active) {
         if (active.owner != owner)
             continue;
+        if (active.purpose == core::compiled::AudioPurpose::Voice && active.speech_sync)
+            m_speech_resets.reset_speaker(active.speaker);
         cancel_locale_replacement(active.track);
         m_audio.stop_track(active.track);
         cancelled.push_back(active.operation);
@@ -426,8 +442,11 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
                         .fade_out_seconds = 0.0F,
                         .replace_mode = AudioTrackReplaceMode::Replace,
                         .start_normalized_position = std::nullopt,
-                        .start_ms = operation.start_ms,
-                        .seekable = true};
+                        .start_paused =
+                            should_pause(operation.pause_policy, *operation.audio_owner),
+                                                .start_ms = operation.start_ms,
+                        .seekable = true,
+                        .speech_sync = operation.speech_sync};
     if (!m_audio.play_track(track, lease, desc)) {
         return Result::failure(
             audio_error(operation.start_ms ? "audio.seek_failed" : "runtime_audio.play_failed",
@@ -439,7 +458,7 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
         operation.id, operation.purpose, operation.pause_policy, *operation.audio_owner,
         operation.causality, *operation.asset, operation.gain, operation.pan, track, lease->path,
         report_termination ? std::optional<core::AudioOperationId>{operation.id} : std::nullopt,
-        false, false});
+        false, false, operation.speaker, operation.speech_sync});
     m_audio.set_track_paused(track, should_pause(operation.pause_policy, *operation.audio_owner));
     refresh_mix_and_pause();
 
@@ -652,6 +671,9 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
         for (auto& active : m_active) {
             if (!matches_transient(active))
                 continue;
+            if (active.purpose == core::compiled::AudioPurpose::Voice && active.speech_sync &&
+                !active.stopping)
+                m_speech_resets.reset_speaker(active.speaker);
             cancel_locale_replacement(active.track);
             active.stopping = true;
             stopped_tracks.push_back(active.track);
@@ -888,7 +910,10 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                                     .fade_out_seconds = 0.0F,
                                     .replace_mode = AudioTrackReplaceMode::Replace,
                                     .start_normalized_position = current->normalized_progress,
-                                    .seekable = true};
+                                    .start_paused =
+                                        should_pause(active->pause_policy, active->owner),
+                                                                        .seekable = true,
+                                    .speech_sync = active->speech_sync};
                 started = static_cast<bool>(m_audio.play_track(active->track, *lease, desc));
                 if (started) {
                     active->physical_path = current->request.path;
@@ -1016,6 +1041,8 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
 
     std::vector<core::AudioOperationId> failed_operations;
     auto fail_active = [&](ActiveTrack& active, core::Diagnostic diagnostic) {
+        if (active.purpose == core::compiled::AudioPurpose::Voice && active.speech_sync)
+            m_speech_resets.reset_speaker(active.speaker);
         m_audio.stop_track(active.track);
         if (active.causality == core::compiled::AudioCausality::Disposable) {
             diagnostic.message = "Cosmetic localized audio was dropped: " + diagnostic.message;
@@ -1051,6 +1078,8 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
             continue;
         }
         active.locale_suspended = true;
+        if (active.purpose == core::compiled::AudioPurpose::Voice && active.speech_sync)
+            m_speech_resets.reset_speaker(active.speaker);
         m_locale_replacements.push_back({.generation = generation,
                                          .track = active.track,
                                          .asset = active.asset,
@@ -1477,6 +1506,8 @@ void RuntimeAudioAdapter::snap_operation(core::AudioOperationId operation) noexc
     });
     for (const auto& active : m_active) {
         if (active.operation == operation || active.termination == operation) {
+            if (active.purpose == core::compiled::AudioPurpose::Voice && active.speech_sync)
+                m_speech_resets.reset_speaker(active.speaker);
             cancel_locale_replacement(active.track);
             m_audio.stop_track(active.track);
         }
@@ -1540,6 +1571,8 @@ void RuntimeAudioAdapter::snap_filters() noexcept
 void RuntimeAudioAdapter::reset(
     [[maybe_unused]] core::PresentationCancellationReason reason) noexcept
 {
+    m_speech_resets = {};
+    m_speech_resets.reset_all = true;
     discard_prepared_desired();
     if (m_has_filter_state) {
         for (const auto bus :

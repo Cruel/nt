@@ -171,6 +171,7 @@ function compileDialogueSemanticCue(
       waitForCompletion: cue.waitForCompletion,
       skipBehavior: cue.skipBehavior,
       ...(cue.startMs !== undefined ? { startMs: cue.startMs } : {}),
+      ...(cue.speechSync === false ? { speechSync: false } : {}),
     };
   if (cue.kind === 'sound-effect')
     return {

@@ -84,6 +84,19 @@ const reactiveFilters = <T extends z.ZodRawShape, A extends z.ZodType, B extends
         amplitude,
       })
       .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('speech-reactive'),
+        source: z.enum(['auto', 'voice', 'text']).optional(),
+        speaker: entityIdSchema.nullable().optional(),
+        threshold: finite.min(0).max(0.95).optional(),
+        gain: positive.max(16).optional(),
+        attackMs: nonnegative.max(1000).optional(),
+        releaseMs: nonnegative.max(2000).optional(),
+        amplitude: axisScale,
+      })
+      .strict(),
   ]);
 export const reactiveDriverSchema = z.union([
   reactiveFilters(reactiveTransformTarget, vec3, z.tuple([nonnegative, nonnegative, nonnegative])),

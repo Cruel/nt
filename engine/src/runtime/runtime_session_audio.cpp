@@ -38,7 +38,7 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
     std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,
     bool await_completion, core::compiled::AudioCausality causality,
     core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
-    std::optional<std::uint64_t> start_ms)
+    std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker, bool speech_sync)
 {
     if (action > core::compiled::AudioAction::FadeOut ||
         purpose > core::compiled::AudioPurpose::UiSound ||
@@ -55,6 +55,12 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
     if (start_ms && (!playing || *start_ms > core::compiled::max_audio_time_ms))
         return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{diagnostic(
             "runtime.invalid_audio_start", "Audio start_ms requires playback and a safe integer")});
+    if ((speaker || !speech_sync) && (!playing || purpose != core::compiled::AudioPurpose::Voice))
+        return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{
+            diagnostic("runtime.invalid_audio_request", "Speech options require Voice playback")});
+    if (speaker && !m_project.find_character(*speaker))
+        return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{diagnostic(
+            "runtime.invalid_audio_speaker", "Voice speaker must name an existing Character")});
     if ((playing && !asset) || (!playing && asset)) {
         return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{
             diagnostic("runtime.invalid_audio_request",
@@ -128,7 +134,9 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
         .causality = causality,
         .synchronized = false,
         .skip_behavior = skip_behavior,
-        .start_ms = start_ms};
+        .start_ms = start_ms,
+        .speaker = std::move(speaker),
+        .speech_sync = speech_sync};
 
     auto accepted = accept_audio(operation);
     if (!accepted)

@@ -321,6 +321,8 @@ const audioCueStepSchema = nativeOperation(
     skipBehavior: z.enum(audioSkipBehaviorValues),
     instanceId: entityIdSchema.nullable(),
     replacementGroup: entityIdSchema.nullable(),
+    speaker: sceneCharacterRefSchema.nullable().optional(),
+    speechSync: z.boolean().optional(),
     loopRange: audioLoopOverrideSchema.optional(),
     startMs: audioStartMsSchema.optional(),
   }).superRefine(validateAudioCueTiming),
@@ -1573,7 +1575,10 @@ export function validateSceneData(
       requireRecord('rooms', step.target.instanceRoom.$ref.id, `${path}/target/instanceRoom`);
     if (step.type === 'audio-cue') {
       if (step.asset) requireRecord('assets', step.asset.$ref.id, `${path}/asset`);
+      if (step.speaker) requireRecord('characters', step.speaker.$ref.id, `${path}/speaker`);
       const playing = step.action === 'play' || step.action === 'fade-in';
+      if ((step.speaker || step.speechSync === false) && (!playing || step.purpose !== 'voice'))
+        diagnostics.push(diagnostic(path, 'Speech options require Voice playback.'));
       if (playing && !step.asset)
         diagnostics.push(diagnostic(`${path}/asset`, 'Audio playback requires an Audio Asset.'));
       if (!playing && step.asset)

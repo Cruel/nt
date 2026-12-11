@@ -498,7 +498,8 @@ public:
         core::compiled::AudioPausePolicy pause_policy = core::compiled::AudioPausePolicy::Gameplay,
         core::compiled::AudioSkipBehavior skip_behavior =
             core::compiled::AudioSkipBehavior::Suppress,
-        std::optional<std::uint64_t> start_ms = std::nullopt) const;
+        std::optional<std::uint64_t> start_ms = std::nullopt,
+        std::optional<core::CharacterId> speaker = {}, bool speech_sync = true) const;
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
     seek_audio(core::AudioSeekSelection selection, std::optional<core::PresentationOwner> owner,
                std::uint64_t time_ms) const;

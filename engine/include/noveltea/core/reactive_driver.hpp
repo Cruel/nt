@@ -3,6 +3,8 @@
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/diagnostic.hpp"
 
+#include <map>
+
 namespace noveltea::core {
 
 enum class ReactiveProperty {
@@ -20,6 +22,20 @@ struct SpeechSignalSample {
     double voice_rms = 0;
     double text_activity = 0;
     bool hard_reset = false;
+};
+
+// One disposable host-frame snapshot. The null speaker selects the global
+// maximum; a named speaker never inherits unattributed or other-speaker data.
+struct SpeechSignalFrame {
+    SpeechSignalSample any = {};
+    std::map<CharacterId, SpeechSignalSample> speakers = {};
+    bool reset_all = false;
+
+    void include_voice(const std::optional<CharacterId>& speaker, double rms);
+    void include_text(const std::optional<CharacterId>& speaker, double activity);
+    void reset_speaker(const std::optional<CharacterId>& speaker);
+    [[nodiscard]] SpeechSignalSample
+    sample(const std::optional<CharacterId>& speaker = {}) const noexcept;
 };
 
 struct SpeechSpeakingState {

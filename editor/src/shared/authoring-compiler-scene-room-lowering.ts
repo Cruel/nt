@@ -522,6 +522,10 @@ function compileSceneStep(
         replacementGroup: step.replacementGroup,
         ...(step.loopRange !== undefined ? { loopRange: step.loopRange } : {}),
         ...(step.startMs !== undefined ? { startMs: step.startMs } : {}),
+        ...(step.speaker
+          ? { speaker: { kind: 'character' as const, id: step.speaker.$ref.id } }
+          : {}),
+        ...(step.speechSync === false ? { speechSync: false } : {}),
       };
     case 'audio-filter': {
       return {

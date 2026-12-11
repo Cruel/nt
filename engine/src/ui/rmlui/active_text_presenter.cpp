@@ -40,6 +40,15 @@ std::string active_text_content_key(const core::TypedRuntimeUIViewState& state)
     return {};
 }
 
+const core::PresentedTextState* speech_line(const core::TypedRuntimeUIViewState* view)
+{
+    if (!view)
+        return nullptr;
+    if (view->scene)
+        return view->scene->text ? &*view->scene->text : nullptr;
+    return view->dialogue && view->dialogue->line ? &*view->dialogue->line : nullptr;
+}
+
 ActiveTextPlaybackInput playback_input(const core::TypedRuntimeUIViewState& state,
                                        std::size_t page_index, float delta_seconds,
                                        const ShaderMaterialProject* shader_materials,
@@ -196,6 +205,10 @@ void ActiveTextPresenter::set_reveal_speed(const core::TextRevealSpeed& speed) n
 
 void ActiveTextPresenter::reset_playback() noexcept
 {
+    if (m_speech_has_line)
+        m_speech_resets.reset_speaker(m_speech_speaker);
+    m_speech_has_line = false;
+    m_speech_speaker.reset();
     m_playback = {};
     m_page_index = 0;
     m_page_count = 1;
@@ -323,6 +336,17 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         (dialogue->reveal_progress > m_overall_reveal_progress + 1e-8 ||
          (std::abs(dialogue->reveal_progress - m_overall_reveal_progress) <= 1e-8 &&
           dialogue->reveal_page > m_page_index));
+    const auto* line = speech_line(view);
+    if (m_speech_has_line && (!same_occurrence || !line || line->speaker != m_speech_speaker ||
+                              realization_changed || cursor_rolled_back)) {
+        m_speech_resets.reset_speaker(m_speech_speaker);
+        if (line)
+            m_speech_resets.reset_speaker(line->speaker);
+    }
+    if (line && m_speech_resets.any.hard_reset)
+        m_speech_resets.reset_speaker(line->speaker);
+    m_speech_has_line = line != nullptr;
+    m_speech_speaker = line ? line->speaker : std::nullopt;
     const double preserved_progress =
         (realization_changed || cursor_rolled_back || cursor_advanced_externally)
             ? (dialogue ? std::clamp(dialogue->reveal_progress, 0.0, 1.0)
@@ -392,6 +416,33 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
                              : core::RuntimeInputMessage{core::ContinueInput{}};
     }
     return std::nullopt;
+}
+
+void ActiveTextPresenter::append_speech_signal(core::SpeechSignalFrame& frame,
+                                               const core::TypedRuntimeUIViewState* view,
+                                               bool gameplay_paused)
+{
+    const auto resets = std::exchange(m_speech_resets, {});
+    if (resets.any.hard_reset)
+        frame.reset_speaker({});
+    for (const auto& [speaker, signal] : resets.speakers)
+        if (signal.hard_reset)
+            frame.reset_speaker(speaker);
+    const auto* line = speech_line(view);
+    // The UI can publish a new line during its own frame, after playback was
+    // sampled. Do not attribute the previous line's activity to that line.
+    if (!line || !m_speech_has_line || active_text_content_key(*view) != m_content_key ||
+        line->speaker != m_speech_speaker) {
+        if (m_speech_has_line) {
+            frame.reset_speaker(m_speech_speaker);
+            if (line)
+                frame.reset_speaker(line->speaker);
+        }
+        return;
+    }
+    frame.include_text(line->speaker,
+                       active_text_speech_activity(
+                           m_playback, gameplay_paused || view->effective_gameplay_pause.paused));
 }
 
 void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* view,

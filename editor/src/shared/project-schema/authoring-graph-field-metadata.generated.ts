@@ -213,6 +213,8 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/characters/*/data/profiles/*/automaticAnimations/blink/role',
   '/characters/*/data/profiles/*/automaticAnimations/speaking/clipId',
   '/characters/*/data/profiles/*/automaticAnimations/speaking/role',
+  '/characters/*/data/profiles/*/automaticAnimations/speaking/syncMode',
+  '/characters/*/data/profiles/*/automaticAnimations/speaking/voiceThreshold',
   '/characters/*/data/profiles/*/defaultPoseId',
   '/characters/*/data/profiles/*/id',
   '/characters/*/data/profiles/*/label',
@@ -677,18 +679,24 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/plane',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/amplitude',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/amplitude/*',
+  '/compositions/*/data/nodes/*/reactiveDrivers/*/attackMs',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/axisScale',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/axisScale/*',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/clock',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/dampingRatio',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/frequencyHz',
+  '/compositions/*/data/nodes/*/reactiveDrivers/*/gain',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/maxDisplacement',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/maxOffset',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/maxSpeed',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/parameter',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/property',
+  '/compositions/*/data/nodes/*/reactiveDrivers/*/releaseMs',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/smoothTimeMs',
+  '/compositions/*/data/nodes/*/reactiveDrivers/*/source',
+  '/compositions/*/data/nodes/*/reactiveDrivers/*/speaker',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/stiffness',
+  '/compositions/*/data/nodes/*/reactiveDrivers/*/threshold',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/type',
   '/compositions/*/data/nodes/*/scrollPerSecond/*',
   '/compositions/*/data/nodes/*/sourceUv/height',
@@ -922,6 +930,7 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/dialogues/*/data/blocks/*/segments/*/cues/*/skipBehavior',
   '/dialogues/*/data/blocks/*/segments/*/cues/*/skippable',
   '/dialogues/*/data/blocks/*/segments/*/cues/*/slotId',
+  '/dialogues/*/data/blocks/*/segments/*/cues/*/speechSync',
   '/dialogues/*/data/blocks/*/segments/*/cues/*/startMs',
   '/dialogues/*/data/blocks/*/segments/*/cues/*/synchronized',
   '/dialogues/*/data/blocks/*/segments/*/cues/*/target/instanceId',
@@ -6311,18 +6320,24 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/plane',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/amplitude',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/amplitude/*',
+  '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/attackMs',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/axisScale',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/axisScale/*',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/clock',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/dampingRatio',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/frequencyHz',
+  '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/gain',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/maxDisplacement',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/maxOffset',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/maxSpeed',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/parameter',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/property',
+  '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/releaseMs',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/smoothTimeMs',
+  '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/source',
+  '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/speaker',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/stiffness',
+  '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/threshold',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/type',
   '/rooms/*/data/stages/*/inline/nodes/*/scrollPerSecond/*',
   '/rooms/*/data/stages/*/inline/nodes/*/sourceUv/height',
@@ -7662,6 +7677,7 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/scenes/*/data/events/*/source',
   '/scenes/*/data/events/*/speaker/$ref/collection',
   '/scenes/*/data/events/*/speaker/$ref/id',
+  '/scenes/*/data/events/*/speechSync',
   '/scenes/*/data/events/*/stage/$ref/collection',
   '/scenes/*/data/events/*/stage/$ref/id',
   '/scenes/*/data/events/*/startBlockId',
@@ -8534,18 +8550,24 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/plane',
   '/stages/*/data/nodes/*/reactiveDrivers/*/amplitude',
   '/stages/*/data/nodes/*/reactiveDrivers/*/amplitude/*',
+  '/stages/*/data/nodes/*/reactiveDrivers/*/attackMs',
   '/stages/*/data/nodes/*/reactiveDrivers/*/axisScale',
   '/stages/*/data/nodes/*/reactiveDrivers/*/axisScale/*',
   '/stages/*/data/nodes/*/reactiveDrivers/*/clock',
   '/stages/*/data/nodes/*/reactiveDrivers/*/dampingRatio',
   '/stages/*/data/nodes/*/reactiveDrivers/*/frequencyHz',
+  '/stages/*/data/nodes/*/reactiveDrivers/*/gain',
   '/stages/*/data/nodes/*/reactiveDrivers/*/maxDisplacement',
   '/stages/*/data/nodes/*/reactiveDrivers/*/maxOffset',
   '/stages/*/data/nodes/*/reactiveDrivers/*/maxSpeed',
   '/stages/*/data/nodes/*/reactiveDrivers/*/parameter',
   '/stages/*/data/nodes/*/reactiveDrivers/*/property',
+  '/stages/*/data/nodes/*/reactiveDrivers/*/releaseMs',
   '/stages/*/data/nodes/*/reactiveDrivers/*/smoothTimeMs',
+  '/stages/*/data/nodes/*/reactiveDrivers/*/source',
+  '/stages/*/data/nodes/*/reactiveDrivers/*/speaker',
   '/stages/*/data/nodes/*/reactiveDrivers/*/stiffness',
+  '/stages/*/data/nodes/*/reactiveDrivers/*/threshold',
   '/stages/*/data/nodes/*/reactiveDrivers/*/type',
   '/stages/*/data/nodes/*/scrollPerSecond/*',
   '/stages/*/data/nodes/*/sourceUv/height',
@@ -9799,51 +9821,51 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
 export const GRAPH_FIELD_EFFECT_CODES =
   'ooooooooooooooooooooynnnnnnonooooooooonnnnnnnoonaaoooonannnnnnannyooooooooooooooooooooooooooooooooooooooonnonnnnnonooooo' +
   'oooooooooooooooooooooooooooooooooooonnonnnnvoonoonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooonyooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooonyooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooonynoooonoonoooooooooonoosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonoooooooo' +
-  'ooooosooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooonooooooonnoonoooooonsoonnsssssssssovsnnooonnooooonnsssssssssoooooooooooooooooooooooovoooooo' +
-  'oooooooooooooooooooooooooooooooonooooooooooooosooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'noooooonnsssssssssovsnnnooooonoooooooooooooooooonnooooooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'oyopooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooonoooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooonynoooonoonoooooooooonoosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooon' +
+  'ooooooooooooosooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooonooooooonnoonoooooonsoonnsssssssssovsnnooonnooooonnsssssssssoooooooooooooooooooooo' +
+  'oovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonoooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooonoooooonnsssssssssovsnnnooooonoooooooooooooooooonnooooooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnnnnnnnoyopooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooonooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooonyononoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooosoooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonyononooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooosoooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooosoooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooonssssss' +
-  'sssovsnooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooonooonnoooonooooooooooonooooonyonoo' +
-  'ooooooooooooooooooooooooooooooooosoooonnnnsnnnoonnoonsnnnnsssssssssnnnnyonlooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooonsssssssssovsnoooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonoonsssssssssovsnnyonoooo' +
-  'nnooooooooooonnooooooooonoonnnyonoooooooooooooooooooooooooooooooooooooooooooooonynoooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooonnnnnoooonsssssssssovsnoooosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooono' +
-  'oooooooooooosooooooooooonooononooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonooonoooooooooooooooo' +
-  'ooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooo' +
+  'ooooooooooooosoooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooo' +
+  'oonsssssssssovsnooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooonooonnoooonooooooooooonoo' +
+  'ooonyonooooooooooooooooooooooooooooooooooosoooonnnnsnnnoonnoonsnnnnsssssssssnnnnyonloooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooonsssssssssovsnooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonoonsssssssssovs' +
+  'nnyonoooonnooooooooooonnooooooooonoonnnyonoooooooooooooooooooooooooooooooooooooooooooooonynooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooonnnnnoooonsssssssssovsnoooosssssssssoooooooooooooooooooooooovooooooooooooooooooooooooooooooo' +
+  'ooooooonooooooooooooosooooooooooonooononoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooo' +
-  'oooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooosssssssssoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooo' +
-  'nooosssssssssoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonooonooooooo' +
+  'oooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooo' +
   'ooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'osoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooosssssssssoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooosoo' +
+  'ooooooooonooosssssssssoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonoooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooo' +
+  'osoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
@@ -9851,42 +9873,42 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooonnoooooooononnooooooooooonssoooooooooooooooooosssssssvnoooooooooooooooooooooooosoooooooooooo' +
-  'oooooooooooooooooooooooooonooooooooooooooooooooooooooooonnononoonoonoonnnoooooooooooooossssosssssvoonosnoonsnooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooososssssoosoosovosnnooooooooooooonnnoooss' +
-  'oooooooooooooosonssoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooossssovsnnooooooooooooooooooo' +
-  'ooooonoooooooooooooooooooooooooooooooooooooonooooooooooooonooooooooooononsoooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooosssssssssovsnnnoonoooooooooooooooooooooonooonnnnnoyopnnnonooooovsooooooooooooonyonnnoonooooooooooooooon' +
-  'nnnnnnnnnnnnnnooooooonnnnooooonnooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oosooooooooooooooonnooooonooooonnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnnooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'nnnnnnnnnooooooooooooooooooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnoooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooonnoooooooononnooooooooooonssoooooooooooooooooosssssssvnoooooooooooooooooooooo' +
+  'oosoooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooooooooonnononoonoonoonnnoooooooooooooossssosssssvoonosno' +
+  'onsnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooososssssoosoosovosnnoooooo' +
+  'ooooooonnnooossoooooooooooooosonssoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooossssovsnnoooo' +
+  'oooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooonooooooooooononsooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooosssssssssovsnnnoonoooooooooooooooooooooonooonnnnnoyopnnnonooooovsooooooooooooonyonnnooon' +
+  'ooooooooooooooonnnnnnnnnnnnnnnooooooonnnnooooonnooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooosooooooooooooooonnooooonooooonnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnnooooooooooonnnnnnnnnnnn' +
+  'nnnnnnnnnnnnnnnnnnnnnnnnnooooooooooooooooooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnoooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'nnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnnoooooooooonooonnooooooooon' +
-  'onnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooonooooooooooooo' +
-  'ooooooooooooooooooooooooosooooooooooooonooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooonooo' +
-  'ooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooonnnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnn' +
+  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnnoooo' +
+  'oooooonooonnooooooooononnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooo' +
+  'oooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonooooooooooooooonoooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonoooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooonnnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
   assets: 'e0ad4ebb',
   bootstrapModule: 'd01eb484',
-  characters: '1351f59a',
-  compositions: '4f39132b',
-  dialogues: 'b1c9b2f7',
+  characters: '3fffb3a5',
+  compositions: '64692d00',
+  dialogues: '84303d6b',
   entrypoint: 'a61673d4',
   export: 'b86d4c62',
   inputActions: '3b0ea2c1',
@@ -9903,13 +9925,13 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   profileProperties: '7610ba84',
   profiles: '1bd1be66',
   project: 'da3be83d',
-  rooms: 'f83ad39d',
-  scenes: 'a1908dc1',
+  rooms: '4473ca76',
+  scenes: '98c6d3b4',
   schema: '63fb9bb9',
   scripts: '036db559',
   sessionStages: '664fb502',
   settings: '0ab88051',
-  stages: 'fe58a06e',
+  stages: '55e8be41',
   tests: '77ef0d14',
   traits: '371bbceb',
   typography: '7fd73b83',
@@ -9923,9 +9945,9 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   archetypes: '20458452',
   assets: 'e0ad4ebb',
   bootstrapModule: 'd01eb484',
-  characters: '1351f59a',
-  compositions: '4f39132b',
-  dialogues: 'b1c9b2f7',
+  characters: '3fffb3a5',
+  compositions: '64692d00',
+  dialogues: '84303d6b',
   entrypoint: 'a61673d4',
   export: 'b86d4c62',
   inputActions: '3b0ea2c1',
@@ -9942,13 +9964,13 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   profileProperties: '7610ba84',
   profiles: '1bd1be66',
   project: 'da3be83d',
-  rooms: 'f83ad39d',
-  scenes: 'a1908dc1',
+  rooms: '4473ca76',
+  scenes: '98c6d3b4',
   schema: '63fb9bb9',
   scripts: '036db559',
   sessionStages: '664fb502',
   settings: '0ab88051',
-  stages: 'fe58a06e',
+  stages: '55e8be41',
   tests: '77ef0d14',
   traits: '371bbceb',
   typography: '7fd73b83',

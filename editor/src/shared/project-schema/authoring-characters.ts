@@ -121,7 +121,12 @@ export const characterPresentationProfileDataSchema = withSchemaDocumentation(
             .nullable()
             .default(null),
           speaking: z
-            .object({ clipId: entityIdSchema, role: z.string().min(1) })
+            .object({
+              clipId: entityIdSchema,
+              role: z.string().min(1),
+              syncMode: z.enum(['auto', 'voice', 'text', 'always']).optional(),
+              voiceThreshold: z.number().finite().min(0.005).max(0.5).optional(),
+            })
             .strict()
             .nullable()
             .default(null),

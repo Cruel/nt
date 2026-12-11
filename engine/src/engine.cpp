@@ -5041,6 +5041,9 @@ void Engine::Impl::render()
     m_renderer.set_shader_standard_inputs(shader_inputs);
     const float gameplay_time_seconds = std::chrono::duration<float>(clocks.gameplay_time).count();
     const bool live_stage = using_live_stage();
+    auto speech_frame = live_stage && !m_static_focused_preview
+                            ? m_game_host.take_speech_frame(clocks.gameplay_paused)
+                            : core::SpeechSignalFrame{.reset_all = true};
     const bool stage_visible = using_stage();
     auto& stage_backend = active_stage();
     auto& stage_input = active_stage_input();
@@ -5188,7 +5191,8 @@ void Engine::Impl::render()
             if (allow_disposable && draw_frame && stage_backend.revision() == revision) {
                 reactive_frame = stage_backend.sample_reactive(
                     *draw_frame, neutral, clocks,
-                    m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt);
+                    m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt,
+                    speech_frame);
                 if (reactive_frame)
                     return reactive_frame->outputs;
             }

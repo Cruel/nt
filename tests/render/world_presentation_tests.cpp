@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <fstream>
 #include <iterator>
 #include <nlohmann/json.hpp>
@@ -1914,6 +1915,69 @@ TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without m
     REQUIRE(backend.reconcile(snapshot, {100, 100}));
     CHECK_FALSE(sample(1100ms, 1100ms));
     CHECK(click() == exit);
+}
+
+TEST_CASE("Speech-reactive Stage output holds gameplay clock and never changes picking",
+          "[spatial][stage-backend][speech-signal]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    StagePresentationBackend backend(resources);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const auto speaker = id<CharacterId>("alice");
+    const auto exit = compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    StageNode node{.id = id<StageNodeId>("portrait"),
+                   .attachments = {Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                                          .bounds = Rect{10, 10, 20, 20}},
+                                   InputRegion{.id = id<InputRegionId>("north"),
+                                               .shape = Rect{10, 10, 20, 20},
+                                               .target = exit}}};
+    node.reactive_drivers.push_back(
+        {ReactiveProperty::Position,
+         {},
+         LayoutClockDomain::Gameplay,
+         SpeechReactive{SpeechSyncMode::Auto, speaker, 0, 1, 0, 100, Vec3{20, 0, 0}}});
+    const auto stage_id = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, node},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    const std::vector<StageMount> mounts{{{owner, id<StageMountSlotId>("stage")}, stage_id}};
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    const auto base_hit = backend.pick({20, 20});
+    REQUIRE(base_hit);
+    const auto base = backend.frame()->outputs.front().geometry.sprites.front().corners;
+    auto sample = [&](std::chrono::microseconds time, const SpeechSignalFrame& speech) {
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = time;
+        clock.unscaled_presentation_time = time;
+        const auto visual =
+            backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, {}, speech);
+        REQUIRE(visual);
+        return visual->outputs.front().geometry.sprites.front().corners[0].x - base[0].x;
+    };
+    SpeechSignalFrame speech;
+    speech.include_voice(speaker, 1);
+    CHECK(sample(0ms, speech) == 0);
+    CHECK(sample(100ms, speech) == Catch::Approx(20));
+    CHECK(sample(100ms, {}) == Catch::Approx(20));
+    CHECK(sample(200ms, {}) == Catch::Approx(20 * std::exp(-1.0)));
+    SpeechSignalFrame reset;
+    reset.reset_speaker(speaker);
+    CHECK(sample(200ms, reset) == 0);
+    CHECK(backend.pick({20, 20}) == base_hit);
+    CHECK_FALSE(backend.pick({40, 20}));
+    CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base);
 }
 
 TEST_CASE("Controller geometry is the logical base for post-pick Reactive Drivers",

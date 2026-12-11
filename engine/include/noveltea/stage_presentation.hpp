@@ -302,7 +302,8 @@ public:
     [[nodiscard]] std::optional<RealizedStageFrame>
     sample_reactive(const RealizedStageFrame& source,
                     const std::vector<RealizedStageOutput>& neutral,
-                    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer);
+                    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer,
+                    const core::SpeechSignalFrame& speech = {});
     void reset_reactive() noexcept { m_reactive.clear(); }
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 

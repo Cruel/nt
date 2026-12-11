@@ -1113,9 +1113,9 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                           std::optional<CharacterAutomaticSpeaking> speaking;
                           bool speaking_ok = speaking_value != nullptr;
                           if (speaking_value && !speaking_value->is_null()) {
-                              if (!decoder.object(*speaking_value,
-                                                  pointer_child(automatic_pointer, "speaking"),
-                                                  {"clipId", "role"})) {
+                              if (!decoder.object(
+                                      *speaking_value, pointer_child(automatic_pointer, "speaking"),
+                                      {"clipId", "role", "syncMode", "voiceThreshold"})) {
                                   speaking_ok = false;
                               } else {
                                   const auto speaking_pointer =
@@ -1134,9 +1134,32 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
                                           ? decoder.string(*role_value,
                                                            pointer_child(speaking_pointer, "role"))
                                           : std::nullopt;
-                                  if (clip_id && role && !role->empty())
+                                  auto sync_mode = std::optional{SpeechSyncMode::Auto};
+                                  if (const auto* field =
+                                          json_access::member(*speaking_value, "syncMode"))
+                                      sync_mode = decoder.enumeration<SpeechSyncMode>(
+                                          *field, pointer_child(speaking_pointer, "syncMode"),
+                                          {{"auto", SpeechSyncMode::Auto},
+                                           {"voice", SpeechSyncMode::Voice},
+                                           {"text", SpeechSyncMode::Text},
+                                           {"always", SpeechSyncMode::Always}});
+                                  auto threshold = std::optional{.04};
+                                  if (const auto* field =
+                                          json_access::member(*speaking_value, "voiceThreshold"))
+                                      threshold = decoder.finite_number(
+                                          *field,
+                                          pointer_child(speaking_pointer, "voiceThreshold"));
+                                  if (threshold && (*threshold < .005 || *threshold > .5)) {
+                                      decoder.error(
+                                          k_code_number,
+                                          "Voice threshold must be between 0.005 and 0.5.",
+                                          pointer_child(speaking_pointer, "voiceThreshold"));
+                                      threshold.reset();
+                                  }
+                                  if (clip_id && role && !role->empty() && sync_mode && threshold)
                                       speaking = CharacterAutomaticSpeaking{std::move(*clip_id),
-                                                                            std::move(*role)};
+                                                                            std::move(*role),
+                                                                            *sync_mode, *threshold};
                                   else
                                       speaking_ok = false;
                               }

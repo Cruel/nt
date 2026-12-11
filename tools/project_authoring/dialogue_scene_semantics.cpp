@@ -620,6 +620,14 @@ ValidationResult validate_dialogue_scene_dependencies(
             if (events && events->is_array())
                 for (std::size_t i = 0; i < events->size(); ++i) {
                     const auto& event = events->at(i);
+                    if (str(&event, "type") == "audio-cue" &&
+                        ((!ref(field(&event, "speaker")).empty() ||
+                          (field(&event, "speechSync") && event.at("speechSync") == false)) &&
+                         (str(&event, "purpose") != "voice" ||
+                          (str(&event, "action") != "play" && str(&event, "action") != "fade-in"))))
+                        issue(result, "/data/events/" + std::to_string(i) + "/speaker",
+                              "scene.audio.invalid_speech_options",
+                              "Speech options require Voice playback.");
                     if (str(&event, "type") == "call-scene" ||
                         str(&event, "type") == "start-detached-scene")
                         validate_bindings(event, "/data/events/" + std::to_string(i));

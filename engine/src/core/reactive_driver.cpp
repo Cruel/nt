@@ -123,6 +123,46 @@ double resolve_speech_activity(SpeechSyncMode mode, SpeechSignalSample signal)
     return 0;
 }
 
+void SpeechSignalFrame::include_voice(const std::optional<CharacterId>& speaker, double rms)
+{
+    const auto include = [rms](SpeechSignalSample& signal) {
+        signal.voice_active = true;
+        signal.voice_rms = std::max(signal.voice_rms, unit_activity(rms));
+    };
+    include(any);
+    if (speaker)
+        include(speakers[*speaker]);
+}
+
+void SpeechSignalFrame::include_text(const std::optional<CharacterId>& speaker, double activity)
+{
+    const auto include = [activity](SpeechSignalSample& signal) {
+        signal.text_activity = std::max(signal.text_activity, unit_activity(activity));
+    };
+    include(any);
+    if (speaker)
+        include(speakers[*speaker]);
+}
+
+void SpeechSignalFrame::reset_speaker(const std::optional<CharacterId>& speaker)
+{
+    any.hard_reset = true;
+    if (speaker)
+        speakers[*speaker].hard_reset = true;
+}
+
+SpeechSignalSample
+SpeechSignalFrame::sample(const std::optional<CharacterId>& speaker) const noexcept
+{
+    auto signal = any;
+    if (speaker) {
+        const auto found = speakers.find(*speaker);
+        signal = found == speakers.end() ? SpeechSignalSample{} : found->second;
+    }
+    signal.hard_reset |= reset_all;
+    return signal;
+}
+
 bool step_speech_speaking(SpeechSpeakingState& state, SpeechSyncMode mode, double voice_threshold,
                           SpeechSignalSample signal, bool actor_speaking, double dt,
                           bool gameplay_paused, bool static_scrub)

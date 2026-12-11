@@ -214,6 +214,12 @@ public:
         return m_session_generation;
     }
     [[nodiscard]] VnPlaybackFrame vn_playback_frame() const;
+    [[nodiscard]] core::SpeechSignalFrame take_speech_frame(bool gameplay_paused)
+    {
+        auto frame = m_runtime_audio_adapter.take_speech_frame();
+        m_dependencies.runtime_ui.append_speech_signal(frame, gameplay_paused);
+        return frame;
+    }
     [[nodiscard]] bool accepts(GameSessionGeneration generation) const noexcept
     {
         return generation == m_session_generation;

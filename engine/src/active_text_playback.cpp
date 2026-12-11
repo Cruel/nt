@@ -33,6 +33,19 @@ namespace {
 
 } // namespace
 
+double active_text_speech_activity(const ActiveTextPlaybackState& state,
+                                   bool gameplay_paused) noexcept
+{
+    if (gameplay_paused || state.phase != ActiveTextPlaybackPhase::Revealing ||
+        state.pause_remaining > 0 || state.inline_wait || state.pacing_complete ||
+        state.reveal_progress >= 1 || !std::isfinite(state.elapsed_seconds))
+        return 0;
+    // A bounded positive cadence avoids dropping the sprite track between
+    // syllables. The clock is the live playback clock, not wall time.
+    return .65 +
+           .35 * std::sin(static_cast<double>(state.elapsed_seconds) * 2 * 3.141592653589793 * 5);
+}
+
 ActiveTextPacingPlan make_active_text_pacing_plan(const core::RichTextDocument& page,
                                                   const ActiveTextPlaybackConfig& config)
 {

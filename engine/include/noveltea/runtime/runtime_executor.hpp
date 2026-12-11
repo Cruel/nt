@@ -154,6 +154,8 @@ struct PendingAudioOperation {
     core::compiled::AudioSkipBehavior skip_behavior = core::compiled::AudioSkipBehavior::Suppress;
     std::optional<SceneSource> scene_source;
     std::optional<std::uint64_t> start_ms = std::nullopt;
+    std::optional<core::CharacterId> speaker = std::nullopt;
+    bool speech_sync = true;
 };
 
 using PendingPresentationOperation =

@@ -104,6 +104,50 @@ it('preserves the Save Contract when only rollback policy changes', () => {
   ).toBe(false);
 });
 
+it('normalizes automatic speaking defaults but retains authored nondefaults in sc2', () => {
+  const fixture = representativeWireFixture();
+  const profile = fixture.definitions.characters[0]!.profiles[0]!;
+  const withSpeaking = (options: Record<string, unknown>) =>
+    parseCompiledProjectWire({
+      ...fixture,
+      definitions: {
+        ...fixture.definitions,
+        characters: [
+          {
+            ...fixture.definitions.characters[0],
+            profiles: [
+              {
+                ...profile,
+                animationClips: [
+                  {
+                    id: 'talk',
+                    clock: 'gameplay',
+                    frames: [{ durationMs: 100, layers: [{ layerId: 'body' }] }],
+                  },
+                ],
+                automaticAnimations: {
+                  blink: null,
+                  speaking: { clipId: 'talk', role: 'body', ...options },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  const baseline = computeCompiledProjectSaveContract(withSpeaking({}));
+  expect(
+    computeCompiledProjectSaveContract(withSpeaking({ syncMode: 'auto', voiceThreshold: 0.04 })),
+  ).toBe(baseline);
+  expect(computeCompiledProjectSaveContract(withSpeaking({ syncMode: 'voice' }))).not.toBe(
+    baseline,
+  );
+  expect(computeCompiledProjectSaveContract(withSpeaking({ voiceThreshold: 0.1 }))).not.toBe(
+    baseline,
+  );
+  expect(() => withSpeaking({ voiceThreshold: 0.004 })).toThrow();
+});
+
 it('keeps compiled profile declarations independent of the Save Contract', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const project = parseCompiledProjectWire({

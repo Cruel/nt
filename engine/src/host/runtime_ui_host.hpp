@@ -8,7 +8,8 @@
 
 namespace noveltea::core {
 enum class ActiveTextPresentationPhase : std::uint8_t;
-}
+struct SpeechSignalFrame;
+} // namespace noveltea::core
 
 namespace noveltea::host {
 
@@ -53,6 +54,7 @@ public:
     }
     [[nodiscard]] virtual core::ActiveTextPresentationPhase
     active_text_presentation_phase() const noexcept = 0;
+    virtual void append_speech_signal(core::SpeechSignalFrame&, bool) {}
     virtual void bind_title_document(const std::string& project_title, const std::string& subtitle,
                                      const std::string& start_label) = 0;
 

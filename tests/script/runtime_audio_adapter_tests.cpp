@@ -157,6 +157,8 @@ public:
         active[voice.id] = true;
         paused_voices[voice.id] = desc.start_paused;
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
+        if (desc.bus == AudioBus::Voice && desc.speech_sync)
+            speech_levels[voice.id] = 0;
         last_playback = desc;
         return voice;
     }
@@ -232,6 +234,15 @@ public:
         return found == normalized_positions.end() ? std::nullopt
                                                    : std::optional<double>{found->second};
     }
+    std::optional<float> voice_rms(AudioVoiceHandle voice) const noexcept override
+    {
+        const auto found = speech_levels.find(voice.id);
+        const auto paused = paused_voices.find(voice.id);
+        if (!voice_active(voice) || found == speech_levels.end() ||
+            (paused != paused_voices.end() && paused->second))
+            return std::nullopt;
+        return found->second;
+    }
     AudioBackendStats stats() const override { return {}; }
     void collect_finished_voices() override {}
     void finish_all()
@@ -252,6 +263,7 @@ public:
     std::uint32_t next_voice = 1;
     std::unordered_map<std::uint32_t, bool> active;
     std::unordered_map<std::uint32_t, double> normalized_positions;
+    std::unordered_map<std::uint32_t, float> speech_levels;
     std::unordered_map<std::uint32_t, float> volumes;
     std::unordered_map<std::uint32_t, bool> paused_voices;
     std::unordered_map<std::uint32_t, float> pans;
@@ -420,6 +432,69 @@ TEST_CASE("runtime audio adapter executes typed playback and completes exact pen
     auto failed = adapter.apply(missing);
     REQUIRE_FALSE(failed);
     CHECK(failed.error().code == "runtime_audio.asset_unavailable");
+}
+
+TEST_CASE("Runtime speech signal selects eligible voices by speaker and clock", "[speech-signal]")
+{
+    const auto project = load_project();
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project);
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    const auto alice = core::CharacterId::create("alice").value();
+    const auto bob = core::CharacterId::create("bob").value();
+    const auto start = [&](std::uint64_t id, const core::CharacterId& speaker,
+                           core::compiled::AudioPausePolicy pause, bool sync, float rms) {
+        REQUIRE(adapter.apply(
+            core::AudioOperation{.id = core::AudioOperationId::from_number(id),
+                                 .action = core::compiled::AudioAction::Play,
+                                 .purpose = core::compiled::AudioPurpose::Voice,
+                                 .pause_policy = pause,
+                                 .audio_owner = session_audio_owner(),
+                                 .asset = core::AssetId::create("audio-voice").value(),
+                                 .speaker = speaker,
+                                 .speech_sync = sync}));
+        const auto voice = fake->next_voice - 1;
+        if (sync)
+            fake->speech_levels[voice] = rms;
+        CHECK(fake->last_playback->speech_sync == sync);
+        return voice;
+    };
+    using Pause = core::compiled::AudioPausePolicy;
+    const auto first = start(1, alice, Pause::Gameplay, true, .4F);
+    const auto second = start(2, alice, Pause::Gameplay, true, .6F);
+    const auto third = start(3, bob, Pause::Unscaled, true, .3F);
+    start(4, bob, Pause::Unscaled, false, 1.F);
+    auto frame = adapter.take_speech_frame();
+    CHECK(frame.sample(alice).voice_rms == Catch::Approx(.6));
+    CHECK(frame.sample(bob).voice_rms == Catch::Approx(.3));
+    CHECK(frame.sample().voice_rms == Catch::Approx(.6));
+    fake->set_paused(AudioVoiceHandle{second}, true);
+    CHECK(adapter.take_speech_frame().sample(alice).voice_rms == Catch::Approx(.4));
+    adapter.set_gameplay_paused(true);
+    frame = adapter.take_speech_frame();
+    CHECK_FALSE(frame.sample(alice).voice_active);
+    CHECK(frame.sample().voice_rms == Catch::Approx(.3));
+    adapter.set_gameplay_paused(false);
+    fake->stop(AudioVoiceHandle{second});
+    fake->stop(AudioVoiceHandle{first});
+    frame = adapter.take_speech_frame();
+    CHECK_FALSE(frame.sample(alice).voice_active);
+    CHECK_FALSE(frame.sample(alice).hard_reset);
+    fake->stop(AudioVoiceHandle{third});
+    CHECK_FALSE(adapter.take_speech_frame().sample().voice_active);
+    adapter.reset();
+    frame = adapter.take_speech_frame();
+    CHECK_FALSE(frame.sample().voice_active);
+    CHECK(frame.sample(alice).hard_reset);
+    CHECK_FALSE(adapter.take_speech_frame().sample(alice).hard_reset);
 }
 
 TEST_CASE("Stage Controller SFX uses resident leases, independent pause clocks and bounded voices")

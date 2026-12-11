@@ -939,7 +939,9 @@ void RuntimeSession::collect_runtime_actions(core::Diagnostics& diagnostics)
             .causality = pending.causality,
             .synchronized = pending.synchronized,
             .skip_behavior = pending.skip_behavior,
-            .start_ms = pending.start_ms};
+            .start_ms = pending.start_ms,
+            .speaker = std::move(pending.speaker),
+            .speech_sync = pending.speech_sync};
         auto accepted = accept_audio(operation);
         if (!accepted) {
             core::append_diagnostics(diagnostics, std::move(accepted).error());

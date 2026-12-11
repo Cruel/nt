@@ -196,6 +196,7 @@ const dialogueVoiceCueSchema = strict({
   waitForCompletion: z.boolean(),
   skipBehavior: z.enum(audioSkipBehaviorValues),
   startMs: audioStartMsSchema.optional(),
+  speechSync: z.boolean().optional(),
 });
 const dialogueSoundEffectCueSchema = strict({
   id: entityIdSchema,

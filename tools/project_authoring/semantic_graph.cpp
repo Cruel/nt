@@ -652,7 +652,10 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
             return;
         const auto has = [&](std::string_view part) { return path.find(part) != path.npos; };
         std::string target_family, role;
-        if (family == "rooms" && path.ends_with("/data/background/asset")) {
+        if ((family == "stages" || family == "compositions" || family == "rooms") &&
+            has("/reactiveDrivers/") && path.ends_with("/speaker")) {
+            target_family = "characters";
+        } else if (family == "rooms" && path.ends_with("/data/background/asset")) {
             target_family = "assets";
             role = "room-background";
         } else if (family == "rooms" && path.ends_with("/data/background/material")) {

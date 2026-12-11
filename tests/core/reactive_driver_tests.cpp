@@ -49,6 +49,33 @@ TEST_CASE("Speech reactivity distinguishes eligible quiet voice from absent voic
     CHECK(resolve_speech_activity(SpeechSyncMode::Auto, signal) == 0);
 }
 
+TEST_CASE("Speech frame aggregates independently and resets without contaminating other speakers",
+          "[reactive-driver]")
+{
+    SpeechSignalFrame frame;
+    const auto alice = CharacterId::create("alice").value();
+    const auto bob = CharacterId::create("bob").value();
+    const auto unknown = CharacterId::create("unknown").value();
+    frame.include_voice(alice, .3);
+    frame.include_voice(alice, .6);
+    frame.include_voice(bob, 0);
+    frame.include_voice({}, .9);
+    frame.include_text(bob, .7);
+    CHECK(frame.sample(alice).voice_rms == .6);
+    CHECK(frame.sample(bob).voice_active);
+    CHECK(frame.sample(bob).voice_rms == 0);
+    CHECK(resolve_speech_activity(SpeechSyncMode::Auto, frame.sample(bob)) == 0);
+    CHECK(resolve_speech_activity(SpeechSyncMode::Text, frame.sample(bob)) == .7);
+    CHECK(frame.sample().voice_rms == .9);
+    CHECK_FALSE(frame.sample(unknown).voice_active);
+    frame.reset_speaker(alice);
+    CHECK(frame.sample(alice).hard_reset);
+    CHECK(frame.sample().hard_reset);
+    CHECK_FALSE(frame.sample(bob).hard_reset);
+    frame.reset_all = true;
+    CHECK(frame.sample(unknown).hard_reset);
+}
+
 TEST_CASE("Speech reactive parameters fail closed outside their ranges", "[reactive-driver]")
 {
     SpeechReactive filter;

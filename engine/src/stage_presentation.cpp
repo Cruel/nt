@@ -1773,7 +1773,8 @@ void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapsho
 
 std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
     const RealizedStageFrame& source, const std::vector<RealizedStageOutput>& neutral,
-    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer)
+    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer,
+    const core::SpeechSignalFrame& speech)
 {
     if (m_fixed_sample || !source.snapshot)
         return std::nullopt;
@@ -1825,8 +1826,11 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 epoch = {driver, {}, time};
             const double dt = std::chrono::duration<double>(time - epoch.time).count();
             epoch.time = time;
-            auto value = core::step_reactive_driver(driver, epoch.filter, base, normalized, dt,
-                                                    core::reactive_driver_seed(node.key, index));
+            const auto* speech_driver = std::get_if<core::SpeechReactive>(&driver.filter);
+            auto value = core::step_reactive_driver(
+                driver, epoch.filter, base, normalized, dt,
+                core::reactive_driver_seed(node.key, index), false,
+                speech_driver ? speech.sample(speech_driver->speaker) : core::SpeechSignalSample{});
             return offsets.emplace(key, value).first->second;
         };
         ReactiveMatrices pre, post;

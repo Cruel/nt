@@ -155,6 +155,11 @@ six-axis runtime invariance (ADR `0003`):
         cadence) only while `phase == Revealing` with `pause_remaining == 0` and `!inline_wait`,
         dropping immediately to `0.0` on `[pause]`, `[pause lock]`, punctuation micro-pauses,
         `[wait]`, instant-reveal completion, `AwaitingContinue`, or gameplay pause.
+     The host collects eligible Voice samples and the ActiveText sample into a disposable frame,
+     retaining the maximum Voice RMS independently for each speaker and for `any`. Hard-reset
+     marks are scoped to the affected speaker and `any`; a session reset marks all speakers.
+     The Stage presentation consumes this frame after input picking, without retaining audio
+     handles in domain state or changing occurrence identity.
    - **Unambiguous precedence, EOF & pause policy:**
      - **Priority in `auto`:** An active, unpaused, `speechSync: true` Voice takes priority over
        `textActivity` even past `[wait]` or final glyph / instant reveal. `[pause]`/`[wait]`/

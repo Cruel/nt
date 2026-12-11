@@ -140,6 +140,8 @@ const REVIEWED_FIELD_EFFECT_CODES =
   'oonnsssssssssovssnoonoonnnnnnoyop';
 
 const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = Object.freeze([
+  // Speech synchronization changes executable cue content, including reference edges.
+  [/^\/(?:scenes|dialogues)\/\*\/data\/.*\/speechSync$/, OWNER],
   // Spatial record identity and all descendants contribute to the immutable
   // Stage/Composition dependency graph; changing a Room mount changes its roots.
   [/^\/(?:stages|compositions|motion-tracks)\/\*\/id$/, SYMBOL],
@@ -1893,9 +1895,9 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     archetypes: '20458452',
     assets: 'e0ad4ebb',
     bootstrapModule: 'd01eb484',
-    characters: '1351f59a',
-    compositions: '4f39132b',
-    dialogues: 'b1c9b2f7',
+    characters: '3fffb3a5',
+    compositions: '64692d00',
+    dialogues: '84303d6b',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     inputActions: '3b0ea2c1',
@@ -1912,13 +1914,13 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: 'f83ad39d',
-    scenes: 'a1908dc1',
+    rooms: '4473ca76',
+    scenes: '98c6d3b4',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
     settings: '0ab88051',
-    stages: 'fe58a06e',
+    stages: '55e8be41',
     tests: '77ef0d14',
     traits: '371bbceb',
     typography: '7fd73b83',

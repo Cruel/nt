@@ -1242,7 +1242,12 @@ const characterPresentationProfileSchema = strict({
       role: z.string().min(1),
       intervalMs: z.number().int().positive(),
     }).nullable(),
-    speaking: strict({ clipId: id, role: z.string().min(1) }).nullable(),
+    speaking: strict({
+      clipId: id,
+      role: z.string().min(1),
+      syncMode: z.enum(['auto', 'voice', 'text', 'always']).optional(),
+      voiceThreshold: finiteNumber.min(0.005).max(0.5).optional(),
+    }).nullable(),
   }).optional(),
 });
 const characterLayerOverrideSchema = strict({
@@ -1794,6 +1799,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     replacementGroup: id.nullable(),
     loopRange: audioLoopOverrideSchema.optional(),
     startMs: audioStartMsSchema.optional(),
+    speaker: characterReferenceSchema.nullable().optional(),
+    speechSync: z.boolean().optional(),
   }).superRefine(validateAudioCueTiming),
   audioFilterMutationSchemaFor(
     {
@@ -2202,6 +2209,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     pausePolicy: z.enum(['gameplay', 'owner', 'unscaled']),
     position: dialogueCuePositionSchema,
     skipBehavior: z.enum(['stop', 'suppress', 'play']),
+    speechSync: z.boolean().optional(),
     waitForCompletion: z.boolean(),
   }),
   strict({
@@ -3553,10 +3561,39 @@ export function computeCompiledProjectSaveContract(
     type.type === 'text-style' && type.allowedStyles
       ? { ...type, allowedStyles: [...type.allowedStyles].sort() }
       : type;
+  const normalizeSpeaking = <
+    T extends { profiles: z.infer<typeof characterPresentationProfileSchema>[] },
+  >(
+    character: T,
+  ) => ({
+    ...character,
+    profiles: character.profiles.map((profile) => {
+      if (!profile.automaticAnimations?.speaking) return profile;
+      const { syncMode, voiceThreshold, ...speaking } = profile.automaticAnimations.speaking;
+      return {
+        ...profile,
+        automaticAnimations: {
+          ...profile.automaticAnimations,
+          speaking: {
+            ...speaking,
+            ...(syncMode && syncMode !== 'auto' ? { syncMode } : {}),
+            ...(voiceThreshold !== undefined && voiceThreshold !== 0.04 ? { voiceThreshold } : {}),
+          },
+        },
+      };
+    }),
+  });
   const projection: CanonicalJson = {
     bootstrapModule: project.bootstrapModule as CanonicalJson,
-    archetypes: project.archetypes as CanonicalJson,
-    definitions: project.definitions as CanonicalJson,
+    archetypes: project.archetypes.map((archetype) =>
+      archetype.instanceKind === 'character'
+        ? { ...archetype, configuration: normalizeSpeaking(archetype.configuration) }
+        : archetype,
+    ) as CanonicalJson,
+    definitions: {
+      ...project.definitions,
+      characters: project.definitions.characters.map(normalizeSpeaking),
+    } as CanonicalJson,
     inventories: project.inventories as CanonicalJson,
     interactableInstances: project.interactableInstances as CanonicalJson,
     properties: project.properties as CanonicalJson,

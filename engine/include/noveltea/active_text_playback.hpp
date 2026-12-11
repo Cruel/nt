@@ -86,6 +86,11 @@ update_active_text_playback(const ActiveTextPlaybackState& previous,
 
 [[nodiscard]] ActiveTextPlaybackState skip_active_text_reveal(const ActiveTextPlaybackState& state);
 
+// Disposable speech cadence. Pauses, inline waits and completed reveals are
+// silent even when the semantic line remains the active text.
+[[nodiscard]] double active_text_speech_activity(const ActiveTextPlaybackState& state,
+                                                 bool gameplay_paused) noexcept;
+
 // Disposable focused-preview page sequencing. The existing playback evaluator
 // owns all reveal, wait, lock, punctuation and timed-page semantics.
 struct ActiveTextPreviewPage {

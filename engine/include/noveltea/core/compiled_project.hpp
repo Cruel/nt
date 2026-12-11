@@ -1687,6 +1687,8 @@ struct AudioCueInstruction {
     std::optional<std::string> replacement_group;
     AudioLoopOverride loop_range{};
     std::optional<std::uint64_t> start_ms = std::nullopt;
+    std::optional<CharacterId> speaker = std::nullopt;
+    bool speech_sync = true;
 };
 enum class AudioFilterOwnerSelector : std::uint8_t {
     Declaring,
@@ -2274,6 +2276,7 @@ struct DialogueVoiceCue {
     bool wait_for_completion = false;
     AudioSkipBehavior skip_behavior = AudioSkipBehavior::Stop;
     std::optional<std::uint64_t> start_ms = std::nullopt;
+    bool speech_sync = true;
 };
 struct DialogueSoundEffectCue {
     DialogueCueId id;

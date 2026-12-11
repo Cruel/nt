@@ -4122,6 +4122,15 @@ core::ActiveTextPresentationPhase RuntimeUI::active_text_presentation_phase() co
                : core::ActiveTextPresentationPhase::Stable;
 }
 
+void RuntimeUI::append_speech_signal(core::SpeechSignalFrame& frame, bool gameplay_paused)
+{
+    if (!m_state || !m_state->active_text_presenter)
+        return;
+    const auto* view = m_state->action_gateway ? m_state->action_gateway->view() : nullptr;
+    m_state->active_text_presenter->append_speech_signal(
+        frame, view, gameplay_paused || m_state->gameplay_ui_hidden);
+}
+
 void RuntimeUI::bind_message_localization(const core::compiled::Localization& localization,
                                           std::string runtime_locale)
 {

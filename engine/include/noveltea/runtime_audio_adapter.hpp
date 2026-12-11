@@ -74,6 +74,8 @@ public:
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
+    // Owner-thread aggregation once per presentation frame.
+    [[nodiscard]] core::SpeechSignalFrame take_speech_frame();
     // A detached preview pause freezes even unscaled Controller voices.
     void set_controller_paused(bool paused) noexcept;
     // Presentation-only playback: never requests assets or creates runtime operations.
@@ -124,6 +126,8 @@ private:
         std::optional<core::AudioOperationId> termination;
         bool locale_suspended = false;
         bool stopping = false;
+        std::optional<core::CharacterId> speaker;
+        bool speech_sync = true;
     };
 
     struct RealizedDesiredTrack {
@@ -218,6 +222,7 @@ private:
     std::vector<core::AcknowledgeAudioTerminationInput> m_terminated;
     core::compiled::AudioMixSettings m_mix_settings;
     bool m_gameplay_paused = false;
+    core::SpeechSignalFrame m_speech_resets;
     std::uint64_t m_locale_transition_generation = 0;
     std::uint64_t m_next_desired_track = 1;
 };
