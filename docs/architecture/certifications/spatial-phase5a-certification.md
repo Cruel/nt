@@ -35,12 +35,12 @@ a substitute for the report itself.
 
 | Witness | Evidence so far | Status / outstanding work |
 | --- | --- | --- |
-| W1 Profile switch safety and flush recovery | Existing GameHost Profile persistence candidate and RuntimeUI Profile tests provide component coverage. | Open: combined cancellation, failed flush/load, stale thumbnail/autosave, registry recovery, deletion publication ordering and restart/retry witness on current binaries. |
+| W1 Profile switch safety and flush recovery | Current Debug host witness exercises cancellation, failed flush/load, retained history and save checkpoint identity, stale input/thumbnail rejection and pending autosave isolation during an active Stage Activity. Repository tests cover registry recovery, deletion publication ordering and restart/retry. Shell confirmation and RuntimeUI Profile projection also pass. | Functional witness passed; clean final V2 consolidation remains outstanding. |
 | W2 Repeated-line Rollback × completed Activity × Profile | Existing typed-runtime Dialogue rollback, repeated Scene Text Log visit and rejected restore tests; new Lab witness exercises non-rewinding Profile across settled Room rewind/forward and Dialogue Quicksave. | Open: one combined repeated Dialogue occurrence, completed Stage Activity pre-entry hold, exact Text Log jump, failed restore, divergence and isolated deterministic replay witness. |
 | W3 Dialogue Window × purpose-aware Voice locale | Existing typed-runtime mixed Window/child Scene and RuntimeUI projection tests. Lab sets Voice locale and observes seen credit. | Open: combined locale changes, frozen Lua, selected choice, preserve/conceal, dual-purpose asset resolution across playback/readiness/prefetch/export and live seen projection. |
 | W4 Input arbitration × active Voice × playback | Existing host input router and ActiveText tests plus #764 host/UI playback coverage. | Open: current-binary combined voice/timer/locale, locked later-page, Skip policies, remap conflict and Android gesture arbitration witness. |
 | W5 Matched #653 parity and long-history budget | No new measured evidence. Existing coalescing and budget tests are component coverage, not the requested 100-entry benchmark. | Blocked: recover or reconstruct a valid pinned matched-host raw baseline, obtain clean candidate binaries, run both matched 300-frame × 3 trials and Release 100-entry/100-step history witness with peak bytes, eviction order, hydration count and capture/rewind p50/p95. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; representative 13-step Lab witness passes on exploratory older CLI; five older tooling tests pass. | Partial: exact-current 44/44 cold Lab, full native CTest, Web/WASM browser reload/reopen persistence, all native policy/link-closure gates pending. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Partial: relocated cold Lab/package qualification, full native CTest and Web/WASM browser reload/reopen persistence pending. |
 
 The existing component tests are source pointers, not a recorded current-binary
 pass of W1–W5. Dedicated `[phase5a]` witness tags and the remaining combined
@@ -85,6 +85,66 @@ Dialogue witness. The cold-suite assertions now explicitly require 44 authored
 tests, including `vn-player-loop-flow`.
 
 ## Remaining certification commands and gates
+
+### Continued native admission and W1 witness (2026-12-11)
+
+The existing `build/issue-762-debug` configuration successfully regenerated with
+the matching shared vcpkg fingerprint; no cache bypass or deletion was needed.
+The initial native build exposed a stale 26-alternative assertion for the
+29-alternative Gameplay Command vocabulary. The repository policy then rejected
+the JSON DOM returned from `PreviewHost`. Both are repaired in
+`3e7bc609dd657c8fa935dac18f51a17859629737`: the three Profile command variants
+are explicitly checked and the preview reply is typed, with its unchanged wire
+encoding confined to the existing controller protocol adapter.
+
+The same commit extends the existing modal Stage Activity host fixture, tagged
+`[phase5a][profile]`, to exercise pending deferred autosave and thumbnail
+capture through cancellation, failed durable flush, failed target data load
+and confirmed replacement. Failed attempts preserve the old session, Profile
+generation, encoded checkpoint, history snapshot identity/depth/bytes and
+pending work; the new store receives neither the old save nor stale thumbnail.
+The Profile read remains current after a failed flush and switching back
+observes the successfully retried durable value. Existing repository tests
+cover active/last deletion ordering, corrupt registry scan recovery with
+fallback labels, and failed-flush restart/retry. No new runtime or authored
+behavior was introduced by the witness.
+
+Native development build identity:
+`dev:phase5a-c80eb974c75b-8a4838cb491a0d60e1fc` (parent revision and digest of
+the engine/test diff subsequently committed as 3e7bc609d). The checkout still
+had unrelated Phase 5B documentation changes during configure; these were
+subsequently committed independently as 131507904 (documentation only).
+This is a bound development build, not a clean production release identity.
+CLI SHA-256:
+`092edcc73bb9c93f057998ade0110c35fab4366f173bc6979cbc01c49db39eda`.
+Engine worker SHA-256:
+`f383d77c9a8f3849ed6f65e7aed68271953fed837a54fefe09d8e583ac020e1d`.
+
+The following commands used binaries under `build/issue-762-debug/tests/`
+unless otherwise specified. Source and build inputs affecting the previously
+built domain/runtime/Lua/UI/tooling tests were unchanged by the final Preview
+Host repair; their results remain applicable at this revision.
+
+| Command / selection | Result | Raw report |
+| --- | --- | --- |
+| `noveltea_host_tests '[phase5a][profile]' --reporter compact` | 103 assertions, 1 case passed (both sections). | `w1-host-final.log` |
+| `noveltea_host_tests '[profile],[rollback],*PreviewHost exact-exit navigation*,*locale-positioned Dialogue Cues*,*HostInputRouter*' --reporter compact` | 990 assertions, 30 cases passed; includes W1 above. | `host-phase5a-final.log` |
+| `noveltea_domain_tests --reporter compact` | 481 assertions, 39 cases passed. | `domain-current.log` |
+| `noveltea_runtime_tests '[profile],[rollback]' --reporter compact` | 382 assertions, 17 cases passed. | `runtime-phase5a-current.log` |
+| `noveltea_script_lua_tests '[rollback],[profile],*Dialogue Window*' --reporter compact` | 773 assertions, 14 cases passed. | `script-phase5a-current.log` |
+| `noveltea_ui_backend_tests '*VN strips*,*ActiveText playback snapshot*,*Dialogue Window*,[profile]' --reporter compact` | 160 assertions, 4 cases passed. | `ui-backend-phase5a-expanded.log` |
+| `noveltea_ui_tests '[profile],[rollback],[vn-playback],*ActiveTextPlayback*' --reporter compact` | 100 assertions, 12 cases passed; profile and vn-playback tags had no matches in this target. | `ui-phase5a-current.log` |
+| `noveltea_presentation_tests '*Shell profile operations*' --reporter compact` | 26 assertions, 1 case passed. | `presentation-profile-current.log` |
+| `noveltea_tooling_tests '[player-loop]' --reporter compact` | 140 assertions, 5 cases passed, including automatic capture disable and disabled project policy. | Focused current build execution |
+| `cmake --build build/issue-762-debug --target cxx-policy module-boundary-policy noveltea-schema-version-policy module-dependency-inventory public-header-probes` | Passed after typed preview reply repair. | `native-policy-retry.log` |
+| `cmake -DSOURCE_ROOT=$PWD -DMODE=check -P cmake/RunClangFormat.cmake` | All 862 files passed. | `native-format-final.log` |
+| `cmake -S . -B build/issue-762-debug -DNOVELTEA_NATIVE_CLI_BUILD_IDENTITY=<identity above>` | Configured; mandatory deferred graphics-free CLI link closure passed. `ldd` lists only standard system libraries. | `native-identity-configure.log` |
+| `NOVELTEA_FFMPEG=$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg xvfb-run -a build/issue-762-debug/tools/editor_tool/native-cli/noveltea --no-daemon --json --project tests/projects/feature-lab test run` | 44/44 passed (including `vn-player-loop-flow`), zero failed/blocked/errors; existing hotspot informational diagnostic only. Cache stale due to compiler identity change, rebuilt and published. Not an independent relocated cold/package qualification run. | `lab-current-suite.json` |
+
+These results are focused evidence, not a full native CTest run. W2–W4
+combined witnesses, W5 Release timing and matched #653 parity, and the Web
+reload witness remain to be completed. The missing historical baseline remains
+a blocker; it was not replaced by an unmatched result.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
