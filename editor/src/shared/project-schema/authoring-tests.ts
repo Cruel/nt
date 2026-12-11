@@ -25,6 +25,12 @@ export const testInputTypeValues = [
   'run-interaction',
   'save',
   'load',
+  'rollback',
+  'rollforward',
+  'quick-save',
+  'quick-load',
+  'set-profile-state',
+  'set-voice-locale',
   'ui-click',
 ] as const;
 export type TestInputType = (typeof testInputTypeValues)[number];
@@ -42,6 +48,10 @@ export const testExpectationTypeValues = [
   'event',
   'diagnostic',
   'spatial-clickable',
+  'expect-rollback-available',
+  'expect-profile-unlocked',
+  'expect-profile-property',
+  'expect-seen',
 ] as const;
 export const testExpectationOperatorValues = [
   'eq',
@@ -55,6 +65,15 @@ export const testExpectationOperatorValues = [
 ] as const;
 export type TestExpectationType = (typeof testExpectationTypeValues)[number];
 export type TestExpectationOperator = (typeof testExpectationOperatorValues)[number];
+
+export const testSeenTargetSchema = z.union([
+  z.object({ kind: z.literal('dialogue-line'), recordId: entityIdSchema, itemId: entityIdSchema }).strict(),
+  z.object({ kind: z.literal('dialogue-line'), recordId: entityIdSchema, seenKey: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('dialogue-choice'), recordId: entityIdSchema, itemId: entityIdSchema }).strict(),
+  z.object({ kind: z.literal('scene-text'), recordId: entityIdSchema, itemId: entityIdSchema }).strict(),
+  z.object({ kind: z.literal('scene-text'), recordId: entityIdSchema, seenKey: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal('scene-choice'), recordId: entityIdSchema, stepId: entityIdSchema, optionId: entityIdSchema }).strict(),
+]);
 
 export const testExpectationDataSchema = z
   .object({
@@ -175,6 +194,27 @@ export const testExpectationDataSchema = z
       })
       .strict()
       .default({ targetKind: 'interactable', targetId: '', roomId: '', allowInconclusive: false }),
+    rollbackAvailable: z
+      .object({
+        canRollback: z.boolean(),
+        canRollforward: z.boolean(),
+        rollbackDepth: z.number().int().nonnegative().optional(),
+        rollforwardDepth: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .default({ canRollback: false, canRollforward: false }),
+    profileUnlocked: z
+      .object({ id: entityIdSchema, unlocked: z.boolean().default(true) })
+      .strict()
+      .default({ id: 'unlock', unlocked: true }),
+    profileProperty: z
+      .object({ id: entityIdSchema, value: layoutPersistableValueSchema })
+      .strict()
+      .default({ id: 'property', value: null }),
+    seenContent: z
+      .object({ target: testSeenTargetSchema, seen: z.boolean().default(true) })
+      .strict()
+      .default({ target: { kind: 'dialogue-line', recordId: 'dialogue', itemId: 'line' }, seen: true }),
   })
   .strict();
 
@@ -271,6 +311,32 @@ export const testStepDataSchema = z
       .object({ slotId: testSaveSlotIdSchema.default('autosave') })
       .strict()
       .default({ slotId: 'autosave' }),
+    rollback: z
+      .object({
+        steps: z.number().int().positive().default(1),
+        clamp: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
+    rollforward: z
+      .object({
+        steps: z.number().int().positive().default(1),
+        clamp: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
+    setProfileState: z
+      .object({
+        unlocks: z.array(entityIdSchema).optional(),
+        properties: z.record(entityIdSchema, layoutPersistableValueSchema).optional(),
+        seen: z.array(testSeenTargetSchema).optional(),
+      })
+      .strict()
+      .optional(),
+    setVoiceLocale: z
+      .object({ locale: z.string().min(1).nullable() })
+      .strict()
+      .optional(),
     uiClick: z
       .object({
         documentId: withSchemaDocumentation(z.string().nullable().default('runtime_game'), {
@@ -380,6 +446,7 @@ export function defaultTestStep(input: TestInputType = 'tick', label?: string): 
     ...(input === 'stage-activity-outcome'
       ? { stageActivityOutcome: { outcome: 'complete' } }
       : {}),
+    ...(input === 'set-voice-locale' ? { setVoiceLocale: { locale: null } } : {}),
   });
 }
 
@@ -486,6 +553,13 @@ function validateExpectation(
   const numeric = new Set<TestExpectationOperator>(['gt', 'gte', 'lt', 'lte']);
   const presence = new Set<TestExpectationOperator>(['present', 'absent']);
   const equality = new Set<TestExpectationOperator>(['eq', 'ne']);
+  if (expectation.type === 'expect-rollback-available' && expectation.operator !== 'eq')
+    diagnostics.push(diagnostic(`${path}/operator`, 'Rollback availability expectations require eq.'));
+  if (
+    ['expect-profile-unlocked', 'expect-profile-property', 'expect-seen'].includes(expectation.type) &&
+    expectation.operator !== 'eq'
+  )
+    diagnostics.push(diagnostic(`${path}/operator`, 'Profile expectations require eq.'));
   if (expectation.type === 'spatial-clickable') {
     const { targetKind, targetId, roomId } = expectation.spatialClickable;
     if (expectation.operator !== 'present')
@@ -763,6 +837,8 @@ function validateStep(
     validateExpectation(project, expectation, `${path}/expectations/${index}`, diagnostics),
   );
   if (!step.enabled) return;
+  if (step.input === 'set-voice-locale' && !step.setVoiceLocale)
+    diagnostics.push(diagnostic(`${path}/setVoiceLocale`, 'Voice locale payload is required.'));
   if (step.verifyClickable && step.input !== 'primary-activate' && step.input !== 'open-verb-menu')
     diagnostics.push(
       diagnostic(

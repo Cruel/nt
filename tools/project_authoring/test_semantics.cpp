@@ -102,6 +102,12 @@ void expectation_local(ValidationResult& out, const Json& value, const std::stri
         error("Entity-state expectations require eq or ne.");
     if (type == "spatial-clickable" && op != "present")
         error("Spatial clickability expectations require present.");
+    if (type == "expect-rollback-available" && op != "eq")
+        error("Rollback availability expectations require eq.");
+    if ((type == "expect-profile-unlocked" || type == "expect-profile-property" ||
+         type == "expect-seen") &&
+        op != "eq")
+        error("Profile expectations require eq.");
     if (type == "ui-element") {
         address(out, ui, path + "/uiElement", "UI element expectation");
         if (member(ui, "field", "present") && !is_presence(op))

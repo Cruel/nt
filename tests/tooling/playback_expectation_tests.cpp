@@ -86,21 +86,18 @@ private:
     std::filesystem::path m_root;
 };
 
-nlohmann::json run_playback(nlohmann::json step_expectations,
-                            nlohmann::json final_expectations = nlohmann::json::array())
+nlohmann::json run_playback_steps(nlohmann::json project, nlohmann::json steps,
+                                  nlohmann::json final_expectations = nlohmann::json::array())
 {
     ProjectRootFixture project_root;
     const nlohmann::json request = {
-        {"project", load_minimal_compiled_project()},
+        {"project", std::move(project)},
         {"projectRoot", project_root.root().string()},
         {"spec",
          {{"schema", "noveltea.editor.playback"},
           {"version", 1},
           {"id", "expectations"},
-          {"steps",
-           nlohmann::json::array({{{"index", 0},
-                                   {"input", {{"type", "advance-time"}, {"microseconds", 0}}},
-                                   {"expectations", std::move(step_expectations)}}})},
+          {"steps", std::move(steps)},
           {"finalExpectations", std::move(final_expectations)}}},
     };
     const auto result = noveltea::tooling::run_headless_test(request.dump());
@@ -112,7 +109,88 @@ nlohmann::json run_playback(nlohmann::json step_expectations,
     return response["report"];
 }
 
+nlohmann::json run_playback(nlohmann::json step_expectations,
+                            nlohmann::json final_expectations = nlohmann::json::array())
+{
+    return run_playback_steps(
+        load_minimal_compiled_project(),
+        nlohmann::json::array({{{"index", 0},
+                                {"input", {{"type", "advance-time"}, {"microseconds", 0}}},
+                                {"expectations", std::move(step_expectations)}}}),
+        std::move(final_expectations));
+}
+
 } // namespace
+
+TEST_CASE("headless player-loop uses isolated profile state and rejects mixed seeds atomically",
+          "[player-loop]")
+{
+    auto project = load_minimal_compiled_project();
+    project["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    project["profileProperties"] = {
+        {"count",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto steps = nlohmann::json::parse(R"json([
+      {"index":0,"input":{"type":"set-profile-state","properties":{"count":2}},
+       "expectations":[{"id":"seeded","type":"expect-profile-property","operator":"eq","propertyId":"count","value":2}]},
+      {"index":1,"input":{"type":"advance-time","microseconds":0},"expectations":[]},
+      {"index":2,"input":{"type":"set-profile-state","unlocks":["ending"],"properties":{"count":"invalid"}},
+       "expectations":[{"id":"unchanged","type":"expect-profile-property","operator":"eq","propertyId":"count","value":2},
+                       {"id":"not-unlocked","type":"expect-profile-unlocked","operator":"eq","unlockId":"ending","unlocked":false}]},
+      {"index":3,"input":{"type":"set-profile-state","unlocks":["ending"],"properties":{"count":3}},
+       "expectations":[{"id":"updated","type":"expect-profile-property","operator":"eq","propertyId":"count","value":3},
+                       {"id":"unlocked","type":"expect-profile-unlocked","operator":"eq","unlockId":"ending"}]}
+    ])json");
+    const auto report = run_playback_steps(project, steps);
+    REQUIRE(report["steps"].size() == 4);
+    CHECK(report["passed"] == false);
+    CHECK(report["steps"][0]["handled"] == true);
+    CHECK(report["steps"][2]["handled"] == false);
+    CHECK_FALSE(report["steps"][2]["diagnostics"].empty());
+    CHECK(report["steps"][3]["handled"] == true);
+    for (const auto& step : report["steps"])
+        for (const auto& expectation : step["expectations"])
+            CHECK(expectation["passed"] == true);
+
+    const auto fresh =
+        run_playback_steps(project, nlohmann::json::array(), nlohmann::json::parse(R"json([
+          {"id":"default","type":"expect-profile-property","operator":"eq","propertyId":"count","value":0},
+          {"id":"locked","type":"expect-profile-unlocked","operator":"eq","unlockId":"ending","unlocked":false}
+        ])json"));
+    CHECK(fresh["passed"] == true);
+}
+
+TEST_CASE("headless player-loop clamps unavailable history and rejects an empty quicksave",
+          "[player-loop]")
+{
+    auto project = load_minimal_compiled_project();
+    project["settings"]["rollback"] = {{"enabled", false}};
+    const auto steps = nlohmann::json::parse(R"json([
+      {"index":0,"input":{"type":"rollback","clamp":true},"expectations":[
+        {"id":"disabled","type":"expect-rollback-available","operator":"eq","canRollback":false,
+         "canRollforward":false,"rollbackDepth":0,"rollforwardDepth":0}]},
+      {"index":1,"input":{"type":"rollforward","clamp":true},"expectations":[]},
+      {"index":2,"input":{"type":"rollback"},"expectations":[]},
+      {"index":3,"input":{"type":"quick-load"},"expectations":[]},
+      {"index":4,"input":{"type":"set-voice-locale","locale":null},"expectations":[]},
+      {"index":5,"input":{"type":"set-voice-locale","locale":"undeclared"},"expectations":[]}
+    ])json");
+    const auto report = run_playback_steps(project, steps);
+    REQUIRE(report["steps"].size() == 6);
+    CHECK(report["passed"] == false);
+    for (const auto index : {0, 1}) {
+        CHECK(report["steps"][index]["handled"] == true);
+        CHECK(report["steps"][index]["stepsApplied"] == 0);
+    }
+    CHECK(report["steps"][0]["expectations"][0]["passed"] == true);
+    CHECK(report["steps"][2]["handled"] == false);
+    CHECK(report["steps"][2]["stepsApplied"] == 0);
+    REQUIRE_FALSE(report["steps"][3]["diagnostics"].empty());
+    CHECK(report["steps"][3]["diagnostics"][0]["code"] == "checkpoint.quicksave_empty");
+    CHECK(report["steps"][4]["handled"] == true);
+    REQUIRE_FALSE(report["steps"][5]["diagnostics"].empty());
+    CHECK(report["steps"][5]["diagnostics"][0]["code"] == "settings.unknown_voice_locale");
+}
 
 TEST_CASE("native semantic playback evaluates typed expectations after a settled step")
 {

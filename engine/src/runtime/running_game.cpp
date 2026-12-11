@@ -346,7 +346,7 @@ RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort
                     ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
                     PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
                     std::string runtime_locale, core::PersistableValue startup_context,
-                    RuntimeProfileContext profile)
+                    RuntimeProfileContext profile, RuntimeBudgetConfiguration runtime_budget)
 {
     auto lua_diagnostics = certify_compiled_project_lua(package.project(), script_certifier);
     if (!lua_diagnostics.empty())
@@ -385,9 +385,11 @@ RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort
     runtime->m_saves = &saves;
     runtime->m_runtime_locale = runtime_locale;
     runtime->m_startup_context = std::move(startup_context);
-    auto session = RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
-                                          presentation, saves, std::move(runtime_locale), {},
-                                          runtime->motion_duration_lookup(), std::move(profile));
+    runtime->m_runtime_budget = runtime_budget;
+    auto session =
+        RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
+                               presentation, saves, std::move(runtime_locale), runtime_budget,
+                               runtime->motion_duration_lookup(), std::move(profile));
     if (!session)
         return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -407,9 +409,10 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
               .message = "Running game cannot construct a reset candidate"}});
     }
 
-    auto session = RuntimeSession::create(
-        m_package.project(), scripts, *m_presentation_model, presentation, *m_saves,
-        m_runtime_locale, {}, motion_duration_lookup(), m_session->replacement_profile_context());
+    auto session =
+        RuntimeSession::create(m_package.project(), scripts, *m_presentation_model, presentation,
+                               *m_saves, m_runtime_locale, m_runtime_budget,
+                               motion_duration_lookup(), m_session->replacement_profile_context());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -466,9 +469,10 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
               .message = "Running game cannot construct a load candidate"}});
     }
 
-    auto session = RuntimeSession::restore(
-        m_package.project(), scripts, *m_presentation_model, presentation, *m_saves, slot,
-        m_runtime_locale, {}, motion_duration_lookup(), m_session->replacement_profile_context());
+    auto session =
+        RuntimeSession::restore(m_package.project(), scripts, *m_presentation_model, presentation,
+                                *m_saves, slot, m_runtime_locale, m_runtime_budget,
+                                motion_duration_lookup(), m_session->replacement_profile_context());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -530,7 +534,7 @@ RunningGame::prepare_profile_title_candidate(ScriptInvocationPort& scripts,
     // Do not execute the entrypoint under Title. The newly selected profile
     // must not earn unlocks, seen credit or autosaves until Start.
     auto session = RuntimeSession::create(m_package.project(), scripts, *m_presentation_model,
-                                          presentation, saves, m_runtime_locale, {},
+                                          presentation, saves, m_runtime_locale, m_runtime_budget,
                                           motion_duration_lookup(), std::move(profile));
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(

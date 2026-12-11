@@ -5870,6 +5870,14 @@ std::optional<TypedPlaybackExpectationKind> playback_expectation_kind(std::strin
         return TypedPlaybackExpectationKind::Diagnostic;
     if (value == "spatial-clickable")
         return TypedPlaybackExpectationKind::SpatialClickable;
+    if (value == "expect-rollback-available")
+        return TypedPlaybackExpectationKind::RollbackAvailable;
+    if (value == "expect-profile-unlocked")
+        return TypedPlaybackExpectationKind::ProfileUnlocked;
+    if (value == "expect-profile-property")
+        return TypedPlaybackExpectationKind::ProfileProperty;
+    if (value == "expect-seen")
+        return TypedPlaybackExpectationKind::Seen;
     return std::nullopt;
 }
 
@@ -5893,6 +5901,115 @@ playback_expectation_operator(std::string_view value)
     if (value == "lte")
         return TypedPlaybackExpectationOperator::LessEqual;
     return std::nullopt;
+}
+
+std::optional<SeenContentId> decode_seen_target(const nlohmann::json& value,
+                                                Diagnostics& diagnostics, const std::string& path,
+                                                const EditorRuntimeProtocolLimits& limits)
+{
+    if (!value.is_object()) {
+        diagnostics.push_back(
+            error("editor_protocol.wrong_type", "Seen target must be an object.", path));
+        return std::nullopt;
+    }
+    const auto kind = string_field(value, "kind", diagnostics, path, limits);
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "dialogue-line" || *kind == "scene-text") {
+        const bool explicit_key = value.contains("seenKey");
+        exact_fields(value, {"kind", "recordId", explicit_key ? "seenKey" : "itemId"}, diagnostics,
+                     path);
+        if (explicit_key) {
+            const auto key = string_field(value, "seenKey", diagnostics, path, limits);
+            if (key && key->empty())
+                diagnostics.push_back(
+                    error("editor_protocol.invalid_value", "Empty seen key.", path + "/seenKey"));
+            if (*kind == "dialogue-line") {
+                const auto record =
+                    id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+                if (record && key && !key->empty())
+                    return SeenExplicitKey{*record, *key};
+            } else {
+                const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+                if (record && key && !key->empty())
+                    return SeenExplicitKey{*record, *key};
+            }
+        } else if (*kind == "dialogue-line") {
+            const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+            const auto item =
+                id_field<DialogueSegmentId>(value, "itemId", diagnostics, path, limits);
+            if (record && item)
+                return SeenDialogueLine{*record, *item};
+        } else {
+            const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+            const auto item = id_field<SceneStepId>(value, "itemId", diagnostics, path, limits);
+            if (record && item)
+                return SeenSceneText{*record, *item};
+        }
+    } else if (*kind == "dialogue-choice") {
+        exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
+        const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+        const auto item = id_field<DialogueEdgeId>(value, "itemId", diagnostics, path, limits);
+        if (record && item)
+            return SeenDialogueChoice{*record, *item};
+    } else if (*kind == "scene-choice") {
+        exact_fields(value, {"kind", "recordId", "stepId", "optionId"}, diagnostics, path);
+        const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+        const auto step = id_field<SceneStepId>(value, "stepId", diagnostics, path, limits);
+        const auto option =
+            id_field<SceneChoiceOptionId>(value, "optionId", diagnostics, path, limits);
+        if (record && step && option)
+            return SeenSceneChoice{*record, *step, *option};
+    } else
+        diagnostics.push_back(error("editor_protocol.invalid_seen_target",
+                                    "Unknown seen target kind.", path + "/kind"));
+    return std::nullopt;
+}
+
+ProfileStateSeed decode_profile_seed(const nlohmann::json& value, Diagnostics& diagnostics,
+                                     const std::string& path,
+                                     const EditorRuntimeProtocolLimits& limits)
+{
+    exact_fields(value, {"type", "unlocks", "properties", "seen"}, diagnostics, path);
+    ProfileStateSeed seed;
+    if (const auto unlocks = value.find("unlocks"); unlocks != value.end()) {
+        if (!unlocks->is_array() || unlocks->size() > limits.max_steps)
+            diagnostics.push_back(error("editor_protocol.wrong_type",
+                                        "Expected bounded unlock array.", path + "/unlocks"));
+        else
+            for (std::size_t i = 0; i < unlocks->size(); ++i) {
+                const nlohmann::json wrapper{{"id", (*unlocks)[i]}};
+                if (auto id = id_field<UnlockId>(wrapper, "id", diagnostics,
+                                                 path + "/unlocks/" + std::to_string(i), limits))
+                    seed.unlocks.push_back(std::move(*id));
+            }
+    }
+    if (const auto properties = value.find("properties"); properties != value.end()) {
+        if (!properties->is_object() || properties->size() > limits.max_steps)
+            diagnostics.push_back(error("editor_protocol.wrong_type",
+                                        "Expected bounded property map.", path + "/properties"));
+        else
+            for (const auto& [key, entry] : properties->items()) {
+                const auto item_path = path + "/properties/" + key;
+                const nlohmann::json wrapper{{"id", key}};
+                auto id =
+                    id_field<ProfilePropertyId>(wrapper, "id", diagnostics, item_path, limits);
+                auto decoded = preview_persistable_value(entry, diagnostics, item_path, limits);
+                if (id && decoded)
+                    seed.properties.emplace(std::move(*id), std::move(*decoded));
+            }
+    }
+    if (const auto seen = value.find("seen"); seen != value.end()) {
+        if (!seen->is_array() || seen->size() > limits.max_steps)
+            diagnostics.push_back(error("editor_protocol.wrong_type",
+                                        "Expected bounded seen array.", path + "/seen"));
+        else
+            for (std::size_t i = 0; i < seen->size(); ++i)
+                if (auto target = decode_seen_target((*seen)[i], diagnostics,
+                                                     path + "/seen/" + std::to_string(i), limits))
+                    seed.seen.push_back(std::move(*target));
+    }
+    return seed;
 }
 
 void decode_playback_expectations(const nlohmann::json& value, std::string_view path,
@@ -5965,8 +6082,73 @@ void decode_playback_expectations(const nlohmann::json& value, std::string_view 
             diagnostics.push_back(error("editor_protocol.invalid_expectation_operator",
                                         std::string(message), expectation_path + "/operator"));
         };
+        std::optional<SeenContentId> seen_target;
 
         switch (*kind) {
+        case TypedPlaybackExpectationKind::ProfileUnlocked:
+        case TypedPlaybackExpectationKind::ProfileProperty:
+        case TypedPlaybackExpectationKind::Seen: {
+            if (*decoded_op != TypedPlaybackExpectationOperator::Equal)
+                invalid_operator("Profile expectations require the eq operator.");
+            if (*kind == TypedPlaybackExpectationKind::ProfileUnlocked) {
+                exact_fields(item, {"id", "type", "operator", "unlockId", "unlocked"}, diagnostics,
+                             expectation_path);
+                (void)id_field<UnlockId>(item, "unlockId", diagnostics, expectation_path, limits);
+                if (const auto flag = item.find("unlocked");
+                    flag != item.end() && !flag->is_boolean())
+                    diagnostics.push_back(error("editor_protocol.wrong_type", "Expected boolean.",
+                                                expectation_path + "/unlocked"));
+            } else if (*kind == TypedPlaybackExpectationKind::ProfileProperty) {
+                exact_fields(item, {"id", "type", "operator", "propertyId", "value"}, diagnostics,
+                             expectation_path);
+                (void)id_field<ProfilePropertyId>(item, "propertyId", diagnostics, expectation_path,
+                                                  limits);
+                const auto expected = item.find("value");
+                if (expected == item.end())
+                    diagnostics.push_back(error("editor_protocol.missing_field", "Missing value.",
+                                                expectation_path + "/value"));
+                else
+                    (void)preview_persistable_value(*expected, diagnostics,
+                                                    expectation_path + "/value", limits);
+            } else {
+                exact_fields(item, {"id", "type", "operator", "target", "seen"}, diagnostics,
+                             expectation_path);
+                const auto target = item.find("target");
+                if (target == item.end())
+                    diagnostics.push_back(error("editor_protocol.missing_field",
+                                                "Missing seen target.",
+                                                expectation_path + "/target"));
+                else
+                    seen_target = decode_seen_target(*target, diagnostics,
+                                                     expectation_path + "/target", limits);
+                if (const auto flag = item.find("seen"); flag != item.end() && !flag->is_boolean())
+                    diagnostics.push_back(error("editor_protocol.wrong_type", "Expected boolean.",
+                                                expectation_path + "/seen"));
+            }
+            break;
+        }
+        case TypedPlaybackExpectationKind::RollbackAvailable:
+            exact_fields(item,
+                         {"id", "type", "operator", "canRollback", "canRollforward",
+                          "rollbackDepth", "rollforwardDepth"},
+                         diagnostics, expectation_path);
+            for (const auto* field : {"canRollback", "canRollforward"}) {
+                const auto found = item.find(field);
+                if (found == item.end() || !found->is_boolean())
+                    diagnostics.push_back(error("editor_protocol.wrong_type",
+                                                "Rollback availability must be boolean.",
+                                                expectation_path + "/" + field));
+            }
+            for (const auto* field : {"rollbackDepth", "rollforwardDepth"}) {
+                const auto found = item.find(field);
+                if (found != item.end() && !nonnegative_integer(*found))
+                    diagnostics.push_back(error("editor_protocol.wrong_type",
+                                                "Rollback depth must be an unsigned integer.",
+                                                expectation_path + "/" + field));
+            }
+            if (*decoded_op != TypedPlaybackExpectationOperator::Equal)
+                invalid_operator("Rollback availability requires the eq operator.");
+            break;
         case TypedPlaybackExpectationKind::SpatialClickable: {
             exact_fields(
                 item,
@@ -6159,11 +6341,55 @@ void decode_playback_expectations(const nlohmann::json& value, std::string_view 
             }
         }
         if (id)
-            output.push_back(TypedPlaybackExpectation{*id, *kind, *decoded_op, item});
+            output.push_back(
+                TypedPlaybackExpectation{*id, *kind, *decoded_op, item, std::move(seen_target)});
     }
 }
 
 } // namespace
+
+bool TypedPlaybackSpec::requires_rollback_capture() const noexcept
+{
+    const auto has_expectation = [](const auto& expectations) {
+        return std::ranges::any_of(expectations, [](const auto& expectation) {
+            return expectation.kind == TypedPlaybackExpectationKind::RollbackAvailable;
+        });
+    };
+    return has_expectation(final_expectations) || std::ranges::any_of(steps, [&](const auto& step) {
+               if (has_expectation(step.expectations))
+                   return true;
+               const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
+               return semantic && (std::holds_alternative<RollbackInput>(*semantic) ||
+                                   std::holds_alternative<RollforwardInput>(*semantic) ||
+                                   std::holds_alternative<TextLogJumpInput>(*semantic));
+           });
+}
+
+bool TypedPlaybackSpec::requires_headless_runner() const noexcept
+{
+    const auto profile_expectation = [](const auto& values) {
+        return std::ranges::any_of(values, [](const auto& expectation) {
+            return expectation.kind == TypedPlaybackExpectationKind::ProfileUnlocked ||
+                   expectation.kind == TypedPlaybackExpectationKind::ProfileProperty ||
+                   expectation.kind == TypedPlaybackExpectationKind::Seen;
+        });
+    };
+    return requires_rollback_capture() || profile_expectation(final_expectations) ||
+           std::ranges::any_of(steps, [&](const auto& step) {
+               if (profile_expectation(step.expectations) ||
+                   std::holds_alternative<ProfileStateSeed>(step.input) ||
+                   std::holds_alternative<TypedPlaybackVoiceLocaleInput>(step.input))
+                   return true;
+               const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
+               if (!semantic)
+                   return false;
+               if (const auto* save = std::get_if<SaveRuntimeInput>(semantic))
+                   return save->slot.is_quicksave();
+               if (const auto* load = std::get_if<LoadRuntimeInput>(semantic))
+                   return load->slot.is_quicksave();
+               return false;
+           });
+}
 
 Result<TypedPlaybackSpec, Diagnostics>
 decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtocolLimits& limits)
@@ -6222,6 +6448,7 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
             else {
                 std::optional<TypedPlaybackInput> decoded_input;
                 bool recognized_ui_click = false;
+                bool rollback_clamp = false;
                 if (input->is_object()) {
                     const auto type = input->find("type");
                     if (type != input->end() && type->is_string() &&
@@ -6245,10 +6472,50 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
                         if (document_id && selector && !document_id->empty() && !selector->empty())
                             decoded_input = TypedPlaybackUiClickInput{std::move(*document_id),
                                                                       std::move(*selector)};
+                    } else if (type != input->end() && *type == "set-profile-state") {
+                        recognized_ui_click = true;
+                        decoded_input =
+                            decode_profile_seed(*input, step_diagnostics, path + "/input", limits);
+                    } else if (type != input->end() && *type == "set-voice-locale") {
+                        recognized_ui_click = true;
+                        exact_fields(*input, {"type", "locale"}, step_diagnostics, path + "/input");
+                        const auto locale = input->find("locale");
+                        if (locale != input->end() && locale->is_null())
+                            decoded_input = TypedPlaybackVoiceLocaleInput{std::nullopt};
+                        else if (auto tag = string_field(*input, "locale", step_diagnostics,
+                                                         path + "/input", limits);
+                                 tag && !tag->empty())
+                            decoded_input = TypedPlaybackVoiceLocaleInput{std::move(*tag)};
+                        else
+                            step_diagnostics.push_back(error(
+                                "editor_protocol.invalid_value",
+                                "Voice locale must be null or nonempty.", path + "/input/locale"));
                     }
                 }
                 if (!decoded_input && !recognized_ui_click) {
-                    auto decoded = decode_input_object(*input, limits, path + "/input", false);
+                    auto semantic = *input;
+                    if (semantic.is_object()) {
+                        const auto type = semantic.find("type");
+                        if (type != semantic.end() && type->is_string()) {
+                            if (*type == "rollback" || *type == "rollforward") {
+                                if (const auto clamp = semantic.find("clamp");
+                                    clamp != semantic.end()) {
+                                    if (!clamp->is_boolean())
+                                        step_diagnostics.push_back(
+                                            error("editor_protocol.wrong_type",
+                                                  "clamp must be boolean.", path + "/input/clamp"));
+                                    else
+                                        rollback_clamp = clamp->get<bool>();
+                                    semantic.erase(clamp);
+                                }
+                            } else if (*type == "quick-save" || *type == "quick-load") {
+                                exact_fields(semantic, {"type"}, step_diagnostics, path + "/input");
+                                semantic = {{"type", *type == "quick-save" ? "save" : "load"},
+                                            {"slot", "quicksave"}};
+                            }
+                        }
+                    }
+                    auto decoded = decode_input_object(semantic, limits, path + "/input", false);
                     if (decoded)
                         decoded_input = std::move(*decoded.value_if());
                     else
@@ -6257,6 +6524,7 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
                 }
                 if (decoded_input && decoded_index) {
                     TypedPlaybackStep typed_step{*decoded_index, std::move(*decoded_input), {}};
+                    typed_step.rollback_clamp = rollback_clamp;
                     if (const auto verify = step.find("verifyClickable"); verify != step.end()) {
                         const auto* semantic = std::get_if<RuntimeInputMessage>(&typed_step.input);
                         if (!verify->is_boolean() ||
@@ -6354,6 +6622,8 @@ encode_editor_playback_report(std::string_view id,
             encoded["expectations"].push_back(encode_expectation(expectation));
         if (step.pre_action_spatial)
             encoded["preActionSpatial"] = encode_spatial(*step.pre_action_spatial);
+        if (step.steps_applied)
+            encoded["stepsApplied"] = *step.steps_applied;
         result["steps"].push_back(std::move(encoded));
     }
     for (const auto& expectation : final_expectations)

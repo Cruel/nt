@@ -4,6 +4,7 @@
 
 #include <map>
 #include <set>
+#include <vector>
 
 namespace noveltea::core {
 
@@ -69,6 +70,12 @@ struct SeenExplicitKey {
 };
 using SeenContentId = std::variant<SeenDialogueLine, SeenDialogueChoice, SeenSceneText,
                                    SeenSceneChoice, SeenExplicitKey>;
+
+struct ProfileStateSeed {
+    std::vector<UnlockId> unlocks;
+    std::map<ProfilePropertyId, PersistableValue> properties;
+    std::vector<SeenContentId> seen;
+};
 
 [[nodiscard]] std::optional<SeenContentId>
 resolve_seen_content_id(SeenContentId authored, bool never,

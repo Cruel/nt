@@ -298,4 +298,25 @@ void RuntimeSession::project_rollback_availability(core::TypedRuntimeUIViewState
             view.text_log.jumpable_occurrences.push_back(row.occurrence_id);
 }
 
+std::size_t RuntimeSession::rollback_depth(bool forward) const noexcept
+{
+    const auto& history = m_checkpoint_service.rollback_history();
+    if (forward)
+        return rollback_target(core::RollforwardInput{}) ? history.forward_depth() : 0;
+    return rollback_target(core::RollbackInput{}) ? history.backward_depth() : 0;
+}
+
+core::Diagnostics RuntimeSession::seed_profile_state(const core::ProfileStateSeed& seed)
+{
+    if (m_profile.has_draft() || m_pending_operation_publication ||
+        m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation())
+        return {{.code = "profile.seed_unsettled",
+                 .message = "Profile seeding requires a settled runtime transaction."}};
+    auto prepared = prepare_profile_seed(m_project, m_profile.accepted_state(), seed);
+    if (!prepared)
+        return std::move(prepared).error();
+    m_profile.restore_draft(std::move(prepared).value());
+    return m_profile.accept();
+}
+
 } // namespace noveltea::runtime

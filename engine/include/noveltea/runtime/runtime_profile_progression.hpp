@@ -2,7 +2,19 @@
 
 #include "noveltea/core/player_profile_repository.hpp"
 
+namespace noveltea::core {
+class CompiledProject;
+}
+
 namespace noveltea::runtime {
+
+// Resolve authored test/preview operands against the compiled project's real content
+// identities, including explicit seen keys and choice-step scoping.
+[[nodiscard]] std::optional<core::SeenContentId>
+resolve_profile_seen_target(const core::CompiledProject&, const core::SeenContentId&);
+[[nodiscard]] core::Result<core::PlayerProfileState, core::Diagnostics>
+prepare_profile_seed(const core::CompiledProject&, const core::PlayerProfileState&,
+                     const core::ProfileStateSeed&);
 
 // A repository is owned by the host and outlives all of its sessions/candidates.
 // An explicit initial snapshot without a repository is an isolated execution.

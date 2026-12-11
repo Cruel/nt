@@ -12,6 +12,60 @@ import {
 import { buildRuntimePlaybackSpecFromTestData } from '../../shared/project-schema/test-playback-projection';
 
 describe('authoring tests schema', () => {
+  it('lowers player-loop operands and preserves composite Scene choice identity', () => {
+    const target = {
+      kind: 'scene-choice' as const,
+      recordId: 'opening',
+      stepId: 'second-choice',
+      optionId: 'yes',
+    };
+    const seen = defaultTestExpectation('expect-seen');
+    seen.seenContent = { target, seen: true };
+    const data = parseTestData({
+      ...defaultTestData('Player loop'),
+      steps: [
+        {
+          ...defaultTestStep('set-profile-state'),
+          setProfileState: { unlocks: ['ending'], properties: { count: 2 }, seen: [target] },
+          expectations: [seen],
+        },
+        { ...defaultTestStep('rollback'), rollback: { steps: 2, clamp: true } },
+        defaultTestStep('quick-save'),
+        defaultTestStep('set-voice-locale'),
+      ],
+    });
+    expect(data).not.toBeNull();
+    const result = buildRuntimePlaybackSpecFromTestData('player-loop', data!);
+    expect(result.ok).toBe(true);
+    expect(result.spec).toMatchObject({
+      steps: [
+        {
+          input: {
+            type: 'set-profile-state',
+            unlocks: ['ending'],
+            properties: { count: 2 },
+            seen: [target],
+          },
+          expectations: [{ type: 'expect-seen', target, seen: true }],
+        },
+        { input: { type: 'rollback', steps: 2, clamp: true } },
+        { input: { type: 'quick-save' } },
+        { input: { type: 'set-voice-locale', locale: null } },
+      ],
+    });
+    expect(
+      parseTestData({
+        ...defaultTestData('Invalid'),
+        steps: [
+          {
+            ...defaultTestStep('set-profile-state'),
+            setProfileState: { seen: [{ ...target, itemId: 'yes' }] },
+          },
+        ],
+      }),
+    ).toBeNull();
+  });
+
   it('provides semantic playback defaults', () => {
     expect(defaultTestData('Smoke')).toMatchObject({
       kind: 'test',

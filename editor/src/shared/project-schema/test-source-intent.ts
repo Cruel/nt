@@ -14,6 +14,7 @@ export const testSourceStepPayloads: Partial<
   'run-interaction': { key: 'runInteraction', fields: ['verb', 'bindings'] },
   'primary-activate': { key: 'subjectAction', fields: ['subject'] },
   'open-verb-menu': { key: 'subjectAction', fields: ['subject'] },
+  'set-voice-locale': { key: 'setVoiceLocale', fields: ['locale'] },
 };
 
 export const testSourceExpectationPayloads: Record<
@@ -32,6 +33,13 @@ export const testSourceExpectationPayloads: Record<
   event: { key: 'event', fields: ['kind'] },
   diagnostic: { key: 'diagnostic', fields: ['code'] },
   'spatial-clickable': { key: 'spatialClickable', fields: ['targetKind', 'targetId'] },
+  'expect-rollback-available': {
+    key: 'rollbackAvailable',
+    fields: ['canRollback', 'canRollforward'],
+  },
+  'expect-profile-unlocked': { key: 'profileUnlocked', fields: ['id'] },
+  'expect-profile-property': { key: 'profileProperty', fields: ['id', 'value'] },
+  'expect-seen': { key: 'seenContent', fields: ['target'] },
 };
 
 export const testSourceComparisonOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'] as const;

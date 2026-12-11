@@ -59,8 +59,14 @@ public:
     [[nodiscard]] const RuntimeRollbackHistory::Entry*
     rollback_target(const core::RuntimeInputMessage& input) const noexcept;
     void project_rollback_availability(core::TypedRuntimeUIViewState& view) const;
+    [[nodiscard]] std::size_t rollback_depth(bool forward) const noexcept;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
+    [[nodiscard]] const core::CompiledProject& compiled_project() const noexcept
+    {
+        return m_project;
+    }
+    [[nodiscard]] core::Diagnostics seed_profile_state(const core::ProfileStateSeed&);
     [[nodiscard]] const core::PlayerProfileState& profile_state() const noexcept
     {
         return m_profile.accepted_state();

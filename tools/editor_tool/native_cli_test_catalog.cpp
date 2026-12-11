@@ -57,24 +57,35 @@ Json expectation(const Json& value)
 {
     const auto type = field(value, "type");
     Json result{{"id", field(value, "id")}, {"type", type}, {"operator", field(value, "operator")}};
-    const auto* group = type == "property"            ? "property"
-                        : type == "current-room"      ? "currentRoom"
-                        : type == "location"          ? "location"
-                        : type == "quantity"          ? "quantity"
-                        : type == "trait"             ? "trait"
-                        : type == "entity-state"      ? "entityState"
-                        : type == "active-flow"       ? "activeFlow"
-                        : type == "layout"            ? "layout"
-                        : type == "ui-element"        ? "uiElement"
-                        : type == "event"             ? "event"
-                        : type == "spatial-clickable" ? "spatialClickable"
-                                                      : "diagnostic";
+    const auto* group = type == "property"                    ? "property"
+                        : type == "current-room"              ? "currentRoom"
+                        : type == "location"                  ? "location"
+                        : type == "quantity"                  ? "quantity"
+                        : type == "trait"                     ? "trait"
+                        : type == "entity-state"              ? "entityState"
+                        : type == "active-flow"               ? "activeFlow"
+                        : type == "layout"                    ? "layout"
+                        : type == "ui-element"                ? "uiElement"
+                        : type == "event"                     ? "event"
+                        : type == "spatial-clickable"         ? "spatialClickable"
+                        : type == "expect-rollback-available" ? "rollbackAvailable"
+                        : type == "expect-profile-unlocked"   ? "profileUnlocked"
+                        : type == "expect-profile-property"   ? "profileProperty"
+                        : type == "expect-seen"               ? "seenContent"
+                                                              : "diagnostic";
     const auto& nested = object(value, group);
     if (type == "ui-element") {
         const auto mount = field(nested, "mountInstanceId");
         result["documentId"] = mount.empty() ? field(nested, "documentId") : "mount:" + mount;
         result["selector"] = field(nested, "selector");
         result["field"] = field(nested, "field");
+        if (nested.contains("value"))
+            result["value"] = nested.at("value");
+    } else if (type == "expect-profile-unlocked") {
+        result["unlockId"] = field(nested, "id");
+        result["unlocked"] = nested.value("unlocked", true);
+    } else if (type == "expect-profile-property") {
+        result["propertyId"] = field(nested, "id");
         if (nested.contains("value"))
             result["value"] = nested.at("value");
     } else {
@@ -114,6 +125,22 @@ std::optional<Json> input(const Json& step)
     }
     if (kind == "continue" || kind == "fast-forward")
         return Json{{"type", kind}};
+    if (kind == "rollback" || kind == "rollforward") {
+        Json result{{"type", kind}};
+        result.update(object(step, kind.c_str()));
+        return result;
+    }
+    if (kind == "quick-save" || kind == "quick-load")
+        return Json{{"type", kind}};
+    if (kind == "set-profile-state" || kind == "set-voice-locale") {
+        Json result{{"type", kind}};
+        const auto& payload =
+            object(step, kind == "set-profile-state" ? "setProfileState" : "setVoiceLocale");
+        if (kind == "set-voice-locale" && !payload.contains("locale"))
+            return std::nullopt;
+        result.update(payload);
+        return result;
+    }
     if (kind == "dialogue-choice")
         return Json{{"type", kind}, {"edge", field(object(step, "dialogueChoice"), "edgeId")}};
     if (kind == "scene-choice")

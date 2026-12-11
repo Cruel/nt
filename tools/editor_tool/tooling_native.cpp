@@ -3,6 +3,7 @@
 #include <noveltea/core/compiled_package_codec.hpp>
 #include <noveltea/core/package_export.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/player_profile_repository.hpp>
 #include <noveltea/core/editor_playback_expectations.hpp>
 #include <noveltea/core/editor_runtime_protocol.hpp>
 #include <noveltea/core/typed_save_slot_store.hpp>
@@ -495,15 +496,17 @@ private:
 
 Result<std::unique_ptr<noveltea::runtime::RunningGame>, Diagnostics>
 load_headless_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptRuntime& scripts,
-                           HeadlessPresentationRuntime& presentation,
-                           TypedMemorySaveSlotStore& saves,
-                           const noveltea::runtime::ScriptSourcePort& sources)
+                           HeadlessPresentationRuntime& presentation, TypedSaveSlotStore& saves,
+                           const noveltea::runtime::ScriptSourcePort& sources,
+                           noveltea::runtime::RuntimeProfileContext profile = {},
+                           noveltea::runtime::RuntimeBudgetConfiguration budget = {})
 {
     static noveltea::presentation::RuntimePresentationModel presentation_model;
     presentation.bind_drop_sources(input.package.project(), input.runtime_locale, sources);
-    return noveltea::runtime::RunningGame::create(std::move(input.package), scripts, scripts,
-                                                  presentation_model, presentation, saves,
-                                                  std::move(input.runtime_locale));
+    return noveltea::runtime::RunningGame::create(
+        std::move(input.package), scripts, scripts, presentation_model, presentation, saves,
+        std::move(input.runtime_locale), PersistableValue{PersistableValue::Object{}},
+        std::move(profile), budget);
 }
 
 const char* export_severity_to_string(PackageExportSeverity severity)
@@ -764,6 +767,12 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     const auto spec_it = request.find("spec");
     if (spec_it == request.end())
         return fail("Request requires a playback spec.");
+    auto decoded_spec = editor::decode_editor_playback_text(spec_it->dump());
+    if (!decoded_spec)
+        return fail("Playback spec parse failed.",
+                    compiled_diagnostics_to_json(decoded_spec.error()));
+    const auto* typed_spec = decoded_spec.value_if();
+    const bool needs_rollback = typed_spec->requires_rollback_capture();
 
     ToolingScriptSource sources;
     if (const auto provided = request.find("projectTextSources"); provided != request.end()) {
@@ -788,8 +797,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     auto initialized = scripts.initialize({&sources});
     if (!initialized)
         return fail("Lua runtime initialization failed.");
-    TypedMemorySaveSlotStore saves;
-    HeadlessPresentationRuntime presentation;
+    auto presentation = std::make_unique<HeadlessPresentationRuntime>();
     std::optional<nlohmann::json> shader_material_metadata;
     if (const auto metadata = request.find("shaderMaterialMetadata"); metadata != request.end()) {
         if (!metadata->is_null() && !metadata->is_object())
@@ -826,33 +834,90 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     if (!input)
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   compiled_diagnostics_to_json(input.error()));
-    std::unique_ptr<noveltea::script::ScriptRuntime> replacement_scripts;
-    auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, presentation,
-                                              saves, sources);
-    if (!runtime)
-        return compiled_project_admission_failure("Compiled runtime load failed.",
-                                                  compiled_diagnostics_to_json(runtime.error()));
-
-    auto decoded_spec = editor::decode_editor_playback_text(spec_it->dump());
-    if (!decoded_spec)
-        return fail("Playback spec parse failed.",
-                    compiled_diagnostics_to_json(decoded_spec.error()));
+    MemoryPlayerProfileStorage profile_storage;
+    Diagnostics profile_recovery;
+    const auto& compiled = input.value_if()->package.project();
+    auto opened_profile = PlayerProfileRepository::open(
+        profile_storage, compiled.profile_declarations(), compiled.settings().accessibility,
+        profile_recovery, compiled.localization().default_locale, compiled.input_actions());
+    if (!opened_profile)
+        return compiled_project_admission_failure(
+            "Test profile initialization failed.",
+            compiled_diagnostics_to_json(opened_profile.error()));
+    auto profile = std::move(*opened_profile.value_if());
+    auto& saves = profile.save_slots();
+    const auto apply_voice_locale =
+        [&](const CompiledProject& project,
+            const editor::TypedPlaybackVoiceLocaleInput& change) -> Diagnostics {
+        if (change.locale) {
+            const auto& localization = project.localization();
+            if (std::ranges::find(localization.audio_locales, *change.locale) ==
+                    localization.audio_locales.end() &&
+                std::ranges::none_of(localization.locales, [&](const auto& locale) {
+                    return locale.supported && locale.locale == *change.locale;
+                }))
+                return {{.code = "settings.unknown_voice_locale",
+                         .message = "Voice locale is not declared by the compiled Project."}};
+        }
+        auto settings = profile.settings().with_preference(RuntimeVoiceLocaleChange{change.locale});
+        if (!settings)
+            return std::move(settings).error();
+        auto saved = profile.save_settings(*settings.value_if());
+        return saved ? Diagnostics{} : std::move(saved).error();
+    };
 
     std::vector<editor::TypedPlaybackStepReport> steps;
     std::vector<editor::TypedPlaybackExpectationReport> final_expectations;
     std::vector<noveltea::runtime::RuntimeEvent> all_events;
     Diagnostics all_diagnostics;
     bool passed = true;
-    const auto* typed_spec = decoded_spec.value_if();
-    if (!typed_spec)
-        return fail("Playback spec parse failed.");
+    // Leading profile/settings steps precede creation, so On Game Ready and the
+    // startup branch see exactly the seeded profile. Preserve each step's snapshot
+    // for its own assertions, rather than observing later seeds retroactively.
+    std::vector<PlayerProfileState> prestart_profiles;
+    for (const auto& step : typed_spec->steps) {
+        const auto* seed = std::get_if<ProfileStateSeed>(&step.input);
+        const auto* voice = std::get_if<editor::TypedPlaybackVoiceLocaleInput>(&step.input);
+        if (!seed && !voice)
+            break;
+        editor::TypedPlaybackStepReport report;
+        report.index = step.index;
+        if (seed) {
+            auto prepared =
+                noveltea::runtime::prepare_profile_seed(compiled, profile.state(), *seed);
+            if (!prepared)
+                report.diagnostics = std::move(prepared).error();
+            else {
+                auto published =
+                    profile.publish_state(profile.generation(), std::move(prepared).value());
+                report.diagnostics = std::move(published.diagnostics);
+                if (!published.accepted)
+                    report.diagnostics.push_back({.code = "profile.seed_rejected",
+                                                  .message = "Profile seed was not admitted."});
+            }
+        } else
+            report.diagnostics = apply_voice_locale(compiled, *voice);
+        report.handled = !diagnostics_have_errors(report.diagnostics);
+        passed &= report.handled;
+        append_diagnostics(all_diagnostics, report.diagnostics);
+        steps.push_back(std::move(report));
+        prestart_profiles.push_back(profile.state());
+    }
+    std::unique_ptr<noveltea::script::ScriptRuntime> replacement_scripts;
+    auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, *presentation,
+                                              saves, sources, {.repository = &profile},
+                                              {.capture_rollback = needs_rollback});
+    if (!runtime)
+        return compiled_project_admission_failure("Compiled runtime load failed.",
+                                                  compiled_diagnostics_to_json(runtime.error()));
+
     auto& running_game = **runtime.value_if();
     const auto session = [&]() -> noveltea::runtime::RuntimeSession& {
         return running_game.session();
     };
     const auto settle_headless_presentation =
         [&](noveltea::runtime::RuntimeDispatchResult& result) {
-            while (auto completion = presentation.take_completion()) {
+            while (auto completion = presentation->take_completion()) {
                 auto completed = session().dispatch(RuntimeInputMessage{std::move(*completion)});
                 result.events.insert(result.events.end(),
                                      std::make_move_iterator(completed.events.begin()),
@@ -866,6 +931,25 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
                     result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
             }
         };
+    if (!prestart_profiles.empty()) {
+        auto initial = session().publish_initial_state();
+        if (!initial.publication || diagnostics_have_errors(initial.diagnostics))
+            return compiled_project_admission_failure(
+                "Pre-start publication failed.", compiled_diagnostics_to_json(initial.diagnostics));
+        for (std::size_t i = 0; i < prestart_profiles.size(); ++i) {
+            auto& report = steps[i];
+            for (const auto& expectation : typed_spec->steps[i].expectations) {
+                auto profile_report = editor::evaluate_profile_playback_expectation(
+                    expectation, session().compiled_project(), prestart_profiles[i]);
+                auto evaluated = profile_report ? std::move(*profile_report)
+                                                : editor::evaluate_playback_expectation(
+                                                      expectation, session(), *initial.publication,
+                                                      report.events, report.diagnostics);
+                passed &= evaluated.passed;
+                report.expectations.push_back(std::move(evaluated));
+            }
+        }
+    }
     auto startup = session().dispatch(RuntimeInputMessage{StartRuntimeInput{}});
     settle_headless_presentation(startup);
     std::optional<noveltea::runtime::RuntimePublication> final_publication;
@@ -878,12 +962,15 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         diagnostics_have_errors(startup.diagnostics))
         passed = false;
 
-    for (const auto& step : typed_spec->steps) {
-        if (!std::holds_alternative<RuntimeInputMessage>(step.input))
+    for (std::size_t step_number = prestart_profiles.size(); step_number < typed_spec->steps.size();
+         ++step_number) {
+        const auto& step = typed_spec->steps[step_number];
+        if (std::holds_alternative<editor::TypedPlaybackUiClickInput>(step.input))
             return fail("UI click playback input requires run-ui-test.");
         editor::TypedPlaybackStepReport report;
         report.index = step.index;
-        const auto& input = std::get<RuntimeInputMessage>(step.input);
+        const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
+        auto input = semantic ? *semantic : RuntimeInputMessage{AdvanceTimeInput{}};
         // The modal entry cursor is a real outer transaction boundary. A mock
         // must not settle the blocker in the same transaction that enters it.
         if (std::holds_alternative<MockStageActivityOutcomeInput>(input)) {
@@ -904,14 +991,69 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
             report.pre_action_spatial &&
             report.pre_action_spatial->verdict == SpatialClickabilityVerdict::ProvenUnreachable;
         noveltea::runtime::RuntimeDispatchResult result;
-        if (unreachable)
+        bool skip_settle = false;
+        std::size_t requested_steps = 0;
+        if (const auto* back = std::get_if<RollbackInput>(&input))
+            requested_steps = back->steps;
+        else if (const auto* forward = std::get_if<RollforwardInput>(&input))
+            requested_steps = forward->steps;
+        const auto reject = [&](std::string code, std::string message) {
+            result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
+            result.diagnostics.push_back({.code = std::move(code), .message = std::move(message)});
+            skip_settle = true;
+        };
+        if (const auto* seed = std::get_if<ProfileStateSeed>(&step.input)) {
+            result.diagnostics = session().seed_profile_state(*seed);
+            result.disposition = diagnostics_have_errors(result.diagnostics)
+                                     ? noveltea::runtime::RuntimeInputDisposition::Failed
+                                     : noveltea::runtime::RuntimeInputDisposition::Handled;
+            skip_settle = true;
+        } else if (const auto* voice =
+                       std::get_if<editor::TypedPlaybackVoiceLocaleInput>(&step.input)) {
+            result.diagnostics = apply_voice_locale(session().compiled_project(), *voice);
+            result.disposition = diagnostics_have_errors(result.diagnostics)
+                                     ? noveltea::runtime::RuntimeInputDisposition::Failed
+                                     : noveltea::runtime::RuntimeInputDisposition::Handled;
+            skip_settle = true;
+        } else if (unreachable)
             passed = false;
-        else
+        else if (requested_steps != 0) {
+            report.steps_applied = 0;
+            const bool forward = std::holds_alternative<RollforwardInput>(input);
+            const auto available = session().rollback_depth(forward);
+            if (step.rollback_clamp)
+                requested_steps = std::min(requested_steps, available);
+            if (step.rollback_clamp && requested_steps == 0) {
+                result.disposition = noveltea::runtime::RuntimeInputDisposition::Handled;
+                skip_settle = true;
+            } else if (requested_steps > available) {
+                reject("rollback.target_unavailable", "Requested rollback history is unavailable.");
+            } else {
+                input = forward ? RuntimeInputMessage{RollforwardInput{requested_steps}}
+                                : RuntimeInputMessage{RollbackInput{requested_steps}};
+                result.session_replacement_request = input;
+            }
+        } else if (const auto* load = std::get_if<LoadRuntimeInput>(&input);
+                   load && load->slot.is_quicksave()) {
+            const auto present = saves.has_slot(load->slot);
+            if (!present) {
+                result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
+                result.diagnostics = present.error();
+                skip_settle = true;
+            } else if (!present.value())
+                reject("checkpoint.quicksave_empty", "No quicksave checkpoint is available.");
+            else
+                result.session_replacement_request = input;
+        } else
             result = session().dispatch(input);
         if (result.session_replacement_request && result.diagnostics.empty()) {
             const auto* load = std::get_if<LoadRuntimeInput>(&*result.session_replacement_request);
-            if (!load)
-                return fail("Semantic playback session replacement requires a load input.");
+            const bool rollback =
+                std::holds_alternative<RollbackInput>(*result.session_replacement_request) ||
+                std::holds_alternative<RollforwardInput>(*result.session_replacement_request) ||
+                std::holds_alternative<TextLogJumpInput>(*result.session_replacement_request);
+            if (!load && !rollback)
+                return fail("Unsupported semantic playback session replacement.");
             auto candidate_scripts = std::make_unique<noveltea::script::ScriptRuntime>();
             if (!candidate_scripts->initialize({&sources}))
                 return fail("Load candidate Lua initialization failed.");
@@ -921,18 +1063,44 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
                 !candidate_scripts->run_project_bootstrap() ||
                 !candidate_scripts->freeze_project_hooks())
                 return fail("Load candidate script preparation failed.");
+            auto candidate_presentation = std::make_unique<HeadlessPresentationRuntime>();
+            candidate_presentation->bind_drop_sources(running_game.package().project(),
+                                                      running_game.runtime_locale(), sources);
             auto candidate =
-                running_game.prepare_load_candidate(load->slot, *candidate_scripts, presentation);
-            if (!candidate)
-                return compiled_project_admission_failure(
-                    "Save restoration failed.", compiled_diagnostics_to_json(candidate.error()));
-            auto prepared = std::move(*candidate.value_if());
-            result = prepared->take_initial_result();
-            auto previous = running_game.commit_candidate(std::move(prepared));
-            previous.reset();
-            replacement_scripts = std::move(candidate_scripts);
+                load ? running_game.prepare_load_candidate(load->slot, *candidate_scripts,
+                                                           *candidate_presentation)
+                     : running_game.prepare_rollback_candidate(*result.session_replacement_request,
+                                                               *candidate_scripts,
+                                                               *candidate_presentation);
+            if (!candidate) {
+                result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
+                result.diagnostics = std::move(candidate).error();
+                skip_settle = true;
+            } else {
+                auto prepared = std::move(*candidate.value_if());
+                result = prepared->take_initial_result();
+                if (diagnostics_have_errors(result.diagnostics) ||
+                    result.disposition == noveltea::runtime::RuntimeInputDisposition::Failed) {
+                    result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
+                    result.publication.reset();
+                    skip_settle = true;
+                } else {
+                    auto previous = running_game.commit_candidate(std::move(prepared));
+                    previous.reset();
+                    replacement_scripts = std::move(candidate_scripts);
+                    presentation = std::move(candidate_presentation);
+                    if (report.steps_applied)
+                        report.steps_applied = requested_steps;
+                    settle_headless_presentation(result);
+                    append_diagnostics(result.diagnostics,
+                                       session().settle_profile_host_transaction(true));
+                    if (result.disposition != noveltea::runtime::RuntimeInputDisposition::Failed)
+                        result.disposition = noveltea::runtime::RuntimeInputDisposition::Handled;
+                }
+            }
         }
-        settle_headless_presentation(result);
+        if (!skip_settle)
+            settle_headless_presentation(result);
         report.handled = result.disposition == noveltea::runtime::RuntimeInputDisposition::Handled;
         if (result.publication)
             final_publication = std::move(result.publication);
@@ -942,8 +1110,11 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         // Every authored step ends at a settled semantic boundary. A zero-duration engine-time
         // advance drains deterministic runtime work without introducing sleeps or elapsed time, so
         // adding/removing expectations cannot change the state observed by the next authored input.
-        auto settled = session().dispatch(RuntimeInputMessage{AdvanceTimeInput{}});
-        settle_headless_presentation(settled);
+        auto settled = noveltea::runtime::RuntimeDispatchResult{};
+        if (!skip_settle) {
+            settled = session().dispatch(RuntimeInputMessage{AdvanceTimeInput{}});
+            settle_headless_presentation(settled);
+        }
         if (settled.publication)
             final_publication = std::move(settled.publication);
         report.events.insert(report.events.end(), std::make_move_iterator(settled.events.begin()),

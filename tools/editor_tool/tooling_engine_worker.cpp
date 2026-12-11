@@ -664,6 +664,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     auto decoded_spec = decode_editor_playback_text(spec_it->dump());
     if (!decoded_spec)
         return fail("Playback spec parse failed.", diagnostics_json(decoded_spec.error()));
+    if (decoded_spec.value_if()->requires_headless_runner())
+        return fail("Phase 5A Test operations currently require the headless runtime runner.");
 
     std::optional<nlohmann::json> shader_materials;
     if (const auto materials = request.find("shaderMaterialMetadata");

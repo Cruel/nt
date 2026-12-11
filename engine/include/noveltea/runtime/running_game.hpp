@@ -60,7 +60,7 @@ public:
            std::string runtime_locale = {},
            core::PersistableValue startup_context =
                core::PersistableValue{core::PersistableValue::Object{}},
-           RuntimeProfileContext profile = {});
+           RuntimeProfileContext profile = {}, RuntimeBudgetConfiguration runtime_budget = {});
 
     [[nodiscard]] const core::LoadedCompiledPackage& package() const noexcept { return m_package; }
     [[nodiscard]] std::string_view runtime_locale() const noexcept { return m_runtime_locale; }
@@ -102,6 +102,7 @@ private:
     PresentationModelPort* m_presentation_model = nullptr;
     core::TypedSaveSlotStore* m_saves = nullptr;
     std::string m_runtime_locale;
+    RuntimeBudgetConfiguration m_runtime_budget;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
 };
 

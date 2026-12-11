@@ -1445,6 +1445,48 @@ TEST_CASE("editor playback protocol lowers persisted steps to typed vocabulary")
     CHECK(result.value().final_expectations[0].kind == TypedPlaybackExpectationKind::Event);
 }
 
+TEST_CASE("headless playback requests rollback capture only for history operations")
+{
+    auto document = nlohmann::json::parse(R"({
+      "schema":"noveltea.editor.playback","version":1,"id":"history",
+      "steps":[{"index":0,"input":{"type":"quick-save"},"expectations":[]},
+               {"index":1,"input":{"type":"quick-load"},"expectations":[]}],
+      "finalExpectations":[]
+    })");
+    auto decoded = decode_editor_playback(document);
+    REQUIRE(decoded);
+    CHECK_FALSE(decoded.value().requires_rollback_capture());
+    document["steps"][0]["input"] = {{"type", "rollback"}, {"steps", 3}, {"clamp", true}};
+    decoded = decode_editor_playback(document);
+    REQUIRE(decoded);
+    CHECK(decoded.value().requires_rollback_capture());
+    CHECK(decoded.value().steps.front().rollback_clamp);
+    CHECK(
+        std::get<RollbackInput>(std::get<RuntimeInputMessage>(decoded.value().steps.front().input))
+            .steps == 3);
+    document["steps"][0]["input"]["steps"] = 0;
+    CHECK_FALSE(decode_editor_playback(document));
+    document["steps"][0]["input"] = {{"type", "rollforward"}, {"clamp", "true"}};
+    CHECK_FALSE(decode_editor_playback(document));
+    document["steps"][0]["input"] = {{"type", "rollforward"}};
+    decoded = decode_editor_playback(document);
+    REQUIRE(decoded);
+    CHECK(decoded.value().requires_rollback_capture());
+    CHECK_FALSE(decoded.value().steps.front().rollback_clamp);
+    document["steps"][0]["input"] = {{"type", "continue"}};
+    document["finalExpectations"] = nlohmann::json::array({{{"id", "available"},
+                                                            {"type", "expect-rollback-available"},
+                                                            {"operator", "eq"},
+                                                            {"canRollback", false},
+                                                            {"canRollforward", false},
+                                                            {"rollbackDepth", 0}}});
+    decoded = decode_editor_playback(document);
+    REQUIRE(decoded);
+    CHECK(decoded.value().requires_rollback_capture());
+    document["finalExpectations"][0]["rollbackDepth"] = -1;
+    CHECK_FALSE(decode_editor_playback(document));
+}
+
 TEST_CASE("editor playback protocol admits selector clicks beside semantic inputs")
 {
     const nlohmann::json document = {

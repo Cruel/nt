@@ -2,6 +2,7 @@
 
 #include "noveltea/core/editor_protocol.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
@@ -29,6 +30,10 @@ enum class TypedPlaybackExpectationKind : std::uint8_t {
     Event,
     Diagnostic,
     SpatialClickable,
+    RollbackAvailable,
+    ProfileUnlocked,
+    ProfileProperty,
+    Seen,
 };
 
 enum class TypedPlaybackExpectationOperator : std::uint8_t {
@@ -47,6 +52,7 @@ struct TypedPlaybackExpectation {
     TypedPlaybackExpectationKind kind = TypedPlaybackExpectationKind::CurrentRoom;
     TypedPlaybackExpectationOperator op = TypedPlaybackExpectationOperator::Equal;
     nlohmann::json fields = nlohmann::json::object();
+    std::optional<SeenContentId> seen_target = std::nullopt;
 };
 
 struct TypedPlaybackUiClickInput {
@@ -54,19 +60,28 @@ struct TypedPlaybackUiClickInput {
     std::string selector;
 };
 
-using TypedPlaybackInput = std::variant<RuntimeInputMessage, TypedPlaybackUiClickInput>;
+struct TypedPlaybackVoiceLocaleInput {
+    std::optional<std::string> locale;
+};
+
+using TypedPlaybackInput = std::variant<RuntimeInputMessage, TypedPlaybackUiClickInput,
+                                        ProfileStateSeed, TypedPlaybackVoiceLocaleInput>;
 
 struct TypedPlaybackStep {
     std::uint64_t index = 0;
     TypedPlaybackInput input;
     std::vector<TypedPlaybackExpectation> expectations;
     bool verify_clickable = false;
+    bool rollback_clamp = false;
 };
 
 struct TypedPlaybackSpec {
     std::string id;
     std::vector<TypedPlaybackStep> steps;
     std::vector<TypedPlaybackExpectation> final_expectations;
+
+    [[nodiscard]] bool requires_rollback_capture() const noexcept;
+    [[nodiscard]] bool requires_headless_runner() const noexcept;
 };
 
 struct TypedPlaybackExpectationReport {
@@ -83,6 +98,7 @@ struct TypedPlaybackStepReport {
     Diagnostics diagnostics;
     std::vector<TypedPlaybackExpectationReport> expectations;
     std::optional<SpatialClickability> pre_action_spatial = std::nullopt;
+    std::optional<std::size_t> steps_applied = std::nullopt;
 };
 
 [[nodiscard]] Result<RuntimeInputMessage, Diagnostics>

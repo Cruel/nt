@@ -167,6 +167,10 @@ the native playback runner names.
 | `run-interaction`         | `invoke-interaction` | `runInteraction.verb`, `runInteraction.bindings` |
 | `save`                    | `save`               | `saveSlot.slotId`                                |
 | `load`                    | `load`               | `saveSlot.slotId`                                |
+| `rollback` / `rollforward` | same                 | optional matching payload: `steps`, `clamp`     |
+| `quick-save` / `quick-load` | same                 | none; reserved quicksave slot                    |
+| `set-profile-state`        | same                 | optional `setProfileState`: unlocks, properties, seen |
+| `set-voice-locale`         | same                 | `setVoiceLocale.locale` (string or null)          |
 | `ui-click`                | `ui-click`           | `uiClick.documentId`, `uiClick.selector`         |
 
 Dialogue and Scene choices never store list indexes. Navigation never stores a direction ordinal or
@@ -177,7 +181,41 @@ authored selector against the named visible document, and
 dispatches real RmlUi pointer input through the normal Layout-event capability path. Stable element IDs
 or explicit test-oriented attributes are preferred selector contracts. Coordinate clicks are not the
 default Test seam and are reserved for future geometry/hit-target cases where coordinates themselves
-are the behavior under test. A Test may freely mix `ui-click` with the semantic inputs above.
+are the behavior under test. The Phase 5A player-loop inputs and expectations currently require
+the graphics-free semantic runner; do not mix them with `ui-click`.
+
+### Headless player-loop tests
+
+Every execution owns an isolated in-memory player profile, settings and save slots.
+Leading profile and voice-locale steps run before game startup; subsequent ones run
+at the current semantic boundary. Profile seeds are additive for unlocks and seen
+content, and replace only the named property values. All operands must validate
+against the compiled Project before any part of a seed is committed.
+
+Rollback and rollforward default to one step and strict bounds (`clamp: false`).
+With `clamp: true`, unavailable history is a successful no-op with `stepsApplied: 0`.
+The actual applied depth is reported for both operations. Project rollback policy
+always takes precedence; ordinary tests do not capture a rollback ring unless a
+rollback/rollforward operation or availability assertion requires one. Quicksave
+uses the retained checkpoint independently of rollback policy; loading an empty
+quicksave slot fails without replacing the running session. Voice locale null
+follows the text locale; a non-null locale must be declared by the Project.
+
+The four player-loop expectations use the equality operator (`eq`):
+
+| Type | Authored payload |
+| --- | --- |
+| `expect-profile-unlocked` | `profileUnlocked: { id, unlocked }` (unlocked defaults to true) |
+| `expect-profile-property` | `profileProperty: { id, value }` |
+| `expect-seen` | `seenContent: { target, seen }` (seen defaults to true) |
+| `expect-rollback-available` | `rollbackAvailable: { canRollback, canRollforward, rollbackDepth?, rollforwardDepth? }` |
+
+Seen targets use `{ kind, recordId, itemId }` for dialogue lines, dialogue
+choices and scene text; dialogue lines and scene text may instead use `seenKey`.
+Scene choices use `{ kind: scene-choice, recordId, stepId, optionId }`.
+The allowed kinds are `dialogue-line`, `dialogue-choice`, `scene-text`, and
+`scene-choice`. The composite Scene choice identity distinguishes identical
+option IDs in separate steps.
 
 ## Semantic Expectations
 
