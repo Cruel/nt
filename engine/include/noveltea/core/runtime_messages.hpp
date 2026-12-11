@@ -470,12 +470,15 @@ struct LoadRuntimeInput {
 
 struct RollbackInput {
     std::size_t steps = 1;
+    auto operator<=>(const RollbackInput&) const = default;
 };
 struct RollforwardInput {
     std::size_t steps = 1;
+    auto operator<=>(const RollforwardInput&) const = default;
 };
 struct TextLogJumpInput {
     std::uint64_t occurrence_id;
+    auto operator<=>(const TextLogJumpInput&) const = default;
 };
 struct BeginPlaybackInput {
     auto operator<=>(const BeginPlaybackInput&) const = default;
