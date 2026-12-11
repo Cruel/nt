@@ -13,6 +13,12 @@ import {
   readProjectMaskRaster,
 } from '../../main/services/project-original-asset-service';
 import { PROJECT_ORIGINAL_ASSET_MAX_BYTES } from '../../shared/project-original-asset';
+import {
+  inspectProjectAudioWaveform,
+  parseAudioProbeMetadata,
+  readProjectAudioWaveformBytes,
+} from '../../main/services/project-audio-waveform-service';
+import { AUDIO_PCM_BUDGET_BYTES, estimateAudioPcmBytes } from '../../shared/audio-waveform';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 
 const roots: string[] = [];
@@ -77,6 +83,139 @@ async function activate(projectFilePath: string, project: unknown) {
 
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+function flacStreamInfo(samples: bigint) {
+  const bytes = Buffer.alloc(42);
+  bytes.write('fLaC');
+  bytes[4] = 0x80;
+  bytes.writeUIntBE(34, 5, 3);
+  bytes.writeBigUInt64BE((48000n << 44n) | (1n << 41n) | (15n << 36n) | samples, 18);
+  return bytes;
+}
+
+describe('authorized audio waveform inspection and byte delivery', () => {
+  it('refuses unknown or excessive decoded extents even for tiny encoded sources', async () => {
+    for (const samples of [0n, 48000n * 360n]) {
+      const { root, projectFilePath } = tempProject('flac');
+      const source = 'assets/images/audio.flac';
+      const bytes = flacStreamInfo(samples);
+      fs.writeFileSync(path.join(root, source), bytes);
+      const { sessions, sessionId } = await activate(
+        projectFilePath,
+        projectWithAsset('audio', source, bytes, { kind: 'audio', imageMetadata: null }),
+      );
+      const inspection = await inspectProjectAudioWaveform(sessions, sessionId, 'audio');
+      expect(inspection.ok).toBe(true);
+      if (!inspection.ok) throw new Error('expected original Asset authority');
+      expect(inspection.byteSize).toBe(42);
+      const estimate = estimateAudioPcmBytes(inspection, 48000);
+      if (samples === 0n) expect(estimate).toBeNull();
+      else expect(estimate).toBeGreaterThan(AUDIO_PCM_BUDGET_BYTES);
+      expect(
+        await readProjectAudioWaveformBytes(
+          sessions,
+          sessionId,
+          'audio',
+          inspection.contentHash,
+          48000,
+        ),
+      ).toBeNull();
+    }
+  });
+
+  it('delivers a real admitted MP3 only at the inspected content revision', async () => {
+    const { root, projectFilePath } = tempProject('mp3');
+    const source = 'assets/images/audio.mp3';
+    const bytes = fs.readFileSync(
+      path.resolve('../tests/projects/feature-lab/assets/audio/notification.mp3'),
+    );
+    fs.writeFileSync(path.join(root, source), bytes);
+    const { sessions, sessionId } = await activate(
+      projectFilePath,
+      projectWithAsset('audio', source, bytes, { kind: 'audio', imageMetadata: null }),
+    );
+    const inspection = await inspectProjectAudioWaveform(sessions, sessionId, 'audio');
+    expect(inspection.ok).toBe(true);
+    if (!inspection.ok) throw new Error('expected original Asset authority');
+    expect(estimateAudioPcmBytes(inspection, 48000)).toBeGreaterThan(0);
+    expect(
+      Buffer.from(
+        (await readProjectAudioWaveformBytes(
+          sessions,
+          sessionId,
+          'audio',
+          inspection.contentHash,
+          48000,
+        ))!,
+      ),
+    ).toEqual(bytes);
+    expect(
+      await readProjectAudioWaveformBytes(
+        sessions,
+        'stale',
+        'audio',
+        inspection.contentHash,
+        48000,
+      ),
+    ).toBeNull();
+    fs.writeFileSync(path.join(root, source), Buffer.concat([bytes, Buffer.from([0])]));
+    expect(
+      await readProjectAudioWaveformBytes(
+        sessions,
+        sessionId,
+        'audio',
+        inspection.contentHash,
+        48000,
+      ),
+    ).toBeNull();
+  });
+
+  it('rejects sources beyond the original-asset transport ceiling and non-audio Assets', async () => {
+    const { root, projectFilePath } = tempProject('large-audio');
+    const source = 'assets/images/audio.flac';
+    const bytes = flacStreamInfo(48000n);
+    fs.writeFileSync(path.join(root, source), bytes);
+    fs.truncateSync(path.join(root, source), PROJECT_ORIGINAL_ASSET_MAX_BYTES + 1);
+    const { sessions, sessionId } = await activate(
+      projectFilePath,
+      projectWithAsset('audio', source, bytes, { kind: 'audio', imageMetadata: null }),
+    );
+    expect(await inspectProjectAudioWaveform(sessions, sessionId, 'audio')).toMatchObject({
+      ok: false,
+      code: 'too-large',
+    });
+    const imageProject = tempProject('image');
+    const imageSource = 'assets/images/image.png';
+    fs.writeFileSync(path.join(imageProject.root, imageSource), bytes);
+    const image = await activate(
+      imageProject.projectFilePath,
+      projectWithAsset('image', imageSource, bytes),
+    );
+    expect(
+      await inspectProjectAudioWaveform(image.sessions, image.sessionId, 'image'),
+    ).toMatchObject({
+      ok: false,
+      code: 'unsupported-kind',
+    });
+  });
+
+  it('rejects unknown and estimated FFmpeg durations and ambiguous audio streams', () => {
+    const stream = '  Stream #0:0: Audio: pcm_s16le, 48000 Hz, stereo, s16';
+    expect(parseAudioProbeMetadata(`Duration: 00:00:10.00, start: 0\n${stream}`)).toEqual({
+      durationSeconds: 10.01,
+      channels: 2,
+    });
+    for (const diagnostic of [
+      `Duration: N/A\n${stream}`,
+      `Estimating duration from bitrate, this may be inaccurate\nDuration: 00:00:10.00\n${stream}`,
+      `Duration: 00:00:10.00\n${stream}\n${stream}`,
+    ])
+      expect(parseAudioProbeMetadata(diagnostic)).toEqual({
+        durationSeconds: null,
+        channels: null,
+      });
+  });
 });
 
 describe('session-scoped original Asset streaming', () => {

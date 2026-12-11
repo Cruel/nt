@@ -51,7 +51,7 @@
       "evidence": "src/renderer/test/archetype-editor.test.tsx"
     },
     "assets": {
-      "disposition": "native sampling/tags; explicit file and alias operations; local filters",
+      "disposition": "native sampling/tags; explicit file and alias operations; local filters and audio audition; atomic audio loop edits",
       "evidence": "src/renderer/test/asset-editor.test.tsx"
     },
     "characters": {
@@ -181,6 +181,7 @@
       "onValueChange": 2
     },
     "assets/AssetEditor.tsx": {
+      "onAudioLoopCommit": 1,
       "onChange": 4,
       "onClick": 9,
       "onKeyDownCapture": 1,
@@ -207,7 +208,23 @@
     },
     "assets/AssetPreview.tsx": {
       "onClick": 1,
+      "onCommit": 1,
       "onLayoutReady": 1
+    },
+    "assets/AudioLoopEditor.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onClick": 3,
+      "onError": 1,
+      "onKeyDown": 2,
+      "onLoadedMetadata": 1,
+      "onLostPointerCapture": 1,
+      "onPlay": 1,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerMove": 1,
+      "onPointerUp": 1,
+      "onTimeUpdate": 1
     },
     "characters/CharacterEditor.tsx": {
       "onChange": 30,

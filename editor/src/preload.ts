@@ -419,6 +419,16 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.RESOLVE_PROJECT_ORIGINAL_ASSET_URL, projectSessionId, assetId),
   readProjectMaskRaster: (projectSessionId: string, assetId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.READ_PROJECT_MASK_RASTER, projectSessionId, assetId),
+  inspectProjectAudioWaveform: (projectSessionId, assetId) =>
+    invokeGuarded(IPC_CHANNELS.INSPECT_PROJECT_AUDIO_WAVEFORM, projectSessionId, assetId),
+  readProjectAudioWaveformBytes: (projectSessionId, assetId, contentHash, sampleRate) =>
+    invokeGuarded(
+      IPC_CHANNELS.READ_PROJECT_AUDIO_WAVEFORM_BYTES,
+      projectSessionId,
+      assetId,
+      contentHash,
+      sampleRate,
+    ),
   inspectProjectAssetMetadata: (projectSessionId: string, assetId: string) =>
     invokeGuarded(IPC_CHANNELS.INSPECT_PROJECT_ASSET_METADATA, projectSessionId, assetId),
   requestImageThumbnail: (request) =>

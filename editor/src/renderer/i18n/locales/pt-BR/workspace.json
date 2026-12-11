@@ -411,6 +411,24 @@
       "deleted": "excluído"
     }
   },
+  "audioLoop": {
+    "loading": "Inspecionando áudio para a forma de onda…",
+    "unknown": "Forma de onda ignorada: duração ou número de canais desconhecido.",
+    "budget": "Forma de onda ignorada: o áudio decodificado excederia o limite de 128 MiB.",
+    "busy": "Forma de onda ignorada: outra aba de áudio usa a decodificação ou o limite de memória.",
+    "decodeFailed": "Não foi possível decodificar a forma de onda. A reprodução normal ainda pode estar disponível.",
+    "unavailable": "A reprodução de áudio não está disponível para esta origem.",
+    "waveform": "Forma de onda e marcadores de loop",
+    "title": "Loop de áudio",
+    "enable": "Ativar loop",
+    "clear": "Remover loop",
+    "start": "Início (ms)",
+    "end": "Fim (ms)",
+    "invalid": "Insira um intervalo de loop válido dentro da duração do áudio.",
+    "retry": "Tentar forma de onda novamente",
+    "test": "Testar loop",
+    "stop": "Parar teste"
+  },
   "assetAttachments": {
     "title": "Anexos",
     "description": "Associe arquivos do projeto sem registrá-los como Assets. Importações externas copiam os arquivos para o projeto; remover uma associação mantém o arquivo.",

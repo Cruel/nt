@@ -1,5 +1,12 @@
 # #607: Project-wide editor control audit and coverage gate
 
+#774 adds local (O) waveform loading, retry, playback, scrub/playhead and Test Loop
+audition controls to the Audio Asset editor. Numeric and drag drafts are local;
+enable, clear, and valid blur/Enter or pointer-release edits are one atomic,
+Asset-owned manual-save CommandBus transaction (S) for the entire loop range.
+Cancellation and audition do not change the Project. `asset-editor.test.tsx`
+covers fallback edits, drag, undo/redo and audition cleanup.
+
 The Stage editor introduced by #661 classifies Layers selection and
 Edit/Preview switching as local controls. Native viewport moves produce a
 disposable sample until release, then one manual-save CommandBus transform

@@ -411,6 +411,24 @@
       "deleted": "deleted"
     }
   },
+  "audioLoop": {
+    "loading": "Inspecting audio for waveform preview…",
+    "unknown": "Waveform skipped: the audio duration or channel count is unknown.",
+    "budget": "Waveform skipped: decoded audio would exceed the 128 MiB memory budget.",
+    "busy": "Waveform skipped: another audio tab is using the decode slot or memory budget.",
+    "decodeFailed": "Waveform could not be decoded. Ordinary playback may still be available.",
+    "unavailable": "Audio playback is unavailable for this source.",
+    "waveform": "Audio waveform and loop markers",
+    "title": "Audio loop",
+    "enable": "Enable loop",
+    "clear": "Clear loop",
+    "start": "Start (ms)",
+    "end": "End (ms)",
+    "invalid": "Enter a valid loop range within the audio duration.",
+    "retry": "Retry waveform",
+    "test": "Test Loop",
+    "stop": "Stop test"
+  },
   "assetAttachments": {
     "title": "Attachments",
     "description": "Link Project files without registering them as runtime Assets. External imports copy files into the Project; removing a link leaves the physical file intact.",

@@ -17,6 +17,7 @@ import {
 } from '@/workbench/workbench-tab-state';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { assetAttachmentPatches } from '../../shared/project-schema/authoring-asset-attachments';
+import { PROJECT_ORIGINAL_ASSET_MAX_BYTES } from '../../shared/project-original-asset';
 
 const tab: WorkbenchTab = {
   id: 'tab:asset-detail:assets:logo',
@@ -69,6 +70,199 @@ beforeEach(() => {
 });
 
 describe('AssetEditor', () => {
+  it('keeps numeric loop edits undoable when waveform admission is refused', async () => {
+    const document = project();
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/ambience.flac' },
+      imageMetadata: null,
+    };
+    const inspect = vi.mocked(window.noveltea.inspectProjectAudioWaveform);
+    inspect.mockResolvedValueOnce({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash: `sha256:${'a'.repeat(64)}`,
+      byteSize: 66000,
+      durationSeconds: null,
+      channels: 2,
+    });
+    const read = vi.mocked(window.noveltea.readProjectAudioWaveformBytes);
+    read.mockClear();
+    admitNativeRendererCommandFixture(document);
+    const view = render(<AssetEditor tab={tab} />);
+    expect(await screen.findByText(/Waveform skipped: the audio duration/)).toBeInTheDocument();
+    expect(view.container.querySelector('audio')).toHaveAttribute(
+      'src',
+      'noveltea-asset://source/session/logo',
+    );
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Enable loop' }));
+    await waitFor(() => expect(screen.getByLabelText('End (ms)')).toHaveValue('1000'));
+    fireEvent.change(screen.getByLabelText('Start (ms)'), { target: { value: '250' } });
+    fireEvent.blur(screen.getByLabelText('Start (ms)'));
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as typeof document).assets.logo.data.audioLoop,
+      ).toEqual({ startMs: 250, endMs: 1000 }),
+    );
+    await act(async () => {
+      await useCommandStore.getState().undoAsync();
+    });
+    expect(screen.getByLabelText('Start (ms)')).toHaveValue('0');
+    await act(async () => {
+      await useCommandStore.getState().redoAsync();
+    });
+    expect(screen.getByLabelText('Start (ms)')).toHaveValue('250');
+    fireEvent.error(view.container.querySelector('audio')!);
+    expect(screen.getByText('Audio playback is unavailable for this source.')).toBeInTheDocument();
+    expect(view.container.querySelector('audio')).toBeNull();
+  });
+
+  it('keeps numeric loop controls but no audio element above the original transport ceiling', async () => {
+    const document = project();
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/large.wav' },
+      byteSize: PROJECT_ORIGINAL_ASSET_MAX_BYTES + 1,
+      imageMetadata: null,
+      audioLoop: { startMs: 200, endMs: 1200 },
+    };
+    vi.mocked(window.noveltea.inspectProjectAudioWaveform).mockResolvedValueOnce({
+      ok: false,
+      code: 'too-large',
+      boundaryCode: 'source-too-large',
+    });
+    admitNativeRendererCommandFixture(document);
+    const view = render(<AssetEditor tab={tab} />);
+    expect(
+      await screen.findByText('Audio playback is unavailable for this source.'),
+    ).toBeInTheDocument();
+    expect(view.container.querySelector('audio')).toBeNull();
+    expect(screen.getByLabelText('Start (ms)')).toHaveValue('200');
+    expect(screen.getByLabelText('End (ms)')).toHaveValue('1200');
+  });
+
+  it('commits a waveform handle drag once, restores it through Undo/Redo and schedules Test Loop', async () => {
+    const document = project();
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/loop.wav' },
+      imageMetadata: null,
+      audioLoop: { startMs: 2000, endMs: 8000 },
+    };
+    const sampleData = new Float32Array(480000);
+    const buffer = {
+      length: sampleData.length,
+      numberOfChannels: 1,
+      duration: 10,
+      getChannelData: () => sampleData,
+    };
+    const source = {
+      buffer: null,
+      loop: false,
+      loopStart: 0,
+      loopEnd: 0,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    };
+    const context = {
+      sampleRate: 48000,
+      state: 'running',
+      currentTime: 15,
+      destination: {},
+      decodeAudioData: vi.fn().mockResolvedValue(buffer),
+      createBufferSource: vi.fn().mockReturnValue(source),
+      resume: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        constructor() {
+          return context;
+        }
+      },
+    );
+    const canvasContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.mocked(window.noveltea.inspectProjectAudioWaveform).mockResolvedValueOnce({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash: `sha256:${'c'.repeat(64)}`,
+      byteSize: 100,
+      durationSeconds: 10,
+      channels: 1,
+    });
+    vi.mocked(window.noveltea.readProjectAudioWaveformBytes).mockResolvedValueOnce(
+      new Uint8Array(100),
+    );
+    admitNativeRendererCommandFixture(document);
+    const view = render(<AssetEditor tab={tab} />);
+    try {
+      const canvas = await screen.findByLabelText('Audio waveform and loop markers');
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 80,
+        width: 100,
+        height: 80,
+        toJSON: () => ({}),
+      });
+      Object.defineProperty(canvas, 'clientWidth', { value: 100 });
+      Object.defineProperties(canvas, {
+        setPointerCapture: { value: vi.fn() },
+        hasPointerCapture: { value: () => true },
+        releasePointerCapture: { value: vi.fn() },
+      });
+      fireEvent.pointerDown(canvas, { button: 0, clientX: 80, pointerId: 1 });
+      fireEvent.pointerMove(canvas, { clientX: 60, pointerId: 1 });
+      expect(screen.getByLabelText('End (ms)')).toHaveValue('6000');
+      fireEvent.pointerUp(canvas, { clientX: 60, pointerId: 1 });
+      await waitFor(() =>
+        expect(
+          (useProjectStore.getState().document as typeof document).assets.logo.data.audioLoop,
+        ).toEqual({ startMs: 2000, endMs: 6000 }),
+      );
+      await act(async () => {
+        await useCommandStore.getState().undoAsync();
+      });
+      expect(screen.getByLabelText('End (ms)')).toHaveValue('8000');
+      await act(async () => {
+        await useCommandStore.getState().redoAsync();
+      });
+      expect(screen.getByLabelText('End (ms)')).toHaveValue('6000');
+      fireEvent.click(screen.getByRole('button', { name: 'Test Loop' }));
+      await waitFor(() => expect(source.start).toHaveBeenCalledWith(15, 3));
+      expect(source.loop).toBe(true);
+      expect(source.loopStart).toBe(2);
+      expect(source.loopEnd).toBe(6);
+      view.unmount();
+      expect(source.stop).toHaveBeenCalledTimes(1);
+      expect(source.disconnect).toHaveBeenCalledTimes(1);
+      expect(context.close).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      canvasContext.mockRestore();
+      pause.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('merges imported associations with changes made during the asynchronous file picker', async () => {
     const document = project();
     admitNativeRendererCommandFixture(document, '11111111-1111-4111-8111-111111111111');

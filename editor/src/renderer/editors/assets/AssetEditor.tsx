@@ -518,6 +518,20 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
           data={data}
           metadataStateRef={metadataStateRef}
           onMetadataLayoutReady={finishScrollRestore}
+          onAudioLoopCommit={
+            data.kind === 'audio'
+              ? (loop) => {
+                  const path = `/assets/${assetId.replaceAll('~', '~0').replaceAll('/', '~1')}/data/audioLoop`;
+                  return run({
+                    type: 'project.applyPatch',
+                    label: `Set ${assetId} audio loop`,
+                    payload: loop
+                      ? [{ op: data.audioLoop ? 'replace' : 'add', path, value: loop }]
+                      : [{ op: 'remove', path }],
+                  });
+                }
+              : undefined
+          }
         />
       </div>
     </div>

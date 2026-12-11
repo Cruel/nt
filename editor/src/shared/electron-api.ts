@@ -399,6 +399,16 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     assetId: string,
   ): Promise<import('./project-original-asset').ProjectMaskRaster | null>;
+  inspectProjectAudioWaveform(
+    projectSessionId: string,
+    assetId: string,
+  ): Promise<import('./audio-waveform').AudioWaveformInspection>;
+  readProjectAudioWaveformBytes(
+    projectSessionId: string,
+    assetId: string,
+    contentHash: string,
+    sampleRate: number,
+  ): Promise<Uint8Array | null>;
   inspectProjectAssetMetadata(
     projectSessionId: string,
     assetId: string,

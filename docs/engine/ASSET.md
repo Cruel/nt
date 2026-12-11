@@ -17,6 +17,15 @@ published as leases; the old synchronous prepared-resource facade is not a compa
 editor authoring asset records are converted into package file entries during export; runtime alias
 metadata is still a separate lower-level system.
 
+Audio Asset details edit the optional loop range as one undoable record-field change.
+The waveform preview uses authorized, revision-checked original Asset IPC rather than renderer
+fetch. Container metadata gates Float32 decoding at the actual Web Audio sample rate; all Asset
+tabs share a 128 MiB reservation budget and one in-flight decode. Reservations survive canceled
+in-flight work until settlement. Only compact peaks are cached (64 content revisions).
+When decoding is refused, numeric loop editing and ordinary audio playback remain available if
+the original Asset transport permits playback; an unavailable source has numeric editing only.
+Test Loop auditions the authored seam in Web Audio, not native runtime loop continuity.
+
 Raster Animation is intentionally not another Asset kind. A first-class Animation references ordinary
 Image Assets for its frames, while presentation sites select an Image Asset or Animation through the
 canonical Visual contract. Phase 1 does not retain sprite-shaped presentation aliases around Asset IDs.

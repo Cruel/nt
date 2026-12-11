@@ -914,6 +914,12 @@ export const projectAssetIdentityArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.string().min(1).max(512),
 ]);
+export const projectAudioWaveformBytesArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.string().min(1).max(512),
+  z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  z.number().int().min(8000).max(192000),
+]);
 export const imageThumbnailArgumentsSchema = z.tuple([imageThumbnailRequestSchema]);
 export const imageThumbnailPrewarmArgumentsSchema = z.tuple([imageThumbnailPrewarmRequestSchema]);
 export const cancelImageThumbnailPrewarmArgumentsSchema = z.tuple([

@@ -3,8 +3,9 @@ import { Badge } from '@/components/ui/badge';
 import { useAssetTrashStore } from '@/assets/asset-trash-store';
 import { useProjectStore } from '@/project/project-store';
 import { AssetImageThumbnail } from '@/workspace/AssetImageThumbnail';
-import type { AssetData } from '../../../shared/project-schema/authoring-assets';
+import type { AssetData, AudioLoopRange } from '../../../shared/project-schema/authoring-assets';
 import { AssetEmbeddedMetadata, type AssetEmbeddedMetadataHandle } from './AssetEmbeddedMetadata';
+import { AudioLoopEditor } from './AudioLoopEditor';
 
 interface AssetPreviewProps {
   assetId: string;
@@ -13,6 +14,7 @@ interface AssetPreviewProps {
   compact?: boolean;
   metadataStateRef?: Ref<AssetEmbeddedMetadataHandle>;
   onMetadataLayoutReady?: () => void;
+  onAudioLoopCommit?: (loop: AudioLoopRange | undefined) => Promise<boolean>;
 }
 
 function kindLabel(kind: AssetData['kind']) {
@@ -41,13 +43,15 @@ export function AssetPreview({
   compact = false,
   metadataStateRef,
   onMetadataLayoutReady,
+  onAudioLoopCommit,
 }: AssetPreviewProps) {
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
   const deletedAsset = useAssetTrashStore((state) => state.deletedAssets[assetId]);
   const [assetUrl, setAssetUrl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const canResolve =
-    Boolean(projectSessionId) && (data.kind === 'audio' || (!compact && data.kind === 'image'));
+    Boolean(projectSessionId) &&
+    ((data.kind === 'audio' && !onAudioLoopCommit) || (!compact && data.kind === 'image'));
 
   useEffect(() => {
     let canceled = false;
@@ -126,6 +130,15 @@ export function AssetPreview({
       <div className="mt-4 flex min-h-48 items-center justify-center overflow-hidden rounded border bg-background">
         {data.kind === 'image' && assetUrl ? (
           <img src={assetUrl} alt={label} className="max-h-[480px] w-full object-contain" />
+        ) : data.kind === 'audio' && onAudioLoopCommit ? (
+          <AudioLoopEditor
+            key={`${projectSessionId}:${assetId}:${data.contentHash}:${data.source.path}`}
+            sessionId={projectSessionId}
+            assetId={assetId}
+            loop={data.audioLoop}
+            authoredDuration={data.preview?.durationSeconds}
+            onCommit={onAudioLoopCommit}
+          />
         ) : data.kind === 'audio' && assetUrl ? (
           <div className="w-full space-y-3 p-4">
             <div className="text-sm font-medium">{label}</div>

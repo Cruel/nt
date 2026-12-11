@@ -1,0 +1,193 @@
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
+import {
+  AUDIO_PCM_BUDGET_BYTES,
+  estimateAudioPcmBytes,
+  type AudioDecodeMetadata,
+  type AudioWaveformInspection,
+} from '../../shared/audio-waveform';
+import {
+  projectOriginalAssetBoundaryCode,
+  projectOriginalAssetUrl,
+  type ProjectOriginalAssetFailureCode,
+} from '../../shared/project-original-asset';
+import type { ActiveProjectSessionService } from './active-project-session-service';
+import {
+  resolveContainedOriginalAsset,
+  type ResolvedOriginalAsset,
+} from './project-original-asset-service';
+import { installedMediaTool } from './media-preparation-service';
+import { runMediaImportProbe } from './media-import-validation-service';
+import { inspectMpegDecodeExtent } from './audio-metadata-inspection';
+
+const unknownMetadata: AudioDecodeMetadata = { durationSeconds: null, channels: null };
+const demuxers: Record<string, string> = {
+  'audio/wav': 'wav',
+  'audio/flac': 'flac',
+  'audio/mpeg': 'mp3',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'mov',
+  'audio/webm': 'matroska',
+};
+
+export function parseAudioProbeMetadata(stderr: string): AudioDecodeMetadata {
+  const input = stderr.split('Stream mapping:')[0]!;
+  if (/estimating duration|duration.*estimated/i.test(input)) return unknownMetadata;
+  const duration = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(input);
+  const streams = input.match(/^\s*Stream #.*: Audio:.*$/gm);
+  if (!duration || streams?.length !== 1) return unknownMetadata;
+  const layout = /\b\d+ Hz, ([^,]+)/.exec(streams[0]!)?.[1]?.trim();
+  const surround = /^(\d+)\.(\d+)(?:\.(\d+))?(?:\([^)]*\))?$/.exec(layout ?? '');
+  const channels =
+    layout === 'mono'
+      ? 1
+      : layout === 'stereo'
+        ? 2
+        : layout === 'quad'
+          ? 4
+          : /^(\d+) channels$/.test(layout ?? '')
+            ? Number(layout!.split(' ')[0])
+            : surround
+              ? Number(surround[1]) + Number(surround[2]) + Number(surround[3] ?? 0)
+              : null;
+  // FFmpeg's container duration display is rounded to centiseconds; round upwards.
+  const durationSeconds =
+    Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3]) + 0.01;
+  return { durationSeconds, channels };
+}
+
+async function readVerifiedBytes(resolved: ResolvedOriginalAsset): Promise<Buffer | null> {
+  const bytes = Buffer.alloc(resolved.size);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const result = await resolved.handle.read(bytes, offset, bytes.length - offset, offset);
+    if (!result.bytesRead) return null;
+    offset += result.bytesRead;
+  }
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}` === resolved.contentHash
+    ? bytes
+    : null;
+}
+
+async function probeAudio(bytes: Buffer, mimeType: string): Promise<AudioDecodeMetadata> {
+  const demuxer = demuxers[mimeType];
+  if (!demuxer) return unknownMetadata;
+  if (mimeType === 'audio/mpeg') return inspectMpegDecodeExtent(bytes) ?? unknownMetadata;
+  // FLAC STREAMINFO can explicitly omit its total sample count. Do not let a
+  // demuxer's bitrate-based guess turn an unknown extent into decode admission.
+  if (mimeType === 'audio/flac') {
+    if (
+      bytes.length < 42 ||
+      bytes.toString('ascii', 0, 4) !== 'fLaC' ||
+      (bytes[4]! & 0x7f) !== 0 ||
+      bytes.readUIntBE(5, 3) !== 34
+    )
+      return unknownMetadata;
+    const extent = bytes.readBigUInt64BE(18);
+    const sampleCount = Number(extent & 0xfffffffffn);
+    if (!sampleCount) return unknownMetadata;
+    const sampleRate = Number(extent >> 44n);
+    const channels = Number((extent >> 41n) & 7n) + 1;
+    if (!sampleRate) return unknownMetadata;
+    return { durationSeconds: sampleCount / sampleRate, channels };
+  }
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'noveltea-waveform-'));
+  try {
+    const file = path.join(root, 'audio');
+    await fs.writeFile(file, bytes, { mode: 0o600 });
+    const tool = installedMediaTool(resolveNovelTeaCliPath());
+    const { stderr } = await runMediaImportProbe(tool.executable, [
+      '-nostdin',
+      '-hide_banner',
+      '-protocol_whitelist',
+      'file,pipe',
+      '-f',
+      demuxer,
+      '-i',
+      file,
+      '-map',
+      '0:a:0',
+      '-t',
+      '0',
+      '-f',
+      'null',
+      '-',
+    ]);
+    return parseAudioProbeMetadata(stderr);
+  } catch {
+    return unknownMetadata;
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+function failure(code: ProjectOriginalAssetFailureCode): AudioWaveformInspection {
+  return { ok: false, code, boundaryCode: projectOriginalAssetBoundaryCode(code) };
+}
+
+// Cache metadata only; every byte delivery reopens and verifies the authorized revision.
+const metadataCache = new Map<string, AudioDecodeMetadata>();
+
+function metadataKey(resolved: ResolvedOriginalAsset): string {
+  return `${resolved.mimeType}:${resolved.contentHash}`;
+}
+
+export async function inspectProjectAudioWaveform(
+  sessions: ActiveProjectSessionService,
+  sessionId: string,
+  assetId: string,
+): Promise<AudioWaveformInspection> {
+  const resolved = await resolveContainedOriginalAsset(sessions, sessionId, assetId, {
+    requireKind: 'audio',
+    allowDerivedMetadata: true,
+  });
+  if (typeof resolved === 'string') return failure(resolved);
+  try {
+    const key = metadataKey(resolved);
+    let metadata = metadataCache.get(key);
+    if (!metadata) {
+      const bytes = await readVerifiedBytes(resolved);
+      if (!bytes) return failure('revision-mismatch');
+      metadata = await probeAudio(bytes, resolved.mimeType);
+      metadataCache.set(key, metadata);
+      if (metadataCache.size > 64) metadataCache.delete(metadataCache.keys().next().value!);
+    }
+    if (!sessions.isCurrent(sessionId)) return failure('stale-or-unknown');
+    return {
+      ok: true,
+      url: projectOriginalAssetUrl(sessionId, assetId),
+      contentHash: resolved.contentHash as `sha256:${string}`,
+      byteSize: resolved.size,
+      ...metadata,
+    };
+  } finally {
+    await resolved.handle.close().catch(() => undefined);
+  }
+}
+
+export async function readProjectAudioWaveformBytes(
+  sessions: ActiveProjectSessionService,
+  sessionId: string,
+  assetId: string,
+  contentHash: string,
+  sampleRate: number,
+): Promise<Uint8Array | null> {
+  const resolved = await resolveContainedOriginalAsset(sessions, sessionId, assetId, {
+    requireKind: 'audio',
+    allowDerivedMetadata: true,
+  });
+  if (typeof resolved === 'string') return null;
+  try {
+    if (resolved.contentHash !== contentHash) return null;
+    const metadata = metadataCache.get(metadataKey(resolved));
+    const estimated = metadata && estimateAudioPcmBytes(metadata, sampleRate);
+    if (!estimated || estimated > AUDIO_PCM_BUDGET_BYTES) return null;
+    const bytes = await readVerifiedBytes(resolved);
+    return bytes && sessions.isCurrent(sessionId) ? new Uint8Array(bytes) : null;
+  } finally {
+    await resolved.handle.close().catch(() => undefined);
+  }
+}

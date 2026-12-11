@@ -380,6 +380,15 @@ Object.defineProperty(window, 'noveltea', {
     observeRepairCandidate: vi.fn().mockResolvedValue(null),
     onRepairCandidateStatus: vi.fn().mockReturnValue(() => {}),
     readProjectMaskRaster: vi.fn().mockResolvedValue(null),
+    inspectProjectAudioWaveform: vi.fn().mockResolvedValue({
+      ok: true,
+      url: 'noveltea-asset://source/session/audio',
+      contentHash: `sha256:${'0'.repeat(64)}`,
+      byteSize: 1,
+      durationSeconds: null,
+      channels: null,
+    }),
+    readProjectAudioWaveformBytes: vi.fn().mockResolvedValue(null),
     resolveProjectOriginalAssetUrl: vi.fn().mockResolvedValue({
       ok: true,
       url: 'noveltea-asset://source/session/logo',

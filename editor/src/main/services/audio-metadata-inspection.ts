@@ -400,6 +400,37 @@ function inspectMpeg(bytes: Buffer, start: number): AssetMetadataInspectionGroup
   return { id: 'MPEG', namespace: 'MPEG', items };
 }
 
+/** Admission needs a complete frame walk, not the best-effort metadata viewer's prefix. */
+export function inspectMpegDecodeExtent(bytes: Buffer): {
+  durationSeconds: number;
+  channels: number;
+} | null {
+  const id3 = parseId3v2(bytes);
+  if (id3.warnings.length) return null;
+  let offset = id3.audioStart;
+  let end = bytes.length;
+  if (end >= 128 && bytes.toString('ascii', end - 128, end - 125) === 'TAG') end -= 128;
+  const first = parseMpegFrame(bytes, offset);
+  if (!first || first.layer !== 'III') return null;
+  let samples = 0;
+  while (offset < end) {
+    const frame = parseMpegFrame(bytes, offset);
+    if (
+      !frame ||
+      frame.layer !== 'III' ||
+      frame.sampleRateHz !== first.sampleRateHz ||
+      frame.channels !== first.channels ||
+      offset + frame.frameLength > end
+    )
+      return null;
+    samples += frame.samplesPerFrame;
+    offset += frame.frameLength;
+  }
+  return samples > 0
+    ? { durationSeconds: samples / first.sampleRateHz, channels: first.channels }
+    : null;
+}
+
 export function inspectAudioMetadata(bytes: Buffer): AudioMetadataInspection {
   const id3 = parseId3v2(bytes);
   const groups: AssetMetadataInspectionGroup[] = [];

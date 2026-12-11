@@ -82,6 +82,7 @@ import {
   builtinPreviewSessionArgumentsSchema,
   probeVideoTimelineArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
+  projectAudioWaveformBytesArgumentsSchema,
   projectAssetPathsArgumentsSchema,
   projectSessionArgumentsSchema,
   projectSourceUsagesArgumentsSchema,
@@ -209,6 +210,10 @@ import {
   resolveProjectOriginalAssetUrl,
   readProjectMaskRaster,
 } from './main/services/project-original-asset-service';
+import {
+  inspectProjectAudioWaveform,
+  readProjectAudioWaveformBytes,
+} from './main/services/project-audio-waveform-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
 import {
   prepareProjectOpaqueVideo,
@@ -2437,6 +2442,30 @@ void app.whenReady().then(async () => {
     async (projectSessionId, assetId) => {
       await refreshNativeCandidateCapabilities(projectSessionId);
       return readProjectMaskRaster(activeProjectSessions, projectSessionId, assetId);
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.INSPECT_PROJECT_AUDIO_WAVEFORM,
+    (arguments_) => projectAssetIdentityArgumentsSchema.parse(arguments_),
+    async (projectSessionId, assetId) => {
+      await refreshNativeCandidateCapabilities(projectSessionId);
+      return inspectProjectAudioWaveform(activeProjectSessions, projectSessionId, assetId);
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.READ_PROJECT_AUDIO_WAVEFORM_BYTES,
+    (arguments_) => projectAudioWaveformBytesArgumentsSchema.parse(arguments_),
+    async (projectSessionId, assetId, contentHash, sampleRate) => {
+      await refreshNativeCandidateCapabilities(projectSessionId);
+      return readProjectAudioWaveformBytes(
+        activeProjectSessions,
+        projectSessionId,
+        assetId,
+        contentHash,
+        sampleRate,
+      );
     },
   );
 
