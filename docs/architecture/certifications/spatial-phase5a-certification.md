@@ -37,9 +37,9 @@ a substitute for the report itself.
 | --- | --- | --- |
 | W1 Profile switch safety and flush recovery | Current Debug host witness exercises cancellation, failed flush/load, retained history and save checkpoint identity, stale input/thumbnail rejection and pending autosave isolation during an active Stage Activity. Repository tests cover registry recovery, deletion publication ordering and restart/retry. Shell confirmation and RuntimeUI Profile projection also pass. | Functional witness passed; clean final V2 consolidation remains outstanding. |
 | W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Core functional witness passed; same combined scenario at host/headless boundary and final V2 consolidation remain outstanding. |
-| W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. | Partial: combined readiness/prefetch/export evidence, including explicit Source and missing Voice variant fallback, still needs consolidation. |
+| W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Partial: physical export and combined playback with the same missing/explicit Source mappings remain to be verified. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional layer witnesses passed; actual combined active-Voice host replacement through all locale/rollback/load/profile paths and final V2 consolidation remain outstanding. |
-| W5 Matched #653 parity and long-history budget | No new measured evidence. Existing coalescing and budget tests are component coverage, not the requested 100-entry benchmark. | Blocked: recover or reconstruct a valid pinned matched-host raw baseline, obtain clean candidate binaries, run both matched 300-frame × 3 trials and Release 100-entry/100-step history witness with peak bytes, eviction order, hydration count and capture/rewind p50/p95. |
+| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Matched #653 timing and renderer counter gate blocked: original raw baseline missing, pinned historical source available but no binaries; build and run fresh clean historical and candidate measurements. |
 | W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Partial: relocated cold Lab/package qualification, full native CTest and Web/WASM browser reload/reopen persistence pending. |
 
 The existing component tests are source pointers, not a recorded current-binary
@@ -215,6 +215,121 @@ lifetimes; the source timeline remains intact during rejected preparation;
 the router test refreshes its catalog span after extending the catalog.
 The new coverage does not change public APIs or production ownership.
 
+### Continued W5 long-history and W3 audio admission witnesses (2026-12-11)
+
+Test-only revision `1f58c1926f5d27595b19022e46f560fd16fd8193` adds
+`GameHost bounds populated Dialogue history and coalesces 100-step traversal`
+(`[phase5a][history-budget][rollback]`). The authored test project contains
+220 distinct lines, append Window with `maxWindowEntries: 100`, 32 MiB
+budget, and 101 checkpoint slots (100 backward transitions plus the current
+checkpoint). The oldest surviving checkpoint is visit 120: all 101 retained
+checkpoints therefore contain the full 100-entry Window. The test independently
+models FIFO removal from each accounted checkpoint size and checks retained
+bytes, cursor depth, oldest retained ID, evicted predecessor and window
+contents at every capture. Ten traversals each issue ten queued ten-step
+requests and verify exactly one session generation increment per 100-step
+hydration, preserved bytes, correct oldest/newest Window contents, and
+100 forward/backward entries as applicable. A second generated case uses a
+1 MiB budget to force byte eviction before the step cap; the production
+default budget and maxSteps are unchanged. Both cases pass in Debug and Release.
+
+Release build reused the previously available `build/linux-authoring-release`
+directory; enable the test dependency explicitly rather than bypass a
+fingerprint check:
+
+```sh
+cmake -S . -B build/linux-authoring-release \
+  -DBUILD_TESTING=ON -DVCPKG_MANIFEST_FEATURES=tests
+cmake --build build/linux-authoring-release --parallel 12 --target noveltea_host_tests
+build/linux-authoring-release/tests/noveltea_host_tests '[phase5a][history-budget]' --reporter compact
+```
+
+The local Release configuration remains test-enabled for reproducibility.
+Release build completed all 185 steps (`w5-release-build.log`). Host:
+AMD Ryzen 7 5700G, 16 logical CPUs, 125 GiB RAM, Linux 6.1.0-35-amd64,
+GNU 12.2.0, `-O3 -DNDEBUG`, DevTools/editor viewport off, vcpkg
+`x64-linux-authoring-noveltea`. The test uses FakeRuntimeUiHost and the
+real GameHost runtime/session admission; it measures host wall-clock
+dispatch plus capture/hydration, not rendering or physical storage latency.
+Retained bytes are the runtime's structured checkpoint accounting, not RSS.
+Nearest-rank p50/p95 use 219 capture samples and ten rewind/forward
+traversals; values are observational baselines, not new latency hard gates.
+
+| Run | Peak retained (bytes) | Capture p50 / p95 (ms) | Coalesced rewind p50 / p95 (ms) | Coalesced forward p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Debug, initial full-window run | 15,268,017 | 26.501 / 73.636 | 34.572 / 44.130 | 53.096 / 55.557 |
+| Release, first | 15,268,017 | 1.277 / 2.024 | 1.711 / 1.881 | 2.467 / 2.619 |
+| Release, repeat at 07:53:55 UTC | 15,268,017 | 1.255 / 1.985 | 1.694 / 1.833 | 2.428 / 2.714 |
+
+All three rows passed 11,333 assertions in one generated test case. Both
+Release runs meet the 32 MiB hard gate (45.5% utilization); the 1 MiB
+stress case peaks at 1,048,491 bytes, oldest retained visit 215, in all
+three runs. The Debug and first Release runs shared the host with builds;
+the repeat had no active Ninja build and one-minute load average 3.34.
+Raw logs: `w5-debug-populated-test.log`, `w5-release-test.log`,
+`w5-release-repeat.log` under `build/reports/spatial-phase5a/`.
+The initial 120-line exploratory run also passed, but did not populate
+all retained Windows and is superseded by the 220-line witness.
+Release host binary SHA-256:
+`c441ddcc2fca66eee95ce8b570997dc15b97993063f19cad2b79bca293cc7365`;
+Debug host binary:
+`37eb82b9d7bc652ed4afb85ef451ca5525592ab94bc6dd25ccc2cf427e18e856`.
+These are exact source-equivalent test binaries for the test-only revision;
+the checkout contained unrelated untracked research documentation.
+
+Matched #653 parity is still blocked. The retained detached historical
+checkout `/home/dev/.devspace/worktrees/nt-d8640301` is clean at
+`c1c7a9667812106ca9ae496bea812ad50d6c01b7` but has neither a build
+directory nor the required CLI/benchmark binaries. Search of current
+build reports and retained worktrees found no `spatial-653*` report directory.
+Do not synthesize raw timing samples from the old documentation's summary.
+`python3 scripts/test-spatial-2d-baseline.py` passed 10 tests
+(`w5-comparator-tests.log`). The following preparation-only probe
+successfully exported both archived candidate packages using the earlier
+source-equivalent identity-bound Debug CLI at a989bd589 (only tests and
+documentation changed after the production repair):
+
+```sh
+NOVELTEA_FFMPEG=$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg \
+  python3 scripts/spatial-2d-baseline.py \
+  --cli build/issue-762-debug/tools/editor_tool/native-cli/noveltea \
+  --revision a989bd589 --prepare-only \
+  --output build/reports/spatial-phase5a/w5-preparation-probe
+```
+
+Actual command used `--revision HEAD` at a989bd589. The manifest records
+the `room-stage-v1` pinned transformation and package SHA-256 values
+`1d3fcdb2773622463314b17e72e60dde7c565efce4894b20a7c307759ed2e489`
+(static) and
+`985ff13f8123986b35985c37b359ee799cfded493e38905b4c39dd7179a870a1`
+(active). This proves archive preparation/package admission only, not
+clean build provenance or renderer counter/timing parity. No original
+historical timing report was recreated. A fresh historical CLI/benchmark
+build and matched candidate measurement remain required.
+
+Test-only revision `4a1a5337f61cfed4085512becbf5242e21424a0a` extends
+the W3 readiness/prefetch witness across three combinations: English
+text/Spanish Voice direct variant; Spanish text/Japanese Voice with no
+Japanese realization on the shared asset (both resolve Spanish with
+distinct Voice/SFX cache kinds); and explicit Japanese Source (Voice
+source, SFX Spanish). A separate asset supplies the Japanese variant
+required to admit the voice-only locale. The initial invalid fixture
+without any Japanese variant was corrected, not waived. The following
+focused current Debug tests passed:
+
+| Command (from build/issue-762-debug/tests/) | Result | Raw report |
+| --- | --- | --- |
+| `noveltea_asset_tests '[phase5a][voice-locale]' --reporter compact` | 78 assertions, one case, all three combinations. | `w3-asset-purpose-retry.log` |
+| `noveltea_content_tests '*retains source audio for explicit voice-only Source realizations*' --reporter compact` | 15 assertions, one case, package inventory admission. | `w3-package-purpose-test.log` |
+
+Asset binary SHA-256:
+`a92e38296a7f2dc03681853cb29cc1bcc6b64bc9ebb5ad47e1efb0cb5c46a6f1`;
+content binary:
+`2814e728e8c677ffbaeaf4449944f8deb9e72443539c70ba99ea3a46a22862ae`.
+The pinned clang-format 18.1.8 check passed for both modified C++ files.
+The physical-export and combined active Voice replacement paths remain
+outstanding. No production code changed.
+
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
 the native CLI and all test targets for the exact candidate, run full CTest,
@@ -240,11 +355,9 @@ Raw #653 matched baseline reports were lost during prior build-directory
 cleanup (see Phase 4 ledger). The Phase 4 reduced-scope approval is not a
 waiver of #767. Require <=4 spatial passes, zero depth allocations, <=1 color
 allocation, zero unchanged static rebuilds, zero idle controller callbacks,
-and matched p50 <=+5% / p95 <=+10%. The Linux Release history witness must
-exercise an append Window of 100 entries, 100-step deep rewind/forward,
-<=32 MiB retained, deterministic oldest-first eviction and single hydration
-for coalesced requests. Record actual timings and peak bytes; none have been
-measured here.
+and matched p50 <=+5% / p95 <=+10%. The Linux Release history witness
+has passed; the timings, peak bytes, deterministic eviction and coalescing
+evidence are recorded above. The matched #653 gate remains open.
 
 ## Reuse and closure
 
