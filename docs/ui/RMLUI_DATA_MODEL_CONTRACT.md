@@ -54,6 +54,10 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 | --- | --- | --- |
 | `gameplay.available` | bool | A nonzero accepted gameplay UI revision is retained. |
 | `gameplay.ui_hidden` | bool | Host-local Hide UI state; not part of gameplay, save, or rollback state. |
+| `gameplay.auto_advance_active` | bool | Host-local Auto-Advance toggle. |
+| `gameplay.skip_active` | bool | Hold or Toggle Skip currently admitted by the active line and profile policy. |
+| `gameplay.current_line_seen` | bool | Current input-waiting text's authored identity is seen by the active profile. |
+| `gameplay.can_rollback`, `gameplay.can_rollforward` | bool | Aliases of the accepted Text Log rollback availability. |
 | `gameplay.mode` | string | Current typed runtime UI mode, else empty. |
 | `gameplay.title` | string | First projected Map title when present, else empty. Map components consume typed Map projections directly rather than this scalar. |
 | `gameplay.notification` | string | Typed runtime notification when nonempty, otherwise Interaction notification; empty when gameplay is unavailable. |

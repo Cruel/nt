@@ -439,11 +439,15 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
     const SeenContentId seen = tracking == 0
                                    ? SeenContentId{SeenDialogueLine{frame.dialogue, line}}
                                    : SeenContentId{SeenExplicitKey{frame.dialogue, "shared-line"}};
+    CHECK(session.current_text_identity() ==
+          (tracking == 2 ? std::optional<SeenContentId>{} : std::optional<SeenContentId>{seen}));
     REQUIRE(session
                 .dispatch(
                     AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 0.5, false, 0})
                 .accepted());
     CHECK(session.profile_state().seen().empty());
+    CHECK(session.current_text_identity() ==
+          (tracking == 2 ? std::optional<SeenContentId>{} : std::optional<SeenContentId>{seen}));
     SECTION("early page cannot award seen credit")
     {
         REQUIRE(session.dispatch(ContinueInput{}).accepted());

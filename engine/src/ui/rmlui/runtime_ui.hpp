@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host/runtime_ui_host.hpp"
+#include "host/vn_playback_controller.hpp"
 #include "ui/rmlui/active_text_presenter.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
 #include "noveltea/devtools_snapshot.hpp"
@@ -92,6 +93,9 @@ public:
     [[nodiscard]] bool activate_quickload_action();
     void set_gameplay_ui_hidden(bool hidden);
     [[nodiscard]] bool gameplay_ui_hidden() const noexcept;
+    void toggle_auto_advance();
+    void toggle_skip();
+    void hold_skip(bool held);
     [[nodiscard]] bool last_event_active_text_pointer_target() const noexcept;
     [[nodiscard]] RuntimeUiEventResult
     process_layout_surface_pointer(const WorldPointerEvent& event,
@@ -101,7 +105,8 @@ public:
     void resize(const PresentationMetrics& presentation);
     void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer = true);
     void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer,
-                     const core::RuntimePlayerPreferences& preferences);
+                     const core::RuntimePlayerPreferences& preferences,
+                     const host::VnPlaybackFrame& playback = {});
     void set_final_output_framebuffer(std::uint16_t framebuffer);
     void set_postprocess_framebuffers(std::uint16_t world, std::uint16_t full_game);
     void set_world_overlay_framebuffers(std::uint16_t source, std::uint16_t target,

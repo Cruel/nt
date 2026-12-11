@@ -3369,6 +3369,12 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
                                                        core::InputActionContext::Controller)) {
             (void)m_game_host.route_stage_controller_action(event.action, event.pressed, paused,
                                                             samples, motion_samples);
+        } else if (event.action == "skip_hold" && event.mode == Mode::VN) {
+            m_runtime_ui.hold_skip(event.pressed);
+        } else if (event.pressed && event.action == "skip_toggle" && event.mode == Mode::VN) {
+            m_runtime_ui.toggle_skip();
+        } else if (event.pressed && event.action == "auto_advance" && event.mode == Mode::VN) {
+            m_runtime_ui.toggle_auto_advance();
         } else if (event.pressed && event.action == "hide_ui" &&
                    (event.mode == Mode::VN || event.mode == Mode::HiddenUi)) {
             m_runtime_ui.set_gameplay_ui_hidden(event.mode != Mode::HiddenUi);
@@ -3409,7 +3415,6 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
             for (const auto& command : result.shell_commands)
                 (void)m_game_host.submit_runtime_ui_shell_command(command);
         }
-        // Auto and skip require the VN playback presentation controller.
     }
 }
 
@@ -5003,7 +5008,7 @@ void Engine::Impl::render()
         clocks,
         !m_static_focused_preview &&
             (!pointer_stage || pointer_stage->layout_surfaces.empty() || !m_panel_host_pointer),
-        m_game_host.runtime_user_settings().preferences());
+        m_game_host.runtime_user_settings().preferences(), m_game_host.vn_playback_frame());
     if (m_stage_resize_pending && !focused_stage_edit_active())
         resize_stage_presentation();
     // UI updates can enqueue presentation work before this frame chooses its render passes.

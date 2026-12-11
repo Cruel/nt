@@ -2505,19 +2505,28 @@ std::optional<core::SeenContentId> RuntimeSession::advancing_text_identity(bool 
     const auto& state = m_kernel->state();
     if (state.flow_stack().empty() || !state.presented_text())
         return std::nullopt;
+    if (const auto* dialogue = std::get_if<core::DialogueFrame>(&state.flow_stack().back())) {
+        const auto& position = dialogue->position;
+        if (position.reveal_progress != 1.0 ||
+            (!skipping && state.presented_text()->markup == core::TextMarkup::ActiveText &&
+             position.reveal_page <
+                 core::parse_rich_text(state.presented_text()->text).page_breaks.size()))
+            return std::nullopt;
+    }
+    return current_text_identity();
+}
+
+std::optional<core::SeenContentId> RuntimeSession::current_text_identity() const
+{
+    const auto& state = m_kernel->state();
+    if (state.flow_stack().empty() || !state.presented_text())
+        return std::nullopt;
     const auto& top = state.flow_stack().back();
     if (const auto* dialogue = std::get_if<core::DialogueFrame>(&top)) {
         const auto& position = dialogue->position;
         if (position.segment && !position.awaiting_completion && position.next_effect == 0 &&
             !position.effect_command &&
-            position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects &&
-            position.reveal_progress == 1.0) {
-            // A normal Continue must originate at the final authored page.
-            // FastForward explicitly completes the remaining text as a skip.
-            if (!skipping && state.presented_text()->markup == core::TextMarkup::ActiveText &&
-                position.reveal_page <
-                    core::parse_rich_text(state.presented_text()->text).page_breaks.size())
-                return std::nullopt;
+            position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects) {
             const auto* definition = m_project.find_dialogue(dialogue->dialogue);
             if (!definition)
                 return std::nullopt;

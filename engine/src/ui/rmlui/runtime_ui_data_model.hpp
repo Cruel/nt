@@ -43,6 +43,7 @@ public:
     void set_gameplay(const RuntimeUiGameplayValues& values, const std::string& typed_notification);
     void clear_gameplay();
     void set_gameplay_ui_hidden(bool hidden);
+    void set_vn_playback_state(bool auto_active, bool skip_active, bool seen);
     void set_profile(const std::optional<RuntimeUiProfileValues>& values);
     void set_gameplay_notification(const std::string& typed_notification,
                                    const core::TypedRuntimeUIViewState* view);

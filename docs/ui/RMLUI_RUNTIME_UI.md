@@ -215,6 +215,20 @@ input router gives hidden-UI restoration priority over gameplay and consumes the
 mouse, touch or key sequence (including Android Back). Shell entry and gameplay-session
 replacement clear the suppression.
 
+Auto-Advance and Hold/Toggle Skip share a disposable host playback controller. A line
+occurrence is identified by the accepted session generation, input-wait handle and text
+locale, rather than its authored segment ID or displayed string. Auto waits for the current
+page's pacing completion and, if configured, the active line's Voice operations before
+counting the configured delay on the gameplay clock. Voice activity is sampled by exact
+operation ID from the audio adapter; a completion for an earlier wait cannot satisfy a
+new wait. A voice-locale-only change preserves the existing operation and delay identity.
+Auto and Skip advance via ActiveText's normal page/Continue admission, not the headless
+FastForward command. Skip uses the active profile's authored seen identity, including
+opt-out and explicit keys, and never chooses an option. Toggle Skip resumes after a Choice
+only if the setting permits it and a choice selection was accepted. Opening a Shell screen
+or leaving VN gameplay cancels the controls; manual Continue cancels Auto. These controls
+do not serialize into checkpoints or change Rollforward availability merely by toggling.
+
 Licenses use the existing engine-owned AssetManager namespaces `system:/licenses/` and
 `project:/licenses/`, not Lua filesystem access. The indexes are schema-checked, entries are
 path-confined, and selected text is limited to one MiB and hash-verified before being published

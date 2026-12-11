@@ -58,6 +58,7 @@ public:
     prepare(const core::AudioOperation& operation);
     void poll_preparations();
     [[nodiscard]] bool causal_preparation_pending() const noexcept;
+    [[nodiscard]] bool voice_operation_pending(core::AudioOperationId operation) const noexcept;
     [[nodiscard]] std::vector<RuntimeAudioPreparationFailure> take_preparation_failures();
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
