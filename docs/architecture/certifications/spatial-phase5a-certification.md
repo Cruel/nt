@@ -40,7 +40,7 @@ a substitute for the report itself.
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
 | W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Matched #653 timing and renderer counter gate blocked: original raw baseline missing, pinned historical source available but no binaries; build and run fresh clean historical and candidate measurements. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed. Full cold package/player qualification, full native CTest and Web/WASM browser reload/reopen persistence pending. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Current Web player builds and boots with DWARF stripped; title-start admission of the browser witness fails. Full native CTest and browser reload persistence remain open. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -391,6 +391,92 @@ authored suite, not the separate full cold package and player smoke script.
 | `xvfb-run -a noveltea_host_tests --reporter compact` | Entire host executable: 201 cases, 17,866 assertions passed. | `w2-w4-host-full.log` |
 | `noveltea_script_lua_tests --reporter compact` | Entire Lua executable: 255 cases, 8,367 assertions passed. | `w2-w3-script-full.log` |
 | Relocated cache-free Feature Lab authored suite | 44/44 passed; native CLI source-equivalent to 3e7bc609d. | `w6-relocated-lab-suite.log`, `w6-relocated-lab-suite.json` |
+
+### W6 native package and Web persistence continuation (2026-12-11)
+
+Test-only commits `da4162911ae9502b9174f7a94fe96f20255fde64` and
+`5f042d62f92dc3966468c830de342e01d0701730` add the authored Web persistence
+fixture and normal-browser reload witness. Production source remains
+unchanged from the previous identity-bound native build. The direct checkout
+contains unrelated roadmap/research edits, preserved unstaged. No clean
+production or matched performance gate is claimed.
+
+The authored fixture runs a Scene containing a Dialogue; Profile counters
+`starts`, `visits`, and `resumes` distinguish a fresh session from a restored
+Quicksave. Its headless semantic Test verifies non-rewinding progression and
+unlock across Quickload. The browser witness observes actual outbound IDBFS
+callbacks without invoking its own sync or modifying persisted files; it
+requires an acknowledgement covering the exact Quicksave bytes, then checks
+normal reload and gameplay continuation through ordinary inputs. On failure,
+it now reports observed Profile state, browser errors, and optional screenshot
+(`NOVELTEA_WEB_PROFILE_FAILURE_SCREENSHOT`).
+
+Reproduction from this checkout:
+
+```sh
+python3 tests/native_cli/phase5a_web_persistence.py \
+  --cli build/issue-762-debug/tools/editor_tool/native-cli/noveltea \
+  --source-root . --output build/reports/spatial-phase5a/web-persistence.ntpkg
+source /home/dev/dev/emsdk/emsdk_env.sh
+cmake --preset web-debug -B build/phase5a-web-player -G Ninja \
+  -DNOVELTEA_BUILD_SANDBOX=OFF -DNOVELTEA_BUILD_HOST_TOOLS=OFF \
+  -DNOVELTEA_ENABLE_EDITOR_VIEWPORT=OFF \
+  -DNOVELTEA_PREBUILT_SHADER_ASSET_ROOT="$PWD/build/web-editor-preview/generated-assets"
+cmake --build build/phase5a-web-player --parallel 10 --target noveltea-player
+NOVELTEA_WEB_SMOKE_ANGLE_BACKEND=swiftshader \
+  NOVELTEA_WEB_PLAYER_SMOKE_TIMEOUT_MS=30000 \
+  NOVELTEA_WEB_PROFILE_FAILURE_SCREENSHOT="$PWD/build/reports/spatial-phase5a/web-profile-failure.png" \
+  node scripts/web-player-package-smoke.mjs --build-dir build/phase5a-web-player-stripped \
+    --package build/reports/spatial-phase5a/web-persistence.ntpkg --profile-persistence
+```
+
+The new Debug Web player build completed successfully (initial 491/619 actions,
+then 128/128 on incremental resume). The existing editor preview build was
+not reconfigured. Unstripped WASM size 1,074,142,679 bytes exceeds Chromium's
+1,073,741,824-byte module limit, so the unstripped smoke fails during startup.
+A separate test directory copies player HTML/JS/data unchanged and uses
+`/home/dev/dev/emsdk/upstream/bin/llvm-objcopy --strip-debug` on the WASM
+(391 MiB; no production code change). The original remains intact. The stripped
+player boots, reports completed startup and initializes the default Profile.
+Three browser attempts fail before the required unlock/save/reload sequence:
+the rendered title's first action is at (480,248), confirmed by button fill
+runs, but a focused delayed click still leaves all three Profile counters at
+zero. This is a title/input or gameplay-start admission failure, not yet proof
+of an IDBFS durability defect. Investigate the post-click frame and browser
+runtime diagnostics before any reload certification. Do not waive this gate.
+
+| Command / selection | Result | Raw report |
+| --- | --- | --- |
+| Authored fixture validate, headless Test, package export | Passed. | `w6-web-fixture.log` |
+| `cmake -DPLAYER=$PWD/build/issue-762-debug/apps/player/noveltea-player -DPACKAGE=$PWD/build/reports/spatial-phase5a/web-persistence.ntpkg -DWORK_DIR=$PWD/build/reports/spatial-phase5a/native-persistence-startup -DXVFB_RUN=/usr/bin/xvfb-run -P tests/cmake/player_runtime_package_smoke.cmake` | Passed; ready marker, five frames and default Profile documents. | `w6-native-persistence-startup.log` |
+| Web configure and Debug build | Passed; incremental resume after bounded first invocation. | `w6-web-configure.log`, `w6-web-build.log`, `w6-web-resume.log` |
+| Browser persistence, unstripped Debug | Failed before startup: Chromium module size limit. | `w6-web-profile-smoke.log` |
+| Browser persistence, stripped Debug | Startup/default Profile passed; title action does not produce expected start counter. | `w6-web-profile-stripped.log`, `w6-web-profile-title-retry.log`, `w6-web-profile-input-retry.log` |
+| `xvfb-run -a ctest --test-dir build/issue-762-debug --output-on-failure -R '^native_cli_feature_lab_cold$'` | Timed out at 900.19 s; earlier individual phases passed, final complete certification not claimed. | `w6-cold-lab-ctest.log` |
+| Native all-target incremental build | All previously missing certification binaries except `noveltea-schema-certify` linked. That single translation unit was interrupted by bounded invocations including a dedicated 480 s retry; no compile diagnostic or complete build pass. | `w6-native-all-build.log`, `w6-native-final-targets.log`, `w6-native-schema-retry.log` |
+| `node --check` for both Web witness scripts; Python bytecode compile; `git diff --check` | Passed. | Command output |
+
+The cold CTest logged 44/44 authored tests (266.60 s), independent cold
+package export and ZIP readback (75.50 s), warm media drift/repair and incumbent
+ZIP preservation (340.92 s), named/UI/stdin/human Test entrypoints (95.40 s),
+and cold runtime ZIP readback (38.66 s). It was executed concurrently with
+builds; the remainder hit the existing test timeout. Rerun without build
+contention rather than treating an interrupted test as success. A full native
+CTest run is blocked on the remaining schema-certification executable. All
+bounded commands from this continuation have exited.
+
+Artifact SHA-256:
+- Fixture package: `5a4c427b89966fa8737259b4977444365f57d27d60a2fc80a2d1dd667325f433`.
+- Native Debug player: `970911475d09808179d62792150356953d5177ad21e8a09fee71c260022b9a81`.
+- Web player WASM: `30c2d12dda88247a454e8206252fc66e7bef371c1468d0a8b866a2bb1f0c8dfb`.
+- Stripped WASM: `8dd641d73a29a759e11eded68d851ff3b7d49ca22cfc16d84ab34ae885f7ace0`.
+- Web player HTML: `02d140d5d9cdd1be45f8e60a7c2776d717c3e19c7e4ce5e98682d490e72faf35`.
+- Web player JS: `cd4bd6fb7db9c1b942b97b848066c44427de11fb8b38747489fb7c36035c18d5`.
+- Web player data: `5f1704d8fb6c48bea8692e64839a147b609a294df0bcbf7d9e002ca370be5288`.
+
+The #653 issue closure comment confirms the historical report location but
+contains no raw report artifact; the pinned detached source remains clean.
+Matched baseline reconstruction remains open.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
