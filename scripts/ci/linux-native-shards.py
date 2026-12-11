@@ -26,7 +26,7 @@ COVERAGE_SUITES = {
 COVERAGE_SHARDS = {"native": 2, "cli": 3}
 
 # The optimized CLI certification job already owns these exhaustive matrices.
-# The cold relocated Feature Lab suite also runs all 43 authored Tests.
+# The cold relocated Feature Lab suite also runs all 44 authored Tests.
 LOCAL_CERTIFICATION = re.compile(
     r"^(native_cli_(incremental_validation_certification|dependency_mutation_certification|"
     r"shader_validation_cache|portable_validation_cache|feature_lab_cold)|"

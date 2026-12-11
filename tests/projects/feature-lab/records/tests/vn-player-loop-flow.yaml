@@ -1,0 +1,162 @@
+id: vn-player-loop-flow
+label: VN player loop and Profile isolation
+data:
+  displayName: VN player loop and Profile isolation
+  preview:
+    selectedStepId: navigate
+  steps:
+    - id: start
+      label: Start with an isolated Profile
+      input: set-profile-state
+      setProfileState:
+        unlocks: [vn-signal]
+        properties:
+          vn-visits: 1
+    - id: navigate
+      label: Establish a settled Room boundary
+      input: navigate
+      navigate:
+        exitId: verbs-and-offers-test-entry
+      expectations:
+        - id: destination
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: verbs-and-offers
+    - id: progress
+      label: Advance durable Profile progress
+      input: set-profile-state
+      setProfileState:
+        properties:
+          vn-visits: 2
+    - id: back
+      label: Rewind the Room without rewinding the Profile
+      input: rollback
+      rollback:
+        steps: 1
+      expectations:
+        - id: restored-room
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: feature-lab-home
+        - id: future-retained
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: false
+            canRollforward: true
+        - id: durable-property
+          type: expect-profile-property
+          operator: eq
+          profileProperty:
+            id: vn-visits
+            value: 2
+    - id: forward
+      label: Restore the retained future
+      input: rollforward
+      rollforward:
+        steps: 1
+      expectations:
+        - id: restored-destination
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: verbs-and-offers
+        - id: future-consumed
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: true
+            canRollforward: false
+    - id: return-home
+      label: Return to the Lab home
+      input: navigate
+      navigate:
+        exitId: return-home
+    - id: enter
+      label: Enter the Dialogue presentation station
+      input: navigate
+      navigate:
+        exitId: dialogue-presentation-test-entry
+      expectations:
+        - id: dialogue-active
+          type: active-flow
+          operator: eq
+          activeFlow:
+            kind: dialogue
+            flowId: dialogue-presentation-pilot
+    - id: observe
+      label: Verify the first line is initially unseen
+      input: tick
+      expectations:
+        - id: initially-unseen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: dialogue-presentation-pilot
+              itemId: ready-line
+            seen: false
+    - id: voice
+      label: Select a Voice locale independently of text
+      input: set-voice-locale
+      setVoiceLocale:
+        locale: en
+    - id: reveal
+      label: Reveal the first line
+      input: continue
+    - id: save
+      label: Retain the first Dialogue wait
+      input: quick-save
+    - id: advance
+      label: Advance the first line and earn seen credit
+      input: continue
+      expectations:
+        - id: now-seen
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: dialogue-presentation-pilot
+              itemId: ready-line
+            seen: true
+        - id: can-rewind
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: true
+            canRollforward: false
+    - id: load
+      label: Load the independent Quicksave
+      input: quick-load
+      expectations:
+        - id: history-reset
+          type: expect-rollback-available
+          operator: eq
+          rollbackAvailable:
+            canRollback: false
+            canRollforward: false
+        - id: progress-not-rewound
+          type: expect-profile-property
+          operator: eq
+          profileProperty:
+            id: vn-visits
+            value: 2
+        - id: unlock-not-rewound
+          type: expect-profile-unlocked
+          operator: eq
+          profileUnlocked:
+            id: vn-signal
+            unlocked: true
+        - id: seen-not-rewound
+          type: expect-seen
+          operator: eq
+          seenContent:
+            target:
+              kind: dialogue-line
+              recordId: dialogue-presentation-pilot
+              itemId: ready-line
+            seen: true

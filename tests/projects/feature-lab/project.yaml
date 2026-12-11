@@ -254,6 +254,13 @@ undefinedInteractionProgram:
   completion:
     kind: return
   outcome: unhandled
+unlocks:
+  vn-signal:
+    kind: ending
+profileProperties:
+  vn-visits:
+    type: integer
+    defaultValue: 0
 entrypoint:
   kind: room
   id: feature-lab-home
