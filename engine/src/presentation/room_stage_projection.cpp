@@ -389,10 +389,13 @@ StageNode lower_actor(const RoomStageCatalog& catalog, const PresentationLowerin
                 }
                 sprite->tracks.push_back(std::move(track));
             }
-            if (actor.speaking && actor.automatic_animations.speaking)
-                sprite->automatic_track =
-                    SpriteAutomaticTrack{actor.automatic_animations.speaking->clip_id.text(), 0};
-            else if (actor.automatic_animations.blink)
+            if (const auto& speaking = actor.automatic_animations.speaking)
+                sprite->speaking_track = SpriteSpeakingTrack{{speaking->clip_id.text(), 0},
+                                                             actor.character,
+                                                             speaking->sync_mode,
+                                                             speaking->voice_threshold,
+                                                             actor.speaking};
+            if (actor.automatic_animations.blink)
                 sprite->automatic_track =
                     SpriteAutomaticTrack{actor.automatic_animations.blink->clip_id.text(),
                                          actor.automatic_animations.blink->interval_ms};

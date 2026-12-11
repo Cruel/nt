@@ -67,6 +67,14 @@ struct SpriteAutomaticTrack {
     std::uint64_t lead_in_ms;
     bool operator==(const SpriteAutomaticTrack&) const = default;
 };
+struct SpriteSpeakingTrack {
+    SpriteAutomaticTrack track;
+    CharacterId speaker;
+    SpeechSyncMode mode = SpeechSyncMode::Auto;
+    double voice_threshold = .04;
+    bool actor_speaking = false;
+    bool operator==(const SpriteSpeakingTrack&) const = default;
+};
 
 struct Visual {
     std::optional<compiled::Visual> source;
@@ -83,6 +91,7 @@ struct Visual {
     std::vector<SpriteTrack> tracks = {};
     std::optional<SpriteAutomaticTrack> automatic_track = std::nullopt;
     bool base_visible = true;
+    std::optional<SpriteSpeakingTrack> speaking_track = std::nullopt;
     bool operator==(const Visual&) const = default;
 };
 

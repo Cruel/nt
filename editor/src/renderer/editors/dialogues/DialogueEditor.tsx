@@ -2650,6 +2650,20 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                   </Select>
                                 </Label>
                               ) : null}
+                              {cue.kind === 'voice' && (
+                                <Label className="flex items-end gap-2 pb-2">
+                                  <Switch
+                                    checked={cue.speechSync ?? true}
+                                    onCheckedChange={(checked) =>
+                                      replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                        ...cue,
+                                        speechSync: Boolean(checked),
+                                      })
+                                    }
+                                  />
+                                  Drive line speaker synchronization
+                                </Label>
+                              )}
                               <Label className="flex items-end gap-2 pb-2">
                                 <Switch
                                   checked={cue.waitForCompletion}

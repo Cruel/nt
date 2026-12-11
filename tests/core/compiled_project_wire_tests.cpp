@@ -193,6 +193,52 @@ TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[
     CHECK_FALSE(decode_shared_project(document, "voice-start.json"));
 }
 
+TEST_CASE("Compiled speaker synchronization decodes defaults, attribution and bounded options",
+          "[speech-signal]")
+{
+    auto wire = fixture("scene-program");
+    auto& profile = wire["definitions"]["characters"][0]["profiles"][0];
+    profile["animationClips"] = nlohmann::json::parse(R"([
+        {"id":"talk","clock":"gameplay",
+         "frames":[{"durationMs":100,"layers":[{"layerId":"body","visible":true}]}]}
+    ])");
+    auto& automatic = profile["automaticAnimations"];
+    automatic = {{"blink", nullptr}, {"speaking", {{"clipId", "talk"}, {"role", "body"}}}};
+    auto& speaking = automatic["speaking"];
+    auto& cue = wire["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    const auto check = [&](SpeechSyncMode mode, double threshold, bool attributed, bool sync) {
+        const auto result = decode_compiled_project(wire, "speech-fixture");
+        REQUIRE(result);
+        const auto* hero = result.value().find_character(CharacterId::create("hero").value());
+        REQUIRE(hero);
+        const auto& behavior = hero->profiles.front().automatic_animations.speaking;
+        REQUIRE(behavior);
+        CHECK(behavior->sync_mode == mode);
+        CHECK(behavior->voice_threshold == threshold);
+        const auto* scene = result.value().find_scene(SceneId::create("opening").value());
+        REQUIRE(scene);
+        const auto& audio = std::get<AudioCueInstruction>(scene->program.instructions.at(6));
+        CHECK(audio.speaker.has_value() == attributed);
+        if (attributed)
+            CHECK(audio.speaker->text() == "hero");
+        CHECK(audio.speech_sync == sync);
+    };
+    check(SpeechSyncMode::Auto, .04, false, true);
+    speaking["syncMode"] = "auto";
+    speaking["voiceThreshold"] = .04;
+    check(SpeechSyncMode::Auto, .04, false, true);
+    speaking["syncMode"] = "voice";
+    speaking["voiceThreshold"] = .1;
+    cue["speaker"] = {{"kind", "character"}, {"id", "hero"}};
+    cue["speechSync"] = false;
+    check(SpeechSyncMode::Voice, .1, true, false);
+    speaking["voiceThreshold"] = .004;
+    CHECK_FALSE(decode_compiled_project(wire, "speech-fixture"));
+    speaking["voiceThreshold"] = .1;
+    cue["speaker"]["id"] = "absent-character";
+    CHECK_FALSE(decode_compiled_project(wire, "speech-fixture"));
+}
+
 TEST_CASE("compiled profile declarations validate typed defaults and references independently",
           "[profile]")
 {

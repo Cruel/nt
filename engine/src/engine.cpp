@@ -421,6 +421,7 @@ Engine::Impl::Impl()
               [this]() {
                   m_checkpoint_thumbnail_captures.reset();
                   m_stage_presentation.reset_reactive();
+                  m_stage_presentation.reset_speech();
                   m_presentation_layouts.replace_runtime_session();
               },
           .diagnostic_sink =
@@ -5041,9 +5042,11 @@ void Engine::Impl::render()
     m_renderer.set_shader_standard_inputs(shader_inputs);
     const float gameplay_time_seconds = std::chrono::duration<float>(clocks.gameplay_time).count();
     const bool live_stage = using_live_stage();
-    auto speech_frame = live_stage && !m_static_focused_preview
-                            ? m_game_host.take_speech_frame(clocks.gameplay_paused)
-                            : core::SpeechSignalFrame{.reset_all = true};
+    // Consume resets once every frame, even if no Stage is currently visible.
+    auto speech_frame = m_game_host.take_speech_frame(clocks.gameplay_paused);
+    m_stage_presentation.sample_character_speech(clocks, speech_frame);
+    if (!live_stage || m_static_focused_preview)
+        speech_frame = core::SpeechSignalFrame{.reset_all = true};
     const bool stage_visible = using_stage();
     auto& stage_backend = active_stage();
     auto& stage_input = active_stage_input();

@@ -74,6 +74,87 @@ static long double desired_motion_phase(const StageSpriteResource& sprite,
                              : elapsed_since(clock_time(clock, policy.clock), sprite.started_at));
 }
 
+static const core::SpriteAutomaticTrack* selected_automatic_track(const StageSpriteResource& sprite)
+{
+    if (sprite.speaking_state.speaking && sprite.visual.speaking_track)
+        return &sprite.visual.speaking_track->track;
+    return sprite.visual.automatic_track ? &*sprite.visual.automatic_track : nullptr;
+}
+
+static std::chrono::microseconds automatic_time(const StageSpriteResource& sprite,
+                                                const core::RuntimeClockUpdate& clock,
+                                                core::LayoutClockDomain domain)
+{
+    // Signal-driven speaking freezes even for a clip authored on an unscaled clock.
+    if (sprite.speaking_state.speaking && sprite.visual.speaking_track &&
+        sprite.visual.speaking_track->mode != core::SpeechSyncMode::Always)
+        return clock.gameplay_time;
+    return clock_time(clock, domain);
+}
+
+static bool same_speaking_track(const std::optional<core::SpriteSpeakingTrack>& a,
+                                const std::optional<core::SpriteSpeakingTrack>& b)
+{
+    if (!a || !b)
+        return !a && !b;
+    return a->track == b->track && a->speaker == b->speaker && a->mode == b->mode &&
+           a->voice_threshold == b->voice_threshold;
+}
+
+void reset_character_speech(Sprites& sprites) noexcept
+{
+    for (auto& [_, sprite] : sprites) {
+        if (!sprite.visual.speaking_track)
+            continue;
+        sprite.speech_needs_rebuild |= sprite.speaking_state.speaking;
+        sprite.speaking_state = {};
+        sprite.speech_sample_time.reset();
+        sprite.automatic_started_at.reset();
+    }
+}
+
+bool advance_character_speech(Sprites& sprites, const core::RuntimeClockUpdate& clock,
+                              const core::SpeechSignalFrame* speech, bool static_scrub,
+                              const Sprites* live_sprites)
+{
+    bool changed = false;
+    for (auto& [key, sprite] : sprites) {
+        const auto& config = sprite.visual.speaking_track;
+        if (!config || (!speech && !static_scrub && config->mode != core::SpeechSyncMode::Always))
+            continue;
+        // An outgoing transition may retain a resource frame after the
+        // logical actor unmounts. Its retired speaker must not animate.
+        const bool retired = live_sprites && [&] {
+            const auto live = live_sprites->find(key);
+            return live == live_sprites->end() || !live->second.visual.speaking_track ||
+                   live->second.visual.speaking_track->speaker != config->speaker;
+        }();
+        changed |= std::exchange(sprite.speech_needs_rebuild, false);
+        const bool previously_speaking = sprite.speaking_state.speaking;
+        const auto now = clock.gameplay_time;
+        auto signal = speech ? speech->sample(config->speaker) : core::SpeechSignalSample{};
+        if (sprite.speech_sample_time && now < *sprite.speech_sample_time)
+            signal.hard_reset = true;
+        const auto dt =
+            std::chrono::duration<double>(elapsed_since(now, sprite.speech_sample_time)).count();
+        sprite.speech_sample_time = now;
+        const bool speaking = core::step_speech_speaking(
+            sprite.speaking_state, config->mode, config->voice_threshold, signal,
+            config->actor_speaking, dt, clock.gameplay_paused, static_scrub || retired);
+        if (previously_speaking != speaking || (signal.hard_reset && !speaking)) {
+            sprite.automatic_started_at.reset();
+            if (const auto* selected = selected_automatic_track(sprite)) {
+                const auto track =
+                    std::ranges::find(sprite.tracks, selected->track, &PreparedSpriteTrack::id);
+                if (track != sprite.tracks.end())
+                    sprite.automatic_started_at = automatic_time(sprite, clock, track->clock);
+            }
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 static bool sample_material_clock(StageSpriteResource& sprite,
                                   const core::RuntimeClockUpdate& clock)
 {
@@ -81,19 +162,18 @@ static bool sample_material_clock(StageSpriteResource& sprite,
         sprite.material_started_at = clock.gameplay_time;
     if (!sprite.material_unscaled_started_at)
         sprite.material_unscaled_started_at = clock.unscaled_presentation_time;
-    bool animated = false;
+    bool animated = std::exchange(sprite.speech_needs_rebuild, false);
     if (sprite.visual.scroll_per_second.x != 0 || sprite.visual.scroll_per_second.y != 0) {
         if (!sprite.scroll_started_at)
             sprite.scroll_started_at = clock_time(clock, sprite.visual.clock);
         animated = true;
     }
-    if (sprite.visual.automatic_track) {
-        const auto track = std::ranges::find_if(sprite.tracks, [&](const auto& value) {
-            return value.id == sprite.visual.automatic_track->track;
-        });
+    if (const auto* automatic = selected_automatic_track(sprite)) {
+        const auto track = std::ranges::find_if(
+            sprite.tracks, [&](const auto& value) { return value.id == automatic->track; });
         if (track != sprite.tracks.end()) {
             if (!sprite.automatic_started_at)
-                sprite.automatic_started_at = clock_time(clock, track->clock);
+                sprite.automatic_started_at = automatic_time(sprite, clock, track->clock);
             animated = true;
         }
     }
@@ -277,8 +357,12 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         // Re-admit only the thresholds actually used by the new candidate.
         // The old snapshot retains its own page realizations until retirement.
         reused.resource.video_highlights.clear();
-        if (reused.visual.automatic_track != visual.automatic_track)
+        if (reused.visual.automatic_track != visual.automatic_track ||
+            !same_speaking_track(reused.visual.speaking_track, visual.speaking_track)) {
             reused.automatic_started_at.reset();
+            reused.speaking_state = {};
+            reused.speech_sample_time.reset();
+        }
         reused.visual = visual;
         sprites.emplace(key, std::move(reused));
         return Result::success();
@@ -426,8 +510,12 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         sprite.tracks.push_back(std::move(prepared_track));
     }
     if (old && old->visual.automatic_track == sprite.visual.automatic_track &&
-        old->visual.tracks == sprite.visual.tracks)
+        old->visual.tracks == sprite.visual.tracks &&
+        same_speaking_track(old->visual.speaking_track, sprite.visual.speaking_track)) {
         sprite.automatic_started_at = old->automatic_started_at;
+        sprite.speaking_state = old->speaking_state;
+        sprite.speech_sample_time = old->speech_sample_time;
+    }
     sprites.emplace(key, std::move(sprite));
     return Result::success();
 }
@@ -765,16 +853,17 @@ QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResourc
     command.material_texture_overrides = sprite.texture_bindings;
     bind_sprite_material(command, draw.visual, sprite, geometry.viewport, geometry.camera_zoom,
                          clock, true);
-    if (clock && draw.visual.automatic_track) {
-        const auto& automatic = *draw.visual.automatic_track;
+    if (const auto* selected = clock ? selected_automatic_track(sprite) : nullptr) {
+        const auto& automatic = *selected;
         const auto track = std::ranges::find_if(
             sprite.tracks, [&](const auto& value) { return value.id == automatic.track; });
         if (track != sprite.tracks.end()) {
             const auto duration = track_duration(*track);
             if (duration &&
                 automatic.lead_in_ms <= std::numeric_limits<std::uint64_t>::max() - duration) {
-                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    elapsed_since(clock_time(*clock, track->clock), sprite.automatic_started_at));
+                const auto elapsed =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(elapsed_since(
+                        automatic_time(sprite, *clock, track->clock), sprite.automatic_started_at));
                 const auto phase =
                     static_cast<std::uint64_t>(elapsed.count()) % (duration + automatic.lead_in_ms);
                 if (phase >= automatic.lead_in_ms) {
@@ -825,6 +914,7 @@ bool SpriteClockSample::advance(Sprites& sprites, const core::RuntimeClockUpdate
 
 void seed_fixed_sprite_epochs(Sprites& sprites)
 {
+    reset_character_speech(sprites);
     for (auto& [_, sprite] : sprites) {
         sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
             sprite.scroll_started_at = sprite.automatic_started_at = std::chrono::microseconds{0};

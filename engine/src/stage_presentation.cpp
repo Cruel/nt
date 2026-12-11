@@ -1346,6 +1346,7 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate =
         std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
+    candidate->m_focused_replacement = true;
     candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
                                         : (m_fixed_sample ? std::nullopt : m_clock);
     auto prepared =
@@ -1353,9 +1354,16 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
                            sample_time_ms || m_fixed_sample ? nullptr : frame(), true, &snapshot);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
-    candidate->m_frames.emplace(snapshot.revision, std::move(prepared).value());
+    const auto inserted =
+        candidate->m_frames.emplace(snapshot.revision, std::move(prepared).value());
     candidate->m_snapshots.emplace(snapshot.revision, snapshot);
     candidate->m_revision = snapshot.revision;
+    auto& candidate_frame = *inserted.first->second;
+    reset_character_speech(candidate_frame.sprites);
+    if (!sample_time_ms && std::ranges::any_of(candidate_frame.sprites, [](const auto& entry) {
+            return entry.second.speech_needs_rebuild;
+        }))
+        candidate->rebuild_batches(candidate_frame, false);
     if (sample_time_ms) {
         // The candidate seed already contains the requested media sample.
         // Establish deterministic epochs without seeking to time zero first.
@@ -1406,6 +1414,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
     if (!time_ms && !m_fixed_sample)
         return true;
     reset_reactive();
+    reset_speech();
     m_fixed_sample = false;
     const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
     for (auto& [_, sprite] : frame.sprites) {
@@ -1463,6 +1472,7 @@ bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_m
 void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)
 {
     reset_reactive();
+    reset_speech();
     const auto predecessor = m_revision;
     const auto revision = *prepared.m_revision;
     m_frames.merge(prepared.m_frames);
@@ -1542,6 +1552,7 @@ bool StagePresentationBackend::restore_revision(
     if (!m_frames.contains(revision))
         return false;
     reset_reactive();
+    reset_speech();
     if (m_revision != revision) {
         if (m_generation != std::numeric_limits<std::uint64_t>::max())
             ++m_generation;
@@ -1629,6 +1640,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
     }
     const auto clock = m_fixed_sample ? *m_clock : live_clock;
     m_clock = clock;
+    const auto* live_sprites = frame() ? &frame()->sprites : nullptr;
     // Aliased revisions of an unchanged Stage share one realized frame.
     std::set<RealizedStageFrame*> visited;
     SpriteClockSample sprite_sample;
@@ -1654,7 +1666,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
         }
         for (auto& output : frame->outputs)
             sample_canvas_groups(output, clock);
-        bool changed =
+        bool changed = advance_character_speech(
+            frame->sprites, clock, nullptr, m_focused_replacement || m_fixed_sample, live_sprites);
+        changed |=
             sprite_sample.advance(frame->sprites, clock, m_diagnostics) || !frame->texts.empty();
         if (!frame->ambient_samples.evaluated_material_parameters.empty())
             changed |= std::ranges::any_of(
@@ -1759,6 +1773,35 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             ++m_clock_batch_rebuilds;
         }
     }
+}
+
+void StagePresentationBackend::sample_character_speech(const core::RuntimeClockUpdate& clock,
+                                                       const core::SpeechSignalFrame& speech)
+{
+    if (!m_revision || m_fixed_sample || m_focused_replacement)
+        return;
+    const auto current = m_frames.find(*m_revision);
+    if (current == m_frames.end())
+        return;
+    const auto& live = current->second->sprites;
+    for (auto it = m_frames.begin(); it != m_frames.end(); ++it) {
+        auto& frame = it->second;
+        // Retained revision aliases share a frame. Avoid both double
+        // advancement and a separate per-frame allocation for alias tracking.
+        if (std::any_of(m_frames.begin(), it,
+                        [&](const auto& earlier) { return earlier.second == frame; }))
+            continue;
+        if (advance_character_speech(frame->sprites, clock, &speech, false, &live)) {
+            rebuild_batches(*frame);
+            ++m_clock_batch_rebuilds;
+        }
+    }
+}
+
+void StagePresentationBackend::reset_speech() noexcept
+{
+    for (auto& [_, frame] : m_frames)
+        reset_character_speech(frame->sprites);
 }
 
 void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapshot)

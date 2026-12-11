@@ -52,6 +52,10 @@ private:
     std::map<SpriteVideoStream*, std::pair<StageSpriteResource*, bool>> m_streams;
 };
 void seed_fixed_sprite_epochs(Sprites& sprites);
+bool advance_character_speech(Sprites& sprites, const core::RuntimeClockUpdate& clock,
+                              const core::SpeechSignalFrame* speech, bool static_scrub,
+                              const Sprites* live_sprites = nullptr);
+void reset_character_speech(Sprites& sprites) noexcept;
 bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms);
 core::Result<StageMotionPosition, StageMotionControlError>
 sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock);

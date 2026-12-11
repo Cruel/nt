@@ -50,7 +50,7 @@ includes all selected layer frames and clip overrides before publication.
 
 Animation clips are Profile-local, named finite frame sequences. A frame has a positive duration and sparse layer overrides for Visual, Material, offset, scale, anchor, and visibility. A clip may affect one layer or several layers; it does not introduce an animation graph, state machine, skeletal rig, or renderer-owned semantic state. Any layer/field omitted by a frame continues to use the underlying resolved Pose/Expression/Appearance composition.
 
-Profiles may configure automatic `blink` and `speaking` behavior. Each automatic behavior names an animation clip and a semantic layer role. Blink additionally declares the interval before the finite blink clip is replayed. Speaking is activated by the actor occurrence's semantic `speaking` flag and loops the configured finite clip while that flag is true. Speaking takes precedence over blinking for the same occurrence. These clocks and phases are backend-local presentation state: reset/load/reconstruction starts a fresh phase from the immutable Profile configuration rather than persisting a frame index or elapsed loop time.
+Profiles may configure automatic `blink` and `speaking` behavior. Each names an animation clip and a semantic layer role. Blink declares the interval before the finite blink clip is replayed. Speaking selects the loop from the speaker-attributed disposable Speech Signal: `auto` (eligible Voice first, otherwise live text), `voice`, or `text`. The explicit `always` mode retains semantic `actor.speaking` behavior. Speaking takes precedence over blink; switching tracks does not change Character or Stage occurrence identity. Signal-driven speaking holds its phase during gameplay pause, including clips authored on an unscaled clock. Reset/load/reconstruction clears disposable speech state, and static focused rendering samples no live speech. See [ADR 0012](../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for source precedence and reset policy.
 
 ### Gestures and synchronized cues
 
@@ -122,7 +122,12 @@ interface CharacterData {
     animationClips: CharacterAnimationClipData[];
     automaticAnimations: {
       blink: { clipId: string; role: string; intervalMs: number } | null;
-      speaking: { clipId: string; role: string } | null;
+      speaking: {
+        clipId: string;
+        role: string;
+        syncMode?: 'auto' | 'voice' | 'text' | 'always';
+        voiceThreshold?: number;
+      } | null;
     };
   }>;
   expressions: CharacterExpressionData[];

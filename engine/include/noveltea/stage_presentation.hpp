@@ -71,6 +71,9 @@ struct StageSpriteResource {
     std::optional<std::chrono::microseconds> scroll_started_at = std::nullopt;
     std::vector<PreparedSpriteTrack> tracks = {};
     std::optional<std::chrono::microseconds> automatic_started_at = std::nullopt;
+    core::SpeechSpeakingState speaking_state = {};
+    std::optional<std::chrono::microseconds> speech_sample_time = std::nullopt;
+    bool speech_needs_rebuild = false;
     long double motion_phase_ms = 0;
     std::optional<long double> motion_anchor_ms = std::nullopt;
     bool motion_paused = false;
@@ -293,6 +296,10 @@ public:
     resize(Size viewport, bool raster_changed = false, const Admission& admit = {},
            bool current_only = false, std::optional<bool> workspace_viewport = std::nullopt);
     void realize(const core::RuntimeClockUpdate& clock);
+    // One live host sample, after ActiveText advances. Never publishes a new
+    // Stage snapshot or changes occurrence identity.
+    void sample_character_speech(const core::RuntimeClockUpdate& clock,
+                                 const core::SpeechSignalFrame& speech);
     void set_controller_samples(
         const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
     {
@@ -305,6 +312,7 @@ public:
                     const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer,
                     const core::SpeechSignalFrame& speech = {});
     void reset_reactive() noexcept { m_reactive.clear(); }
+    void reset_speech() noexcept;
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;

@@ -117,7 +117,32 @@ def make_prediction_hints():
     }
 
 
+def verify_speaking_save_contract():
+    # Same historical wire fixture and pinned baseline as the TS regression.
+    # Exercise both the native decoder and the production sc2 projection.
+    golden = source / "editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json"
+    wire = json.loads(golden.read_text(encoding="utf-8"))
+    profile = wire["definitions"]["characters"][0]["profiles"][0]
+    profile["animationClips"] = [
+        {"id": "talk", "clock": "gameplay",
+         "frames": [{"durationMs": 100, "layers": [{"layerId": "body", "visible": True}]}]}
+    ]
+    profile["automaticAnimations"] = {"blink": None, "speaking": {"clipId": "talk", "role": "body"}}
+    for fields, expected in (
+        ({}, "sc2:45125e134c371ed112734043fdb402a5"),
+        ({"syncMode": "auto", "voiceThreshold": 0.04}, "sc2:45125e134c371ed112734043fdb402a5"),
+        ({"syncMode": "voice"}, "sc2:3c805ef79738a7a9ca2d00c7c9e9ea5d"),
+        ({"voiceThreshold": 0.1}, "sc2:a787abc7a7630ec1d67758b77983101d"),
+    ):
+        profile["automaticAnimations"]["speaking"] = {"clipId": "talk", "role": "body", **fields}
+        verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+        assert verified["verified"], verified.get("diagnostics")
+        compare("speech-speaking", "saveContract", expected, verified["saveContract"])
+    print("speech-speaking: PASS pinned native speaking Save Contract normalization")
+
+
 def main():
+    verify_speaking_save_contract()
     with tempfile.TemporaryDirectory(prefix="noveltea-compiled-parity-") as temporary:
         root = Path(temporary)
         cases = {}

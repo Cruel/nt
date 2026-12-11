@@ -3231,7 +3231,8 @@ TEST_CASE("Character Visual layers retain independent phase while choreography o
     CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
 }
 
-TEST_CASE("automatic speaking and blink animation phase is disposable and reconstructible")
+TEST_CASE("Automatic Character speaking selects live speech tracks without remounting",
+          "[spatial][stage-backend][speech-signal]")
 {
     FakeWorldResources resources;
     resources.add_texture("pose", 1, 640, 960);
@@ -3242,7 +3243,7 @@ TEST_CASE("automatic speaking and blink animation phase is disposable and recons
     auto value = actor(ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}});
     value.animation_clips = {
         {id<CharacterAnimationClipId>("speaking"),
-         LayoutClockDomain::Gameplay,
+         LayoutClockDomain::UnscaledPresentation,
          {{50,
            {{id<CharacterPresentationLayerId>("face"),
              {},
@@ -3280,37 +3281,136 @@ TEST_CASE("automatic speaking and blink animation phase is disposable and recons
         compiled::CharacterAutomaticSpeaking{id<CharacterAnimationClipId>("speaking"), "face"};
     value.automatic_animations.blink =
         compiled::CharacterAutomaticBlink{id<CharacterAnimationClipId>("blink"), "face", 100};
+    const auto mode = GENERATE(SpeechSyncMode::Auto, SpeechSyncMode::Voice, SpeechSyncMode::Text,
+                               SpeechSyncMode::Always);
+    value.automatic_animations.speaking->sync_mode = mode;
     value.speaking = true;
     snapshot.actors.push_back(value);
 
     REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
+    using namespace std::chrono_literals;
     RuntimeClockUpdate clock;
-    clock.gameplay_time = std::chrono::milliseconds{1000};
-    backend.realize(clock);
+    clock.gameplay_time = clock.unscaled_presentation_time = 1000ms;
+    const auto hero = value.character;
+    const auto other = id<CharacterId>("other");
+    const auto viewport = Size{1000, 500};
+    const auto tick = [&](std::chrono::milliseconds gameplay, std::chrono::milliseconds unscaled,
+                          const SpeechSignalFrame& signal, bool paused = false) {
+        clock.gameplay_time += gameplay;
+        clock.unscaled_presentation_time += unscaled;
+        clock.gameplay_paused = paused;
+        backend.realize(clock);
+        backend.sample_character_speech(clock, signal);
+    };
+    const auto material = [&]() {
+        return backend.frame()->outputs.front().batch.commands()[1].material.value();
+    };
+    SpeechSignalFrame voice;
+    voice.include_voice(hero, .5);
+    SpeechSignalFrame quiet;
+    quiet.include_voice(hero, 0);
+    SpeechSignalFrame text;
+    text.include_text(hero, .8);
+    SpeechSignalFrame wrong_speaker;
+    wrong_speaker.include_voice(other, 1);
+    SpeechSignalFrame both = text;
+    both.include_voice(hero, 0);
+    SpeechSignalFrame reset;
+    reset.reset_speaker(hero);
+    const bool always = mode == SpeechSyncMode::Always;
+    const bool listens_voice = mode == SpeechSyncMode::Auto || mode == SpeechSyncMode::Voice;
+    const bool listens_text = mode == SpeechSyncMode::Auto || mode == SpeechSyncMode::Text;
+    tick(0ms, 0ms, wrong_speaker);
     REQUIRE(backend.frame());
     REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 2);
-    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "mouth-open");
-
-    clock.gameplay_time += std::chrono::milliseconds{60};
-    backend.realize(clock);
-    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "mouth-closed");
-
-    backend.reset();
-    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
-    clock.gameplay_time += std::chrono::seconds{10};
-    backend.realize(clock);
-    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "mouth-open");
-
+    const auto face = backend.frame()->outputs.front().geometry.sprites[1].node;
+    const auto identity = [&]() {
+        CHECK(backend.frame()->outputs.front().geometry.sprites[1].node == face);
+    };
+    CHECK(material() == (always ? "mouth-open" : "expression-material"));
+    tick(0ms, 0ms, voice);
+    CHECK(material() == (always || listens_voice ? "mouth-open" : "expression-material"));
+    tick(60ms, 60ms, voice);
+    if (always || listens_voice)
+        CHECK(material() == "mouth-closed");
+    // An unscaled authored clip still holds its current frame on gameplay pause,
+    // except explicit Always, whose authored animation clock remains authoritative.
+    tick(0ms, 50ms, {}, true);
+    if (listens_voice)
+        CHECK(material() == "mouth-closed");
+    if (always)
+        CHECK(material() == "mouth-open");
+    tick(0ms, 0ms, voice);
+    if (listens_voice) {
+        tick(60ms, 60ms, quiet);
+        CHECK(material() == "mouth-open");
+        tick(60ms, 60ms, quiet);
+        CHECK(material() == "expression-material");
+        tick(0ms, 0ms, voice);
+        CHECK(material() == "mouth-open");
+    }
+    // Natural EOF immediately falls back to live text in Auto, never in Voice.
+    tick(0ms, 0ms, text);
+    if (!always)
+        CHECK(material() == (listens_text ? "mouth-open" : "expression-material"));
+    tick(130ms, 130ms, both);
+    if (mode == SpeechSyncMode::Auto)
+        CHECK(material() == "expression-material");
+    if (mode == SpeechSyncMode::Text)
+        CHECK(material() == "mouth-open");
+    tick(0ms, 0ms, text);
+    if (listens_text)
+        CHECK(material() == "mouth-open");
+    tick(0ms, 0ms, reset);
+    if (!always)
+        CHECK(material() == "expression-material");
+    identity();
+    tick(0ms, 0ms, voice);
+    // An unrelated semantic publication (including a changed actor.speaking flag)
+    // cannot remount or restart the signal-driven sprite track.
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
     snapshot.actors.front().speaking = false;
-    backend.reset();
-    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
-    clock.gameplay_time += std::chrono::seconds{10};
-    backend.realize(clock);
-    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() ==
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, viewport));
+    tick(60ms, 60ms, voice);
+    if (listens_voice)
+        CHECK(material() == "mouth-closed");
+    identity();
+    tick(0ms, 0ms, reset);
+    CHECK(material() == "expression-material");
+    tick(100ms, 100ms, {});
+    CHECK(material() == "eyes-closed");
+    identity();
+    tick(0ms, 0ms, voice);
+    REQUIRE(backend.restore_revision(*backend.revision()));
+    tick(0ms, 0ms, {});
+    CHECK(material() == "expression-material");
+    identity();
+    // A fixed focused render never uses live speech or Always's semantic flag.
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
+    snapshot.actors.front().speaking = true;
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, viewport));
+    const auto* published = backend.snapshot(*backend.revision());
+    REQUIRE(published);
+    const auto fixed = backend.prepare_replacement(resources, *published, viewport, {}, 0);
+    REQUIRE(fixed);
+    CHECK(fixed.value()->frame()->outputs.front().batch.commands()[1].material.value() ==
           "expression-material");
-    clock.gameplay_time += std::chrono::milliseconds{100};
-    backend.realize(clock);
-    CHECK(backend.frame()->outputs.front().batch.commands()[1].material.value() == "eyes-closed");
+
+    auto live_signal = voice;
+    live_signal.include_text(hero, .8);
+    tick(0ms, 0ms, live_signal);
+    CHECK(material() == "mouth-open");
+    const auto outgoing = *backend.revision();
+    snapshot.publication.revision = PresentationSnapshotRevision::from_number(4);
+    snapshot.actors.clear();
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, viewport));
+    tick(0ms, 0ms, live_signal);
+    // A retained transition endpoint may still own resources for the removed
+    // actor, but it cannot consume the unmounted speaker's live signal.
+    REQUIRE(backend.frame(outgoing));
+    CHECK(backend.frame(outgoing)->outputs.front().geometry.sprites[1].node == face);
+    CHECK(backend.frame(outgoing)->outputs.front().batch.commands()[1].material.value() ==
+          "expression-material");
 }
 
 TEST_CASE("world transition composition contains only world presentation draws")

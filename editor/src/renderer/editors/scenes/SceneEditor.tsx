@@ -2017,7 +2017,11 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   <Select
                     value={selected.purpose}
                     onValueChange={(purpose) =>
-                      replaceStep({ ...selected, purpose: purpose as typeof selected.purpose })
+                      replaceStep({
+                        ...selected,
+                        purpose: purpose as typeof selected.purpose,
+                        ...(purpose !== 'voice' ? { speaker: null, speechSync: true } : {}),
+                      })
                     }
                   >
                     {['music', 'ambience', 'voice', 'sound-effect', 'ui-sound'].map((value) => (
@@ -2044,7 +2048,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   <Select
                     value={selected.action}
                     onValueChange={(action) =>
-                      replaceStep({ ...selected, action: action as typeof selected.action })
+                      replaceStep({
+                        ...selected,
+                        action: action as typeof selected.action,
+                        ...(action !== 'play' && action !== 'fade-in'
+                          ? { speaker: null, speechSync: true }
+                          : {}),
+                      })
                     }
                   >
                     {['play', 'stop', 'fade-in', 'fade-out'].map((value) => (
@@ -2054,6 +2064,40 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     ))}
                   </Select>
                 </Label>
+                {selected.purpose === 'voice' &&
+                  (selected.action === 'play' || selected.action === 'fade-in') && (
+                    <>
+                      <Label>
+                        Voice speaker
+                        <Select
+                          value={refId(selected.speaker ?? null)}
+                          onValueChange={(id) => {
+                            if (id)
+                              replaceStep({
+                                ...selected,
+                                speaker: id === '__none__' ? null : sceneCharacterRef(id),
+                              });
+                          }}
+                        >
+                          <SelectItem value="__none__">Unattributed</SelectItem>
+                          {Object.entries(project.characters).map(([id, item]) => (
+                            <SelectItem key={id} value={id}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </Select>
+                      </Label>
+                      <Label className="flex items-center gap-2">
+                        <Switch
+                          checked={selected.speechSync ?? true}
+                          onCheckedChange={(speechSync) =>
+                            replaceStep({ ...selected, speechSync: Boolean(speechSync) })
+                          }
+                        />
+                        Drive speech synchronization
+                      </Label>
+                    </>
+                  )}
                 <Label>
                   Pause policy
                   <Select

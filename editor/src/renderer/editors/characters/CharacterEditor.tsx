@@ -1983,7 +1983,13 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                             automaticAnimations: {
                               ...profile.automaticAnimations,
                               speaking:
-                                value === '__none__' ? null : { clipId: String(value), role },
+                                value === '__none__'
+                                  ? null
+                                  : {
+                                      ...profile.automaticAnimations.speaking,
+                                      clipId: String(value),
+                                      role,
+                                    },
                             },
                           });
                         }}
@@ -2009,6 +2015,58 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
                             automaticAnimations: {
                               ...profile.automaticAnimations,
                               speaking: { ...speaking, role: event.currentTarget.value },
+                            },
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Speaking synchronization</Label>
+                      <Select
+                        disabled={!profile.automaticAnimations.speaking}
+                        value={profile.automaticAnimations.speaking?.syncMode ?? 'auto'}
+                        onValueChange={(value) => {
+                          const speaking = profile.automaticAnimations.speaking;
+                          if (!speaking || !value) return;
+                          replaceProfile(profile.id, {
+                            automaticAnimations: {
+                              ...profile.automaticAnimations,
+                              speaking: {
+                                ...speaking,
+                                syncMode: value as NonNullable<typeof speaking.syncMode>,
+                              },
+                            },
+                          });
+                        }}
+                      >
+                        <SelectItem value="auto">Auto (voice, then text)</SelectItem>
+                        <SelectItem value="voice">Voice only</SelectItem>
+                        <SelectItem value="text">Text only</SelectItem>
+                        <SelectItem value="always">Semantic speaking flag</SelectItem>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Voice RMS threshold</Label>
+                      <Input
+                        type="number"
+                        min="0.005"
+                        max="0.5"
+                        step="0.005"
+                        disabled={
+                          !profile.automaticAnimations.speaking ||
+                          profile.automaticAnimations.speaking.syncMode === 'text' ||
+                          profile.automaticAnimations.speaking.syncMode === 'always'
+                        }
+                        value={String(profile.automaticAnimations.speaking?.voiceThreshold ?? 0.04)}
+                        onChange={(event) => {
+                          const speaking = profile.automaticAnimations.speaking;
+                          const value = event.currentTarget.valueAsNumber;
+                          if (!speaking || !Number.isFinite(value) || value < 0.005 || value > 0.5)
+                            return;
+                          replaceProfile(profile.id, {
+                            automaticAnimations: {
+                              ...profile.automaticAnimations,
+                              speaking: { ...speaking, voiceThreshold: value },
                             },
                           });
                         }}
