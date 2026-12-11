@@ -192,7 +192,6 @@ stage_actor_layer_address(const ActorPresentationKey& key,
 using PresentationPropInstanceId = StrongId<struct PresentationPropInstanceTag>;
 using PresentationEnvironmentInstanceId = StrongId<struct PresentationEnvironmentInstanceTag>;
 using PresentationEnvironmentStopKey = StrongId<struct PresentationEnvironmentStopKeyTag>;
-using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
 using DesiredAudioReplacementKey = StrongId<struct DesiredAudioReplacementKeyTag>;
 using ScopedLayoutInstanceId = StrongId<struct ScopedLayoutInstanceTag>;
 

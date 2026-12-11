@@ -2246,9 +2246,6 @@ Result<void, Diagnostics> SessionState::apply_audio_filter_mutation(
         target = AudioFilterBusTarget{bus->purpose};
     } else {
         const auto& instance = std::get<compiled::AudioFilterInstanceSelector>(mutation.target);
-        auto id = DesiredAudioInstanceId::create(instance.instance_id);
-        if (!id)
-            return invalid();
         std::optional<PresentationOwner> selected;
         switch (instance.owner) {
         case Selector::Declaring:
@@ -2282,9 +2279,9 @@ Result<void, Diagnostics> SessionState::apply_audio_filter_mutation(
         }
         if (!selected || (instance.room.has_value() != (instance.owner == Selector::Room)))
             return invalid();
-        target = AudioFilterInstanceTarget{*selected, *id.value_if()};
+        target = AudioFilterInstanceTarget{*selected, instance.instance_id};
     }
-    if (mutation.fade_ms > 30'000)
+    if (mutation.fade_ms > max_audio_filter_fade_ms)
         return invalid();
     const auto fade = skipping ? 0U : mutation.fade_ms;
     if (mutation.params) {
@@ -2327,7 +2324,8 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio_filter(const Compil
     auto valid = validate_audio_filter_target(project, value.owner, value.target);
     if (!valid)
         return valid;
-    if (fade_ms > 30'000 || !valid_audio_filter_parameters(value.kind, value.params))
+    if (fade_ms > max_audio_filter_fade_ms ||
+        !valid_audio_filter_parameters(value.kind, value.params))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_audio_filter_parameters", "Audio Filter parameters are invalid"));
     const auto target = value.target;
@@ -2353,7 +2351,7 @@ Result<void, Diagnostics> SessionState::remove_desired_audio_filter(
     auto valid = validate_audio_filter_target(project, owner, target);
     if (!valid)
         return valid;
-    if (fade_ms > 30'000 || (kind && *kind > AudioFilterKind::Reverb))
+    if (fade_ms > max_audio_filter_fade_ms || (kind && *kind > AudioFilterKind::Reverb))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_audio_filter_parameters", "Audio Filter kind is invalid"));
     for (const auto k :

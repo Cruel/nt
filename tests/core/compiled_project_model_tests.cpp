@@ -790,12 +790,14 @@ TEST_CASE("compiled project rejects invalid typed Audio Filter targets")
     SECTION("missing named Room")
     {
         filter.target = compiled::AudioFilterInstanceSelector{
-            "radio", compiled::AudioFilterOwnerSelector::Room, std::nullopt};
+            id<DesiredAudioInstanceId>("radio"), compiled::AudioFilterOwnerSelector::Room,
+            std::nullopt};
     }
-    SECTION("invalid instance ID")
+    SECTION("unexpected named Room")
     {
         filter.target = compiled::AudioFilterInstanceSelector{
-            "Bad ID", compiled::AudioFilterOwnerSelector::Session, std::nullopt};
+            id<DesiredAudioInstanceId>("radio"), compiled::AudioFilterOwnerSelector::Session,
+            id<RoomId>("atrium")};
     }
     auto rejected = CompiledProject::create(std::move(input));
     REQUIRE_FALSE(rejected);

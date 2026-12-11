@@ -43,6 +43,37 @@ describe('authoring dialogues schema', () => {
     expect(parsed.cues).toEqual([cue]);
     expect(dialogueLineCueSchema.safeParse({ ...cue, owner: 'session' }).success).toBe(false);
   });
+  it('rejects unresolved named Room audio filter cue targets', () => {
+    const project = createAuthoringProject();
+    const data = defaultDialogueData('Filter');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected a Line.');
+    block.segments[0].text = inlineTextContent('Hello');
+    block.segments[0].cues = [
+      dialogueLineCueSchema.parse({
+        id: 'filter',
+        kind: 'audio-filter',
+        position: { offset: 1, order: 0 },
+        action: 'remove',
+        filterKind: 'all',
+        target: {
+          kind: 'instance',
+          instanceId: 'radio',
+          instanceOwner: 'room',
+          instanceRoom: { $ref: { collection: 'rooms', id: 'missing-room' } },
+        },
+      }),
+    ];
+    project.dialogues.filter = { id: 'filter', label: 'Filter', data };
+    expect(validateDialogueData(project, 'filter', project.dialogues.filter)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: expect.stringContaining('/target/instanceRoom'),
+        }),
+      ]),
+    );
+  });
   it('admits an optional boolean rollback barrier on lines only', () => {
     const data = defaultDialogueData('Intro');
     const block = data.blocks[0]!;

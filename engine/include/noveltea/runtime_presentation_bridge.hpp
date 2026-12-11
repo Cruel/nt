@@ -114,6 +114,7 @@ public:
     void cancel_prepared_published_snapshot_resources() noexcept;
     [[nodiscard]] RuntimePresentationDispatchResult poll_audio();
     [[nodiscard]] RuntimePresentationFastForwardResult fast_forward_one();
+    void snap_audio_filters() noexcept override;
     void terminate(core::PresentationCancellationReason reason) override;
     void bind_presentation_id_allocator(std::function<core::PresentationOperationId()> allocator);
     void bind_audio_id_allocator(std::function<core::AudioOperationId()> allocator);

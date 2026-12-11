@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "../motion_policy_codec.hpp"
+#include "../audio_filter_codec.hpp"
 
 #include <limits>
 #include <set>
@@ -3049,14 +3050,9 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                           return std::nullopt;
                       auto owner = decode_presentation_owner(d, *owner_value, child(path, "owner"));
                       const auto kind_text = d.string(*kind_value, child(path, "filterKind"));
-                      std::optional<AudioFilterKind> kind;
-                      if (kind_text == "high-pass")
-                          kind = AudioFilterKind::HighPass;
-                      else if (kind_text == "low-pass")
-                          kind = AudioFilterKind::LowPass;
-                      else if (kind_text == "reverb")
-                          kind = AudioFilterKind::Reverb;
-                      else
+                      auto kind =
+                          kind_text ? audio_filter_kind_from_name(*kind_text) : std::nullopt;
+                      if (!kind)
                           d.error(k_variant, "Invalid Audio Filter kind.",
                                   child(path, "filterKind"));
                       const auto target_path = child(path, "target");
@@ -3075,14 +3071,10 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                               purpose_value
                                   ? d.string(*purpose_value, child(target_path, "purpose"))
                                   : std::nullopt;
-                          if (purpose == "music")
-                              target = AudioFilterBusTarget{compiled::AudioPurpose::Music};
-                          else if (purpose == "ambience")
-                              target = AudioFilterBusTarget{compiled::AudioPurpose::Ambience};
-                          else if (purpose == "voice")
-                              target = AudioFilterBusTarget{compiled::AudioPurpose::Voice};
-                          else if (purpose == "sound-effect")
-                              target = AudioFilterBusTarget{compiled::AudioPurpose::SoundEffect};
+                          const auto bus =
+                              purpose ? audio_filter_bus_from_name(*purpose) : std::nullopt;
+                          if (bus)
+                              target = AudioFilterBusTarget{*bus};
                           else
                               d.error(k_variant, "Invalid Audio Filter bus purpose.",
                                       child(target_path, "purpose"));
@@ -3113,41 +3105,10 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                       }
                       if (!owner || !target || !kind)
                           return std::nullopt;
-                      const auto params_path = child(path, "params");
-                      const auto number = [&](std::string_view name) -> std::optional<double> {
-                          const auto* member = d.member(*params_value, name, params_path);
-                          return member ? decode_number(d, *member, child(params_path, name))
-                                        : std::nullopt;
-                      };
-                      std::optional<AudioFilterParameters> params;
-                      if (*kind == AudioFilterKind::Reverb) {
-                          if (!d.object(*params_value, params_path,
-                                        {"roomSize", "damping", "wet", "width"}))
-                              return std::nullopt;
-                          auto room_size = number("roomSize");
-                          auto damping = number("damping");
-                          auto wet = number("wet");
-                          auto width = number("width");
-                          if (room_size && damping && wet && width)
-                              params = AudioReverbFilter{*room_size, *damping, *wet, *width};
-                      } else {
-                          if (!d.object(*params_value, params_path, {"cutoffHz", "order", "wet"}))
-                              return std::nullopt;
-                          auto cutoff = number("cutoffHz");
-                          auto wet = number("wet");
-                          const auto* order_value = d.member(*params_value, "order", params_path);
-                          auto order = order_value ? d.unsigned_integer<std::uint32_t>(
-                                                         *order_value, child(params_path, "order"))
-                                                   : std::nullopt;
-                          if (cutoff && wet && order)
-                              params = AudioPassFilter{*cutoff, *order, *wet};
-                      }
+                      auto params = decode_audio_filter_parameters(d, *kind, *params_value,
+                                                                   child(path, "params"), k_value);
                       if (!params)
                           return std::nullopt;
-                      if (!valid_audio_filter_parameters(*kind, *params)) {
-                          d.error(k_value, "Invalid Audio Filter parameters.", params_path);
-                          return std::nullopt;
-                      }
                       return SavedDesiredAudioFilter{std::move(*owner), std::move(*target), *kind,
                                                      std::move(*params)};
                   })

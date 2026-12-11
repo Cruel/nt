@@ -45,6 +45,28 @@ describe('authoring scenes', () => {
       instanceOwner: 'declaring',
     });
   });
+  it('rejects unresolved named Room audio filter targets', () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Filter');
+    const step = sceneStepDataSchema.parse({
+      ...defaultSceneStep('audio-filter'),
+      target: {
+        kind: 'instance',
+        instanceId: 'radio',
+        instanceOwner: 'room',
+        instanceRoom: { $ref: { collection: 'rooms', id: 'missing-room' } },
+      },
+    });
+    data.events.push(step);
+    project.scenes.filter = { id: 'filter', label: 'Filter', data };
+    expect(validateSceneData(project, 'filter', project.scenes.filter)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: expect.stringContaining('/target/instanceRoom'),
+        }),
+      ]),
+    );
+  });
   it('admits a rollback barrier on runtime steps but not comments', () => {
     for (const type of ['show-text', 'wait', 'gameplay-effect-batch'] as const) {
       const step = defaultSceneStep(type);

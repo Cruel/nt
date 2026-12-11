@@ -325,12 +325,12 @@ parse_layout_slot(const std::string& value)
 }
 
 core::Result<runtime::RuntimePresentationOwnerScope, core::Diagnostics>
-parse_presentation_owner_scope(const std::string& value)
+parse_presentation_owner_scope(const std::string& value, bool allow_dialogue = false)
 {
     using Result = core::Result<runtime::RuntimePresentationOwnerScope, core::Diagnostics>;
     if (value == "scene")
         return Result::success(runtime::RuntimePresentationOwnerScope::Scene);
-    if (value == "dialogue")
+    if (allow_dialogue && value == "dialogue")
         return Result::success(runtime::RuntimePresentationOwnerScope::Dialogue);
     if (value == "session")
         return Result::success(runtime::RuntimePresentationOwnerScope::Session);
@@ -340,7 +340,9 @@ parse_presentation_owner_scope(const std::string& value)
         return Result::success(runtime::RuntimePresentationOwnerScope::Room);
     return Result::failure(invalid(
         "runtime.invalid_presentation_owner_scope",
-        "Presentation owner must be 'scene', 'dialogue', 'session', 'current-room', or 'room'"));
+        allow_dialogue
+            ? "Presentation owner must be 'scene', 'dialogue', 'session', 'current-room', or 'room'"
+            : "Presentation owner must be 'scene', 'session', 'current-room', or 'room'"));
 }
 
 core::Result<core::PresentationPlane, core::Diagnostics>
@@ -1095,7 +1097,8 @@ struct ParsedPresentationOwnerOptions {
 core::Result<ParsedPresentationOwnerOptions, core::Diagnostics>
 parse_presentation_owner_options(const sol::optional<sol::table>& options,
                                  runtime::RuntimePresentationOwnerScope default_scope =
-                                     runtime::RuntimePresentationOwnerScope::CurrentRoom)
+                                     runtime::RuntimePresentationOwnerScope::CurrentRoom,
+                                 bool allow_dialogue = false)
 {
     ParsedPresentationOwnerOptions result;
     result.scope = default_scope;
@@ -1109,7 +1112,7 @@ parse_presentation_owner_options(const sol::optional<sol::table>& options,
             ? "session"
             : (default_scope == runtime::RuntimePresentationOwnerScope::Room ? "room"
                                                                              : "current-room");
-    auto owner = parse_presentation_owner_scope(owner_name.value_or(default_owner));
+    auto owner = parse_presentation_owner_scope(owner_name.value_or(default_owner), allow_dialogue);
     const auto* owner_value = owner.value_if();
     if (!owner_value)
         return core::Result<ParsedPresentationOwnerOptions, core::Diagnostics>::failure(
@@ -1309,7 +1312,7 @@ parse_filter_options(const sol::object& raw, bool query)
         (!filter_nil(room) && room.get_type() != sol::type::string))
         return fail();
     auto parsed =
-        parse_presentation_owner_options(sol::optional<sol::table>{table}, value.owner.scope);
+        parse_presentation_owner_options(sol::optional<sol::table>{table}, value.owner.scope, true);
     if (!parsed)
         return Result::failure(parsed.error());
     value.owner = *parsed.value_if();
@@ -1320,7 +1323,8 @@ parse_filter_options(const sol::object& raw, bool query)
         if (fade.get_type() != sol::type::number)
             return fail();
         const auto number = fade.as<double>();
-        if (!(number >= 0 && number <= 30'000 && std::floor(number) == number))
+        if (!(number >= 0 && number <= core::max_audio_filter_fade_ms &&
+              std::floor(number) == number))
             return fail();
         value.fade_ms = static_cast<std::uint32_t>(number);
     }
@@ -1378,7 +1382,7 @@ parse_filter_target(const sol::object& raw, const runtime::RuntimeCapabilitySet&
         if (!filter_nil(owner)) {
             if (owner.get_type() != sol::type::string)
                 return fail();
-            auto parsed = parse_presentation_owner_scope(owner.as<std::string>());
+            auto parsed = parse_presentation_owner_scope(owner.as<std::string>(), true);
             if (!parsed)
                 return Result::failure(parsed.error());
             scope = *parsed.value_if();

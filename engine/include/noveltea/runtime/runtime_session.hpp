@@ -426,6 +426,7 @@ private:
     PresentationRuntimePort& m_presentation;
     RuntimeCheckpointService m_checkpoint_service;
     MutationImpactJournal m_transaction_impacts;
+    bool m_transaction_snap_audio_filters = false;
     std::chrono::milliseconds m_transaction_elapsed{0};
     RuntimeBudgetOutcome m_transaction_budget_outcome;
     bool m_dispatch_active = false;

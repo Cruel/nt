@@ -29,6 +29,7 @@
 #include <vector>
 
 namespace noveltea::core {
+using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
 struct SpatialDefinitions;
 struct RoomSpatialConfiguration;
 class FeatureContractGraph;
@@ -1669,7 +1670,7 @@ struct AudioFilterBusSelector {
     AudioPurpose purpose;
 };
 struct AudioFilterInstanceSelector {
-    std::string instance_id;
+    DesiredAudioInstanceId instance_id;
     AudioFilterOwnerSelector owner = AudioFilterOwnerSelector::Declaring;
     std::optional<RoomId> room;
 };

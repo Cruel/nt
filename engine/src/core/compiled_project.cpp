@@ -466,7 +466,7 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
             } else if constexpr (std::is_same_v<T, compiled::AudioFilterInstruction>) {
                 return enum_at_most(value.owner,
                                     compiled::ScenePresentationOwner::RuntimeSession) &&
-                       value.filter.fade_ms <= 30'000 &&
+                       value.filter.fade_ms <= max_audio_filter_fade_ms &&
                        (!value.filter.kind || *value.filter.kind <= AudioFilterKind::Reverb) &&
                        (!value.filter.params ||
                         (value.filter.kind &&

@@ -388,7 +388,8 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         m_playback.pacing_complete && m_playback.no_wait && !m_no_wait_emitted &&
         m_page_index + 1u == m_page_count) {
         m_no_wait_emitted = true;
-        return core::RuntimeInputMessage{core::ContinueInput{}};
+        return semantic_skip ? core::RuntimeInputMessage{core::FastForwardInput{}}
+                             : core::RuntimeInputMessage{core::ContinueInput{}};
     }
     return std::nullopt;
 }

@@ -1841,4 +1841,24 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
                entry.second.kind == core::AudioFilterKind::LowPass && !entry.second.parameters &&
                entry.second.transition == AudioFilterTransition::Snap;
     }));
+
+    auto skipped = cleared;
+    skipped.revision = core::PresentationSnapshotRevision::from_number(4);
+    skipped.effective_audio_filters.push_back(candidate.effective_audio_filters.front());
+    skipped.audio_filter_transitions.clear();
+    skipped.snap_audio_filters = true;
+    fake->bus_filter_updates.clear();
+    reject = true;
+    CHECK_FALSE(bridge.reconcile_snapshot(skipped));
+    CHECK(fake->bus_filter_updates.empty());
+    reject = false;
+    REQUIRE(bridge.reconcile_snapshot(skipped));
+    REQUIRE_FALSE(fake->bus_filter_updates.empty());
+    CHECK(std::ranges::all_of(fake->bus_filter_updates, [](const auto& entry) {
+        return entry.second.transition == AudioFilterTransition::Snap;
+    }));
+    CHECK(std::ranges::any_of(fake->bus_filter_updates, [](const auto& entry) {
+        return entry.first == AudioBus::Music &&
+               entry.second.kind == core::AudioFilterKind::LowPass && entry.second.parameters;
+    }));
 }

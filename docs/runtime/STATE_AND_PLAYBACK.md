@@ -460,6 +460,12 @@ ending an instance alone does not. Save File V1 requires `presentation.desiredAu
 when empty, and persists owner, target, filter kind and canonical parameters, not DSP state or
 fade progress. Loading remaps both owner identities and reconstructs the effective filters.
 
+Ordinary zero-duration changes retain the internal anti-click crossfade. Semantic Skip instead
+carries snap intent with the candidate presentation publication: existing ramps and newly admitted
+filter changes reach their target immediately without resetting filter histories. A rejected
+candidate does not mutate the published DSP state. The VN playback controller uses semantic
+Skip inputs rather than ordinary Continue when Skip is admitted.
+
 For deterministic audio tests, the cooperative device-free backend can pump a bounded number of
 resource-manager jobs and render interleaved stereo floating-point PCM at 48 kHz. Paused reads
 produce silence without advancing playback. This seam exercises the same backend graph as device

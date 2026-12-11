@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../audio_filter_codec.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -20,49 +21,22 @@ decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::strin
     auto action = d.string(*action_value, pointer_child(path, "action"));
     auto kind = d.string(*kind_value, pointer_child(path, "filterKind"));
     auto fade = d.unsigned_integer<std::uint32_t>(*fade_value, pointer_child(path, "fadeMs"));
-    if (!action || !kind || !fade || *fade > 30'000 || !target->is_object())
+    if (!action || !kind || !fade || *fade > max_audio_filter_fade_ms || !target->is_object())
         return invalid();
     AudioFilterMutation result{};
     result.fade_ms = *fade;
-    if (*kind == "high-pass")
-        result.kind = AudioFilterKind::HighPass;
-    else if (*kind == "low-pass")
-        result.kind = AudioFilterKind::LowPass;
-    else if (*kind == "reverb")
-        result.kind = AudioFilterKind::Reverb;
-    else if (*kind != "all")
+    result.kind = audio_filter_kind_from_name(*kind);
+    if (!result.kind && *kind != "all")
         return invalid();
     if (*action == "remove") {
         if (!params->is_null())
             return invalid();
     } else if (*action == "upsert" && result.kind) {
-        const auto pp = pointer_child(path, "params");
-        const auto number = [&](std::string_view key) -> std::optional<double> {
-            const auto* field = d.member(*params, key, pp);
-            return field ? d.finite_number(*field, pointer_child(pp, key)) : std::nullopt;
-        };
-        if (*result.kind == AudioFilterKind::Reverb) {
-            if (!d.object(*params, pp, {"roomSize", "damping", "wet", "width"}))
-                return std::nullopt;
-            auto room = number("roomSize"), damping = number("damping"), wet = number("wet"),
-                 width = number("width");
-            if (!room || !damping || !wet || !width)
-                return invalid();
-            result.params = AudioReverbFilter{*room, *damping, *wet, *width};
-        } else {
-            if (!d.object(*params, pp, {"cutoffHz", "order", "wet"}))
-                return std::nullopt;
-            auto cutoff = number("cutoffHz"), wet = number("wet");
-            const auto* order_value = d.member(*params, "order", pp);
-            auto order = order_value ? d.unsigned_integer<std::uint32_t>(*order_value,
-                                                                         pointer_child(pp, "order"))
-                                     : std::nullopt;
-            if (!cutoff || !wet || !order)
-                return invalid();
-            result.params = AudioPassFilter{*cutoff, *order, *wet};
-        }
-        if (!valid_audio_filter_parameters(*result.kind, *result.params))
-            return invalid();
+        result.params =
+            decode_audio_filter_parameters(d, *result.kind, *params, pointer_child(path, "params"),
+                                           "compiled_project.invalid_audio_filter");
+        if (!result.params)
+            return std::nullopt;
     } else
         return invalid();
     const auto tp = pointer_child(path, "target");
@@ -74,20 +48,16 @@ decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::strin
         if (!d.object(*target, tp, {"kind", "purpose"}))
             return std::nullopt;
         const auto* p = d.member(*target, "purpose", tp);
-        auto purpose =
-            p ? d.enumeration<AudioPurpose>(*p, pointer_child(tp, "purpose"),
-                                            {{"music", AudioPurpose::Music},
-                                             {"ambience", AudioPurpose::Ambience},
-                                             {"voice", AudioPurpose::Voice},
-                                             {"sound-effect", AudioPurpose::SoundEffect}})
-              : std::nullopt;
+        auto name = p ? d.string(*p, pointer_child(tp, "purpose")) : std::nullopt;
+        auto purpose = name ? audio_filter_bus_from_name(*name) : std::nullopt;
         if (!purpose)
             return invalid();
         result.target = AudioFilterBusSelector{*purpose};
     } else if (*target_kind == "instance") {
         const auto* id = d.member(*target, "instanceId", tp);
         const auto* own = d.member(*target, "instanceOwner", tp);
-        auto instance = id ? d.id<SceneStepId>(*id, pointer_child(tp, "instanceId")) : std::nullopt;
+        auto instance =
+            id ? d.id<DesiredAudioInstanceId>(*id, pointer_child(tp, "instanceId")) : std::nullopt;
         auto owner = own ? d.enumeration<AudioFilterOwnerSelector>(
                                *own, pointer_child(tp, "instanceOwner"),
                                {{"declaring", AudioFilterOwnerSelector::Declaring},
@@ -110,7 +80,7 @@ decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::strin
                 return invalid();
         } else if (!d.object(*target, tp, {"kind", "instanceId", "instanceOwner"}))
             return std::nullopt;
-        result.target = AudioFilterInstanceSelector{instance->text(), *owner, std::move(room)};
+        result.target = AudioFilterInstanceSelector{std::move(*instance), *owner, std::move(room)};
     } else
         return invalid();
     return result;

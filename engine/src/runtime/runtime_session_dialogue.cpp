@@ -132,6 +132,11 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
             return {diagnostic("runtime.invalid_dialogue_reveal_page",
                                "Dialogue reveal page is outside the realized text")};
     }
+    // Continue also reconciles the completed reveal with skipping=true to
+    // suppress late disposable cues. Do not snap unrelated ramps for an
+    // ordinary Continue when the line is already completely revealed.
+    m_transaction_snap_audio_filters |=
+        input.skipping && input.progress > frame->position.reveal_progress;
     std::optional<core::MessageId> message_id;
     if (presented_text && presented_text->localized_message)
         message_id = presented_text->localized_message->message_id;
@@ -147,6 +152,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
             break;
 
         if (const auto* filter = std::get_if<core::compiled::DialogueAudioFilterCue>(&cue)) {
+            m_transaction_snap_audio_filters |= input.skipping;
             auto source = m_kernel->state();
             const core::PresentationOwner owner{
                 core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};

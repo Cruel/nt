@@ -934,6 +934,15 @@ export function validateDialogueData(
               return;
             }
             if (cue.kind === 'speaker-expression') return;
+            if (cue.kind === 'audio-filter') {
+              if (cue.target.kind === 'instance' && cue.target.instanceOwner === 'room')
+                requireRecord(
+                  'rooms',
+                  cue.target.instanceRoom.$ref.id,
+                  `${cuePath}/target/instanceRoom`,
+                );
+              return;
+            }
             if (cue.kind === 'stage') {
               const mutation = cue.mutation;
               const slot = data.stageSlots.find((candidate) => candidate.id === mutation.slotId);

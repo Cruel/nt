@@ -26,7 +26,7 @@ struct AudioFilterUpdate {
 
     [[nodiscard]] bool valid() const noexcept
     {
-        if (kind > AudioFilterKind::Reverb || fade_ms > 30'000 ||
+        if (kind > AudioFilterKind::Reverb || fade_ms > core::max_audio_filter_fade_ms ||
             transition > AudioFilterTransition::Reconstruct)
             return false;
         return !parameters || core::valid_audio_filter_parameters(kind, *parameters);

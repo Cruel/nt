@@ -139,6 +139,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/compiled_project_wire.hpp
     engine/src/core/json_decoder.hpp
     engine/src/core/motion_policy_codec.hpp
+    engine/src/core/audio_filter_codec.hpp
     engine/src/core/editor_protocol.cpp
     engine/src/core/package_export.cpp
     engine/src/core/player_bootstrap.cpp

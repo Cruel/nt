@@ -282,6 +282,8 @@ public:
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) = 0;
+    // Skip can have no semantic presentation delta while an admitted DSP ramp is active.
+    virtual void snap_audio_filters() noexcept {}
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
                                  core::PresentationOperationId)
