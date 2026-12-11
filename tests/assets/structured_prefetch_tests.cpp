@@ -25,6 +25,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -33,6 +34,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -6893,79 +6895,111 @@ TEST_CASE("mandatory gate includes transient audio in publication leases",
     gate.clear_package_on_owner();
 }
 
-TEST_CASE("voice locale separates shared audio Asset purposes in readiness and prefetch",
-          "[assets][structured-prefetch][mandatory-assets][audio][localization]")
+TEST_CASE(
+    "voice locale separates shared audio Asset purposes in readiness and prefetch",
+    "[assets][structured-prefetch][mandatory-assets][audio][localization][phase5a][voice-locale]")
 {
-    auto document = read_comprehensive_project();
-    auto& resources = document["resources"]["assets"];
-    auto* base = test_support::json_object_by_id(resources, "audio-voice");
-    REQUIRE(base);
-    (*base)["localized"] = nlohmann::json::parse(R"([
+    // The same dual-purpose Asset must resolve through independent Voice
+    // and SFX cache keys for a direct variant, missing variant or explicit Source.
+    for (const auto& [text_locale, voice_locale, explicit_source] :
+         std::array{std::tuple{"en", "es", false}, std::tuple{"es", "ja", false},
+                    std::tuple{"es", "ja", true}}) {
+        CAPTURE(text_locale, voice_locale, explicit_source);
+        auto document = read_comprehensive_project();
+        document["localization"]["audioLocales"] = {"ja"};
+        auto& resources = document["resources"]["assets"];
+        auto* base = test_support::json_object_by_id(resources, "audio-voice");
+        REQUIRE(base);
+        (*base)["localized"] = nlohmann::json::parse(R"([
         {"locale":"es","state":"variant","asset":{"kind":"asset","id":"audio-voice-es"}}
     ])");
-    resources.push_back({{"id", "audio-voice-es"},
-                         {"kind", "audio"},
-                         {"path", "assets/audio/voice-es.ogg"},
-                         {"aliases", nlohmann::json::array()}});
-    auto package = package_from_document(std::move(document), "audio-purpose-locales.json");
-    PlannerFixture fixture;
-    const auto generation = fixture.manager.source_generation_on_owner();
-    const auto asset = id<core::AssetId>("audio-voice");
-    using Purpose = core::compiled::AudioPurpose;
-    const auto index =
-        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, "en", "es");
-    runtime::FlowPredictionProjection projection;
-    projection.entries.push_back({.dependency = core::compiled::FlowPredictionAudioDependency{
-                                      .asset = asset, .purpose = Purpose::Voice}});
-    projection.entries.push_back({.dependency = core::compiled::FlowPredictionAudioDependency{
-                                      .asset = asset, .purpose = Purpose::SoundEffect}});
-    const auto plan = assets::resolve_flow_prediction(index, projection);
-    REQUIRE(plan.diagnostics.empty());
-    REQUIRE(plan.candidates.size() == 2);
-    const auto expected_voice =
-        assets::AudioAssetRequest{.path = "project:/assets/audio/voice-es.ogg",
-                                  .mode = AudioLoadMode::Auto,
-                                  .kind = AudioClipKind::Voice};
-    const auto expected_sfx = assets::AudioAssetRequest{.path = "project:/assets/audio/voice.ogg",
-                                                        .mode = AudioLoadMode::Auto,
-                                                        .kind = AudioClipKind::Sfx};
-    for (const auto& expected : {expected_voice, expected_sfx}) {
-        CHECK(std::ranges::any_of(plan.candidates, [&](const auto& candidate) {
-            return candidate.descriptor.cache_key ==
-                   assets::make_audio_cache_key(expected, generation);
-        }));
-    }
+        if (explicit_source)
+            (*base)["localized"].push_back({{"locale", "ja"}, {"state", "source"}});
+        resources.push_back({{"id", "audio-voice-es"},
+                             {"kind", "audio"},
+                             {"path", "assets/audio/voice-es.ogg"},
+                             {"aliases", nlohmann::json::array()}});
+        // Declare a real Japanese variant on another Asset: a voice-only
+        // locale must have at least one variant, while the tested shared Asset
+        // deliberately has no Japanese mapping in the fallback case.
+        resources.push_back(
+            {{"id", "audio-other"},
+             {"kind", "audio"},
+             {"path", "assets/audio/other.ogg"},
+             {"aliases", nlohmann::json::array()},
+             {"localized", nlohmann::json::array(
+                               {{{"locale", "ja"},
+                                 {"state", "variant"},
+                                 {"asset", {{"kind", "asset"}, {"id", "audio-other-ja"}}}}})}});
+        resources.push_back({{"id", "audio-other-ja"},
+                             {"kind", "audio"},
+                             {"path", "assets/audio/other-ja.ogg"},
+                             {"aliases", nlohmann::json::array()}});
+        auto package = package_from_document(std::move(document), "audio-purpose-locales.json");
+        PlannerFixture fixture;
+        const auto generation = fixture.manager.source_generation_on_owner();
+        const auto asset = id<core::AssetId>("audio-voice");
+        using Purpose = core::compiled::AudioPurpose;
+        const auto index = assets::StructuredAssetDependencyIndex::build(
+            package, "glsl-330", generation, text_locale, voice_locale);
+        runtime::FlowPredictionProjection projection;
+        projection.entries.push_back({.dependency = core::compiled::FlowPredictionAudioDependency{
+                                          .asset = asset, .purpose = Purpose::Voice}});
+        projection.entries.push_back({.dependency = core::compiled::FlowPredictionAudioDependency{
+                                          .asset = asset, .purpose = Purpose::SoundEffect}});
+        const auto plan = assets::resolve_flow_prediction(index, projection);
+        REQUIRE(plan.diagnostics.empty());
+        REQUIRE(plan.candidates.size() == 2);
+        const auto expected_voice = assets::AudioAssetRequest{
+            .path = explicit_source ? "project:/assets/audio/voice.ogg"
+                                    : "project:/assets/audio/voice-es.ogg",
+            .mode = AudioLoadMode::Auto,
+            .kind = AudioClipKind::Voice};
+        const auto expected_sfx = assets::AudioAssetRequest{
+            .path = std::string_view(text_locale) == "es" ? "project:/assets/audio/voice-es.ogg"
+                                                          : "project:/assets/audio/voice.ogg",
+            .mode = AudioLoadMode::Auto,
+            .kind = AudioClipKind::Sfx};
+        for (const auto& expected : {expected_voice, expected_sfx}) {
+            CHECK(std::ranges::any_of(plan.candidates, [&](const auto& candidate) {
+                return candidate.descriptor.cache_key ==
+                       assets::make_audio_cache_key(expected, generation);
+            }));
+        }
 
-    core::RuntimePresentationSnapshot snapshot;
-    snapshot.revision = core::PresentationSnapshotRevision::from_number(17);
-    snapshot.mode = core::PresentationRuntimeMode::Ended;
-    assets::MandatoryAssetGate gate(fixture.manager);
-    REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation, "en", "es"));
-    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
-            assets::MandatoryAssetGateDisposition::Failed);
-    CHECK_FALSE(gate.set_voice_locale_on_owner(std::nullopt));
-    core::AudioOperation operation{
-        .id = core::AudioOperationId::from_number(17),
-        .action = core::compiled::AudioAction::Play,
-        .purpose = Purpose::Voice,
-        .audio_owner = core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
-        .asset = asset,
-        .gain = 1.0};
-    REQUIRE(gate.include_audio_operation_on_owner(operation));
-    operation.id = core::AudioOperationId::from_number(18);
-    operation.purpose = Purpose::SoundEffect;
-    REQUIRE(gate.include_audio_operation_on_owner(operation));
-    fixture.run_until_idle();
-    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
-    auto transaction = gate.take_ready_transaction_on_owner();
-    REQUIRE(transaction);
-    REQUIRE(fixture.manager.leased_audio_on_owner(expected_voice));
-    REQUIRE(fixture.manager.leased_audio_on_owner(expected_sfx));
-    REQUIRE(transaction->commit_on_owner(false));
-    REQUIRE(gate.set_voice_locale_on_owner(std::nullopt));
-    CHECK(fixture.manager.leased_audio_on_owner(expected_voice));
-    CHECK(fixture.manager.leased_audio_on_owner(expected_sfx));
-    gate.clear_package_on_owner();
+        core::RuntimePresentationSnapshot snapshot;
+        snapshot.revision = core::PresentationSnapshotRevision::from_number(17);
+        snapshot.mode = core::PresentationRuntimeMode::Ended;
+        assets::MandatoryAssetGate gate(fixture.manager);
+        REQUIRE(
+            gate.bind_package_on_owner(package, "glsl-330", generation, text_locale, voice_locale));
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        CHECK_FALSE(gate.set_voice_locale_on_owner(std::nullopt));
+        core::AudioOperation operation{
+            .id = core::AudioOperationId::from_number(17),
+            .action = core::compiled::AudioAction::Play,
+            .purpose = Purpose::Voice,
+            .audio_owner =
+                core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+            .asset = asset,
+            .gain = 1.0};
+        REQUIRE(gate.include_audio_operation_on_owner(operation));
+        operation.id = core::AudioOperationId::from_number(18);
+        operation.purpose = Purpose::SoundEffect;
+        REQUIRE(gate.include_audio_operation_on_owner(operation));
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(fixture.manager.leased_audio_on_owner(expected_voice));
+        REQUIRE(fixture.manager.leased_audio_on_owner(expected_sfx));
+        REQUIRE(transaction->commit_on_owner(false));
+        REQUIRE(gate.set_voice_locale_on_owner(std::nullopt));
+        CHECK(fixture.manager.leased_audio_on_owner(expected_voice));
+        CHECK(fixture.manager.leased_audio_on_owner(expected_sfx));
+        gate.clear_package_on_owner();
+    }
 }
 
 TEST_CASE("mandatory gate prepares finite motion frames before operation delivery",
