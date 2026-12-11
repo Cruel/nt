@@ -39,7 +39,7 @@ a substitute for the report itself.
 | W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Functional witness passed at typed runtime, real host/controller and public headless CLI boundaries; final V2 consolidation remains outstanding. |
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
-| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Full candidate counter and static timing gates pass; active clean timing comparison failed during independently observed competing compilation. Preserve that run and repeat the invalidated timing profile without contention. |
+| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Matched #653 gate passed: all counters and static timing passed in the full run; the independently observed compilation overlap invalidated active timing. Uncontended exact-profile retry passed the unchanged comparator. W5 complete. |
 | W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Native regression has 1,887/1,910 unique registrations passed, all authoring accounted for, 17 remaining CLI regressions and six exhaustive/relocation tests. Focused-render timeout needs a quiet retry. Final cold qualification remains open. |
 
 The recorded functional witness passes below are distinct from final V2
@@ -821,6 +821,51 @@ unchanged. The focused render timeout is still outstanding. The separate
 incremental Phase 5B build at 05:21:45 delayed the guarded active timing
 retry; its raw results will be recorded when available. The pinned Phase 5A
 artifacts and input paths remain unchanged across these Phase 5B merges.
+
+### W5 final matched-host rendering parity — PASS (2026-12-11)
+
+The guarded active-clean retry finished successfully. The exact same clean
+Phase 5A benchmark binary (SHA-256
+`01ae61f165e64151c1e0d6655bafc7ad0cb0bcf8f0ae96953376c6df2b77b1bd`)
+and active package SHA-256 were used, with the exact historical-profile
+options. The retry ran three independent trials, 300 measured raw frames
+per trial, 900 total, in 55.877148 s. All 57 sampled host observations
+reported zero competing NovelTea build/CTest/benchmark/CLI jobs. The
+original contended failed report is retained unchanged; no timing sample
+is removed from either run. This is a repeat of the objectively invalidated
+profile, not a threshold adjustment or selection of individual fast trials.
+
+The unchanged pinned Phase 4 comparator read the complete report set,
+including the unaffected static timing, deterministic diagnostic counter
+reports, all three verified packages, the new active-clean report and the
+four historical profiles. It returned `passed: true`, `failures: []`.
+
+| Matched clean workload | Historical p50 ms | Candidate p50 ms | Change | Historical p95 ms | Candidate p95 ms | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Static | 59.007 | 60.396 | +2.35% | 93.053 | 93.821 | +0.82% |
+| Active | 59.503 | 59.070 | -0.73% | 94.049 | 92.100 | -2.07% |
+
+Limits remain +5% p50 and +10% p95. All counters pass (4 spatial passes,
+0 depth allocations, 1 color allocation, 0 unchanged structure rebuilds,
+0 unchanged batch rebuilds on static/active, 0 idle Controller callbacks
+and transient node allocations; motion minimum 63 merged quads).
+Raw evidence: `w5-candidate-matched-active-retry/phase4-gates.json`,
+`manifest.json`, `active-clean.json`, `active-clean.log`,
+`retry-command.json`, `host-observations.jsonl`, and `w5-active-retry.log`;
+original full contended candidate and historical report directories are
+retained. Reproducibility helper `retry-active-matched.py` invokes the
+pinned comparator directly with `phase4=True`. No production changes.
+
+**W5 is complete**: the matched renderer parity gate and earlier Linux
+Release 100-entry/100-step history budget, eviction and coalescing witness
+both pass. Phase 5B changes remain outside this exact-revision certificate.
+
+The final 17 ordinary CLI registrations are running serially using their
+original CTest timeouts. The independently relocated, no-daemon cold
+Feature Lab qualification is also running with its original 900 s timeout,
+in an isolated CTest replay directory. No competing compilation was active
+at launch. Neither running invocation is counted as a pass. The five other
+exhaustive CLI certifications remain outstanding.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
