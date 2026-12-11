@@ -40,7 +40,7 @@ a substitute for the report itself.
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
 | W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Matched #653 gate passed: all counters and static timing passed in the full run; the independently observed compilation overlap invalidated active timing. Uncontended exact-profile retry passed the unchanged comparator. W5 complete. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Native regression has 1,887/1,910 unique registrations passed, all authoring accounted for, 17 remaining CLI regressions and six exhaustive/relocation tests. Focused-render timeout needs a quiet retry. Final cold qualification remains open. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Full relocated cold Feature Lab and all 44 authored tests pass, including native player startup, complete package/readback and failed-output preservation. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9. Native regression has 1,905/1,910 unique registrations passed; focused-render timeout resolved, all ordinary CLI regressions pass. Five exhaustive CLI certifications remain. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -867,6 +867,49 @@ in an isolated CTest replay directory. No competing compilation was active
 at launch. Neither running invocation is counted as a pass. The five other
 exhaustive CLI certifications remain outstanding.
 
+### W6 complete ordinary CLI and relocated cold Feature Lab qualification (2026-12-11)
+
+Both final ordinary native invocations passed on the unchanged, exact
+Phase 5A binaries and pinned source checkout at `68903b2b9`. The final
+17-case CLI selection (`pinned-remaining-cli-v2.txt`) passed 17/17 in
+1,013.16 s, including the previously timed-out `native_cli_focused_render`
+(210.35 s, original 240 s timeout). Room queries, public contract, Stage
+preparation/controllers/mounts, daemon ownership/idle validation, platform
+commands, Stage video, runtime cache publication, typography, shader
+integrity, compiled Project/runtime artifact parity, physical runtime and
+validation generation all passed without a skip or a relaxed timeout.
+Report `final-native-remaining-cli.log`.
+
+The full original `native_cli_feature_lab_cold` registration passed in
+696.92 s under its 900 s timeout. It used the relocated CLI/worker and system
+assets, locked FFmpeg, no daemon, no Node or ScriptC on the child PATH, and
+a fresh source Project with no compiled runtime cache. The same generated
+package was opened by the built native player via the production bootstrap
+smoke; the recorded script emitted no skip for that subcase. The player
+checks the default Profile registry, settings and progression documents.
+Exact CTest command and complete output are retained in
+`final-native-cold-feature-lab.log` (verbose replay with pinned source root).
+
+| Cold qualification phase | Result / wall time |
+| --- | --- |
+| All authored Feature Lab Tests | 44/44 passed, 155.89 s |
+| Independent cold Runtime Package export and ZIP readback | Passed, 55.94 s |
+| Warm physical-source drift, prepared-media repair, incumbent ZIP preservation | Passed, 294.61 s |
+| Named, UI, stdin and human Test entrypoints | Passed, 86.60 s |
+| Cold Runtime Package ZIP readback | Passed, 33.20 s |
+| Native player startup, Profile overrides, failure-preserving outputs | Passed, 62.05 s for the combined reported phase |
+| Missing physical source and final preservation assertions | Passed, final success marker and CTest exit zero |
+
+This supersedes the prior 900.19 s interrupted cold run; it is full cold
+qualification, not only the authored Test suite. The original failure and
+partial reports remain retained. The exact registration inventory, previous
+source-pinned reruns, and this result now establish **1,905/1,910 distinct
+native registrations passed**. The remaining five are the exhaustive
+shader-cache, portable-cache, incremental validation, dependency mutation
+and authoring CLI command certifications. They are selected by
+`pinned-final-five.txt` and running serially under original test timeouts;
+see `final-native-exhaustive-cli.log`. Do not count pending checks as passes.
+
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
 the native CLI and all test targets for the exact candidate, run full CTest,
@@ -894,7 +937,7 @@ waiver of #767. Require <=4 spatial passes, zero depth allocations, <=1 color
 allocation, zero unchanged static rebuilds, zero idle controller callbacks,
 and matched p50 <=+5% / p95 <=+10%. The Linux Release history witness
 has passed; the timings, peak bytes, deterministic eviction and coalescing
-evidence are recorded above. The matched #653 gate remains open.
+evidence are recorded above. The matched #653 gate passed; see the final W5 evidence above.
 
 ## Reuse and closure
 
@@ -915,7 +958,8 @@ and Phase 5C combined Fixture G, not #767.
 Standards review: source classification uses the existing reviewed/generated
 metadata and shared-schema mechanisms; formatting and lint pass; fixture uses
 canonical YAML, not a new playback protocol. Spec review: W1–W4 functional witnesses pass with the causal-barrier
-qualification above; W5 history passes but matched renderer parity is open;
-W6 browser persistence passes; final native/cold consolidation remains open. No independent parallel review agents were available. Do not
+qualification above; W5 history and matched renderer parity pass;
+W6 browser persistence, full cold Feature Lab and all ordinary native tests pass;
+only the five exhaustive native CLI registrations remain. No independent parallel review agents were available. Do not
 close #767 or accept ADR 0011 until the required witnesses are green or the
 maintainer explicitly changes the gate.
