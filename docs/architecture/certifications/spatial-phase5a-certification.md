@@ -39,8 +39,8 @@ a substitute for the report itself.
 | W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Functional witness passed at typed runtime, real host/controller and public headless CLI boundaries; final V2 consolidation remains outstanding. |
 | W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. Readiness/prefetch direct variant, missing variant and explicit Source pass 78 assertions; package Source inventory passes 15 assertions. | Functional layer witnesses passed: physical package export and real host Voice playback for missing/explicit Source mappings now pass; final V2 consolidation remains outstanding. |
 | W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional witness passed, including actual Voice during locale/load/profile transitions and stale generation rejection after settled Rollback. Active-Voice Rollback itself is rejected by the causal barrier contract; see below. Final V2 consolidation remains outstanding. |
-| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Full candidate timing/counter comparison pending. |
-| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Native regression has 1,864/1,910 unique registrations passed, all authoring accounted for, 40 remaining CLI regressions and six exhaustive/relocation tests. Focused-render timeout needs a quiet retry. Final cold qualification remains open. |
+| W5 Matched #653 parity and long-history budget | Full 100-entry Window at each of 101 retained checkpoints, 100-step backward/forward, deterministic FIFO count/byte eviction and one replacement per coalesced traversal pass twice in Linux Release (11,333 assertions per run). Peak 15,268,017 bytes of 32 MiB, capture p50/p95 1.255/1.985 ms, rewind 1.694/1.833 ms on repeat. Candidate archive static/active package preparation and comparator tests pass. | History budget/coalescing gate passed. Fresh clean historical #653 measurement completed, original package hashes reproduced; clean candidate build and admission pass. Full candidate counter and static timing gates pass; active clean timing comparison failed during independently observed competing compilation. Preserve that run and repeat the invalidated timing profile without contention. |
+| W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Relocated cache-free 44/44 authored suite passed; full cold qualification passed several additional phases but timed out at 900 s. Browser reload persistence passed with the Title lifecycle repair at 68903b2b9, including acknowledged Quicksave, reload and Quickload continuation. Native regression has 1,887/1,910 unique registrations passed, all authoring accounted for, 17 remaining CLI regressions and six exhaustive/relocation tests. Focused-render timeout needs a quiet retry. Final cold qualification remains open. |
 
 The recorded functional witness passes below are distinct from final V2
 consolidation. Component references alone are not current-binary passes.
@@ -760,6 +760,67 @@ Full raw reports and manifest are in \`w5-historical-matched/\`; the candidate
 leg has started. The historical medians closely reproduce the archived #653
 clean medians (59.14/92.25 static, 59.03/92.25 active). Do not substitute
 archived values or the 3-frame smoke for the fresh matched comparison.
+
+### W5 completed counters, contended timing and W6 additional CLI checks (2026-12-11)
+
+The exact candidate command finished all six profiles (900 measured frames
+per profile) and the unchanged Phase 4 gate comparator ran. It **failed**
+only the active-workload p50/p95 thresholds; all other gates passed. Raw
+manifest/reports, log and failed `phase4-gates.json` remain in
+`w5-candidate-matched/` and `w5-candidate-matched.log`.
+
+| Workload | Historical p50/p95 ms | Candidate p50/p95 ms | Limit p50/p95 ms | Result |
+| --- | --- | --- | --- | --- |
+| Static clean | 59.007 / 93.053 | 60.396 / 93.821 | 61.957 / 102.359 | Pass |
+| Active clean | 59.503 / 94.049 | 195.316 / 287.903 | 62.478 / 103.454 | Failed (contended) |
+
+Every diagnostic profile has 300 snapshots per trial. All three workloads
+have at most four spatial passes, one color allocation, zero depth
+allocations, zero unchanged structure rebuilds, zero Controller callbacks
+and zero transient Controller node allocations. Static and active also have
+zero unchanged batch rebuilds. Motion has a minimum of 63 merged quads.
+
+Host observation explains why active timing cannot be treated as a matched
+comparison: the static-clean report completed at 05:08:32.598 (host local
+time); the separate Phase 5B worktree `nt-f786ba1f` launched Ninja PID
+3557796 with 16 jobs at 05:08:35. Static diagnostic completed at 05:11:26,
+active clean at 05:14:47, active diagnostic at 05:18:04, and motion ran while
+that build was still active. The observed load average exceeded 30 on the
+16-logical-CPU host. All three active clean trials were affected. No other
+workspace process was terminated or modified. The original failed run
+remains part of the record, rather than being overwritten or having its
+thresholds relaxed.
+
+Only active clean wall-clock timings require repetition; the static clean
+profile finished before that competing build, and the diagnostic gates
+check deterministic counters, not elapsed time. The local reproducibility
+helper `build/reports/spatial-phase5a/retry-active-matched.py` copies the
+verified packages, manifest and five other complete profiles to a new
+`w5-candidate-matched-active-retry/` directory, waits for a quiet interval,
+reruns exactly three 300-frame active-clean trials using the identical
+benchmark binary and options, records competing jobs/load during the run,
+and invokes the original pinned `check_matched_baseline` function over the
+complete report set. It rejects any overlapping observed build or test.
+Do not count this pending retry as a pass. No thresholds or production code
+are changed. The complete original full command, including its failure,
+remains in the ledger.
+
+With the original active timing already invalidated by the competing build,
+23 additional functional CLI registrations were executed against the same
+pinned Phase 5A inputs and binary identity. Both batches passed completely:
+
+| Selection | Result | Report |
+| --- | --- | --- |
+| Platform publication/export, Phase 5A Activity/player loop/Voice package, Fixture F, production regressions and ComfyUI (11 cases) | 11/11, 96.55 s | `final-native-priority-cli.log` |
+| Narrative metrics/routes/coverage/Git, agent tools, repair, cold runtime, incremental/mutation coverage, CLI text-stage/Feature Lab (12 cases) | 12/12, 126.48 s | `final-native-quick-cli.log`, `pinned-quick-cli.txt` |
+
+Deduplicated original CTest registrations: **1,887/1,910 passed**. The exact
+remaining 17 ordinary CLI cases are in `pinned-remaining-cli-v2.txt`;
+the six exhaustive/relocation cases in `pinned-pending-heavy.txt` are
+unchanged. The focused render timeout is still outstanding. The separate
+incremental Phase 5B build at 05:21:45 delayed the guarded active timing
+retry; its raw results will be recorded when available. The pinned Phase 5A
+artifacts and input paths remain unchanged across these Phase 5B merges.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
