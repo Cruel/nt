@@ -944,7 +944,8 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
                      "owner", "pan", "panSource", "pausePolicy", "purpose", "replacementGroup",
-                     "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs", "speaker", "speechSync");
+                     "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs",
+                     "speaker", "speechSync");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* asset_value = decoder.member(value, "asset", pointer);
         const auto* purpose_value = decoder.member(value, "purpose", pointer);

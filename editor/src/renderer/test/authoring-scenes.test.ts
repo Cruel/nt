@@ -54,6 +54,7 @@ describe('authoring scenes', () => {
       causality: 'causal',
       speaker: sceneCharacterRef('hero'),
       speechSync: false,
+      startMs: 125,
     });
     data.events = [cue];
     project.scenes.speech = { id: 'speech', label: 'Speech', data };
@@ -71,6 +72,7 @@ describe('authoring scenes', () => {
       kind: 'audio-cue',
       speaker: { kind: 'character', id: 'hero' },
       speechSync: false,
+      startMs: 125,
     });
     record.data.events = [sceneStepDataSchema.parse({ ...cue, purpose: 'sound-effect' })];
     expect(validateSceneData(project, 'speech', record)).toEqual(

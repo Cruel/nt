@@ -8518,7 +8518,8 @@ TEST_CASE(
         "{fade_in_ms=10, fade_out_ms=20, gain=0.6, start_ms=120, "
         "loop_range={startMs=200,endMs=900}}); assert(ok and err == nil)\n"
         "ok, err = audio.play('audio-voice', 'voice', "
-        "{fade_ms=25, gain=0.5, start_ms=75, speaker='hero', speech_sync=false}); assert(ok and err == nil)\n"
+        "{fade_ms=25, gain=0.5, start_ms=75, speaker='hero', speech_sync=false}); assert(ok and "
+        "err == nil)\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=-1}))\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=1.5}))\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=math.huge}))\n"
@@ -8607,11 +8608,11 @@ TEST_CASE(
           {"kind", "run-lua"},
           {"autosaveSafePoint", false},
           {"mayYield", true},
-          {"source",
-           "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, start_ms=50, speaker='hero'}); "
-           "assert(ok and err == nil); Game.set_prop('count', 50); "
-           "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
-           "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
+          {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, "
+                     "start_ms=50, speaker='hero'}); "
+                     "assert(ok and err == nil); Game.set_prop('count', 50); "
+                     "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
+                     "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
     auto project = decode_document(std::move(document), "typed-audio-await.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;

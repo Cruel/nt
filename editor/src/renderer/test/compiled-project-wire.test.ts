@@ -79,8 +79,14 @@ it('round-trips optional Dialogue Voice startMs without permitting it on Sound E
   const sfx = cues.find((cue) => cue.kind === 'sound-effect');
   expect(voice).toBeDefined();
   expect(sfx).toBeDefined();
-  Object.assign(voice!, { startMs: 125 });
+  Object.assign(voice!, { startMs: 125, speechSync: false });
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(true);
+  const serialized = JSON.parse(serializeCompiledProjectWire(parseCompiledProjectWire(wire)));
+  const serializedVoice =
+    serialized.definitions.dialogues[0].program.blocks[0].segments[0].cues.find(
+      (cue: { kind: string }) => cue.kind === 'voice',
+    );
+  expect(serializedVoice).toMatchObject({ startMs: 125, speechSync: false });
   Object.assign(sfx!, { startMs: 125 });
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
 });
@@ -147,6 +153,19 @@ it('normalizes automatic speaking defaults but retains authored nondefaults in s
     baseline,
   );
   expect(() => withSpeaking({ voiceThreshold: 0.004 })).toThrow();
+  const withTiming = (options: Record<string, unknown>) => {
+    const wire = withSpeaking(options);
+    const cue = wire.definitions.scenes[1]!.program.events[6]!.instruction;
+    Object.assign(cue, {
+      startMs: 125,
+      speaker: { kind: 'character', id: 'hero' },
+      speechSync: false,
+    });
+    return computeCompiledProjectSaveContract(parseCompiledProjectWire(wire));
+  };
+  expect(withTiming({})).toBe('sc2:5924c560d1625df611312b70a7c329aa');
+  expect(withTiming({ syncMode: 'auto', voiceThreshold: 0.04 })).toBe(withTiming({}));
+  expect(withTiming({ syncMode: 'voice' })).toBe('sc2:6df3a394f2f00d6e8e5ae6c4ad2762c2');
 });
 
 it('keeps compiled profile declarations independent of the Save Contract', () => {

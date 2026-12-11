@@ -267,8 +267,10 @@ TEST_CASE("Voice RMS observes dry PCM despite gain, filters, pause and retired g
     REQUIRE(backend->voice_rms(voice));
     CHECK(*backend->voice_rms(voice) == Catch::Approx(*dry).margin(.005));
 
-    const auto second = backend->play(clip, {.bus = AudioBus::Voice});
-    const auto bark = backend->play(clip, {.bus = AudioBus::Voice, .speech_sync = false});
+    const auto second =
+        backend->play(clip, {.bus = AudioBus::Voice, .start_ms = 75, .seekable = true});
+    const auto bark = backend->play(
+        clip, {.bus = AudioBus::Voice, .start_ms = 75, .seekable = true, .speech_sync = false});
     const auto sfx = backend->play(clip, {.bus = AudioBus::Sfx});
     REQUIRE(second);
     REQUIRE(bark);

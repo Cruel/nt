@@ -179,6 +179,7 @@ TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[
     REQUIRE(voice);
     REQUIRE(sfx);
     (*voice)["startMs"] = 125;
+    (*voice)["speechSync"] = false;
     const auto decoded = decode_shared_project(document, "voice-start.json");
     REQUIRE(decoded);
     const auto& block =
@@ -188,6 +189,7 @@ TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[
         line.cues, [](const auto& cue) { return std::holds_alternative<DialogueVoiceCue>(cue); });
     REQUIRE(found != line.cues.end());
     CHECK(std::get<DialogueVoiceCue>(*found).start_ms == 125);
+    CHECK_FALSE(std::get<DialogueVoiceCue>(*found).speech_sync);
     SECTION("Sound Effect offset") { (*sfx)["startMs"] = 125; }
     SECTION("negative Voice offset") { (*voice)["startMs"] = -1; }
     CHECK_FALSE(decode_shared_project(document, "voice-start.json"));
@@ -206,6 +208,7 @@ TEST_CASE("Compiled speaker synchronization decodes defaults, attribution and bo
     automatic = {{"blink", nullptr}, {"speaking", {{"clipId", "talk"}, {"role", "body"}}}};
     auto& speaking = automatic["speaking"];
     auto& cue = wire["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    cue["startMs"] = 125;
     const auto check = [&](SpeechSyncMode mode, double threshold, bool attributed, bool sync) {
         const auto result = decode_compiled_project(wire, "speech-fixture");
         REQUIRE(result);
@@ -222,6 +225,7 @@ TEST_CASE("Compiled speaker synchronization decodes defaults, attribution and bo
         if (attributed)
             CHECK(audio.speaker->text() == "hero");
         CHECK(audio.speech_sync == sync);
+        CHECK(audio.start_ms == 125);
     };
     check(SpeechSyncMode::Auto, .04, false, true);
     speaking["syncMode"] = "auto";

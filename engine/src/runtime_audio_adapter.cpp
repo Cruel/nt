@@ -444,7 +444,7 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
                         .start_normalized_position = std::nullopt,
                         .start_paused =
                             should_pause(operation.pause_policy, *operation.audio_owner),
-                                                .start_ms = operation.start_ms,
+                        .start_ms = operation.start_ms,
                         .seekable = true,
                         .speech_sync = operation.speech_sync};
     if (!m_audio.play_track(track, lease, desc)) {
@@ -912,7 +912,7 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                                     .start_normalized_position = current->normalized_progress,
                                     .start_paused =
                                         should_pause(active->pause_policy, active->owner),
-                                                                        .seekable = true,
+                                    .seekable = true,
                                     .speech_sync = active->speech_sync};
                 started = static_cast<bool>(m_audio.play_track(active->track, *lease, desc));
                 if (started) {

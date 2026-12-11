@@ -139,6 +139,20 @@ def verify_speaking_save_contract():
         assert verified["verified"], verified.get("diagnostics")
         compare("speech-speaking", "saveContract", expected, verified["saveContract"])
     print("speech-speaking: PASS pinned native speaking Save Contract normalization")
+    # Combined #770/#772 cue fields must coexist, without making explicit
+    # speaking defaults change the Save Contract for a timed Voice.
+    cue = wire["definitions"]["scenes"][1]["program"]["events"][6]["instruction"]
+    cue.update(startMs=125, speaker={"kind": "character", "id": "hero"}, speechSync=False)
+    for fields, expected in (
+        ({}, "sc2:5924c560d1625df611312b70a7c329aa"),
+        ({"syncMode": "auto", "voiceThreshold": 0.04}, "sc2:5924c560d1625df611312b70a7c329aa"),
+        ({"syncMode": "voice"}, "sc2:6df3a394f2f00d6e8e5ae6c4ad2762c2"),
+    ):
+        profile["automaticAnimations"]["speaking"] = {"clipId": "talk", "role": "body", **fields}
+        verified = invoke(binary, "--verify-compiled-stdin", stdin=json.dumps(wire))
+        assert verified["verified"], verified.get("diagnostics")
+        compare("timed-speech-speaking", "saveContract", expected, verified["saveContract"])
+    print("timed-speech-speaking: PASS combined cue timing and speech Save Contract")
 
 
 def main():

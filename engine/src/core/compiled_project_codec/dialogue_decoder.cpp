@@ -499,9 +499,9 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                     return std::nullopt;
                 speech_sync = *parsed;
             }
-            return DialogueVoiceCue{std::move(*id), *position, std::move(*asset),
-                                    *pause,         *gain,     *pan,
-                                    *wait,          *skip,     start_ms, speech_sync};
+            return DialogueVoiceCue{
+                std::move(*id), *position, std::move(*asset), *pause,     *gain, *pan,
+                *wait,          *skip,     start_ms,          speech_sync};
         }
         const auto* causality_value = decoder.member(value, "causality", pointer);
         const auto* synchronized_value = decoder.member(value, "synchronized", pointer);

@@ -407,8 +407,8 @@ private:
                   double pan, bool await_completion, core::compiled::AudioCausality causality,
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior,
-                  std::optional<std::uint64_t> start_ms,
-                  std::optional<core::CharacterId> speaker, bool speech_sync) override;
+                  std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
+                  bool speech_sync) override;
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) override;
     [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override

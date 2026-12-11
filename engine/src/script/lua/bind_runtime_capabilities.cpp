@@ -3524,6 +3524,30 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!timing)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(timing.error()));
+            std::optional<core::CharacterId> speaker;
+            bool speech_sync = true;
+            if (options) {
+                const auto raw_speaker = options->raw_get<sol::object>("speaker");
+                const auto raw_sync = options->raw_get<sol::object>("speech_sync");
+                if (!filter_nil(raw_speaker)) {
+                    if (raw_speaker.get_type() != sol::type::string)
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_audio_speaker",
+                                                          "speaker must be a Character ID")));
+                    auto parsed = parse_id<core::CharacterId>(raw_speaker.as<std::string>());
+                    if (!parsed)
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(parsed.error()));
+                    speaker = std::move(*parsed.value_if());
+                }
+                if (!filter_nil(raw_sync)) {
+                    if (raw_sync.get_type() != sol::type::boolean)
+                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                                  invalid("runtime.invalid_audio_request",
+                                                          "speech_sync must be a boolean")));
+                    speech_sync = raw_sync.as<bool>();
+                }
+            }
             const auto fade = option_fade(options);
             const auto action = fade.count() == 0 ? core::compiled::AudioAction::Play
                                                   : core::compiled::AudioAction::FadeIn;
@@ -3537,7 +3561,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                             : core::compiled::AudioCausality::Disposable,
                         option_audio_pause_policy(options,
                                                   core::compiled::AudioPausePolicy::Gameplay),
-                        option_audio_skip_behavior(options), timing.value_if()->start_ms);
+                        option_audio_skip_behavior(options), timing.value_if()->start_ms,
+                        std::move(speaker), speech_sync);
                 }));
         });
     audio.set_function(
