@@ -4,10 +4,12 @@
 #include <lua.hpp>
 #include <sol/sol.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -328,15 +330,17 @@ parse_presentation_owner_scope(const std::string& value)
     using Result = core::Result<runtime::RuntimePresentationOwnerScope, core::Diagnostics>;
     if (value == "scene")
         return Result::success(runtime::RuntimePresentationOwnerScope::Scene);
+    if (value == "dialogue")
+        return Result::success(runtime::RuntimePresentationOwnerScope::Dialogue);
     if (value == "session")
         return Result::success(runtime::RuntimePresentationOwnerScope::Session);
     if (value == "current-room")
         return Result::success(runtime::RuntimePresentationOwnerScope::CurrentRoom);
     if (value == "room")
         return Result::success(runtime::RuntimePresentationOwnerScope::Room);
-    return Result::failure(
-        invalid("runtime.invalid_presentation_owner_scope",
-                "Presentation owner must be 'scene', 'session', 'current-room', or 'room'"));
+    return Result::failure(invalid(
+        "runtime.invalid_presentation_owner_scope",
+        "Presentation owner must be 'scene', 'dialogue', 'session', 'current-room', or 'room'"));
 }
 
 core::Result<core::PresentationPlane, core::Diagnostics>
@@ -1225,6 +1229,254 @@ std::string audio_purpose_name(core::compiled::AudioPurpose purpose)
         return "ui-sound";
     }
     return "unknown";
+}
+
+bool filter_nil(const sol::object& value)
+{
+    return !value.valid() || value.get_type() == sol::type::lua_nil ||
+           value.get_type() == sol::type::none;
+}
+
+bool filter_fields(const sol::table& table, std::initializer_list<std::string_view> allowed)
+{
+    for (const auto& [key, ignored] : table) {
+        if (key.get_type() != sol::type::string ||
+            std::ranges::find(allowed, key.as<std::string>()) == allowed.end())
+            return false;
+    }
+    return true;
+}
+
+const char* filter_kind_name(core::AudioFilterKind kind)
+{
+    switch (kind) {
+    case core::AudioFilterKind::HighPass:
+        return "high-pass";
+    case core::AudioFilterKind::LowPass:
+        return "low-pass";
+    case core::AudioFilterKind::Reverb:
+        return "reverb";
+    }
+    return "invalid";
+}
+
+core::Result<std::optional<core::AudioFilterKind>, core::Diagnostics>
+parse_filter_kind(const sol::object& value, bool optional)
+{
+    using Result = core::Result<std::optional<core::AudioFilterKind>, core::Diagnostics>;
+    if (optional && filter_nil(value))
+        return Result::success(std::nullopt);
+    if (value.get_type() == sol::type::string) {
+        const auto name = value.as<std::string>();
+        for (const auto kind : {core::AudioFilterKind::HighPass, core::AudioFilterKind::LowPass,
+                                core::AudioFilterKind::Reverb}) {
+            if (name == filter_kind_name(kind))
+                return Result::success(kind);
+        }
+    }
+    return Result::failure(
+        invalid("runtime.invalid_audio_filter_kind", "Expected high-pass, low-pass, or reverb"));
+}
+
+struct ParsedAudioFilterOptions {
+    ParsedPresentationOwnerOptions owner;
+    std::uint32_t fade_ms = 0;
+    bool effective = true;
+};
+
+core::Result<ParsedAudioFilterOptions, core::Diagnostics>
+parse_filter_options(const sol::object& raw, bool query)
+{
+    using Result = core::Result<ParsedAudioFilterOptions, core::Diagnostics>;
+    ParsedAudioFilterOptions value;
+    value.owner.scope = runtime::RuntimePresentationOwnerScope::Session;
+    if (filter_nil(raw))
+        return Result::success(value);
+    if (raw.get_type() != sol::type::table)
+        return Result::failure(invalid("runtime.invalid_audio_filter_options",
+                                       "Audio Filter options must be a table"));
+    const auto table = raw.as<sol::table>();
+    const auto fail = [] {
+        return Result::failure(invalid("runtime.invalid_audio_filter_options",
+                                       "Invalid Audio Filter owner, scope, or fade_ms"));
+    };
+    if (!(query ? filter_fields(table, {"owner", "room", "scope"})
+                : filter_fields(table, {"owner", "room", "fade_ms"})))
+        return fail();
+    const auto owner = table.raw_get<sol::object>("owner");
+    const auto room = table.raw_get<sol::object>("room");
+    if ((!filter_nil(owner) && owner.get_type() != sol::type::string) ||
+        (!filter_nil(room) && room.get_type() != sol::type::string))
+        return fail();
+    auto parsed =
+        parse_presentation_owner_options(sol::optional<sol::table>{table}, value.owner.scope);
+    if (!parsed)
+        return Result::failure(parsed.error());
+    value.owner = *parsed.value_if();
+    if (value.owner.room && value.owner.scope != runtime::RuntimePresentationOwnerScope::Room)
+        return fail();
+    const auto fade = table.raw_get<sol::object>("fade_ms");
+    if (!filter_nil(fade)) {
+        if (fade.get_type() != sol::type::number)
+            return fail();
+        const auto number = fade.as<double>();
+        if (!(number >= 0 && number <= 30'000 && std::floor(number) == number))
+            return fail();
+        value.fade_ms = static_cast<std::uint32_t>(number);
+    }
+    const auto scope = table.raw_get<sol::object>("scope");
+    if (!filter_nil(scope)) {
+        if (scope.get_type() != sol::type::string)
+            return fail();
+        const auto name = scope.as<std::string>();
+        if (name != "owner" && name != "effective")
+            return fail();
+        value.effective = name == "effective";
+    }
+    return Result::success(std::move(value));
+}
+
+core::Result<core::AudioFilterTarget, core::Diagnostics>
+parse_filter_target(const sol::object& raw, const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& declaring_owner, bool query)
+{
+    using Result = core::Result<core::AudioFilterTarget, core::Diagnostics>;
+    using Scope = runtime::RuntimePresentationOwnerScope;
+    const auto fail = [] {
+        return Result::failure(invalid("runtime.invalid_audio_filter_target",
+                                       "Expected a filterable bus or owner-qualified instance"));
+    };
+    std::string instance;
+    std::optional<Scope> scope;
+    std::optional<core::RoomId> room;
+    if (raw.get_type() == sol::type::string) {
+        instance = raw.as<std::string>();
+    } else if (raw.get_type() == sol::type::table) {
+        const auto table = raw.as<sol::table>();
+        const auto kind = table.raw_get<sol::object>("kind");
+        if (kind.get_type() != sol::type::string)
+            return fail();
+        if (kind.as<std::string>() == "bus") {
+            const auto purpose = table.raw_get<sol::object>("purpose");
+            if (!filter_fields(table, {"kind", "purpose"}) ||
+                purpose.get_type() != sol::type::string)
+                return fail();
+            auto parsed = parse_audio_purpose(purpose.as<std::string>());
+            if (!parsed || !core::filterable_audio_purpose(*parsed.value_if()))
+                return fail();
+            return Result::success(core::AudioFilterBusTarget{*parsed.value_if()});
+        }
+        if (kind.as<std::string>() != "instance" ||
+            !filter_fields(table, {"kind", "instance_id", "instance_owner", "instance_room"}))
+            return fail();
+        const auto id = table.raw_get<sol::object>("instance_id");
+        const auto owner = table.raw_get<sol::object>("instance_owner");
+        const auto room_id = table.raw_get<sol::object>("instance_room");
+        if (id.get_type() != sol::type::string)
+            return fail();
+        instance = id.as<std::string>();
+        if (!filter_nil(owner)) {
+            if (owner.get_type() != sol::type::string)
+                return fail();
+            auto parsed = parse_presentation_owner_scope(owner.as<std::string>());
+            if (!parsed)
+                return Result::failure(parsed.error());
+            scope = *parsed.value_if();
+        }
+        if (!filter_nil(room_id)) {
+            if (scope != Scope::Room || room_id.get_type() != sol::type::string)
+                return fail();
+            auto parsed = parse_id<core::RoomId>(room_id.as<std::string>());
+            if (!parsed)
+                return Result::failure(parsed.error());
+            room = *parsed.value_if();
+        }
+    } else {
+        return fail();
+    }
+    auto id = parse_id<core::DesiredAudioInstanceId>(instance);
+    if (!id)
+        return Result::failure(id.error());
+    if (!scope && instance == "background-music")
+        scope = Scope::Session;
+    auto owner = declaring_owner;
+    if (scope) {
+        auto resolved = query ? caps.query_presentation_owner(
+                                    runtime::RuntimeCapabilityGroup::Audio, *scope, room)
+                              : caps.command_presentation_owner(
+                                    runtime::RuntimeCapabilityGroup::Audio, *scope, room);
+        if (!resolved)
+            return Result::failure(resolved.error());
+        owner = *resolved.value_if();
+    }
+    return Result::success(core::AudioFilterInstanceTarget{std::move(owner), *id.value_if()});
+}
+
+using ParsedFilter = std::pair<core::AudioFilterKind, core::AudioFilterParameters>;
+
+core::Result<ParsedFilter, core::Diagnostics> parse_filter(const sol::object& raw)
+{
+    using Result = core::Result<ParsedFilter, core::Diagnostics>;
+    const auto fail = [] {
+        return Result::failure(invalid("runtime.invalid_audio_filter_parameters",
+                                       "Invalid Audio Filter kind or parameters"));
+    };
+    if (raw.get_type() != sol::type::table)
+        return fail();
+    const auto table = raw.as<sol::table>();
+    auto kind = parse_filter_kind(table.raw_get<sol::object>("kind"), false);
+    if (!kind)
+        return Result::failure(kind.error());
+    const auto k = **kind.value_if();
+    const auto number = [&](const char* field, std::optional<double> fallback) {
+        const auto item = table.raw_get<sol::object>(field);
+        if (filter_nil(item))
+            return fallback;
+        return item.get_type() == sol::type::number ? std::optional<double>{item.as<double>()}
+                                                    : std::nullopt;
+    };
+    core::AudioFilterParameters params;
+    if (k == core::AudioFilterKind::Reverb) {
+        if (!filter_fields(table, {"kind", "room_size", "damping", "wet", "width"}))
+            return fail();
+        const auto room = number("room_size", std::nullopt);
+        const auto damping = number("damping", std::nullopt);
+        const auto wet = number("wet", 0.35);
+        const auto width = number("width", 1.0);
+        if (!room || !damping || !wet || !width)
+            return fail();
+        params = core::AudioReverbFilter{*room, *damping, *wet, *width};
+    } else {
+        if (!filter_fields(table, {"kind", "cutoff_hz", "order", "wet"}))
+            return fail();
+        const auto cutoff = number("cutoff_hz", std::nullopt);
+        const auto order = number("order", 2.0);
+        const auto wet = number("wet", 1.0);
+        if (!cutoff || !order || !wet || (*order != 2 && *order != 4))
+            return fail();
+        params = core::AudioPassFilter{*cutoff, static_cast<std::uint32_t>(*order), *wet};
+    }
+    if (!core::valid_audio_filter_parameters(k, params))
+        return fail();
+    return Result::success({k, std::move(params)});
+}
+
+sol::table audio_filter_table(sol::state_view view, const core::DesiredAudioFilter& filter)
+{
+    auto table = view.create_table();
+    table["kind"] = filter_kind_name(filter.kind);
+    if (const auto* pass = std::get_if<core::AudioPassFilter>(&filter.params)) {
+        table["cutoff_hz"] = pass->cutoff_hz;
+        table["order"] = pass->order;
+        table["wet"] = pass->wet;
+    } else {
+        const auto& reverb = std::get<core::AudioReverbFilter>(filter.params);
+        table["room_size"] = reverb.room_size;
+        table["damping"] = reverb.damping;
+        table["wet"] = reverb.wet;
+        table["width"] = reverb.width;
+    }
+    return table;
 }
 
 core::Result<core::TextLogEntryKind, core::Diagnostics> parse_log_kind(const std::string& value)
@@ -3443,6 +3695,99 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                object["replacement_key"] = (*value)->replacement_key->text();
                            return {sol::make_object(view, object), nil(view)};
                        });
+    audio.set_function(
+        "set_filter",
+        [binding](sol::object raw_target, sol::object raw_filter, sol::object raw_options,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto options = parse_filter_options(raw_options, false);
+            auto filter = parse_filter(raw_filter);
+            if (!options)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(options.error()));
+            if (!filter)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(filter.error()));
+            const auto& opts = *options.value_if();
+            return mutation(
+                view,
+                with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Audio, opts.owner.scope,
+                    opts.owner.room,
+                    [&](const runtime::RuntimeCapabilitySet& caps, core::PresentationOwner owner) {
+                        auto target = parse_filter_target(raw_target, caps, owner, false);
+                        if (!target)
+                            return core::Result<void, core::Diagnostics>::failure(target.error());
+                        return caps.upsert_desired_audio_filter(
+                            {std::move(owner), std::move(*target.value_if()),
+                             filter.value_if()->first, std::move(filter.value_if()->second)},
+                            opts.fade_ms);
+                    }));
+        });
+    audio.set_function(
+        "clear_filter",
+        [binding](sol::object raw_target, sol::object raw_kind, sol::object raw_options,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto options = parse_filter_options(raw_options, false);
+            auto kind = parse_filter_kind(raw_kind, true);
+            if (!options)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(options.error()));
+            if (!kind)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(kind.error()));
+            const auto& opts = *options.value_if();
+            return mutation(
+                view,
+                with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Audio, opts.owner.scope,
+                    opts.owner.room,
+                    [&](const runtime::RuntimeCapabilitySet& caps, core::PresentationOwner owner) {
+                        auto target = parse_filter_target(raw_target, caps, owner, false);
+                        if (!target)
+                            return core::Result<void, core::Diagnostics>::failure(target.error());
+                        return caps.remove_desired_audio_filter(std::move(owner),
+                                                                std::move(*target.value_if()),
+                                                                *kind.value_if(), opts.fade_ms);
+                    }));
+        });
+    audio.set_function(
+        "filter_state",
+        [binding](sol::object raw_target, sol::object raw_kind, sol::object raw_options,
+                  sol::this_state state) -> ObjectResult {
+            using Result = core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>;
+            sol::state_view view(state);
+            auto options = parse_filter_options(raw_options, true);
+            auto kind = parse_filter_kind(raw_kind, true);
+            if (!options)
+                return failure(view, options.error());
+            if (!kind)
+                return failure(view, kind.error());
+            const auto& opts = *options.value_if();
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Audio, opts.owner.scope, opts.owner.room,
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& owner) {
+                    auto target = parse_filter_target(raw_target, caps, owner, true);
+                    if (!target)
+                        return Result::failure(target.error());
+                    return caps.audio_filter_state(owner, *target.value_if(), *kind.value_if(),
+                                                   opts.effective);
+                });
+            if (!result)
+                return failure(view, result.error());
+            const auto& filters = *result.value_if();
+            if (*kind.value_if()) {
+                if (filters.empty())
+                    return {nil(view), nil(view)};
+                return {sol::make_object(view, audio_filter_table(view, filters.front())),
+                        nil(view)};
+            }
+            auto records = view.create_table();
+            for (const auto& filter : filters)
+                records[filter_kind_name(filter.kind)] = audio_filter_table(view, filter);
+            return {sol::make_object(view, records), nil(view)};
+        });
     lua["audio"] = audio;
     const auto wrappers = lua.safe_script(
         "audio.play = function(asset, purpose, options) "

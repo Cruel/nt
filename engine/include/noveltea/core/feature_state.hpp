@@ -555,6 +555,16 @@ struct DesiredAudioFilter {
     bool operator==(const DesiredAudioFilter&) const = default;
 };
 
+// Publication-local transition intent, never serialized with desired state.
+struct AudioFilterTransitionHint {
+    AudioFilterTarget target;
+    AudioFilterKind kind;
+    std::optional<DesiredAudioFilter> from;
+    std::optional<DesiredAudioFilter> to;
+    std::uint32_t fade_ms = 0;
+    bool operator==(const AudioFilterTransitionHint&) const = default;
+};
+
 // A committed drop is independent of the Drop Surface node's subsequent motion.
 // Room-local mounts use the durable Room owner, continuous mounts the Stage owner.
 struct StageRootDropPlacement {

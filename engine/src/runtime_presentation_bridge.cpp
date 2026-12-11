@@ -832,7 +832,7 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     }
 
     auto audio = m_audio.prepare_desired(snapshot.desired_audio, snapshot.effective_audio_filters,
-                                         !m_published_snapshot);
+                                         !m_published_snapshot, snapshot.audio_filter_transitions);
     if (!audio)
         return audio;
     if (m_snapshot_backend) {
@@ -877,7 +877,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
         }
     }
     auto audio = m_audio.prepare_desired(candidate.desired_audio, candidate.effective_audio_filters,
-                                         !m_published_snapshot);
+                                         !m_published_snapshot, candidate.audio_filter_transitions);
     if (!audio) {
         m_pending_mandatory_snapshot.reset();
         return audio;

@@ -88,6 +88,7 @@ function parseSemanticToken(
     kind !== 'gesture' &&
     kind !== 'voice' &&
     kind !== 'sound-effect' &&
+    kind !== 'audio-filter' &&
     kind !== 'camera'
   )
     return { message: `Unknown semantic cue kind '${kind}'.` };

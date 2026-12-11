@@ -16,6 +16,7 @@ import {
   textStyleSchema,
 } from './authoring-typography';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
+import { audioFilterMutationSchemaFor, compiledAudioFilterTargetSchema } from './authoring-audio';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
 import {
   spatialCameraSchema,
@@ -1786,6 +1787,15 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     instanceId: id.nullable(),
     replacementGroup: id.nullable(),
   }),
+  audioFilterMutationSchemaFor(
+    {
+      ...sceneInstructionCommon,
+      kind: z.literal('audio-filter'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    },
+    compiledAudioFilterTargetSchema,
+    true,
+  ),
   strict({
     ...sceneInstructionCommon,
     kind: z.literal('gameplay-effect-batch'),
@@ -2198,6 +2208,15 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     synchronized: z.boolean(),
     waitForCompletion: z.boolean(),
   }),
+  audioFilterMutationSchemaFor(
+    {
+      id,
+      kind: z.literal('audio-filter'),
+      position: dialogueCuePositionSchema,
+    },
+    compiledAudioFilterTargetSchema,
+    true,
+  ),
   strict({
     emphasis: z.discriminatedUnion('kind', [
       strict({

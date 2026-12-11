@@ -7,6 +7,7 @@ import {
   defaultDialogueSegment,
   dialogueCharacterRef,
   dialogueDataSchema,
+  dialogueLineCueSchema,
   validateDialogueData,
   type DialogueLineCue,
 } from '../../shared/project-schema/authoring-dialogues';
@@ -23,6 +24,25 @@ import {
 } from '../../shared/project-schema/dialogue-project';
 
 describe('authoring dialogues schema', () => {
+  it('preserves typed audio filter cues through semantic markup', () => {
+    const cue = dialogueLineCueSchema.parse({
+      id: 'muffle',
+      kind: 'audio-filter',
+      position: { offset: 2, order: 0 },
+      action: 'upsert',
+      filterKind: 'reverb',
+      target: { kind: 'instance', instanceId: 'radio', instanceOwner: 'session' },
+      params: { roomSize: 0.6, damping: 0.2 },
+    });
+    expect(cue).toMatchObject({
+      params: { roomSize: 0.6, damping: 0.2, wet: 0.35, width: 1 },
+      fadeMs: 0,
+    });
+    const parsed = parseDialogueCueMarkup(serializeDialogueCueMarkup('Hi!', [cue]));
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.cues).toEqual([cue]);
+    expect(dialogueLineCueSchema.safeParse({ ...cue, owner: 'session' }).success).toBe(false);
+  });
   it('admits an optional boolean rollback barrier on lines only', () => {
     const data = defaultDialogueData('Intro');
     const block = data.blocks[0]!;

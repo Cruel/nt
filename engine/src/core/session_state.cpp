@@ -1320,6 +1320,11 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
         const auto* instance = std::get_if<AudioFilterInstanceTarget>(&value.target);
         return value.owner == owner || (instance && instance->instance_owner == owner);
     });
+    std::erase_if(m_audio_filter_transitions, [&owner](const auto& hint) {
+        const auto* instance = std::get_if<AudioFilterInstanceTarget>(&hint.target);
+        return (hint.to && hint.to->owner == owner) ||
+               (instance && instance->instance_owner == owner);
+    });
 }
 
 const DesiredMountedStage* SessionState::mounted_stage(const StageMountKey& key) const
@@ -2119,6 +2124,10 @@ SessionState::validate_audio_filter_target(const CompiledProject& project,
             return false;
         if (validate_presentation_owner(project, candidate))
             return true;
+        if (m_detached_flow_active &&
+            std::ranges::find(m_audio_filter_foreground_owners, candidate) !=
+                m_audio_filter_foreground_owners.end())
+            return true;
         // Stored detached Flow declarations remain valid identities, but cannot
         // participate in foreground presentation arbitration.
         return std::ranges::any_of(m_detached_flow_executions, [&](const auto& execution) {
@@ -2162,22 +2171,34 @@ const DesiredAudioFilter* SessionState::desired_audio_filter(const PresentationO
 const DesiredAudioFilter* SessionState::effective_audio_filter(const AudioFilterTarget& target,
                                                                AudioFilterKind kind) const noexcept
 {
+    const auto active = [&](const PresentationOwner& owner) {
+        if (m_detached_flow_active && (std::holds_alternative<ScenePresentationOwner>(owner) ||
+                                       std::holds_alternative<DialoguePresentationOwner>(owner)))
+            return std::ranges::find(m_audio_filter_foreground_owners, owner) !=
+                   m_audio_filter_foreground_owners.end();
+        return presentation_owner_is_active(owner);
+    };
     if (const auto* instance = std::get_if<AudioFilterInstanceTarget>(&target)) {
-        if (!presentation_owner_is_active(instance->instance_owner) ||
+        if (!active(instance->instance_owner) ||
             !desired_audio(instance->instance_id, instance->instance_owner))
             return nullptr;
     }
     const auto precedence =
         [&](const PresentationOwner& owner) -> std::optional<std::pair<int, std::size_t>> {
-        if (!presentation_owner_is_active(owner))
+        if (!active(owner))
             return std::nullopt;
         return std::visit(
             [&](const auto& value) -> std::optional<std::pair<int, std::size_t>> {
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, DialoguePresentationOwner> ||
                               std::is_same_v<T, ScenePresentationOwner>) {
-                    if (m_detached_flow_active)
-                        return std::nullopt;
+                    if (m_detached_flow_active) {
+                        const auto found =
+                            std::ranges::find(m_audio_filter_foreground_owners, owner);
+                        return std::pair{std::is_same_v<T, DialoguePresentationOwner> ? 4 : 3,
+                                         static_cast<std::size_t>(
+                                             found - m_audio_filter_foreground_owners.begin())};
+                    }
                     for (std::size_t i = 0; i < m_flow_stack.size(); ++i) {
                         if (flow_frame_id(m_flow_stack[i]) == value.invocation)
                             return std::pair{std::is_same_v<T, DialoguePresentationOwner> ? 4 : 3,
@@ -2210,15 +2231,106 @@ const DesiredAudioFilter* SessionState::effective_audio_filter(const AudioFilter
     return result;
 }
 
+Result<void, Diagnostics> SessionState::apply_audio_filter_mutation(
+    const CompiledProject& project, const PresentationOwner& owner,
+    const compiled::AudioFilterMutation& mutation, bool skipping)
+{
+    using Selector = compiled::AudioFilterOwnerSelector;
+    const auto invalid = [] {
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.invalid_audio_filter_target",
+                          "Audio Filter target owner or instance is invalid"));
+    };
+    AudioFilterTarget target;
+    if (const auto* bus = std::get_if<compiled::AudioFilterBusSelector>(&mutation.target)) {
+        target = AudioFilterBusTarget{bus->purpose};
+    } else {
+        const auto& instance = std::get<compiled::AudioFilterInstanceSelector>(mutation.target);
+        auto id = DesiredAudioInstanceId::create(instance.instance_id);
+        if (!id)
+            return invalid();
+        std::optional<PresentationOwner> selected;
+        switch (instance.owner) {
+        case Selector::Declaring:
+            selected = owner;
+            break;
+        case Selector::Session:
+            selected = session_presentation_owner();
+            break;
+        case Selector::CurrentRoom:
+            if (auto room = current_room_presentation_owner())
+                selected = *room;
+            break;
+        case Selector::Room:
+            if (instance.room)
+                selected = RoomPresentationOwner{*instance.room};
+            break;
+        case Selector::Scene:
+        case Selector::Dialogue:
+            for (auto frame = m_flow_stack.rbegin(); frame != m_flow_stack.rend(); ++frame) {
+                if (instance.owner == Selector::Scene) {
+                    if (const auto* scene = std::get_if<SceneFrame>(&*frame)) {
+                        selected = ScenePresentationOwner{scene->frame_id, scene->scene};
+                        break;
+                    }
+                } else if (const auto* dialogue = std::get_if<DialogueFrame>(&*frame)) {
+                    selected = DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue};
+                    break;
+                }
+            }
+            break;
+        }
+        if (!selected || (instance.room.has_value() != (instance.owner == Selector::Room)))
+            return invalid();
+        target = AudioFilterInstanceTarget{*selected, *id.value_if()};
+    }
+    if (mutation.fade_ms > 30'000)
+        return invalid();
+    const auto fade = skipping ? 0U : mutation.fade_ms;
+    if (mutation.params) {
+        if (!mutation.kind)
+            return invalid();
+        return upsert_desired_audio_filter(project,
+                                           {owner, target, *mutation.kind, *mutation.params}, fade);
+    }
+    return remove_desired_audio_filter(project, owner, target, mutation.kind, fade);
+}
+
+void SessionState::record_audio_filter_transition(const AudioFilterTarget& target,
+                                                  AudioFilterKind kind,
+                                                  std::optional<DesiredAudioFilter> before,
+                                                  std::uint32_t fade_ms)
+{
+    const auto* winner = effective_audio_filter(target, kind);
+    const auto after = winner ? std::optional<DesiredAudioFilter>{*winner} : std::nullopt;
+    if (before == after)
+        return;
+    auto previous = std::ranges::find_if(m_audio_filter_transitions, [&](const auto& hint) {
+        return hint.target == target && hint.kind == kind;
+    });
+    if (previous != m_audio_filter_transitions.end()) {
+        if (previous->to == before)
+            before = previous->from;
+        m_audio_filter_transitions.erase(previous);
+    }
+    if (fade_ms && before != after)
+        m_audio_filter_transitions.push_back({target, kind, std::move(before), after, fade_ms});
+}
+
 Result<void, Diagnostics> SessionState::upsert_desired_audio_filter(const CompiledProject& project,
-                                                                    DesiredAudioFilter value)
+                                                                    DesiredAudioFilter value,
+                                                                    std::uint32_t fade_ms)
 {
     auto valid = validate_audio_filter_target(project, value.owner, value.target);
     if (!valid)
         return valid;
-    if (!valid_audio_filter_parameters(value.kind, value.params))
+    if (fade_ms > 30'000 || !valid_audio_filter_parameters(value.kind, value.params))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_audio_filter_parameters", "Audio Filter parameters are invalid"));
+    const auto target = value.target;
+    const auto kind = value.kind;
+    const auto* winner = effective_audio_filter(target, kind);
+    const auto before = winner ? std::optional<DesiredAudioFilter>{*winner} : std::nullopt;
     const auto found = std::ranges::find_if(m_desired_audio_filters, [&](const auto& existing) {
         return existing.owner == value.owner && existing.target == value.target &&
                existing.kind == value.kind;
@@ -2227,22 +2339,31 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio_filter(const Compil
         m_desired_audio_filters.push_back(std::move(value));
     else
         *found = std::move(value);
+    record_audio_filter_transition(target, kind, before, fade_ms);
     return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> SessionState::remove_desired_audio_filter(
     const CompiledProject& project, const PresentationOwner& owner, const AudioFilterTarget& target,
-    std::optional<AudioFilterKind> kind)
+    std::optional<AudioFilterKind> kind, std::uint32_t fade_ms)
 {
     auto valid = validate_audio_filter_target(project, owner, target);
     if (!valid)
         return valid;
-    if (kind && *kind > AudioFilterKind::Reverb)
+    if (fade_ms > 30'000 || (kind && *kind > AudioFilterKind::Reverb))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_audio_filter_parameters", "Audio Filter kind is invalid"));
-    std::erase_if(m_desired_audio_filters, [&](const auto& filter) {
-        return filter.owner == owner && filter.target == target && (!kind || filter.kind == *kind);
-    });
+    for (const auto k :
+         {AudioFilterKind::HighPass, AudioFilterKind::LowPass, AudioFilterKind::Reverb}) {
+        if (kind && *kind != k)
+            continue;
+        const auto* winner = effective_audio_filter(target, k);
+        const auto before = winner ? std::optional<DesiredAudioFilter>{*winner} : std::nullopt;
+        std::erase_if(m_desired_audio_filters, [&](const auto& filter) {
+            return filter.owner == owner && filter.target == target && filter.kind == k;
+        });
+        record_audio_filter_transition(target, k, before, fade_ms);
+    }
     return Result<void, Diagnostics>::success();
 }
 

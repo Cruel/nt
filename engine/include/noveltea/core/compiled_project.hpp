@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/composition_value.hpp"
 
 #include "noveltea/core/execution_primitives.hpp"
@@ -1656,6 +1657,36 @@ struct AudioCueInstruction {
     std::optional<std::string> instance_id;
     std::optional<std::string> replacement_group;
 };
+enum class AudioFilterOwnerSelector : std::uint8_t {
+    Declaring,
+    Scene,
+    Dialogue,
+    CurrentRoom,
+    Session,
+    Room
+};
+struct AudioFilterBusSelector {
+    AudioPurpose purpose;
+};
+struct AudioFilterInstanceSelector {
+    std::string instance_id;
+    AudioFilterOwnerSelector owner = AudioFilterOwnerSelector::Declaring;
+    std::optional<RoomId> room;
+};
+using AudioFilterTargetSelector = std::variant<AudioFilterBusSelector, AudioFilterInstanceSelector>;
+struct AudioFilterMutation {
+    AudioFilterTargetSelector target;
+    // No kind means remove all; no parameters means remove.
+    std::optional<AudioFilterKind> kind;
+    std::optional<AudioFilterParameters> params;
+    std::uint32_t fade_ms = 0;
+};
+struct AudioFilterInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    AudioFilterMutation filter;
+};
 struct GameplayEffectBatchSceneInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2045,7 +2076,8 @@ using SceneInstruction =
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
-                 MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction>;
+                 MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
+                 AudioFilterInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;
@@ -2253,9 +2285,15 @@ struct DialogueCameraCue {
     DialogueCuePosition position;
     DialogueCameraEmphasis emphasis;
 };
+struct DialogueAudioFilterCue {
+    DialogueCueId id;
+    DialogueCuePosition position;
+    AudioFilterMutation filter;
+};
 using DialogueSemanticCue =
     std::variant<DialogueSpeakerExpressionCue, DialogueStageCue, DialogueMediaCue,
-                 DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue>;
+                 DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue,
+                 DialogueAudioFilterCue>;
 enum class DialogueWindowPolicy : std::uint8_t {
     Replace,
     Append,

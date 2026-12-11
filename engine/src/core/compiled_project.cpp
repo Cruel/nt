@@ -463,6 +463,14 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                        enum_at_most(value.skip_behavior, compiled::AudioSkipBehavior::Play) &&
                        finite(value.gain) && value.gain >= 0.0 && value.gain <= 1.0 &&
                        finite(value.pan) && value.pan >= -1.0 && value.pan <= 1.0;
+            } else if constexpr (std::is_same_v<T, compiled::AudioFilterInstruction>) {
+                return enum_at_most(value.owner,
+                                    compiled::ScenePresentationOwner::RuntimeSession) &&
+                       value.filter.fade_ms <= 30'000 &&
+                       (!value.filter.kind || *value.filter.kind <= AudioFilterKind::Reverb) &&
+                       (!value.filter.params ||
+                        (value.filter.kind &&
+                         valid_audio_filter_parameters(*value.filter.kind, *value.filter.params)));
             } else if constexpr (std::is_same_v<T, compiled::ConditionalBranchInstruction>)
                 return true;
             else if constexpr (std::is_same_v<T, compiled::ChoiceSceneInstruction>)

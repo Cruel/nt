@@ -386,6 +386,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             fields(step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain",
                           "pan", "panSource", "fadeMs", "waitForCompletion", "causality",
                           "synchronized", "skipBehavior", "instanceId", "replacementGroup"}));
+    } else if (type == "audio-filter") {
+        result["owner"] = step.at("owner");
+        result.update(lower_audio_filter_fields(step));
     } else if (type == "set-variable") {
         result["kind"] = "gameplay-effect-batch";
         result["operations"] = Json::array({{{"id", step.at("id")},
@@ -695,6 +698,16 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
 }
 
 Json lower_gameplay_condition(const Json& source) { return condition(source); }
+
+Json lower_audio_filter_fields(const Json& source)
+{
+    auto result = fields(source, {"action", "target", "filterKind", "params", "fadeMs"});
+    auto& target = result.at("target");
+    if (str(target, "kind") == "instance" && !target.contains("instanceOwner"))
+        target["instanceOwner"] =
+            str(target, "instanceId") == "background-music" ? "session" : "declaring";
+    return result;
+}
 
 Json lower_room_scene_programs(const Json& project, const NativeMessageProjection& messages,
                                Json shared)

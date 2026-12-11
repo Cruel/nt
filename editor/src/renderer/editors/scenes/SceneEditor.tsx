@@ -4,6 +4,7 @@ import {
   useSceneEditorFields,
 } from '../scene-dialogue-fields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
+import { AudioFilterFields } from '../AudioFilterFields';
 import {
   SceneActivityFields,
   SceneStageMountFields,
@@ -169,6 +170,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-background'
       | 'actor-cue'
       | 'audio-cue'
+      | 'audio-filter'
       | 'set-layout'
       | 'material-parameter'
       | 'postprocess-effect'
@@ -181,6 +183,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-background' ||
     step.type === 'actor-cue' ||
     step.type === 'audio-cue' ||
+    step.type === 'audio-filter' ||
     step.type === 'set-layout' ||
     step.type === 'material-parameter' ||
     step.type === 'postprocess-effect' ||
@@ -1975,6 +1978,17 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   </Select>
                 </Label>
               </>
+            )}
+            {selected.type === 'audio-filter' && (
+              <AudioFilterFields
+                value={selected}
+                collection="scenes"
+                recordId={sceneId}
+                pathParts={['events', '@' + selected.id]}
+                rooms={project.rooms}
+                onChange={(fields) => replaceStep({ ...selected, ...fields })}
+                onCommit={(fields) => replaceStageStep({ ...selected, ...fields })}
+              />
             )}
             {selected.type === 'audio-cue' && (
               <>

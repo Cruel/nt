@@ -2343,6 +2343,27 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (value.autosave_safe_point)
                         queue_autosave(frame->scene, step);
                     return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                } else if constexpr (std::is_same_v<T, core::compiled::AudioFilterInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    auto source_state = m_state;
+                    auto changed = m_state.apply_audio_filter_mutation(m_project, *owner.value_if(),
+                                                                       value.filter, fast_forward);
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = std::move(source_state);
+                        return advanced;
+                    }
+                    // Detached execution is published only after restoring the foreground stack.
+                    if (m_state.m_detached_flow_active ||
+                        m_state.desired_audio_filters() == source_state.desired_audio_filters())
+                        return std::nullopt;
+                    stage_pending_presentation(PendingSpatialCutOperation{},
+                                               std::move(source_state), m_room_presentation);
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::AudioCueInstruction>) {
                     const bool playing = value.action == core::compiled::AudioAction::Play ||
                                          value.action == core::compiled::AudioAction::FadeIn;

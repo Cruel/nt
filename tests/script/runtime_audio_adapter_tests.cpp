@@ -1755,6 +1755,9 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
     candidate.desired_audio.front().purpose = core::compiled::AudioPurpose::Ambience;
     candidate.effective_audio_filters[0].params = core::AudioPassFilter{400.0, 2, 1.0};
     candidate.effective_audio_filters[1].params = core::AudioPassFilter{600.0, 4, 1.0};
+    candidate.audio_filter_transitions = {
+        {snapshot.effective_audio_filters[0].target, core::AudioFilterKind::LowPass,
+         snapshot.effective_audio_filters[0], candidate.effective_audio_filters[0], 250}};
     reject = true;
     CHECK_FALSE(bridge.reconcile_snapshot(candidate));
     CHECK(fake->active_voice_count() == 1);
@@ -1769,6 +1772,7 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
     reject = false;
     REQUIRE(bridge.reconcile_snapshot(candidate));
     REQUIRE(fake->bus_filter_updates.size() == 2);
+    CHECK(fake->bus_filter_updates.back().second.fade_ms == 250);
     REQUIRE(fake->voice_filter_updates.size() == 3);
     const auto replacement = fake->voice_filter_updates.back().first;
     CHECK(replacement != original);
@@ -1780,4 +1784,21 @@ TEST_CASE("Audio Filter publication admits updates only after successful candida
     audio.update(0.2f);
     CHECK_FALSE(fake->active.at(original));
     CHECK(fake->active.at(replacement));
+
+    auto cleared = candidate;
+    cleared.revision = core::PresentationSnapshotRevision::from_number(3);
+    cleared.effective_audio_filters.erase(cleared.effective_audio_filters.begin());
+    cleared.audio_filter_transitions = {{candidate.effective_audio_filters[0].target,
+                                         core::AudioFilterKind::LowPass,
+                                         candidate.effective_audio_filters[0], std::nullopt, 180}};
+    REQUIRE(bridge.reconcile_snapshot(cleared));
+    REQUIRE(fake->bus_filter_updates.size() == 3);
+    CHECK_FALSE(fake->bus_filter_updates.back().second.parameters);
+    CHECK(fake->bus_filter_updates.back().second.fade_ms == 180);
+    (void)bridge.fast_forward_one();
+    CHECK(std::ranges::any_of(fake->bus_filter_updates, [](const auto& entry) {
+        return entry.first == AudioBus::Music &&
+               entry.second.kind == core::AudioFilterKind::LowPass && !entry.second.parameters &&
+               entry.second.transition == AudioFilterTransition::Snap;
+    }));
 }

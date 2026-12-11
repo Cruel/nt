@@ -78,7 +78,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     prepare_desired(const std::vector<core::PresentationDesiredAudio>& desired,
                     const std::vector<core::DesiredAudioFilter>& effective_filters,
-                    bool reconstruct = false);
+                    bool reconstruct = false,
+                    std::span<const core::AudioFilterTransitionHint> transitions = {});
     [[nodiscard]] core::Result<void, core::Diagnostics> commit_prepared_desired();
     void discard_prepared_desired() noexcept;
     void snap_filters() noexcept;

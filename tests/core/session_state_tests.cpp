@@ -902,6 +902,35 @@ TEST_CASE("Audio Filter arbitration uses qualified targets and foreground owner 
     REQUIRE(flow.return_from_flow());
     effective(music, scene, 400);
 
+    REQUIRE(flow.start_detached(id<SceneId>("closing"),
+                                compiled::DetachedSceneOwner::RuntimeSession, {}));
+    auto detached = flow.run_detached_flows([&]() {
+        const auto branch = std::get<SceneFrame>(state.flow_stack().back());
+        const PresentationOwner branch_owner =
+            ScenePresentationOwner{branch.frame_id, branch.scene};
+        set(branch_owner, music, 30);
+        effective(music, scene, 400);
+        effective(session_radio, scene, 300);
+        CHECK(state.desired_audio_filter(branch_owner, music, low) != nullptr);
+        return DetachedFlowStepResult{};
+    });
+    CHECK(detached.diagnostics.empty());
+    effective(music, scene, 400);
+    flow.discard_all_detached();
+
+    state.clear_audio_filter_transitions();
+    const auto scene_filter = *state.effective_audio_filter(music, low);
+    REQUIRE(state.remove_desired_audio_filter(project, scene, music, low, 150));
+    REQUIRE(state.audio_filter_transitions().size() == 1);
+    const auto& transition = state.audio_filter_transitions().front();
+    CHECK(transition.from == scene_filter);
+    REQUIRE(transition.to);
+    CHECK(transition.to->owner == PresentationOwner{*current});
+    CHECK(transition.fade_ms == 150);
+    effective(music, *current, 600);
+    state.clear_audio_filter_transitions();
+    set(scene, music, 400);
+
     const auto before = state.desired_audio_filters();
     CHECK_FALSE(state.upsert_desired_audio_filter(
         project,
@@ -911,6 +940,7 @@ TEST_CASE("Audio Filter arbitration uses qualified targets and foreground owner 
     CHECK_FALSE(state.upsert_desired_audio_filter(
         project, {state.shell_presentation_owner(), music, low, AudioPassFilter{}}));
     CHECK(state.desired_audio_filters() == before);
+    CHECK_FALSE(state.remove_desired_audio_filter(project, scene, music, low, 30001));
 
     REQUIRE(state.remove_desired_audio(radio, session));
     CHECK(state.effective_audio_filter(session_radio, low) == nullptr);

@@ -125,6 +125,9 @@ protected:
     bool m_flow_running = false;
     bool m_detached_flow_active = false;
     std::vector<DetachedFlowExecution> m_detached_flow_executions;
+    // While the FlowExecutor temporarily installs a detached stack, retain only
+    // the foreground owner identities needed by Audio Filter arbitration.
+    std::vector<PresentationOwner> m_audio_filter_foreground_owners;
     std::vector<ExecutionProvenance> m_execution_provenance;
     bool m_game_completed = false;
 };
@@ -183,6 +186,7 @@ protected:
     std::uint64_t m_next_layout_mount_occurrence = 1;
     std::vector<DesiredAudioInstance> m_desired_audio;
     std::vector<DesiredAudioFilter> m_desired_audio_filters;
+    std::vector<AudioFilterTransitionHint> m_audio_filter_transitions;
     std::optional<PresentedTextState> m_presented_text;
     std::optional<ActiveChoiceState> m_active_choice;
 };
@@ -604,14 +608,24 @@ public:
     [[nodiscard]] const DesiredAudioFilter*
     effective_audio_filter(const AudioFilterTarget& target, AudioFilterKind kind) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
-    upsert_desired_audio_filter(const CompiledProject& project, DesiredAudioFilter value);
+    upsert_desired_audio_filter(const CompiledProject& project, DesiredAudioFilter value,
+                                std::uint32_t fade_ms = 0);
     [[nodiscard]] Result<void, Diagnostics>
     remove_desired_audio_filter(const CompiledProject& project, const PresentationOwner& owner,
                                 const AudioFilterTarget& target,
-                                std::optional<AudioFilterKind> kind);
+                                std::optional<AudioFilterKind> kind, std::uint32_t fade_ms = 0);
+    [[nodiscard]] const std::vector<AudioFilterTransitionHint>&
+    audio_filter_transitions() const noexcept
+    {
+        return m_audio_filter_transitions;
+    }
+    void clear_audio_filter_transitions() noexcept { m_audio_filter_transitions.clear(); }
     [[nodiscard]] Result<void, Diagnostics>
     validate_audio_filter_target(const CompiledProject& project, const PresentationOwner& owner,
                                  const AudioFilterTarget& target) const;
+    [[nodiscard]] Result<void, Diagnostics>
+    apply_audio_filter_mutation(const CompiledProject& project, const PresentationOwner& owner,
+                                const compiled::AudioFilterMutation& mutation, bool skipping);
     [[nodiscard]] Result<double, Diagnostics>
     resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
                       double fixed_pan,
@@ -681,6 +695,9 @@ private:
                                      bool reset = false);
 
     void store_property_override(PropertyOverride value);
+    void record_audio_filter_transition(const AudioFilterTarget& target, AudioFilterKind kind,
+                                        std::optional<DesiredAudioFilter> before,
+                                        std::uint32_t fade_ms);
     void erase_property_override(const PropertyTargetRef& target,
                                  const PropertyId& property) noexcept;
 };

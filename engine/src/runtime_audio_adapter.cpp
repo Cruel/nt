@@ -973,7 +973,8 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
 core::Result<void, core::Diagnostics>
 RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesiredAudio>& desired,
                                      const std::vector<core::DesiredAudioFilter>& effective_filters,
-                                     bool reconstruct)
+                                     bool reconstruct,
+                                     std::span<const core::AudioFilterTransitionHint> transitions)
 {
     using Result = core::Result<void, core::Diagnostics>;
     discard_prepared_desired();
@@ -1085,10 +1086,21 @@ RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesired
     };
     const auto queue_filter = [&](const core::DesiredAudioFilter& filter, bool clearing,
                                   bool changed) {
+        const auto previous = std::ranges::find_if(
+            m_effective_filters, [&](const auto& value) { return same_filter(value, filter); });
+        const auto from = previous == m_effective_filters.end()
+                              ? std::nullopt
+                              : std::optional<core::DesiredAudioFilter>{*previous};
+        const auto to = clearing ? std::nullopt : std::optional<core::DesiredAudioFilter>{filter};
+        const auto hint = std::ranges::find_if(transitions, [&](const auto& value) {
+            return value.target == filter.target && value.kind == filter.kind &&
+                   value.from == from && value.to == to;
+        });
         AudioFilterUpdate update{
             .kind = filter.kind,
             .parameters =
                 clearing ? std::nullopt : std::optional<core::AudioFilterParameters>{filter.params},
+            .fade_ms = reconstruct || hint == transitions.end() ? 0U : hint->fade_ms,
             .transition =
                 reconstruct ? AudioFilterTransition::Reconstruct : AudioFilterTransition::Ramp,
         };

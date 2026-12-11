@@ -584,6 +584,17 @@ public:
     ScopedExecutionContext(FlowExecutor& executor, ExecutionContext next) noexcept
         : m_executor(executor), m_previous(executor.take_execution_context())
     {
+        if (!m_previous.detached && next.detached) {
+            auto& owners = m_executor.m_state.m_audio_filter_foreground_owners;
+            owners.clear();
+            for (const auto& frame : m_previous.flow_stack) {
+                if (const auto* scene = std::get_if<SceneFrame>(&frame))
+                    owners.emplace_back(ScenePresentationOwner{scene->frame_id, scene->scene});
+                else if (const auto* dialogue = std::get_if<DialogueFrame>(&frame))
+                    owners.emplace_back(
+                        DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
+            }
+        }
         m_executor.install_execution_context(std::move(next));
     }
     ScopedExecutionContext(const ScopedExecutionContext&) = delete;
@@ -604,6 +615,8 @@ private:
     {
         if (m_restored)
             return;
+        if (!m_previous.detached)
+            m_executor.m_state.m_audio_filter_foreground_owners.clear();
         m_executor.install_execution_context(std::move(m_previous));
         m_restored = true;
     }

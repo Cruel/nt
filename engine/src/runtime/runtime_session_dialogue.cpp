@@ -146,6 +146,38 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
         if (cue_progress > input.progress)
             break;
 
+        if (const auto* filter = std::get_if<core::compiled::DialogueAudioFilterCue>(&cue)) {
+            auto source = m_kernel->state();
+            const core::PresentationOwner owner{
+                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};
+            auto changed = m_kernel->state().apply_audio_filter_mutation(
+                m_project, owner, filter->filter, input.skipping);
+            if (!changed)
+                return std::move(changed).error();
+            auto advanced = m_kernel->flow().advance_dialogue_reveal(
+                frame->dialogue, frame->position, cue_index + 1,
+                std::max(frame->position.reveal_progress, cue_progress));
+            if (!advanced) {
+                m_kernel->state() = std::move(source);
+                return std::move(advanced).error();
+            }
+            record_structural_mutation();
+            if (source.desired_audio_filters() != m_kernel->state().desired_audio_filters()) {
+                std::optional<core::RoomPresentationResolution> source_room;
+                if (m_kernel->room_presentation())
+                    source_room = *m_kernel->room_presentation();
+                m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
+                                                     std::move(source), std::move(source_room));
+                m_dialogue_filter_resume = core::RuntimeInputMessage{input};
+                return {};
+            }
+            frame = std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back());
+            if (!frame)
+                return {diagnostic("runtime.dialogue_reveal_unavailable",
+                                   "Dialogue frame ended while crossing an Audio Filter cue")};
+            continue;
+        }
+
         const bool suppress = std::visit(
             [&](const auto& value) {
                 using C = std::decay_t<decltype(value)>;

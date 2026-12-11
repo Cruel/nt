@@ -4857,6 +4857,12 @@ private:
                                 require(m_characters, *instruction.speaker, "character",
                                         instruction_path + "/speaker");
                             validate_text(instruction.text, instruction_path + "/text");
+                        } else if constexpr (std::is_same_v<T, AudioFilterInstruction>) {
+                            if (const auto* target = std::get_if<AudioFilterInstanceSelector>(
+                                    &instruction.filter.target);
+                                target && target->room)
+                                require(m_rooms, *target->room, "room",
+                                        instruction_path + "/target/instanceRoom");
                         } else if constexpr (std::is_same_v<T, AudioCueInstruction>) {
                             const bool playing = instruction.action == AudioAction::Play ||
                                                  instruction.action == AudioAction::FadeIn;
@@ -5953,6 +5959,17 @@ private:
                                                                         "be causal.",
                                                                         cue_path + "/causality");
                                                             }
+                                                        } else if constexpr (
+                                                            std::is_same_v<
+                                                                C, DialogueAudioFilterCue>) {
+                                                            if (const auto* target = std::get_if<
+                                                                    AudioFilterInstanceSelector>(
+                                                                    &cue.filter.target);
+                                                                target && target->room)
+                                                                require(m_rooms, *target->room,
+                                                                        "room",
+                                                                        cue_path +
+                                                                            "/target/instanceRoom");
                                                         } else if constexpr (
                                                             std::is_same_v<C, DialogueCameraCue>) {
                                                             std::visit(

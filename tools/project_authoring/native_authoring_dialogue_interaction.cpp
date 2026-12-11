@@ -162,6 +162,8 @@ Json semantic_cue(const Json& cue)
         result.update(fields(cue, {"pausePolicy", "gain", "pan", "waitForCompletion",
                                    "skipBehavior", "causality", "synchronized"}));
         result["asset"] = reference(cue.at("asset"), "asset");
+    } else if (kind == "audio-filter") {
+        result.update(lower_audio_filter_fields(cue));
     } else if (kind == "camera") {
         result["emphasis"] = cue.at("emphasis");
     } else {

@@ -73,6 +73,22 @@ function loadTimelineScene() {
 }
 
 describe('SceneEditor', () => {
+  it('edits Audio Filter parameters through the native Scene event field', async () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Opening');
+    data.events = [defaultSceneStep('audio-filter', 'Muffle music')];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const cutoff = screen.getByLabelText('Cutoff (Hz)');
+    fireEvent.change(cutoff, { target: { value: '425' } });
+    fireEvent.blur(cutoff);
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0],
+      ).toMatchObject({ type: 'audio-filter', params: { cutoffHz: 425 } }),
+    );
+  });
   it('authors Scene Text seen identity and rollback boundaries through native history', async () => {
     const project = loadTimelineScene();
     render(<SceneEditor tab={tab} />);

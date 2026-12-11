@@ -153,6 +153,7 @@ struct RuntimePresentationSnapshot {
     std::vector<PresentationDesiredAudio> desired_audio;
     std::vector<DesiredAudioFilter> desired_audio_filters;
     std::vector<DesiredAudioFilter> effective_audio_filters;
+    std::vector<AudioFilterTransitionHint> audio_filter_transitions;
     std::vector<PresentationHotspot> hotspots;
     // Candidate Stage structure travels with the same presentation revision
     // through mandatory asset readiness, predecessor retention and host admission.

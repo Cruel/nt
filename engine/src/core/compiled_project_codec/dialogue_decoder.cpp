@@ -433,6 +433,16 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                                             std::move(*gesture), *wait, *skippable})
                    : std::nullopt;
     }
+    if (*kind == "audio-filter") {
+        if (!decoder.object(
+                value, pointer,
+                {"id", "kind", "position", "action", "filterKind", "params", "target", "fadeMs"}))
+            return std::nullopt;
+        auto filter = decode_audio_filter_mutation(decoder, value, pointer);
+        if (filter)
+            return DialogueAudioFilterCue{std::move(*id), *position, std::move(*filter)};
+        return std::nullopt;
+    }
     if (*kind == "voice" || *kind == "sound-effect") {
         if (*kind == "voice")
             decoder.object(value, pointer,

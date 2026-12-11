@@ -15,8 +15,36 @@ import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts
 import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
 import { defaultInteractableInstanceData } from '../../shared/project-schema/authoring-interactables';
 import { buildScenePreviewDocumentData } from '../../shared/project-schema/scene-project';
+import { compileAudioFilterTarget } from '../../shared/project-schema/authoring-audio';
 
 describe('authoring scenes', () => {
+  it('validates owner-qualified audio filters and canonical transition parameters', () => {
+    const step = defaultSceneStep('audio-filter');
+    const filter = { ...step, params: { cutoffHz: 800 }, fadeMs: 120 };
+    expect(sceneStepDataSchema.parse(filter)).toMatchObject({
+      params: { cutoffHz: 800, order: 2, wet: 1 },
+      fadeMs: 120,
+    });
+    for (const change of [
+      { filterKind: 'all' },
+      { target: { kind: 'bus', purpose: 'ui-sound' } },
+      { params: { cutoffHz: 19 } },
+      { params: { cutoffHz: 800, order: 3 } },
+      { fadeMs: 30_001 },
+      { action: 'remove' },
+    ]) {
+      expect(sceneStepDataSchema.safeParse({ ...filter, ...change }).success).toBe(false);
+    }
+    expect(
+      sceneStepDataSchema.parse({ ...filter, action: 'remove', filterKind: 'all', params: null }),
+    ).toMatchObject({ action: 'remove', filterKind: 'all', params: null });
+    expect(
+      compileAudioFilterTarget({ kind: 'instance', instanceId: 'background-music' }),
+    ).toMatchObject({ instanceOwner: 'session' });
+    expect(compileAudioFilterTarget({ kind: 'instance', instanceId: 'radio' })).toMatchObject({
+      instanceOwner: 'declaring',
+    });
+  });
   it('admits a rollback barrier on runtime steps but not comments', () => {
     for (const type of ['show-text', 'wait', 'gameplay-effect-batch'] as const) {
       const step = defaultSceneStep(type);

@@ -61,7 +61,7 @@ cannot be Reviewed.
 
 The cue stream has distinct typed classes for ActiveText presentation tokens and semantic Dialogue
 cues. Semantic cues cover speaker Expression changes, Stage mutations, Media mutations, Character
-Gestures, Voice, Sound Effects, and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
+Gestures, Voice, Sound Effects, Audio Filters, and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
 Sound Effect cues carry semantic audio policy rather than mixer-channel state; Gesture and Camera
 cues carry explicit wait/skippable policy. Structured editor controls and markup source are two views
 over this same cue array; neither owns a parallel presentation blob.
@@ -73,6 +73,15 @@ the runtime text source and emits semantic cues separately as typed compiled rec
 semantic authoring tags never reach the runtime rich-text parser and cannot become a gameplay-command
 language. Malformed semantic markup is retained as an explicit invalid authoring cue so source edits
 round-trip losslessly and validation can report the exact problem.
+
+An `audio-filter` semantic cue has the same action, target, filter kind, parameters and fade
+as the [Scene Audio Filter Event](SCENE.md#audio-filter), but no declaring-owner selector.
+It is owned by the active Dialogue invocation and is applied at its authored reveal position
+before any later semantic cue. Removing or ending the Dialogue exposes the next active owner's
+filter (or dry audio). Filter changes never wait for ramp completion; their publication must
+be admitted before reveal can cross subsequent cues. Skip applies the desired state without
+an authored fade. The editor's structured Audio Filter controls and semantic markup share
+the same cue record.
 
 Stage mutations address one Stage Slot and use `update`, `show`, `hide`, or `clear`. `update` is
 sparse: omitted Character/Profile/Pose/Expression/Appearance/position/offset/scale fields preserve
