@@ -1344,9 +1344,9 @@ void certify(const std::filesystem::path& source)
     const auto clean_sync =
         command({{"action", "localization-sync"}, {"projectRoot", root}, {"dryRun", true}});
     require(clean_sync.value("ok", false) && !clean_sync.at("changed").get<bool>() &&
-                clean_sync.at("structuredMessageCount") == 941 &&
+                clean_sync.at("structuredMessageCount") == 942 &&
                 clean_sync.at("preservedMessageIds").size() == 9,
-            "Unchanged Feature Lab localization sync must retain every tracked ID and all 941 "
+            "Unchanged Feature Lab localization sync must retain every tracked ID and all 942 "
             "structured Messages.");
 
     const auto scene = fixture.root / "records/scenes/localized-story.yaml";

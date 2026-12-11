@@ -228,10 +228,10 @@
       "onClick": 9
     },
     "dialogues/DialogueEditor.tsx": {
-      "onChange": 53,
+      "onChange": 54,
       "onCheckedChange": 21,
-      "onClick": 29,
-      "onCommit": 4,
+      "onClick": 30,
+      "onCommit": 5,
       "onConnectBlocks": 1,
       "onMoveBlock": 1,
       "onSelectBlock": 1,
@@ -464,10 +464,10 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 68,
+      "onChange": 69,
       "onCheckedChange": 16,
       "onClick": 22,
-      "onCommit": 5,
+      "onCommit": 6,
       "onValueChange": 68
     },
     "scenes/SceneStageFields.tsx": {
@@ -581,6 +581,11 @@
       "onBlur": 3,
       "onChange": 6,
       "onValueChange": 1
+    },
+    "AudioFilterFields.tsx": {
+      "onChange": 1,
+      "onCommit": 1,
+      "onValueChange": 7
     },
     "SeenTrackingFields.tsx": {
       "onChange": 1,

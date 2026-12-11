@@ -49,6 +49,8 @@ export const AUTHORING_DEPENDENCY_ROLES = [
   'animation-video',
   'test-identity',
   'test-feature',
+  'test-seen-target',
+  'test-profile-declaration',
   'test-verb-bindings',
   'property-assignment',
   'localization-text',

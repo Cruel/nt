@@ -144,7 +144,7 @@ private:
     const auto frames = transition_frames(command, sample_rate);
     if (command.transition == AudioFilterTransition::Ramp &&
         (current.value() == 0.0F || target == 0.0F || current.target() == 0.0F))
-        return std::max(frames, ramp_frames(sample_rate, 12));
+        return (std::max)(frames, ramp_frames(sample_rate, 12));
     return frames;
 }
 
@@ -193,8 +193,8 @@ public:
         const float target_wet = command.enabled ? command.pass_wet() : 0.0F;
         const auto frames = transition_frames(command, m_sample_rate);
         if (command.enabled) {
-            const auto cutoff =
-                std::log(std::min(command.cutoff_hz(), static_cast<float>(m_sample_rate) * 0.49F));
+            const auto cutoff = std::log(
+                (std::min)(command.cutoff_hz(), static_cast<float>(m_sample_rate) * 0.49F));
             m_cutoff.set(cutoff, dry ? 0 : frames);
             m_order_mix.set(command.order_mix(),
                             dry || immediate ? 0 : ramp_frames(m_sample_rate, 12));
@@ -523,7 +523,7 @@ private:
     {
         auto& self = *static_cast<Node*>(node)->owner;
         const ma_uint32 frames = *output_frames;
-        const auto input_count = input ? std::min(*input_frames, frames) : 0;
+        const auto input_count = input ? (std::min)(*input_frames, frames) : 0;
         auto* samples = output[0];
         if (input_count != 0 && input[0] != samples)
             std::copy_n(input[0], static_cast<std::size_t>(input_count) * self.m_channels, samples);
