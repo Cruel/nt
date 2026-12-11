@@ -449,8 +449,16 @@ Voice and SoundEffect buses. Looping voices can lazily acquire the same chain be
 the bus filter output applies the user volume before reaching the master output. UiSound bypasses
 gameplay filters. Filter commands are handed off from the owner thread to the audio callback
 without allocating or waiting in that callback. The backend supports ramp, snap and reconstruct
-updates; reconstruction clears filter histories. Owner-scoped authoring and persistence of filter
-intent are separate runtime responsibilities.
+updates; reconstruction clears filter histories.
+
+Desired audio filter declarations are keyed by declaring presentation owner, qualified target, and
+filter kind. A target is either a gameplay bus or a desired instance identified by its own owner
+and instance ID. The effective declaration is selected among active owners in Dialogue, Scene,
+CurrentRoom, NamedRoom, Session order (innermost foreground frame within a kind). An absent
+instance retains its declarations without realizing DSP. Ending an owner removes its declarations;
+ending an instance alone does not. Save File V1 requires `presentation.desiredAudioFilters`, even
+when empty, and persists owner, target, filter kind and canonical parameters, not DSP state or
+fade progress. Loading remaps both owner identities and reconstructs the effective filters.
 
 For deterministic audio tests, the cooperative device-free backend can pump a bounded number of
 resource-manager jobs and render interleaved stereo floating-point PCM at 48 kHz. Paused reads

@@ -123,6 +123,7 @@ struct SavedPresentationRecords {
     std::vector<SavedMountedLayout> layouts;
     std::vector<SavedLayoutStateSlot> layout_state_slots;
     std::vector<SavedDesiredAudio> desired_audio;
+    std::vector<SavedDesiredAudioFilter> desired_audio_filters;
     std::optional<PresentedTextState> presented_text;
     std::optional<ActiveChoiceState> active_choice;
 };

@@ -484,9 +484,13 @@ public:
                               .transition = update.transition};
         if (update.parameters) {
             if (const auto* pass = std::get_if<AudioPassFilter>(&*update.parameters))
-                command.values = {pass->cutoff_hz, pass->wet, pass->order == 4 ? 1.0F : 0.0F, 0.0F};
+                command.values = {static_cast<float>(pass->cutoff_hz),
+                                  static_cast<float>(pass->wet), pass->order == 4 ? 1.0F : 0.0F,
+                                  0.0F};
             else if (const auto* reverb = std::get_if<AudioReverbFilter>(&*update.parameters))
-                command.values = {reverb->room_size, reverb->damping, reverb->wet, reverb->width};
+                command.values = {
+                    static_cast<float>(reverb->room_size), static_cast<float>(reverb->damping),
+                    static_cast<float>(reverb->wet), static_cast<float>(reverb->width)};
         }
         m_commands[static_cast<std::size_t>(update.kind)].publish(command);
         return true;

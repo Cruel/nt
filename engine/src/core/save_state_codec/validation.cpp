@@ -2678,6 +2678,31 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "Desired audio has an invalid owner, bus, Asset, volume, or fade policy.");
     }
 
+    std::set<std::tuple<SavedPresentationOwner, SavedAudioFilterTarget, AudioFilterKind>>
+        audio_filter_keys;
+    const auto valid_filter_owner = [&](const SavedPresentationOwner& owner) {
+        return !std::holds_alternative<SavedContinuousStagePresentationOwner>(owner) &&
+               valid_saved_owner(project, save, owner);
+    };
+    for (const auto& filter : save.desired_audio_filters) {
+        if (!audio_filter_keys.emplace(filter.owner, filter.target, filter.kind).second)
+            error("save_codec.duplicate_presentation_record",
+                  "Desired Audio Filter identity appears more than once.");
+        const bool valid_target = std::visit(
+            [&](const auto& target) {
+                using T = std::decay_t<decltype(target)>;
+                if constexpr (std::is_same_v<T, AudioFilterBusTarget>)
+                    return filterable_audio_purpose(target.purpose);
+                else
+                    return valid_filter_owner(target.instance_owner);
+            },
+            filter.target);
+        if (!valid_filter_owner(filter.owner) || !valid_target ||
+            !valid_audio_filter_parameters(filter.kind, filter.params))
+            error("save_codec.invalid_presentation_record",
+                  "Desired Audio Filter has an invalid owner, target, kind, or parameters.");
+    }
+
     if (!valid_presented_text(project, save, save.presented_text))
         error("save_codec.invalid_presentation_record",
               "Presented text has a stale speaker or invalid markup mode.");

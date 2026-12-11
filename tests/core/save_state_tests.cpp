@@ -1126,6 +1126,94 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     CHECK(music->fade_out == std::chrono::milliseconds{250});
 }
 
+TEST_CASE("Audio Filter save V1 preserves declaring and target owners and rejects retired shapes")
+{
+    const auto project = load_fixture("scene-program.json");
+    auto state = make_state(project);
+    const PresentationOwner session = state.session_presentation_owner();
+    const auto scene = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner scene_owner = ScenePresentationOwner{scene.frame_id, scene.scene};
+    const auto radio = id<DesiredAudioInstanceId>("radio");
+    const AudioFilterTarget target = AudioFilterInstanceTarget{session, radio};
+    const AudioFilterTarget bus = AudioFilterBusTarget{compiled::AudioPurpose::Voice};
+    auto empty = make_save_state(project, state);
+    REQUIRE(empty);
+    auto empty_wire = encode_save_state(project, empty.value());
+    REQUIRE(empty_wire);
+    CHECK(empty_wire.value()["presentation"]["desiredAudioFilters"] == nlohmann::json::array());
+
+    REQUIRE(state.upsert_desired_audio_filter(
+        project, {session, target, AudioFilterKind::LowPass, AudioPassFilter{1600.0, 2, 0.8}}));
+    REQUIRE(state.upsert_desired_audio_filter(
+        project, {scene_owner, target, AudioFilterKind::LowPass, AudioPassFilter{240.0, 4, 0.9}}));
+    REQUIRE(state.upsert_desired_audio_filter(project, {scene_owner, bus, AudioFilterKind::Reverb,
+                                                        AudioReverbFilter{0.6, 0.2, 0.4, 0.7}}));
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    const auto& rows = encoded.value()["presentation"]["desiredAudioFilters"];
+    REQUIRE(rows.size() == 3);
+    for (const auto& row : rows) {
+        CHECK(row.size() == 4);
+        CHECK(row.contains("owner"));
+        CHECK(row.contains("target"));
+        CHECK(row.contains("filterKind"));
+        CHECK(row.contains("params"));
+        CHECK_FALSE(row.contains("fadeMs"));
+    }
+    CHECK(encoded.value()["metadata"]["saveContract"] ==
+          empty_wire.value()["metadata"]["saveContract"]);
+    auto decoded = decode_save_state(project, encoded.value(), "audio-filter-save.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    auto& restored_state = restored.value();
+    const PresentationOwner restored_session = restored_state.session_presentation_owner();
+    const auto restored_scene = std::get<SceneFrame>(restored_state.flow_stack().back());
+    const PresentationOwner restored_owner =
+        ScenePresentationOwner{restored_scene.frame_id, restored_scene.scene};
+    const AudioFilterTarget restored_target = AudioFilterInstanceTarget{restored_session, radio};
+    REQUIRE(restored_state.desired_audio_filters().size() == 3);
+    CHECK(restored_state.effective_audio_filter(restored_target, AudioFilterKind::LowPass) ==
+          nullptr);
+    REQUIRE(restored_state.upsert_desired_audio(
+        project,
+        {.instance = radio, .owner = restored_session, .asset = id<AssetId>("audio-voice")}));
+    const auto* effective =
+        restored_state.effective_audio_filter(restored_target, AudioFilterKind::LowPass);
+    REQUIRE(effective);
+    CHECK(effective->owner == restored_owner);
+    CHECK(effective->params == AudioFilterParameters{AudioPassFilter{240.0, 4, 0.9}});
+    restored_state.remove_presentation_owned_by(restored_owner);
+    effective = restored_state.effective_audio_filter(restored_target, AudioFilterKind::LowPass);
+    REQUIRE(effective);
+    CHECK(effective->params == AudioFilterParameters{AudioPassFilter{1600.0, 2, 0.8}});
+
+    auto malformed = encoded.value();
+    malformed["presentation"].erase("desiredAudioFilters");
+    CHECK_FALSE(decode_save_state_wire(malformed, "missing-audio-filters.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"] = nullptr;
+    CHECK_FALSE(decode_save_state_wire(malformed, "null-audio-filters.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["filterKind"] = "all";
+    CHECK_FALSE(decode_save_state_wire(malformed, "all-audio-filters.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["target"] = {{"kind", "bus"},
+                                                                     {"purpose", "ui-sound"}};
+    CHECK_FALSE(decode_save_state_wire(malformed, "ui-audio-filter.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["params"]["wet"] = 2.0;
+    CHECK_FALSE(decode_save_state_wire(malformed, "invalid-audio-filter-params.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["fadeMs"] = 10;
+    CHECK_FALSE(decode_save_state_wire(malformed, "retired-audio-filter-shape.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"].push_back(rows[0]);
+    CHECK_FALSE(decode_save_state(project, malformed, "duplicate-audio-filter.json"));
+}
+
 TEST_CASE("actor idle selection persists while loop phase remains backend local")
 {
     const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {

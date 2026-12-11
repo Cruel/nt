@@ -151,6 +151,8 @@ struct RuntimePresentationSnapshot {
     PresentationTextAndChoice text_and_choice;
     std::vector<PresentationOwner> active_audio_owners;
     std::vector<PresentationDesiredAudio> desired_audio;
+    std::vector<DesiredAudioFilter> desired_audio_filters;
+    std::vector<DesiredAudioFilter> effective_audio_filters;
     std::vector<PresentationHotspot> hotspots;
     // Candidate Stage structure travels with the same presentation revision
     // through mandatory asset readiness, predecessor retention and host admission.

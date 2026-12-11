@@ -182,6 +182,7 @@ protected:
     std::vector<LayoutStateSlot> m_layout_state_slots;
     std::uint64_t m_next_layout_mount_occurrence = 1;
     std::vector<DesiredAudioInstance> m_desired_audio;
+    std::vector<DesiredAudioFilter> m_desired_audio_filters;
     std::optional<PresentedTextState> m_presented_text;
     std::optional<ActiveChoiceState> m_active_choice;
 };
@@ -593,6 +594,24 @@ public:
     remove_desired_audio(const DesiredAudioInstanceId& instance, const PresentationOwner& owner);
     [[nodiscard]] Result<void, Diagnostics>
     remove_desired_audio_purpose(compiled::AudioPurpose purpose, const PresentationOwner& owner);
+    [[nodiscard]] const std::vector<DesiredAudioFilter>& desired_audio_filters() const noexcept
+    {
+        return m_desired_audio_filters;
+    }
+    [[nodiscard]] const DesiredAudioFilter*
+    desired_audio_filter(const PresentationOwner& owner, const AudioFilterTarget& target,
+                         AudioFilterKind kind) const noexcept;
+    [[nodiscard]] const DesiredAudioFilter*
+    effective_audio_filter(const AudioFilterTarget& target, AudioFilterKind kind) const noexcept;
+    [[nodiscard]] Result<void, Diagnostics>
+    upsert_desired_audio_filter(const CompiledProject& project, DesiredAudioFilter value);
+    [[nodiscard]] Result<void, Diagnostics>
+    remove_desired_audio_filter(const CompiledProject& project, const PresentationOwner& owner,
+                                const AudioFilterTarget& target,
+                                std::optional<AudioFilterKind> kind);
+    [[nodiscard]] Result<void, Diagnostics>
+    validate_audio_filter_target(const CompiledProject& project, const PresentationOwner& owner,
+                                 const AudioFilterTarget& target) const;
     [[nodiscard]] Result<double, Diagnostics>
     resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
                       double fixed_pan,

@@ -636,6 +636,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
     state->m_mounted_layouts.clear();
     state->m_layout_state_slots.clear();
     state->m_desired_audio.clear();
+    state->m_desired_audio_filters.clear();
     state->m_presented_text = save.presented_text;
     state->m_active_choice = save.active_choice;
 
@@ -926,6 +927,29 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
                                           saved.pause_policy, saved.asset, saved.gain, saved.pan,
                                           saved.pan_source, saved.fade_in, saved.fade_out,
                                           saved.replacement_key});
+        if (!restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
+    for (const auto& saved : save.desired_audio_filters) {
+        auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        std::optional<AudioFilterTarget> target;
+        if (const auto* bus = std::get_if<AudioFilterBusTarget>(&saved.target)) {
+            target = *bus;
+        } else if (const auto* instance =
+                       std::get_if<SavedAudioFilterInstanceTarget>(&saved.target)) {
+            auto instance_owner =
+                restore_presentation_owner(instance->instance_owner, frame_ids, *state);
+            if (!instance_owner)
+                return Result<SessionState, Diagnostics>::failure(instance_owner.error());
+            target = AudioFilterInstanceTarget{*instance_owner.value_if(), instance->instance_id};
+        }
+        if (!target)
+            return Result<SessionState, Diagnostics>::failure(restore_error(
+                "save_restore.invalid_audio_filter_target", "Audio Filter target is invalid"));
+        auto restored = state->upsert_desired_audio_filter(
+            project, {*owner.value_if(), std::move(*target), saved.kind, saved.params});
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }

@@ -395,6 +395,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .mounted_layouts = {},
         .layout_state_slots = {},
         .desired_audio = {},
+        .desired_audio_filters = {},
         .presented_text = session.m_presented_text,
         .active_choice = session.m_active_choice,
         .mode = session.m_mode,
@@ -643,6 +644,39 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                 audio.gain, audio.pan, audio.pan_source, audio.fade_in, audio.fade_out,
                 audio.replacement_key});
     }
+    for (const auto& filter : session.m_desired_audio_filters) {
+        auto owner = save_presentation_owner(session, frame_ids, filter.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (!*owner.value_if())
+            return Result<SaveState, Diagnostics>::failure(
+                {{.code = "save.invalid_audio_filter_owner",
+                  .message = "Audio Filter owner cannot be persisted"}});
+        std::optional<SavedAudioFilterTarget> target;
+        if (const auto* bus = std::get_if<AudioFilterBusTarget>(&filter.target)) {
+            target = *bus;
+        } else if (const auto* instance = std::get_if<AudioFilterInstanceTarget>(&filter.target)) {
+            auto instance_owner =
+                save_presentation_owner(session, frame_ids, instance->instance_owner);
+            if (!instance_owner)
+                return Result<SaveState, Diagnostics>::failure(instance_owner.error());
+            if (!*instance_owner.value_if())
+                return Result<SaveState, Diagnostics>::failure(
+                    {{.code = "save.invalid_audio_filter_owner",
+                      .message = "Audio Filter target owner cannot be persisted"}});
+            target =
+                SavedAudioFilterInstanceTarget{**instance_owner.value_if(), instance->instance_id};
+        }
+        if (!target)
+            return Result<SaveState, Diagnostics>::failure(
+                {{.code = "save.invalid_audio_filter_target",
+                  .message = "Audio Filter target is invalid"}});
+        save.desired_audio_filters.push_back(
+            {**owner.value_if(), std::move(*target), filter.kind, filter.params});
+    }
+    std::ranges::sort(save.desired_audio_filters, [](const auto& a, const auto& b) {
+        return std::tie(a.owner, a.target, a.kind) < std::tie(b.owner, b.target, b.kind);
+    });
 
     auto foreground_blocker = save_blocker(frame_ids, session.m_blocker);
     if (!foreground_blocker)

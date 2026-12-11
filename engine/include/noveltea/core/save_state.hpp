@@ -436,6 +436,22 @@ struct SavedDesiredAudio {
     std::optional<DesiredAudioReplacementKey> replacement_key;
 };
 
+struct SavedAudioFilterInstanceTarget {
+    SavedPresentationOwner instance_owner;
+    DesiredAudioInstanceId instance_id;
+    auto operator<=>(const SavedAudioFilterInstanceTarget&) const = default;
+};
+
+using SavedAudioFilterTarget = std::variant<AudioFilterBusTarget, SavedAudioFilterInstanceTarget>;
+
+struct SavedDesiredAudioFilter {
+    SavedPresentationOwner owner;
+    SavedAudioFilterTarget target;
+    AudioFilterKind kind;
+    AudioFilterParameters params;
+    bool operator==(const SavedDesiredAudioFilter&) const = default;
+};
+
 struct SaveState {
     SaveStateMetadata metadata;
     std::chrono::milliseconds play_time{0};
@@ -467,6 +483,7 @@ struct SaveState {
     std::vector<SavedMountedLayout> mounted_layouts;
     std::vector<SavedLayoutStateSlot> layout_state_slots;
     std::vector<SavedDesiredAudio> desired_audio;
+    std::vector<SavedDesiredAudioFilter> desired_audio_filters;
     std::optional<PresentedTextState> presented_text;
     std::optional<ActiveChoiceState> active_choice;
     RuntimeMode mode;

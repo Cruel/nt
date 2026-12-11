@@ -2,6 +2,7 @@
 
 #include "noveltea/core/message_realization.hpp"
 
+#include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
@@ -526,6 +527,32 @@ struct DesiredAudioInstance {
     std::chrono::milliseconds fade_out{0};
     std::optional<DesiredAudioReplacementKey> replacement_key;
     bool operator==(const DesiredAudioInstance&) const = default;
+};
+
+struct AudioFilterBusTarget {
+    compiled::AudioPurpose purpose;
+    auto operator<=>(const AudioFilterBusTarget&) const = default;
+};
+
+struct AudioFilterInstanceTarget {
+    PresentationOwner instance_owner;
+    DesiredAudioInstanceId instance_id;
+    auto operator<=>(const AudioFilterInstanceTarget&) const = default;
+};
+
+using AudioFilterTarget = std::variant<AudioFilterBusTarget, AudioFilterInstanceTarget>;
+
+[[nodiscard]] inline bool filterable_audio_purpose(compiled::AudioPurpose purpose) noexcept
+{
+    return purpose <= compiled::AudioPurpose::SoundEffect;
+}
+
+struct DesiredAudioFilter {
+    PresentationOwner owner;
+    AudioFilterTarget target;
+    AudioFilterKind kind;
+    AudioFilterParameters params;
+    bool operator==(const DesiredAudioFilter&) const = default;
 };
 
 // A committed drop is independent of the Drop Surface node's subsequent motion.
