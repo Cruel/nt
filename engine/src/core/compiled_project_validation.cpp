@@ -285,6 +285,30 @@ private:
                                            .json_pointer = std::move(path)});
     }
 
+    void validate_audio_filter(const AudioFilterMutation& filter, const std::string& path)
+    {
+        bool valid = filter.fade_ms <= 30'000 &&
+                     (!filter.kind || *filter.kind <= AudioFilterKind::Reverb) &&
+                     (!filter.params ||
+                      (filter.kind && valid_audio_filter_parameters(*filter.kind, *filter.params)));
+        if (const auto* bus = std::get_if<AudioFilterBusSelector>(&filter.target)) {
+            valid =
+                valid &&
+                (bus->purpose == AudioPurpose::Music || bus->purpose == AudioPurpose::Ambience ||
+                 bus->purpose == AudioPurpose::Voice || bus->purpose == AudioPurpose::SoundEffect);
+        } else {
+            const auto& instance = std::get<AudioFilterInstanceSelector>(filter.target);
+            valid =
+                valid && valid_strong_id(instance.instance_id, StrongIdSyntax::KebabCase) &&
+                instance.owner <= AudioFilterOwnerSelector::Room &&
+                (instance.room.has_value() == (instance.owner == AudioFilterOwnerSelector::Room));
+            if (instance.room)
+                require(m_rooms, *instance.room, "room", path + "/target/instanceRoom");
+        }
+        if (!valid)
+            error("compiled_project.invalid_audio_filter", "Invalid Audio Filter mutation.", path);
+    }
+
     static std::string item(std::string_view collection, std::size_t index)
     {
         return std::string(collection) + "/" + std::to_string(index);
@@ -4858,11 +4882,7 @@ private:
                                         instruction_path + "/speaker");
                             validate_text(instruction.text, instruction_path + "/text");
                         } else if constexpr (std::is_same_v<T, AudioFilterInstruction>) {
-                            if (const auto* target = std::get_if<AudioFilterInstanceSelector>(
-                                    &instruction.filter.target);
-                                target && target->room)
-                                require(m_rooms, *target->room, "room",
-                                        instruction_path + "/target/instanceRoom");
+                            validate_audio_filter(instruction.filter, instruction_path);
                         } else if constexpr (std::is_same_v<T, AudioCueInstruction>) {
                             const bool playing = instruction.action == AudioAction::Play ||
                                                  instruction.action == AudioAction::FadeIn;
@@ -5962,14 +5982,8 @@ private:
                                                         } else if constexpr (
                                                             std::is_same_v<
                                                                 C, DialogueAudioFilterCue>) {
-                                                            if (const auto* target = std::get_if<
-                                                                    AudioFilterInstanceSelector>(
-                                                                    &cue.filter.target);
-                                                                target && target->room)
-                                                                require(m_rooms, *target->room,
-                                                                        "room",
-                                                                        cue_path +
-                                                                            "/target/instanceRoom");
+                                                            validate_audio_filter(cue.filter,
+                                                                                  cue_path);
                                                         } else if constexpr (
                                                             std::is_same_v<C, DialogueCameraCue>) {
                                                             std::visit(

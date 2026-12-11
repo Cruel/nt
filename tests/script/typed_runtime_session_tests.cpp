@@ -8296,6 +8296,7 @@ TEST_CASE("runtime Lua Audio Filter mutations and queries preserve owner scope a
         local stored = audio.filter_state('radio', nil, {scope='owner'})
         assert(stored['high-pass'].cutoff_hz == 150 and stored['high-pass'].order == 4)
         assert(audio.set_loop('radio', 'audio-voice', 'ambience'))
+        assert(audio.set_filter(music, {kind='low-pass', cutoff_hz=600}))
         assert(audio.set_filter(music, {kind='low-pass', cutoff_hz=300, wet=0.7}, {fade_ms=180}))
     )",
                                 "audio-filter-query"));

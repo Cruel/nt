@@ -2313,7 +2313,10 @@ void SessionState::record_audio_filter_transition(const AudioFilterTarget& targe
             before = previous->from;
         m_audio_filter_transitions.erase(previous);
     }
-    if (fade_ms && before != after)
+    // A zero-duration intermediate mutation may share the publication with
+    // a later authored fade. Retain the original effective predecessor even
+    // when this individual mutation did not request a ramp.
+    if (before != after)
         m_audio_filter_transitions.push_back({target, kind, std::move(before), after, fade_ms});
 }
 

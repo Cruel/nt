@@ -220,7 +220,7 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::guard), Condition>);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::priority), std::int64_t>);
     STATIC_REQUIRE(std::variant_size_v<compiled::SubjectSelector> == 7);
-    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 32);
+    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 33);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 5);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueBlock> == 3);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueEdge> == 2);
@@ -294,6 +294,8 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
                                   compiled::UnmountStageInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<31, compiled::SceneInstruction>,
                                   compiled::RunStageActivityInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<32, compiled::SceneInstruction>,
+                                  compiled::AudioFilterInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<0, compiled::DialogueSegment>,
                                   compiled::DialogueLineSegment>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<1, compiled::DialogueSegment>,
@@ -757,6 +759,49 @@ TEST_CASE("compiled project construction rejects structurally invalid public inp
     });
     REQUIRE_FALSE(invalid_global);
     CHECK(invalid_global.error().front().code == "domain.invalid_property_definition");
+}
+
+TEST_CASE("compiled project rejects invalid typed Audio Filter targets")
+{
+    auto input = project_input();
+    const auto step = id<SceneStepId>("filter");
+    input.scenes.push_back(compiled::SceneDefinition{
+        .identity = {id<SceneId>("filter-scene")},
+        .display_name = "Filter",
+        .stage = compiled::InheritedSceneStage{},
+        .inputs = {},
+        .outcomes = {},
+        .program = {{compiled::AudioFilterInstruction{
+                        .id = step,
+                        .condition = std::nullopt,
+                        .owner = compiled::ScenePresentationOwner::Invocation,
+                        .filter = {compiled::AudioFilterBusSelector{compiled::AudioPurpose::Music},
+                                   AudioFilterKind::LowPass, AudioPassFilter{}, 0}}},
+                    {{step, {}, {}, false}}},
+        .terminal = compiled::ReturnSceneTerminal{std::nullopt}});
+    REQUIRE(CompiledProject::create(input));
+    auto& filter = std::get<compiled::AudioFilterInstruction>(
+                       input.scenes.front().program.instructions.front())
+                       .filter;
+    SECTION("UI bus")
+    {
+        filter.target = compiled::AudioFilterBusSelector{compiled::AudioPurpose::UiSound};
+    }
+    SECTION("missing named Room")
+    {
+        filter.target = compiled::AudioFilterInstanceSelector{
+            "radio", compiled::AudioFilterOwnerSelector::Room, std::nullopt};
+    }
+    SECTION("invalid instance ID")
+    {
+        filter.target = compiled::AudioFilterInstanceSelector{
+            "Bad ID", compiled::AudioFilterOwnerSelector::Session, std::nullopt};
+    }
+    auto rejected = CompiledProject::create(std::move(input));
+    REQUIRE_FALSE(rejected);
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "compiled_project.invalid_audio_filter";
+    }));
 }
 
 TEST_CASE("compiled project construction rejects duplicate and invalid Trait attachments")
