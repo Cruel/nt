@@ -114,12 +114,13 @@ list(REMOVE_ITEM NOVELTEA_ENGINE_FILES
 add_library(noveltea_engine STATIC ${NOVELTEA_ENGINE_FILES})
 noveltea_configure_internal_module(noveltea_engine)
 if(MSVC)
-    # Focused preview, Engine, and editor runtime protocol exceed the
+    # Focused preview, GameHost, Engine, and editor runtime protocol exceed the
     # standard COFF object section count in Debug and Release.
     set_property(SOURCE
         src/engine.cpp
         src/core/editor_runtime_protocol.cpp
         src/host/focused_preview_presenter.cpp
+        src/host/game_host.cpp
         APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 endif()
 target_link_libraries(noveltea_engine PRIVATE noveltea_xxhash)
