@@ -11,6 +11,7 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "fake_script_source.hpp"
 #include "runtime_test_services.hpp"
+#include "../support/phase5a_rollback_fixture.hpp"
 
 #include <fstream>
 #include <algorithm>
@@ -8714,99 +8715,7 @@ TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal po
 TEST_CASE("Repeated Dialogue visits and completed Activity share a non-rewinding Profile timeline",
           "[phase5a][rollback]")
 {
-    using Json = nlohmann::json;
-    Fixture fixture("dialogue-program.json", {}, [](Json& document) {
-        document["flowPrediction"] = nullptr;
-        document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
-        document["profileProperties"] = Json::parse(R"({
-            "visits":{"type":"integer","nullable":false,"hasDefault":true,"defaultValue":0}
-        })");
-        document["resources"]["scripts"].push_back(
-            {{"id", "activity-controller"},
-             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
-        document["stages"].push_back(Json::parse(R"({
-          "id":"activity","space":"world-3d","nodes":[
-            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
-            {"id":"controller","controller":{"script":{"kind":"script","id":"activity-controller"},
-              "activityContract":{"inputs":{"count":{"type":"integer"}},
-              "outcomes":{"done":{"payload":{"type":"integer"}}},"allowCancel":true}}}
-          ]
-        })"));
-        auto& dialogues = document["definitions"]["dialogues"];
-        auto found =
-            std::ranges::find_if(dialogues, [](const auto& item) { return item["id"] == "intro"; });
-        REQUIRE(found != dialogues.end());
-        auto& dialogue = *found;
-        auto line = dialogue["program"]["blocks"][0]["segments"][0];
-        line["id"] = "repeat";
-        line["showOnce"] = false;
-        line["autosaveSafePoint"] = false;
-        line["effects"] = Json::array();
-        line["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Repeat"}}}};
-        auto done = line;
-        done["id"] = "done";
-        done["text"]["source"]["text"] = "Done";
-        dialogue["program"] = {
-            {"entryBlockId", "start"},
-            {"blocks",
-             Json::array(
-                 {{{"id", "start"},
-                   {"kind", "sequence"},
-                   {"defaultSpeaker", nullptr},
-                   {"segments", Json::array({line})}},
-                  {{"id", "choice"}, {"kind", "choice"}},
-                  {{"id", "finish"},
-                   {"kind", "sequence"},
-                   {"defaultSpeaker", nullptr},
-                   {"segments", Json::array({{{"id", "child"},
-                                              {"kind", "call-scene"},
-                                              {"scene", {{"kind", "scene"}, {"id", "opening"}}},
-                                              {"inputs", Json::array()},
-                                              {"uiPolicy", "conceal"}},
-                                             done})}}})},
-            {"edges", Json::array({{{"id", "next"},
-                                    {"kind", "next"},
-                                    {"fromBlockId", "start"},
-                                    {"toBlockId", "choice"}}})}};
-        for (const auto* edge : {"again", "finish"}) {
-            dialogue["program"]["edges"].push_back(
-                {{"id", edge},
-                 {"kind", "choice"},
-                 {"fromBlockId", "choice"},
-                 {"toBlockId", std::string_view(edge) == "again" ? "start" : "finish"},
-                 {"autosaveSafePoint", false},
-                 {"condition", {{"kind", "always"}}},
-                 {"logged", false},
-                 {"label", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", edge}}}}},
-                 {"effects",
-                  Json::array(
-                      {{{"id", "progress"},
-                        {"kind", "run-lua"},
-                        {"source",
-                         "assert(Game.profile.set('visits', Game.profile.get('visits') + 1)); "
-                         "assert(Game.profile.unlock('ending'))"}}})}});
-        }
-        dialogue["completion"] = {{"kind", "end"}};
-        auto& opening = document["definitions"]["scenes"][0];
-        REQUIRE(opening["id"] == "opening");
-        opening["program"]["events"] = scene_events(
-            Json::array({set_global_property_instruction("before", "count", 7),
-                         Json::parse(R"({
-              "id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
-              "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
-              "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
-              "onCancel":"finished","onFault":"finished"
-            })"),
-                         {{"id", "finished"},
-                          {"kind", "show-text"},
-                          {"text",
-                           {{"markup", "plain"},
-                            {"source", {{"kind", "inline"}, {"text", "Activity completed"}}}}},
-                          {"speaker", nullptr},
-                          {"autosaveSafePoint", false},
-                          {"wait", "input"}}}));
-        opening["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
-    });
+    Fixture fixture("dialogue-program.json", {}, test_support::prepare_phase5a_rollback_fixture);
     const auto visits = core::ProfilePropertyId::create("visits").value();
     const auto ending = core::UnlockId::create("ending").value();
     const auto count = core::PropertyId::create("count").value();

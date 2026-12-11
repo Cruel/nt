@@ -5,6 +5,7 @@
 #include "core/editor_asset_profiler_service.hpp"
 #endif
 #include "noveltea/assets/asset_residency.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/boundary/running_game_loader.hpp"
@@ -18,6 +19,7 @@
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
+#include "support/phase5a_rollback_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -55,24 +57,78 @@ public:
     {
         return core::DiagnosticResult<void>::success();
     }
-    void shutdown() override {}
+    void shutdown() override { active.clear(); }
     std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
     create_audio_preparation_task(const assets::AssetManager&,
-                                  const assets::AudioAssetRequest&) override
+                                  const assets::AudioAssetRequest& request) override
     {
-        return {};
+        class Task final : public assets::AssetPreparationTask<assets::AudioAsset> {
+        public:
+            Task(RecordingBusAudioBackend& backend, assets::AudioAssetRequest request)
+                : backend(backend), request(std::move(request))
+            {
+            }
+            assets::ResidencyCost estimated_cost_on_owner() const noexcept override
+            {
+                return {.audio_bytes = 1};
+            }
+            jobs::JobStepOutcome step(jobs::JobContext& context) noexcept override
+            {
+                ready = !context.cancellation_requested();
+                return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
+            }
+            core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>
+            finalize_on_owner() noexcept override
+            {
+                using Result =
+                    core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>;
+                if (!ready)
+                    return Result::failure({{.code = "test.audio_canceled",
+                                             .message = "Test audio preparation canceled"}});
+                const AudioClipHandle clip{backend.next_clip++};
+                backend.clips.emplace(clip.id, request);
+                return Result::success({.asset = {.clip = clip,
+                                                  .path = request.path,
+                                                  .mode = request.mode,
+                                                  .kind = request.kind},
+                                        .cost = {.audio_bytes = 1},
+                                        .destroy_on_owner = {}});
+            }
+
+        private:
+            RecordingBusAudioBackend& backend;
+            assets::AudioAssetRequest request;
+            bool ready = false;
+        };
+        return std::make_unique<Task>(*this, request);
     }
-    AudioVoiceHandle play(AudioClipHandle, const AudioPlaybackDesc&) override { return {}; }
-    void stop(AudioVoiceHandle) override {}
+    AudioVoiceHandle play(AudioClipHandle clip, const AudioPlaybackDesc& desc) override
+    {
+        const auto found = clips.find(clip.id);
+        if (found == clips.end())
+            return {};
+        const AudioVoiceHandle voice{next_voice++};
+        active.insert(voice.id);
+        played.emplace_back(voice, found->second);
+        buses.emplace_back(desc.bus);
+        return voice;
+    }
+    void stop(AudioVoiceHandle voice) override { active.erase(voice.id); }
     void set_volume(AudioVoiceHandle, float) override {}
     void set_bus_volume(AudioBus bus, float volume) override { volumes[bus] = volume; }
     void pause() override {}
     void resume() override {}
-    bool voice_active(AudioVoiceHandle) const override { return false; }
+    bool voice_active(AudioVoiceHandle voice) const override { return active.contains(voice.id); }
     AudioBackendStats stats() const override { return {}; }
     void collect_finished_voices() override {}
 
     std::map<AudioBus, float> volumes;
+    std::uint32_t next_clip = 1;
+    std::uint32_t next_voice = 1;
+    std::map<std::uint32_t, assets::AudioAssetRequest> clips;
+    std::set<std::uint32_t> active;
+    std::vector<std::pair<AudioVoiceHandle, assets::AudioAssetRequest>> played;
+    std::vector<AudioBus> buses;
 };
 
 class FakeScriptInvocationPort final : public runtime::ScriptInvocationPort {
@@ -1388,6 +1444,254 @@ TEST_CASE("GameHost VN Auto and Skip preserve Rollforward until accepted Continu
         CHECK(line() == "line");
     }
     host.shutdown();
+}
+
+TEST_CASE("GameHost active Voice remains occurrence-bound across player replacements",
+          "[phase5a][input][voice-locale]")
+{
+    using namespace std::chrono_literals;
+    using Json = nlohmann::json;
+    const bool explicit_source = GENERATE(false, true);
+    CAPTURE(explicit_source);
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    project["localization"]["audioLocales"] = {"ja"};
+    project["resources"]["assets"] = Json::array(
+        {{{"id", "voice"},
+          {"kind", "audio"},
+          {"path", "assets/voice.ogg"},
+          {"aliases", Json::array()},
+          {"localized", Json::array({{{"locale", "es"},
+                                      {"state", "variant"},
+                                      {"asset", {{"kind", "asset"}, {"id", "voice-es"}}}}})}},
+         {{"id", "voice-es"},
+          {"kind", "audio"},
+          {"path", "assets/voice-es.ogg"},
+          {"aliases", Json::array()}},
+         {{"id", "other"},
+          {"kind", "audio"},
+          {"path", "assets/other.ogg"},
+          {"aliases", Json::array()},
+          {"localized", Json::array({{{"locale", "ja"},
+                                      {"state", "variant"},
+                                      {"asset", {{"kind", "asset"}, {"id", "other-ja"}}}}})}},
+         {{"id", "other-ja"},
+          {"kind", "audio"},
+          {"path", "assets/other-ja.ogg"},
+          {"aliases", Json::array()}}});
+    if (explicit_source)
+        project["resources"]["assets"][0]["localized"].push_back(
+            {{"locale", "ja"}, {"state", "source"}});
+    auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
+    const Json cue = {{"id", "voice"},
+                      {"kind", "voice"},
+                      {"position", {{"offset", 0}, {"order", 0}}},
+                      {"asset", {{"kind", "asset"}, {"id", "voice"}}},
+                      {"pausePolicy", "gameplay"},
+                      {"gain", 1.0},
+                      {"pan", 0.0},
+                      {"waitForCompletion", false},
+                      {"skipBehavior", "stop"}};
+    segments[0]["cues"] = Json::array({cue});
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            if (entry.contains("dialogueCues"))
+                entry["dialogueCues"] =
+                    Json::array({{{"id", "voice"}, {"position", {{"offset", 0}, {"order", 0}}}}});
+    auto next = segments[0];
+    next["id"] = "second";
+    next["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Second"}}}};
+    next["cues"][0]["id"] = "second-voice";
+    segments.push_back(next);
+    next["id"] = "third";
+    next["text"]["source"]["text"] = "Third";
+    next["cues"][0]["id"] = "third-voice";
+    segments.push_back(next);
+    const auto encoded = project.dump();
+    fixture.project_assets().add("voice.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                                 "phase5a-active-voice");
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(fixture.assets()));
+    fixture.assets().bind_audio_loader(&audio);
+    assets::MandatoryPublicationScope leases(fixture.assets(),
+                                             assets::AssetLeaseLookupScope::Runtime);
+    std::vector<assets::StructuredAssetRequestDescriptor> requests;
+    for (const auto* path : {"project:/assets/voice.ogg", "project:/assets/voice-es.ogg"}) {
+        assets::AudioAssetRequest request{
+            .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Voice};
+        requests.push_back({.request = request,
+                            .cache_key = assets::make_audio_cache_key(
+                                request, fixture.assets().source_generation_on_owner())});
+    }
+    assets::MandatoryAssetRequestGroup group(fixture.assets(), std::move(requests));
+    REQUIRE(fixture.run_asset_jobs_until_idle());
+    group.poll_on_owner();
+    auto ready = group.take_ready_leases_on_owner();
+    REQUIRE(ready);
+    auto transaction = leases.begin_transaction_on_owner(
+        std::move(*ready), fixture.assets().source_generation_on_owner());
+    REQUIRE(transaction.commit_on_owner(false));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    auto loaded = host.load_compiled_project({.logical_path = "project:/voice.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false},
+                                             {});
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded);
+    const auto other = core::PlayerProfileId::create("other").value();
+    REQUIRE(
+        host.apply_confirmed_profile_command(core::CreateProfileShellCommand{other, "Other"}, {}));
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.auto_advance_delay_ms = 500;
+    preferences.auto_wait_for_voice = true;
+    const auto set_preferences = [&] {
+        REQUIRE(host.persist_runtime_user_settings(
+            host.runtime_user_settings().with_preferences(preferences).value()));
+    };
+    set_preferences();
+    const auto tick = [&](std::chrono::microseconds delta = 0ms) {
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        host.poll_runtime_presentation();
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(fixture.run_asset_jobs_until_idle());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{}).accepted());
+    };
+    const auto line = [&] {
+        REQUIRE(host.runtime_publication());
+        REQUIRE(host.runtime_publication()->gameplay_ui.dialogue);
+        REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->segment);
+        return host.runtime_publication()->gameplay_ui.dialogue->segment->text();
+    };
+    const auto live_voice = [&](std::string_view path) {
+        REQUIRE(host.vn_playback_frame().voice_pending);
+        REQUIRE_FALSE(recorded->played.empty());
+        CHECK(recorded->played.back().second.path == path);
+        CHECK(recorded->buses.back() == AudioBus::Voice);
+        const auto voice = recorded->played.back().first;
+        REQUIRE(recorded->voice_active(voice));
+        return voice;
+    };
+    tick(250ms);
+    tick();
+    REQUIRE(line() == "line");
+    const auto first_voice = live_voice("project:/assets/voice.ogg");
+    ui.toggle_auto_advance();
+    tick(1s);
+    CHECK(line() == "line");
+    const auto first_occurrence = host.vn_playback_frame().line;
+    preferences.voice_locale = "ja";
+    set_preferences();
+    tick(1s);
+    CHECK(host.vn_playback_frame().line == first_occurrence);
+    CHECK(live_voice("project:/assets/voice.ogg") == first_voice);
+    CHECK(recorded->played.size() == 1);
+    REQUIRE(host.commit_runtime_locale("es").accepted());
+    REQUIRE(host.reconcile_committed_locale_cues().accepted());
+    CHECK(host.vn_playback_frame().line != first_occurrence);
+    tick(1s);
+    CHECK(line() == "line");
+    CHECK(live_voice("project:/assets/voice.ogg") == first_voice);
+    recorded->stop(first_voice);
+    tick(1ms);
+    CHECK(line() == "line");
+    const auto save_slot = core::TypedSaveSlotId::quicksave();
+    REQUIRE(host.running_game()->session().checkpoint_service().readiness().can_capture());
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{save_slot}).accepted());
+    tick(499ms);
+    CHECK(line() == "line");
+    tick(1ms);
+    REQUIRE(line() == "second");
+    tick(250ms);
+    tick();
+    const auto expected =
+        explicit_source ? "project:/assets/voice.ogg" : "project:/assets/voice-es.ogg";
+    const auto second_voice = live_voice(expected);
+    const auto old_generation = host.session_generation();
+    const auto operations = host.running_game()->session().current_line_voice_operations();
+    REQUIRE(operations.size() == 1);
+    const core::AcknowledgeAudioTerminationInput retired_completion{operations.front()};
+    const auto reject_retired = [&] {
+        CHECK_FALSE(host.submit_runtime_input(old_generation, core::ContinueInput{}).accepted());
+        CHECK_FALSE(host.submit_runtime_input(old_generation, retired_completion).accepted());
+    };
+    SECTION("Rollback preserves the causal barrier and rejects the retired Voice acknowledgement")
+    {
+        const auto& checkpoints = host.running_game()->session().checkpoint_service();
+        REQUIRE_FALSE(checkpoints.readiness().can_capture());
+        const auto bytes = checkpoints.rollback_history().retained_bytes();
+        const auto rejected = host.submit_runtime_input(core::RollbackInput{});
+        REQUIRE_FALSE(rejected.accepted());
+        REQUIRE_FALSE(rejected.diagnostics.empty());
+        CHECK(rejected.diagnostics.front().code == "rollback.target_unavailable");
+        CHECK(host.session_generation() == old_generation);
+        CHECK(checkpoints.rollback_history().retained_bytes() == bytes);
+        CHECK(recorded->voice_active(second_voice));
+        REQUIRE(line() == "second");
+        // #763 forbids capture inside a causal barrier. Finish the non-awaited
+        // Voice, admit the settled boundary and rewind before Auto's delay expires.
+        recorded->stop(second_voice);
+        tick(1ms);
+        REQUIRE(checkpoints.readiness().can_capture());
+        REQUIRE(line() == "second");
+        REQUIRE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+        REQUIRE(line() == "line");
+        CHECK_FALSE(recorded->voice_active(second_voice));
+        reject_retired();
+        tick(1ms);
+        CHECK(line() == "line");
+    }
+    SECTION("quickload retires the active Voice")
+    {
+        REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+        REQUIRE(line() == "line");
+        CHECK_FALSE(recorded->voice_active(second_voice));
+        reject_retired();
+        tick(1ms);
+        CHECK(line() == "line");
+    }
+    SECTION("profile replacement retires active Voice and Auto")
+    {
+        REQUIRE(host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{other}, {}));
+        CHECK_FALSE(recorded->voice_active(second_voice));
+        CHECK(host.vn_playback_frame().context == VnPlaybackContext::Inactive);
+        reject_retired();
+        REQUIRE(host.submit_runtime_input(core::StartRuntimeInput{}).accepted());
+        tick(250ms);
+        tick(1s);
+        REQUIRE(line() == "line");
+    }
+    host.shutdown();
+    leases.clear_on_owner();
+    fixture.assets().bind_audio_loader(nullptr);
 }
 
 TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")
@@ -3651,6 +3955,146 @@ TEST_CASE("Stage Controller cursor authority is disposable and subordinate to Ru
     CHECK(inspect().effective == CursorShape::Hidden);
     ui.clear_project_cursors();
     CHECK(inspect().source != "stage-controller");
+}
+
+TEST_CASE("GameHost restores exact repeated Dialogue visit after completed Activity",
+          "[phase5a][rollback]")
+{
+    using Json = nlohmann::json;
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/dialogue-program.json");
+    REQUIRE(input.good());
+    auto project = Json::parse(input, nullptr, false);
+    REQUIRE_FALSE(project.is_discarded());
+    test_support::prepare_phase5a_rollback_fixture(project);
+    for (auto& script : project["resources"]["scripts"])
+        if (script["id"] == "activity-controller")
+            script["source"]["source"] = R"(
+                return { on_key_down = function(ctx, key)
+                    if key == 'a' then
+                        assert(ctx:finish('done', 9))
+                        return true
+                    end
+                end }
+            )";
+    const auto encoded = project.dump();
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("rollback.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "phase5a-repeated-activity");
+    const std::string layout_script = "return {}";
+    project_assets->add("scripts/layout.lua",
+                        assets::AssetBytes(layout_script.begin(), layout_script.end()),
+                        "phase5a-repeated-activity");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    FakeSystemLayoutHost layouts;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = layouts,
+                   .script_certifier = scripts,
+                   .controller_transient_admission = [](const core::StageSnapshot&) {
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    host.bind_profile_storage(&storage);
+    auto loaded = host.load_compiled_project({.logical_path = "project:/rollback.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false},
+                                             {});
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded);
+    const auto send = [&](core::RuntimeInputMessage message) {
+        const auto result = host.submit_runtime_input(std::move(message));
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        REQUIRE(result.accepted());
+    };
+    const auto session = [&]() -> runtime::RuntimeSession& {
+        return host.running_game()->session();
+    };
+    const auto log = [&]() -> const auto& {
+        return host.runtime_publication()->gameplay_ui.text_log.entries;
+    };
+    const auto visits = core::ProfilePropertyId::create("visits").value();
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto count = core::PropertyId::create("count").value();
+    REQUIRE(log().size() == 1);
+    const auto first = log().front().occurrence_id;
+    send(core::ContinueInput{});
+    send(core::SelectDialogueChoiceInput{core::DialogueEdgeId::create("again").value()});
+    REQUIRE(log().size() == 2);
+    CHECK(log().front().text == log().back().text);
+    CHECK(log().back().occurrence_id != first);
+    send(core::ContinueInput{});
+    send(core::SelectDialogueChoiceInput{core::DialogueEdgeId::create("finish").value()});
+    const auto tick = [&] {
+        auto frame = clock.advance(0.010, false, false);
+        REQUIRE(frame);
+        (void)host.advance({.frame_clock = frame.value()});
+    };
+    tick();
+    REQUIRE(host.runtime_publication()->stages->activity);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+    tick();
+    REQUIRE_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    const auto profile = host.profile_repository()->state();
+    CHECK(profile.properties().at(visits) == core::PersistableValue{std::int64_t{2}});
+    CHECK(profile.unlocked().contains(ending));
+    const auto& history = session().checkpoint_service().rollback_history();
+    const auto bytes = history.retained_bytes();
+    const auto depth = history.backward_depth();
+    const auto generation = host.session_generation();
+    layouts.fail_next_mount = true;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+    CHECK(host.session_generation() == generation);
+    CHECK(history.retained_bytes() == bytes);
+    CHECK(history.backward_depth() == depth);
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::RollbackInput{});
+    auto& state = session().presentation_state();
+    REQUIRE_FALSE(state.flow_stack().empty());
+    REQUIRE(std::holds_alternative<core::SceneFrame>(state.flow_stack().back()));
+    CHECK(std::holds_alternative<core::SceneActivityPreEntryPosition>(
+        std::get<core::SceneFrame>(state.flow_stack().back()).position.substate));
+    send(core::AdvanceTimeInput{std::chrono::seconds{2}});
+    CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK_FALSE(session().presentation_state().blocker());
+    CHECK(session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::TextLogJumpInput{first});
+    REQUIRE(log().size() == 1);
+    CHECK(log().front().occurrence_id == first);
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::RollforwardInput{100});
+    CHECK(session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::TextLogJumpInput{first});
+    send(core::ContinueInput{});
+    CHECK(session().checkpoint_service().rollback_history().forward_depth() == 0);
+    CHECK(host.profile_repository()->state() == profile);
+    host.shutdown();
 }
 
 TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidate timeline",
