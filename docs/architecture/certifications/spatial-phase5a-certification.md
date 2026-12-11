@@ -682,6 +682,68 @@ before timing. Preparation success is not a renderer counter or timing
 pass. Run both matched timing legs after compilation and competing tests
 settle; no acceptance waiver or change to parity thresholds.
 
+### W5 matched-run admission and W6 regression consolidation (2026-12-11)
+
+Both benchmark builds completed: historical 546/546 and candidate 246/246.
+The historical and candidate preparation manifests contain the exact expected
+revision-bound CLI/package provenance. The candidate additionally passes
+`c-motion-perf` archive readback (features, Save Contract, Stage mounts,
+assets). Prepared candidate SHA-256 values:
+
+- Static: `1d3fcdb2773622463314b17e72e60dde7c565efce4894b20a7c307759ed2e489`.
+- Active: `985ff13f8123986b35985c37b359ee799cfded493e38905b4c39dd7179a870a1`.
+- Motion: `8facad9fb4d481513d990d29f5926bec40a9f06915b36a722cc0eb9aed194295`.
+
+Both executables completed a 3-frame, one-repeat diagnostic admission run on
+the static package. Runtime report metadata identifies clean Debug builds
+with GNU 12.2.0 and devtools inactive; full graphics metadata matches
+(OpenGL 4.3, Linux/X11, 1280x720 world/UI raster, 1920x1080 UI reference).
+The candidate's three snapshots each have four spatial passes, one color
+allocation, zero depth allocations, zero unchanged structure/batch rebuilds,
+and zero Controller callbacks/transient nodes. Reports
+`w5-historical-admission-smoke.json` and `w5-candidate-admission-smoke.json`.
+This is admission evidence only, not the 300-frame/3-repeat parity gate.
+
+To avoid invalidating the timing measurement with concurrent certification
+work, the remaining CLI CTest scheduler was deliberately interrupted after
+its in-flight focused Feature Lab case passed; the next room-query case was
+interrupted and remains unverified. The focused-render test previously timed
+out at 240.30 s while both benchmark builds were still compiling; it remains
+unverified and requires an uncontended retry. All 16 pinned authoring overlap
+reruns passed (251.71 s). The pinned localization rerun also passed. In the
+47-case CLI shard, seven registrations passed, including the formerly missing
+schema certification, focused worker, stage text, stage preparation and
+focused Feature Lab rendering (224.51 s). No other failure before the
+intentional interruption.
+
+Deduplicate the original 1,910 registration names from the raw completed
+results: 1,804 runtime/graphics + 53 authoring (including localization) + 7
+additional CLI/schema = **1,864 distinct passed registrations**. The 16
+replayed authoring successes are not double-counted. Exact pending set:
+`pinned-remaining-cli.txt` (40 non-exhaustive tests including the focused
+render timeout and interrupted room queries), `pinned-pending-heavy.txt`
+(6 exhaustive/relocation tests). Reports
+`final-native-pinned-authoring-overlap.log`, `final-native-pinned-cli-ctest.log`,
+`final-native-full-inventory.json`, `final-localization-pinned.log`.
+
+The public-header probes and module dependency inventory from the earlier
+passing policy target remain applicable: `git diff 3e7bc609d..68903b2b9 --
+engine/include cmake CMakeLists.txt engine/CMakeLists.txt` is empty. The
+intervening production changes are confined to four implementation files
+(GameHost, RuntimeSystemLayouts, RunningGame, RuntimeSession); the later
+source-policy, formatting, dependency and link-closure checks passed with
+the repaired implementation. This does not certify the subsequent Phase 5B
+header/schema changes.
+
+The full matched runs were started sequentially with no competing NovelTea
+build or test jobs (original CLI scheduler interrupted as above), on the
+same host, with exact Phase 5A script and clean benchmark binaries. Output
+`w5-historical-matched` / `w5-candidate-matched` and corresponding `.log`
+files. Both run `--frames 300 --repeats 3 --require-clean`; historical uses
+`--workload baseline` at `c1c7a966...`; candidate uses `--workload all
+--check-phase4-gates --matched-baseline <historical>` at `68903b2b9`.
+No matched parity pass claimed until the final comparison exits successfully.
+
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
 the native CLI and all test targets for the exact candidate, run full CTest,
