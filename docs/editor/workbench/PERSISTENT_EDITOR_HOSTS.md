@@ -61,7 +61,16 @@ Preview lifecycle and editor mount lifecycle are separate policies:
 
 - Play uses `dedicated-while-open`; its iframe and runtime belong to the tab and
   remain in the persistent editor subtree together with the editor's React state.
-- Built-in derived previews also use `dedicated-while-open`, but their editor remains
+- Stage and Composition retain their editor subtree while open as well as
+  their dedicated derived preview host. Selection, tool, Edit/Preview mode,
+  snapping and timeline UI remain local to the tab. Hiding revokes the
+  preview lease and cancels active gestures; reclaim restores camera-only
+  overrides for the same focused root without restoring old input authority.
+- Settings retains its editor subtree while open. Its built-in native
+  viewport demonstrations suspend when the tab is hidden, retaining their
+  temporary scene, selection, camera and tool state. Changing away from
+  the Viewport category still disposes those demonstrations.
+- Other built-in derived previews also use `dedicated-while-open`, but their editor remains
   `active-only`. The stable workbench preview manager retains one lazily created iframe per open
   preview tab while the editor subtree may unmount and restore typed tab state normally. Returning
   to a tab or moving it between groups reclaims the same iframe, MessageChannel, WebAssembly

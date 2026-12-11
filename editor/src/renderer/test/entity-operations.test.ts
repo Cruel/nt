@@ -78,7 +78,7 @@ function nativeCursorEvidence() {
     },
     {
       source: { kind: 'record' as const, collection: 'rooms', id: 'foyer' },
-      path: '/rooms/foyer/data/hotspots/0/cursor/id',
+      path: '/rooms/foyer/data/stages/0/inline/nodes/0/inputRegions/0/cursor/id',
       owner: '/rooms/foyer',
     },
     {
@@ -88,7 +88,7 @@ function nativeCursorEvidence() {
     },
     {
       source: { kind: 'record' as const, collection: 'interactables', id: 'key' },
-      path: '/interactables/key/data/presentation/hotspots/hotspots/0/cursor/id',
+      path: '/interactables/key/data/presentation/inputRegions/0/cursor/id',
       owner: '/interactables/key',
     },
   ];
@@ -141,32 +141,34 @@ function projectWithCursorReferences() {
   project.settings.cursors.defaults.pointer = { kind: 'named', id: 'inspect' };
 
   const room = defaultRoomData('Foyer');
-  room.hotspots = [
+  room.stages = [
     {
-      id: 'door',
-      label: 'Door',
-      condition: { kind: 'always' },
-      inputOrder: 0,
-      highlight: { kind: 'default' },
-      cursor: { kind: 'named', id: 'inspect' },
-      shape: { kind: 'rect', bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
-      target: { kind: 'exit', exitId: 'east' },
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'door',
+            bounds: { x: 10, y: 10, width: 20, height: 20 },
+            inputRegions: [
+              { id: 'door', shape: 'bounds', cursor: { kind: 'named', id: 'inspect' } },
+            ],
+          },
+        ],
+      },
     },
   ];
   project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
 
   const interactable = defaultInteractableData('Key');
   interactable.presentation.cursor = { kind: 'named', id: 'inspect' };
-  interactable.presentation.hotspots = {
-    kind: 'custom',
-    hotspots: [
-      {
-        ...defaultHotspotBehavior('Inspect key'),
-        cursor: { kind: 'named', id: 'inspect' },
-        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-      },
-    ],
-  };
+  interactable.presentation.inputRegions = [
+    {
+      ...defaultHotspotBehavior('Inspect key'),
+      cursor: { kind: 'named', id: 'inspect' },
+      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+    },
+  ];
   project.interactables.key = { id: 'key', label: 'Key', data: interactable };
 
   const layout = defaultLayoutData('HUD');
@@ -217,15 +219,16 @@ describe('authoring entity operations', () => {
     const renamed = authoringProjectSchema.parse(result.state.document);
     expect(renamed.settings.cursors.named[0]?.id).toBe('examine');
     expect(renamed.settings.cursors.defaults.pointer).toEqual({ kind: 'named', id: 'examine' });
-    expect(renamed.rooms.foyer?.data.hotspots[0]?.cursor).toEqual({ kind: 'named', id: 'examine' });
+    expect(renamed.rooms.foyer?.data.stages?.[0]).toMatchObject({
+      inline: { nodes: [{ inputRegions: [{ cursor: { kind: 'named', id: 'examine' } }] }] },
+    });
     expect(renamed.interactables.key?.data.presentation.cursor).toEqual({
       kind: 'named',
       id: 'examine',
     });
-    expect(renamed.interactables.key?.data.presentation.hotspots).toMatchObject({
-      kind: 'custom',
-      hotspots: [expect.objectContaining({ cursor: { kind: 'named', id: 'examine' } })],
-    });
+    expect(renamed.interactables.key?.data.presentation.inputRegions).toMatchObject([
+      expect.objectContaining({ cursor: { kind: 'named', id: 'examine' } }),
+    ]);
     expect(renamed.layouts.hud?.data.rcss.sourceText).toBe('#target { cursor: inspect; }');
     expect(undoCommand(result.state).state.document).toEqual(state.document);
   });
@@ -246,7 +249,9 @@ describe('authoring entity operations', () => {
     const project = authoringProjectSchema.parse(forced.state.document);
     expect(project.settings.cursors.named).toEqual([]);
     expect(project.settings.cursors.defaults.pointer).toEqual({ kind: 'named', id: 'inspect' });
-    expect(project.rooms.foyer?.data.hotspots[0]?.cursor).toEqual({ kind: 'named', id: 'inspect' });
+    expect(project.rooms.foyer?.data.stages?.[0]).toMatchObject({
+      inline: { nodes: [{ inputRegions: [{ cursor: { kind: 'named', id: 'inspect' } }] }] },
+    });
     expect(project.layouts.hud?.data.rcss.sourceText).toBe('#target { cursor: inspect; }');
     expect(forced.diagnostics.some((diagnostic) => diagnostic.severity === 'warning')).toBe(true);
     expect(undoCommand(forced.state).state.document).toEqual(state.document);

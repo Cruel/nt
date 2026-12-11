@@ -7,8 +7,14 @@ import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-ho
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultRoomData, type RoomData } from '../../shared/project-schema/authoring-rooms';
 import { validateHotspotAuthoringSemantics } from '../../shared/project-schema/authoring-hotspot-validation';
+import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { interactableRecordSchema } from '../../shared/project-schema/authoring-records';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
 
 function imageAsset(overrides: Partial<{ hasAlpha: boolean; orientation: 1 | 6 }> = {}) {
   return {
@@ -31,20 +37,146 @@ function codes(project: ReturnType<typeof createAuthoringProject>) {
 }
 
 function primaryHotspot(item: ReturnType<typeof defaultInteractableData>) {
-  if (item.presentation.hotspots.kind !== 'visual-alpha')
-    item.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: defaultHotspotBehavior(item.displayName),
-    };
-  return item.presentation.hotspots.hotspot;
+  if (!item.presentation.inputRegions.length)
+    item.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior(item.displayName),
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
+      },
+    ];
+  return item.presentation.inputRegions[0]!;
+}
+
+function bindRoomRegion(
+  room: RoomData,
+  regionId: string,
+  target: NonNullable<RoomData['regionBindings']>[number]['target'],
+) {
+  const mount = room.stages?.[0];
+  if (!mount || !('inline' in mount)) throw new Error('Expected Inline Stage.');
+  mount.inline.nodes.push({
+    id: regionId,
+    bounds: { x: 0, y: 0, width: 100, height: 100 },
+    inputRegions: [{ id: regionId, shape: 'bounds' }],
+  });
+  (room.regionBindings ??= []).push({
+    slotId: mount.inline.id,
+    node: { compositionInstances: [], terminal: [regionId] },
+    regionId,
+    target,
+  });
 }
 
 describe('hotspot semantic validation', () => {
+  it('round-trips and lowers additive Interactable regions without replacing V1', () => {
+    const project = createAuthoringProject();
+    project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
+    project.entrypoint = { kind: 'room', id: 'room' };
+    project.assets.image = {
+      id: 'image',
+      label: 'Image',
+      data: { ...imageAsset(), sampling: 'nearest' },
+    };
+    const item = defaultInteractableData('Item');
+    item.presentation.visual = {
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'image' } },
+    };
+    item.presentation.inputRegions = [];
+    item.features.push({
+      id: 'handle',
+      label: 'Handle',
+      traits: [],
+      localProperties: [],
+      defaultProperties: [],
+      inventories: [],
+    });
+    item.presentation.inputRegions = [
+      {
+        id: 'handle-region',
+        label: 'Handle',
+        condition: { kind: 'always' },
+        inputOrder: 5,
+        target: { kind: 'owner-feature', featureId: 'handle' },
+        highlight: { kind: 'default' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        alphaMask: { $ref: { collection: 'assets', id: 'image' } },
+        maskMode: 'indexed',
+        maskIndex: 2,
+        hitTolerance: 4,
+      },
+    ];
+    const record = interactableRecordSchema.parse({ id: 'item', label: 'Item', data: item });
+    project.interactables.item = record;
+    expect(
+      interactableRecordSchema.parse(
+        decodeSparseRecordYaml('interactables', encodeSparseRecordYaml('interactables', record)),
+      ),
+    ).toEqual(record);
+    expect(
+      validateHotspotAuthoringSemantics(project).filter((issue) => issue.severity === 'error'),
+    ).toEqual([]);
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(
+      result.project.definitions.interactables[0]?.presentation.inputRegions?.[0],
+    ).toMatchObject({
+      id: 'handle-region',
+      maskMode: 'indexed',
+      maskIndex: 2,
+      hitTolerance: 4,
+      alphaMask: { kind: 'asset', id: 'image' },
+      target: { kind: 'owner-feature', featureId: 'handle' },
+    });
+    project.assets.image.data = { ...imageAsset(), sampling: 'linear' };
+    expect(codes(project)).toContain('spatial.indexed_mask_requires_nearest');
+  });
+  it('round-trips additive World3D primitive meshes and local InputBoxes', () => {
+    const project = createAuthoringProject();
+    project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
+    project.entrypoint = { kind: 'room', id: 'room' };
+    const item = defaultInteractableData('Item');
+    item.presentation.visual = null;
+    item.presentation.inputRegions = [];
+    item.presentation.mesh = { primitive: 'box', size: [2, 3, 4] };
+    item.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('Item'),
+        id: 'volume',
+        highlight: { kind: 'none' },
+        target: { kind: 'owner' },
+        shape: { kind: 'box', minimum: [-1, -1.5, -2], maximum: [1, 1.5, 2] },
+      },
+    ];
+    const record = interactableRecordSchema.parse({ id: 'item', label: 'Item', data: item });
+    project.interactables.item = record;
+    expect(
+      interactableRecordSchema.parse(
+        decodeSparseRecordYaml('interactables', encodeSparseRecordYaml('interactables', record)),
+      ),
+    ).toEqual(record);
+    expect(
+      validateHotspotAuthoringSemantics(project).filter((issue) => issue.severity === 'error'),
+    ).toEqual([]);
+    const result = compileAuthoringProjectValue(project);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.definitions.interactables[0]?.presentation).toMatchObject({
+      mesh: { primitive: 'box', size: [2, 3, 4] },
+      inputRegions: [{ shape: { kind: 'box', minimum: [-1, -1.5, -2], maximum: [1, 1.5, 2] } }],
+    });
+    const region = record.data.presentation.inputRegions![0]!;
+    region.hitTolerance = 1;
+    expect(codes(project)).toContain('spatial.cross_space_interactable');
+    region.hitTolerance = 0;
+    delete record.data.presentation.mesh;
+    expect(codes(project)).toContain('spatial.cross_space_interactable');
+  });
   it('validates geometry independently from semantic Feature and Exit targets', () => {
     const project = createAuthoringProject();
     project.assets.image = { id: 'image', label: 'Image', data: imageAsset({ hasAlpha: false }) };
     const room = defaultRoomData('Room');
-    room.background.asset = { $ref: { collection: 'assets', id: 'image' } };
     room.features.push({
       id: 'door',
       label: 'Door',
@@ -53,24 +185,8 @@ describe('hotspot semantic validation', () => {
       defaultProperties: [],
       inventories: [],
     });
-    room.hotspots.push({
-      id: 'door-region',
-      label: 'Door geometry',
-      condition: { kind: 'always' },
-      inputOrder: 0,
-      highlight: { kind: 'default' },
-      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-      target: { kind: 'owner-feature', featureId: 'missing' },
-    });
-    room.hotspots.push({
-      id: 'exit-region',
-      label: 'Exit geometry',
-      condition: { kind: 'always' },
-      inputOrder: 1,
-      highlight: { kind: 'none' },
-      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 0.5, height: 0.5 } },
-      target: { kind: 'exit', exitId: 'foreign-exit' },
-    });
+    bindRoomRegion(room, 'door-region', { kind: 'owner-feature', featureId: 'missing' });
+    bindRoomRegion(room, 'exit-region', { kind: 'exit', exitId: 'foreign-exit' });
     project.rooms.room = { id: 'room', label: 'Room', data: room };
 
     const item = defaultInteractableData('Item');
@@ -92,7 +208,7 @@ describe('hotspot semantic validation', () => {
     expect(codes(project)).toEqual(
       expect.arrayContaining([
         'hotspot.authoring.target.feature-missing',
-        'hotspot.authoring.exit.foreign',
+        'spatial.invalid_region_target',
         'hotspot.authoring.alpha.opaque-image',
       ]),
     );
@@ -115,23 +231,20 @@ describe('hotspot semantic validation', () => {
       inventories: [],
     });
     const primary = primaryHotspot(item);
-    item.presentation.hotspots = {
-      kind: 'custom',
-      hotspots: [
-        {
-          ...primary,
-          id: 'front',
-          target: { kind: 'owner-feature', featureId: 'face' },
-          shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-        },
-        {
-          ...primary,
-          id: 'center',
-          target: { kind: 'owner-feature', featureId: 'face' },
-          shape: { kind: 'rect', bounds: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } },
-        },
-      ],
-    };
+    item.presentation.inputRegions = [
+      {
+        ...primary,
+        id: 'front',
+        target: { kind: 'owner-feature', featureId: 'face' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+      },
+      {
+        ...primary,
+        id: 'center',
+        target: { kind: 'owner-feature', featureId: 'face' },
+        shape: { kind: 'rect', bounds: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } },
+      },
+    ];
     project.interactables.coin = { id: 'coin', label: 'Coin', data: item };
 
     expect(codes(project)).not.toContain('hotspot.authoring.target.feature-missing');
@@ -149,22 +262,14 @@ describe('hotspot semantic validation', () => {
       defaultProperties: [],
       inventories: [],
     });
-    room.hotspots.push({
-      id: 'desk-region',
-      label: 'Desk geometry',
-      condition: { kind: 'always' },
-      inputOrder: 0,
-      highlight: { kind: 'none' },
-      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-      target: {
-        kind: 'subject',
-        subject: {
-          kind: 'feature',
-          feature: {
-            ownerKind: 'interactable',
-            interactable: { $ref: { registry: 'interactableInstances', id: 'box-instance' } },
-            featureId: 'lid',
-          },
+    bindRoomRegion(room, 'desk-region', {
+      kind: 'subject',
+      subject: {
+        kind: 'feature',
+        feature: {
+          ownerKind: 'interactable',
+          interactable: { $ref: { registry: 'interactableInstances', id: 'box-instance' } },
+          featureId: 'lid',
         },
       },
     });
@@ -245,7 +350,7 @@ describe('hotspot semantic validation', () => {
     project.materials.hotspot = {
       id: 'hotspot',
       label: 'Hotspot',
-      data: defaultMaterialData('Hotspot', 'hotspot-overlay-custom'),
+      data: defaultMaterialData('Hotspot', 'hotspot-overlay-alpha'),
     };
     const item = defaultInteractableData('Item');
     item.presentation.visual = {
@@ -259,7 +364,7 @@ describe('hotspot semantic validation', () => {
     project.interactables.item = { id: 'item', label: 'Item', data: item };
 
     expect(codes(project)).toContain('hotspot.authoring.highlight.sampler-interface');
-    project.materials.hotspot.data = defaultMaterialData('Hotspot', 'hotspot-overlay-alpha');
+    project.materials.hotspot.data = defaultMaterialData('Hotspot', 'hotspot-overlay-custom');
     expect(codes(project)).not.toContain('hotspot.authoring.highlight.sampler-interface');
     expect(codes(project)).not.toContain('hotspot.authoring.highlight.uniform-interface');
     project.materials.hotspot.data = defaultMaterialData('Hotspot', 'engine-2d');

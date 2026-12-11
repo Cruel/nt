@@ -1,0 +1,6 @@
+id: fade-across
+label: fade-across
+data:
+  base: {kind: preset, preset: fade-across}
+  parameters: {}
+  textures: {}

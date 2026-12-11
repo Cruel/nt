@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 
 namespace noveltea::ui::rmlui {
 
@@ -98,7 +99,8 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
 #if NOVELTEA_ENABLE_DEVTOOLS
         debugger_active = it->context == m_debugger_host_context && debugger_snapshot().visible;
 #endif
-        if (!it->context || it->key.input == core::LayoutInputMode::None ||
+        if (!it->context || is_layout_surface_context(it->key) ||
+            it->key.input == core::LayoutInputMode::None ||
             (debugger_active && !dispatch_debugger) || (!debugger_active && !dispatch_runtime) ||
             (!debugger_active && has_visible_document && !has_visible_document(it->context)))
             continue;
@@ -115,6 +117,28 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
             } else if (reference_pointer) {
                 transformed = project_pointer_event_to_context(event, *reference_pointer, transform,
                                                                it->metrics);
+            }
+            // RmlUi retains the scroll container selected at touch-down, even if
+            // a subsequent move or release reports an unconsumed event.
+            if (transformed.type == SDL_EVENT_FINGER_DOWN ||
+                transformed.type == SDL_EVENT_MOUSE_WHEEL) {
+                const auto dimensions = it->context->GetDimensions();
+                const Rml::Vector2f position =
+                    transformed.type == SDL_EVENT_FINGER_DOWN
+                        ? Rml::Vector2f{transformed.tfinger.x * float(dimensions.x),
+                                        transformed.tfinger.y * float(dimensions.y)}
+                        : Rml::Vector2f{transformed.wheel.mouse_x, transformed.wheel.mouse_y};
+                auto* target = it->context->GetElementAtPoint(position);
+                if (target && target->GetClosestScrollableContainer())
+                    m_last_event_scrollable_pointer_target = true;
+                if (!debugger_active && transformed.type == SDL_EVENT_FINGER_DOWN &&
+                    !m_last_event_scrollable_pointer_target) {
+                    for (auto* element = target; element; element = element->GetParentNode())
+                        if (element->GetTagName() == "nt-active-text") {
+                            m_last_event_active_text_pointer_target = true;
+                            break;
+                        }
+                }
             }
             Rml::Context* previous_cursor_context = m_active_cursor_context;
             m_active_cursor_context = it->context;
@@ -162,6 +186,8 @@ bool RmlUiHost::process_event(const SDL_Event& event,
                               const VisibleDocumentPredicate& has_visible_document,
                               const LayoutEventDispatch& dispatch_layout_event)
 {
+    m_last_event_scrollable_pointer_target = false;
+    m_last_event_active_text_pointer_target = false;
     if (m_contexts.empty())
         return false;
 
@@ -377,14 +403,23 @@ void RmlUiHost::refresh_pointer_cursor(const VisibleDocumentPredicate& has_visib
 bool RmlUiHost::wants_pointer_input() const
 {
     return std::any_of(m_contexts.begin(), m_contexts.end(), [](const auto& record) {
-        return record.context && record.context->IsMouseInteracting();
+        return record.context && !is_layout_surface_context(record.key) &&
+               record.context->IsMouseInteracting();
     });
 }
 
 bool RmlUiHost::wants_keyboard_input() const
 {
     return std::any_of(m_contexts.begin(), m_contexts.end(), [](const auto& record) {
-        return record.context && record.context->GetFocusElement();
+        if (!record.context || is_layout_surface_context(record.key))
+            return false;
+        // RmlUi keeps its internal root focused when no document element
+        // owns keyboard input. It must not capture gameplay Controller input.
+        const auto* focus = record.context->GetFocusElement();
+        if (!focus || focus == record.context->GetRootElement())
+            return false;
+        const auto* document = focus->GetOwnerDocument();
+        return document && focus != document && document->IsVisible();
     });
 }
 

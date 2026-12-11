@@ -1,0 +1,46 @@
+id: subpixel-witness
+label: Physical quarter-pixel phase witness
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    # At 1280x720, 0.375 reference units are exactly one quarter physical pixel.
+    - id: phase-zero
+      transform: {position: [192, 180, 0]}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+    - id: phase-one
+      transform: {position: [576.375, 180, 0]}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+    - id: phase-two
+      transform: {position: [960.75, 180, 0]}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+    - id: phase-three
+      transform: {position: [1345.125, 180, 0]}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+    - id: flat
+      flatten: true
+      transform: {position: [0, 180, 0]}
+      children:
+        # Anchor the flattened producer to the full viewport. At matched
+        # density its glyph pixels must agree with the direct Canvas row.
+        - id: top-left
+          transform: {position: [0, -180, 0]}
+          bounds: {x: 0, "y": 0, width: 3, height: 3}
+          visual: {kind: image, image: red}
+        - id: bottom-right
+          transform: {position: [1917, 897, 0]}
+          bounds: {x: 0, "y": 0, width: 3, height: 3}
+          visual: {kind: image, image: red}
+        - id: phase-zero
+          transform: {position: [192, 180, 0]}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+        - id: phase-one
+          transform: {position: [576.375, 180, 0]}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+        - id: phase-two
+          transform: {position: [960.75, 180, 0]}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+        - id: phase-three
+          transform: {position: [1345.125, 180, 0]}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}

@@ -1,8 +1,11 @@
 #pragma once
 
 #include "noveltea/assets/asset_source.hpp"
+#include "noveltea/assets/region_mask_coverage.hpp"
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/input_region_mask.hpp"
+#include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/text/font.hpp"
@@ -10,9 +13,11 @@
 #include <cstdint>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::assets {
@@ -31,6 +36,9 @@ struct FontAssetRequest {
     uint32_t style = TextFontRegular;
     std::string language = "und";
     float size = 0.0f;
+    // Focused candidates can admit a complete family under a private alias
+    // without modifying the currently published global font configuration.
+    std::optional<FontFamilyDesc> private_family = std::nullopt;
 };
 
 struct FontAsset {
@@ -61,6 +69,31 @@ struct FontAssetConfig {
     std::string active_locale;
     std::vector<LocaleFontStackAssetConfig> locale_fallbacks;
     std::vector<FontFamilyAssetDesc> families;
+    std::map<std::string, core::compiled::ResolvedTypography> locale_styles{};
+    std::map<std::string, std::map<std::string, core::compiled::ResolvedTypography>> named_styles{};
+    std::map<std::string, std::pair<std::string, MaterialTextureSampler>> text_texture_sources{};
+    decltype(text_texture_sources) const& active_text_texture_sources() const noexcept
+    {
+        const auto found = locale_text_texture_sources.find(active_locale);
+        return found != locale_text_texture_sources.end() ? found->second : text_texture_sources;
+    }
+    std::map<std::string, decltype(text_texture_sources)> locale_text_texture_sources{};
+
+    [[nodiscard]] const core::compiled::ResolvedTypography* named_style(std::string_view id) const
+    {
+        const auto locale = named_styles.find(active_locale);
+        if (locale == named_styles.end())
+            return nullptr;
+        const auto style = locale->second.find(std::string(id));
+        return style == locale->second.end() ? nullptr : &style->second;
+    }
+
+    void select_locale(std::string locale)
+    {
+        active_locale = std::move(locale);
+        if (const auto style = locale_styles.find(active_locale); style != locale_styles.end())
+            default_alias = style->second.font_family.text();
+    }
 };
 
 struct PreparedVideoTextureSample {
@@ -77,6 +110,9 @@ struct TextureAssetRequest {
     bool retain_alpha_coverage = false;
     std::optional<PreparedVideoTextureSample> video_sample = std::nullopt;
     std::shared_ptr<VideoTextureSession> video_session = nullptr;
+    // Separate immutable cache realization, not an upgrade of ordinary visual alpha.
+    bool retain_region_mask_coverage = false;
+    std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
 };
 
 struct TextureAlphaCoverage {
@@ -84,6 +120,14 @@ struct TextureAlphaCoverage {
     std::uint16_t height = 0;
     std::uint32_t row_stride_bytes = 0;
     std::vector<std::uint8_t> occupancy_bits;
+    std::vector<std::uint8_t> alpha_samples{};
+    std::shared_ptr<const RasterCoverageIndex> spatial_index = nullptr;
+
+    [[nodiscard]] std::size_t retained_bytes() const noexcept
+    {
+        return occupancy_bits.capacity() + alpha_samples.capacity() +
+               (spatial_index ? spatial_index->retained_bytes() : 0);
+    }
 };
 
 struct TextureAsset {
@@ -97,12 +141,18 @@ struct TextureAsset {
     std::shared_ptr<VideoTextureSource> video_source = nullptr;
     std::shared_ptr<VideoTextureSession> video_session = nullptr;
     std::shared_ptr<VideoTextureResidencyPin> video_residency_pin = nullptr;
+    std::shared_ptr<const RegionMaskCoverage> region_mask_coverage = nullptr;
+    std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
 };
 
 class VideoTextureResidencyPin {
 public:
     virtual ~VideoTextureResidencyPin() = default;
 };
+
+// A sample lease keeps the allocation alive; this separate pin prevents a
+// decoder from overwriting that exact page while a complete Stage may replay it.
+struct VideoTextureReplayPin {};
 
 class VideoTextureSession {
 public:
@@ -113,6 +163,12 @@ public:
     [[nodiscard]] virtual std::uint64_t uploads_on_owner() const noexcept = 0;
     // Uploads must not overwrite the sample currently held by presentation.
     virtual void set_presented_texture_on_owner(std::uint16_t handle) noexcept = 0;
+    [[nodiscard]] virtual std::shared_ptr<const VideoTextureReplayPin>
+    retain_replay_page_on_owner(std::uint16_t)
+    {
+        return {};
+    }
+    [[nodiscard]] virtual bool replay_upload_available_on_owner() const noexcept { return true; }
     [[nodiscard]] virtual std::shared_ptr<VideoTextureResidencyPin>
     retain_residency(const AssetLease<TextureAsset>& lease) = 0;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<TextureAsset>>
@@ -146,24 +202,36 @@ struct HotspotMaskAsset {
     std::uint16_t height = 0;
 };
 
-[[nodiscard]] inline bool texture_alpha_coverage_contains(const TextureAlphaCoverage& coverage,
-                                                          float u, float v) noexcept
+[[nodiscard]] inline std::optional<float>
+sample_texture_alpha_coverage(const TextureAlphaCoverage& coverage, float u, float v) noexcept
 {
-    if (!std::isfinite(u) || !std::isfinite(v) || coverage.width == 0 || coverage.height == 0 ||
-        coverage.row_stride_bytes != (static_cast<std::uint32_t>(coverage.width) + 7u) / 8u ||
-        coverage.occupancy_bits.size() !=
-            static_cast<std::size_t>(coverage.row_stride_bytes) * coverage.height) {
-        return false;
-    }
+    if (!std::isfinite(u) || !std::isfinite(v) || coverage.width == 0 || coverage.height == 0)
+        return std::nullopt;
     const float clamped_u = std::min(1.0f, std::max(0.0f, u));
     const float clamped_v = std::min(1.0f, std::max(0.0f, v));
     const auto x = std::min<std::uint32_t>(
         coverage.width - 1u, static_cast<std::uint32_t>(std::floor(clamped_u * coverage.width)));
     const auto y = std::min<std::uint32_t>(
         coverage.height - 1u, static_cast<std::uint32_t>(std::floor(clamped_v * coverage.height)));
+    if (!coverage.alpha_samples.empty()) {
+        if (coverage.alpha_samples.size() !=
+            static_cast<std::size_t>(coverage.width) * coverage.height)
+            return std::nullopt;
+        return coverage.alpha_samples[static_cast<std::size_t>(y) * coverage.width + x] / 255.0f;
+    }
+    if (coverage.row_stride_bytes != (static_cast<std::uint32_t>(coverage.width) + 7u) / 8u ||
+        coverage.occupancy_bits.size() !=
+            static_cast<std::size_t>(coverage.row_stride_bytes) * coverage.height)
+        return std::nullopt;
     const auto byte =
         coverage.occupancy_bits[static_cast<std::size_t>(y) * coverage.row_stride_bytes + x / 8u];
-    return (byte & static_cast<std::uint8_t>(1u << (x & 7u))) != 0;
+    return (byte & static_cast<std::uint8_t>(1u << (x & 7u))) != 0 ? 1.0f : 0.0f;
+}
+
+[[nodiscard]] inline bool texture_alpha_coverage_contains(const TextureAlphaCoverage& coverage,
+                                                          float u, float v) noexcept
+{
+    return sample_texture_alpha_coverage(coverage, u, v).value_or(0.0f) > 0.0f;
 }
 
 struct ShaderProgramAssetRequest {

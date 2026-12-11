@@ -403,7 +403,7 @@
       }
     ]
   },
-  "saveContract": "sc1:9ccd4fd87018c8a67a4a5ac83c19b762",
+  "saveContract": "sc2:9ccd4fd87018c8a67a4a5ac83c19b762",
   "schema": "noveltea.compiled.project",
   "schemaVersion": 1,
   "settings": {
@@ -537,13 +537,13 @@
       },
       {
         "layout": null,
+        "role": "dialogue"
+      },
+      {
+        "layout": null,
         "role": "licenses"
       }
     ],
-    "text": {
-      "defaultFont": null,
-      "fontStack": []
-    },
     "titleScreen": {
       "showAuthor": false,
       "showProjectTitle": true,

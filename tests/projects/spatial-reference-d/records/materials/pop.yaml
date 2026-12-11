@@ -1,0 +1,6 @@
+id: pop
+label: pop
+data:
+  base: {kind: preset, preset: pop}
+  parameters: {}
+  textures: {}

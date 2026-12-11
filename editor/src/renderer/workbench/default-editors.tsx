@@ -15,6 +15,7 @@ import {
   Settings,
   SlidersHorizontal,
   Tags,
+  Type,
   User,
   Workflow,
 } from 'lucide-react';
@@ -40,10 +41,14 @@ import { CandidateRepairEditor } from '@/editors/source/CandidateRepairEditor';
 import { EngineShaderSourceEditor } from '@/editors/source/EngineShaderSourceEditor';
 import { VerbEditor } from '@/editors/verbs/VerbEditor';
 import { RoomEditor } from '@/editors/rooms/RoomEditor';
+import { StageEditor } from '@/editors/stages/StageEditor';
+import { CompositionEditor } from '@/editors/stages/CompositionEditor';
+import { MotionTrackPresetEditor } from '@/editors/stages/MotionTrackTimeline';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { TestsEditor } from '@/editors/tests/TestsEditor';
 import { TestSuiteEditor } from '@/editors/tests/TestSuiteEditor';
 import { TraitsEditor } from '@/editors/traits/TraitsEditor';
+import { TypographyEditor } from '@/editors/typography/TypographyEditor';
 import { EnginePreviewEditor } from '@/editors/preview/EnginePreviewEditor';
 import { FullGamePreviewEditor } from '@/editors/preview/FullGamePreviewEditor';
 import { ChaptersEditor } from '@/editors/project/ChaptersEditor';
@@ -136,6 +141,30 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     component: RoomEditor,
     previewHostPolicy: 'dedicated-while-open',
     previewPersistence: 'derived',
+  },
+  {
+    type: 'stage-detail',
+    label: 'Stage',
+    icon: Layers,
+    component: StageEditor,
+    mountPolicy: 'keep-mounted-while-open',
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
+    type: 'composition-detail',
+    label: 'Composition',
+    icon: Layers,
+    component: CompositionEditor,
+    mountPolicy: 'keep-mounted-while-open',
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
+    type: 'motion-track-detail',
+    label: 'Motion Track',
+    icon: Clapperboard,
+    component: MotionTrackPresetEditor,
   },
   {
     type: 'interactable-detail',
@@ -239,6 +268,15 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     component: TraitsEditor,
   },
   {
+    type: 'typography',
+    label: 'Typography',
+    icon: Type,
+    component: TypographyEditor,
+    mountPolicy: 'keep-mounted-while-open',
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
+  },
+  {
     type: 'components',
     label: 'Components',
     icon: Puzzle,
@@ -249,6 +287,7 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Settings',
     icon: Settings,
     component: SettingsTabEditor,
+    mountPolicy: 'keep-mounted-while-open',
   },
   {
     type: 'project-settings',

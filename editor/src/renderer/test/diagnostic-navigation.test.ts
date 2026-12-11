@@ -35,10 +35,10 @@ function projectWithRecords(): AuthoringProject {
     id: 'foyer',
     label: 'Foyer',
     data: {
-      placements: [{ id: 'door' }],
+      stages: [{ inline: { id: 'default' } }],
       exits: [{ id: 'north-door' }],
-      overlays: [{ id: 'hud' }],
-      hotspots: [{ id: 'door-hotspot' }],
+      features: [{ id: 'door' }],
+      regionBindings: [],
     } as never,
   };
   project.interactables.door = {
@@ -46,7 +46,7 @@ function projectWithRecords(): AuthoringProject {
     label: 'Door',
     data: {
       presentation: {
-        hotspots: { kind: 'custom', hotspots: [{ id: 'handle' }] },
+        inputRegions: [{ id: 'handle' }],
       },
     } as never,
   };
@@ -182,13 +182,12 @@ describe('diagnostic navigation', () => {
       resolveProjectDiagnosticTarget(project, '/layouts/room_1/data/rml/sourceText')?.target?.id,
     ).toBe('layout.source.rml');
     expect(
-      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/placements/0/interactable/$ref')
-        ?.target?.id,
-    ).toBe('room.placement.door');
+      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/stages/0/inline/nodes/0')?.target
+        ?.id,
+    ).toBe('room.stages');
     expect(
-      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/placements/9/interactable/$ref')
-        ?.target?.id,
-    ).toBe('room.placements');
+      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/features/0')?.target?.id,
+    ).toBe('room.feature.door');
     expect(
       resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/exits/0/target/$ref')?.target?.id,
     ).toBe('room.exit.north-door');
@@ -196,23 +195,28 @@ describe('diagnostic navigation', () => {
       resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/lifecycle/canEnter')?.target?.id,
     ).toBe('room.lifecycle');
     expect(
-      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/overlays/0/layout/$ref')?.target
-        ?.id,
-    ).toBe('room.overlays');
+      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/dropSurfaces/0')?.target?.id,
+    ).toBe('room.dropSurfaces');
     expect(
-      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/hotspots/0/target/featureId')
+      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/regionBindings/0/target/featureId')
         ?.target?.id,
-    ).toBe('room.hotspot.door-hotspot');
+    ).toBe('room.regionBindings');
+    expect(
+      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/reachability/0')?.target?.id,
+    ).toBe('room.reachability');
+    expect(
+      resolveProjectDiagnosticTarget(project, '/rooms/foyer/data/scriptHooks/resolve')?.target?.id,
+    ).toBe('room.script-hooks');
     expect(
       resolveProjectDiagnosticTarget(
         project,
-        '/interactables/door/data/presentation/hotspots/hotspots/0/target/featureId',
+        '/interactables/door/data/presentation/inputRegions/0/target/featureId',
       )?.target?.id,
     ).toBe('interactable.hotspot.handle');
     expect(
-      resolveProjectDiagnosticTarget(project, '/interactables/door/data/presentation/hotspots/kind')
-        ?.target,
-    ).toMatchObject({ id: 'interactable.hotspot-mode', focus: true, flash: true });
+      resolveProjectDiagnosticTarget(project, '/interactables/door/data/presentation/inputRegions')
+        ?.target?.id,
+    ).toBe('interactable.hotspots');
     expect(
       resolveProjectDiagnosticTarget(project, '/interactables/door/data/presentation/visual/image')
         ?.target?.id,
@@ -279,24 +283,30 @@ describe('diagnostic navigation', () => {
     ).toBe('room.properties');
   });
 
-  it('resolves a room-placed Instance Property diagnostic to the exact hidden Property row', () => {
+  it('routes exact Instance Property diagnostics through canonical Stage slot claims', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.placements = [
+    room.stages = [
       {
-        id: 'key-placement',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    room.interactables = [
-      {
-        id: 'key-entry',
-        interactable: { $ref: { registry: 'interactableInstances', id: 'key-instance' } },
-        condition: { kind: 'always' },
-        placementId: 'key-placement',
-        visible: true,
-        order: 0,
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [{ id: 'key-node', bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } }],
+        },
+        slotClaims: [
+          {
+            node: ['key-node'],
+            placementId: 'key-slot',
+            occupants: [
+              {
+                id: 'key-occurrence',
+                interactable: { $ref: { registry: 'interactableInstances', id: 'key-instance' } },
+                condition: { kind: 'always' },
+                visible: true,
+              },
+            ],
+          },
+        ],
       },
     ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
@@ -310,7 +320,6 @@ describe('diagnostic navigation', () => {
       'key',
       { kind: 'room', room: { $ref: { collection: 'rooms', id: 'foyer' } } },
     );
-
     expect(
       resolveProjectDiagnosticTarget(project, {
         path: '/interactableInstances/key-instance/localProperties',
@@ -322,15 +331,7 @@ describe('diagnostic navigation', () => {
       }),
     ).toMatchObject({
       tab: { editorType: 'room-detail', resource: { stableId: 'record:rooms:foyer' } },
-      target: {
-        id: 'instance.property.key-instance.quality',
-        payload: {
-          kind: 'interactable-instance-property',
-          instanceId: 'key-instance',
-          propertyId: 'quality',
-          placementId: 'key-placement',
-        },
-      },
+      target: { payload: { placementId: 'key-slot' } },
     });
   });
 

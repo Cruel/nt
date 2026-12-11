@@ -86,6 +86,8 @@ vi.mock('@/hooks/use-engine-preview', () => ({
       }),
       setPreviewWheelRouting: vi.fn().mockResolvedValue(undefined),
       setEngineSettings: vi.fn().mockResolvedValue(undefined),
+      stageInputConfiguration: () => null,
+      subscribeStageInputConfiguration: () => () => {},
       setPreviewMode: vi.fn((mode: string) => {
         previewControllers.setPreviewModeCalls.push(mode);
         return Promise.resolve();
@@ -120,16 +122,6 @@ vi.mock('@/hooks/use-engine-preview', () => ({
             recordId: document.recordId,
             revision: document.revision,
             resourceStageGeneration: 0,
-            ...(document.kind === 'room-preview'
-              ? {
-                  roomResolution: {
-                    castEntryIds: [],
-                    interactableOccurrenceIds: [],
-                    propIds: [],
-                    environmentIds: [],
-                  },
-                }
-              : {}),
           };
           return pending ? pending.then(() => result) : Promise.resolve(result);
         },
@@ -337,7 +329,6 @@ beforeEach(async () => {
     payload: {
       activeCategory: 'general',
       presentationMode: 'preview',
-      editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
       selection: [],
       expandedSelectionKeys: [],
       previewCollapsed: false,
@@ -366,6 +357,62 @@ beforeEach(async () => {
     projectSessionId: '11111111-1111-4111-8111-111111111111',
   });
   await publishNativeViewGraphFixture();
+  // Host-pooling tests consume a native transport response, not a renderer
+  // semantic builder. Actual Layout/Room lowering is covered by the native
+  // focused preparation witnesses.
+  const revision = `sha256:${'a'.repeat(64)}` as const;
+  Object.defineProperty(window.noveltea, 'nativeProjectPrepareFocusedWorking', {
+    configurable: true,
+    value: vi.fn(
+      async (
+        _session: string,
+        workingRevision: number,
+        request: { subject: string; recordId: string },
+      ) => ({
+        status: 'prepared',
+        workingRevision,
+        resourceRevision: revision,
+        fetchPaths: {},
+        diagnostics: [],
+        document: {
+          protocol: 'noveltea.focused-editor-document',
+          protocolVersion: 1,
+          requestId: 'pooling-fixture',
+          applySequence: 1,
+          projectInstanceId: 'native-pooling-fixture',
+          resourceStageGeneration: 1,
+          kind: `${request.subject}-preview`,
+          recordId: request.recordId,
+          revision,
+          resourceRevision: revision,
+          resources: [],
+          data:
+            request.subject === 'layout'
+              ? {
+                  schema: 'noveltea.layout-preview',
+                  contentMode: 'layout',
+                  layoutId: 'main',
+                  scalePolicy: { ui: 'inherit', text: 'inherit' },
+                  environment: { profile: { scalePolicy: { ui: 'inherit', text: 'inherit' } } },
+                  rml: { kind: 'inline' },
+                  rcss: { kind: 'inline' },
+                  lua: { kind: 'inline' },
+                  contract: {
+                    inputs: [],
+                    signals: [],
+                    state: {
+                      type: 'object',
+                      defaultValue: { saved_count: 0 },
+                      fields: [{ id: 'saved_count', shape: { type: 'integer' } }],
+                    },
+                  },
+                  sampleState: { state: { saved_count: 0 } },
+                }
+              : {},
+        },
+      }),
+    ),
+  });
 });
 
 describe('LayoutEditor persistent layout preview', () => {

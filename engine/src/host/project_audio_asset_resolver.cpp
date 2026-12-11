@@ -2,27 +2,32 @@
 
 #include "noveltea/core/compiled_project.hpp"
 
-#include <algorithm>
-
 namespace noveltea::host {
 
 void ProjectAudioAssetResolver::install(const core::CompiledProject& project,
-                                        std::string_view active_locale)
+                                        std::string_view active_locale,
+                                        std::optional<std::string_view> voice_locale)
 {
     m_assets.clear();
-    m_assets.reserve(project.assets().size());
+    using Purpose = core::compiled::AudioPurpose;
     for (const auto& resource : project.assets()) {
-        const auto* resolved = project.resolve_asset(resource.id, active_locale);
-        if (resolved != nullptr)
-            m_assets.push_back({resource.id, "project:/" + resolved->path});
+        if (resource.kind != core::compiled::AssetKind::Audio)
+            continue;
+        for (const auto purpose : {Purpose::Music, Purpose::Ambience, Purpose::Voice,
+                                   Purpose::SoundEffect, Purpose::UiSound}) {
+            if (const auto* resolved =
+                    project.resolve_audio_asset(resource.id, purpose, active_locale, voice_locale))
+                m_assets.emplace(std::pair{resource.id, purpose}, "project:/" + resolved->path);
+        }
     }
 }
 
-std::optional<std::string> ProjectAudioAssetResolver::resolve(const core::AssetId& asset) const
+std::optional<std::string>
+ProjectAudioAssetResolver::resolve(const core::AssetId& asset,
+                                   core::compiled::AudioPurpose purpose) const
 {
-    const auto found = std::find_if(m_assets.begin(), m_assets.end(),
-                                    [&](const auto& entry) { return entry.id == asset; });
-    return found == m_assets.end() ? std::nullopt : std::optional<std::string>{found->logical_path};
+    const auto found = m_assets.find({asset, purpose});
+    return found == m_assets.end() ? std::nullopt : std::optional<std::string>{found->second};
 }
 
 } // namespace noveltea::host

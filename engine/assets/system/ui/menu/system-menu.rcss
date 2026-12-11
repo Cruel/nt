@@ -67,6 +67,38 @@ body {
     border-color: #7dd3fc;
 }
 
+.nt-settings-row, .nt-settings-presets {
+    display: flex;
+    align-items: center;
+    margin: 6px 0;
+    gap: 8px;
+}
+
+.nt-settings-row > span:first-child {
+    flex: 1;
+}
+
+.nt-settings-row button, .nt-settings-presets button {
+    width: auto;
+    margin-top: 0;
+    padding: 6px 12px;
+}
+
+.nt-settings-value {
+    width: 90px;
+    text-align: center;
+}
+
+.nt-settings-presets {
+    flex-wrap: wrap;
+}
+
+.nt-input-binding {
+    margin: 8px 0;
+    padding: 6px 0;
+    border-bottom: 1px #465866;
+}
+
 .nt-shell-summary,
 #nt-shell-status {
     color: #c9d1d9;

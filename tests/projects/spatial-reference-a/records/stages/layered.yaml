@@ -1,0 +1,9 @@
+id: layered
+label: Layered Canvas
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000}
+    - id: layers
+      composition: layers

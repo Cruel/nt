@@ -1,0 +1,24 @@
+id: notice
+label: Notice
+archetype: null
+archetypeOverrides: {}
+traits: []
+defaultProperties: []
+data:
+  displayName: Notice
+  stackable: false
+  stackLimit: null
+  presentation:
+    visual: {kind: image, image: red}
+    inputRegions:
+      - id: notice
+        label: Notice
+        condition: always
+        inputOrder: 0
+        highlight: {kind: default}
+        target: {kind: owner}
+        shape:
+          kind: rect
+          bounds: {x: 0, "y": 0, width: 1, height: 1}
+        sampleVisualAlpha: true
+  features: []

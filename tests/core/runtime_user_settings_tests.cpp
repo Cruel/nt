@@ -13,6 +13,11 @@ const compiled::AccessibilitySettings kAccessibility{
     .text_scale = {.enabled = true, .minimum = 1.0, .maximum = 2.0},
 };
 
+nlohmann::json default_document()
+{
+    return encode_runtime_user_settings(RuntimeUserSettings::defaults()).value();
+}
+
 } // namespace
 
 TEST_CASE("runtime user settings defaults and round-trip through the strict current codec")
@@ -25,9 +30,15 @@ TEST_CASE("runtime user settings defaults and round-trip through the strict curr
     REQUIRE(settings);
     const auto encoded = encode_runtime_user_settings_text(settings.value());
     REQUIRE(encoded);
-    CHECK(
-        encoded.value() ==
-        R"({"schema":"noveltea.runtime.user-settings","schemaVersion":1,"textScale":1.5,"uiScale":1.25})");
+    auto expected = nlohmann::json::parse(R"({
+        "schema":"noveltea.runtime.user-settings","schemaVersion":1,
+        "textScale":1.5,"uiScale":1.25,
+        "volumes":{"master":1.0,"music":1.0,"ambience":1.0,"voice":1.0,"sfx":1.0},
+        "textRevealSpeed":1.0,"autoAdvanceDelayMs":1500,"autoWaitForVoice":true,
+        "skipUnseen":false,"skipAfterChoices":false,"touchGesturesEnabled":true,
+        "textLocale":"en","voiceLocale":null,"inputBindings":{}
+    })");
+    CHECK(nlohmann::json::parse(encoded.value()) == expected);
 
     const auto decoded =
         decode_runtime_user_settings_text(encoded.value(), kAccessibility, "settings.json");
@@ -83,12 +94,14 @@ TEST_CASE("live runtime settings commands reject enabled out-of-range values")
 
 TEST_CASE("runtime user settings codec is strict and versioned")
 {
-    const nlohmann::json valid = {
+    const nlohmann::json obsolete = {
         {"schema", "noveltea.runtime.user-settings"},
         {"schemaVersion", 1},
         {"uiScale", 1.0},
         {"textScale", 1.0},
     };
+    REQUIRE_FALSE(decode_runtime_user_settings(obsolete, kAccessibility));
+    const auto valid = default_document();
 
     auto unknown = valid;
     unknown["profiles"] = nlohmann::json::array();
@@ -125,17 +138,22 @@ TEST_CASE("runtime user settings codec rejects malformed types and values")
     };
     REQUIRE_FALSE(decode_runtime_user_settings(wrong_types, kAccessibility));
 
-    const nlohmann::json nonpositive = {
-        {"schema", "noveltea.runtime.user-settings"},
-        {"schemaVersion", 1},
-        {"uiScale", 1.0},
-        {"textScale", 0.0},
-    };
+    auto nonpositive = default_document();
+    nonpositive["textScale"] = 0.0;
     const auto nonpositive_result =
         decode_runtime_user_settings(nonpositive, kAccessibility, "settings.json");
     REQUIRE_FALSE(nonpositive_result);
     CHECK(nonpositive_result.error().front().code == "runtime_user_settings.invalid_text_scale");
     CHECK(nonpositive_result.error().front().json_pointer == "/textScale");
+    auto disabled = kAccessibility;
+    disabled.text_scale.enabled = false;
+    const auto disabled_result = decode_runtime_user_settings(nonpositive, disabled);
+    REQUIRE_FALSE(disabled_result);
+    CHECK(disabled_result.error().front().code == "runtime_user_settings.invalid_text_scale");
+    nonpositive["textScale"] = 0.25;
+    const auto clamped = decode_runtime_user_settings(nonpositive, disabled);
+    REQUIRE(clamped);
+    CHECK(clamped.value().text_scale() == 1.0);
 
     const auto malformed = decode_runtime_user_settings_text("{", kAccessibility, "settings.json");
     REQUIRE_FALSE(malformed);
@@ -145,11 +163,179 @@ TEST_CASE("runtime user settings codec rejects malformed types and values")
 
 TEST_CASE("runtime user settings codec rejects non-finite JSON DOM numbers")
 {
-    const nlohmann::json document = {
-        {"schema", "noveltea.runtime.user-settings"},
-        {"schemaVersion", 1},
-        {"uiScale", 1.0},
-        {"textScale", std::numeric_limits<double>::infinity()},
-    };
+    auto document = default_document();
+    document["textScale"] = std::numeric_limits<double>::infinity();
     REQUIRE_FALSE(decode_runtime_user_settings(document, kAccessibility));
+}
+
+TEST_CASE("runtime user settings round-trip complete typed player preferences")
+{
+    auto document = default_document();
+    document["volumes"] = {
+        {"master", 0.9}, {"music", 0.8}, {"ambience", 0.7}, {"voice", 0.6}, {"sfx", 0.5}};
+    document["textRevealSpeed"] = "instant";
+    document["autoAdvanceDelayMs"] = 10000;
+    document["autoWaitForVoice"] = false;
+    document["skipUnseen"] = true;
+    document["skipAfterChoices"] = true;
+    document["touchGesturesEnabled"] = false;
+    document["textLocale"] = "fr";
+    document["voiceLocale"] = "ja";
+    document["inputBindings"] = nlohmann::json::parse(R"({
+        "rollback":{"keyboard":["page_up","wheel_up"],"gamepad":["gamepad_l1"]},
+        "auto_advance":{"keyboard":[],"gamepad":null},
+        "custom":{"keyboard":["wheel_down"],"gamepad":[]}
+    })");
+    const auto decoded = decode_runtime_user_settings(document, kAccessibility);
+    REQUIRE(decoded);
+    const auto& preferences = decoded.value().preferences();
+    CHECK(std::holds_alternative<InstantTextReveal>(preferences.text_reveal_speed));
+    CHECK(preferences.volumes.voice == 0.6);
+    CHECK(preferences.text_locale == "fr");
+    CHECK(preferences.voice_locale == "ja");
+    const auto& rollback = preferences.input_bindings.at("rollback");
+    REQUIRE(rollback.keyboard);
+    CHECK(rollback.keyboard->at(0) == DesktopInputBinding{StageControllerKey::PageUp});
+    CHECK(rollback.keyboard->at(1) == DesktopInputBinding{DesktopWheelBinding::Up});
+    REQUIRE(rollback.gamepad);
+    CHECK(rollback.gamepad->at(0) == StageControllerKey::GamepadL1);
+    const auto& auto_advance = preferences.input_bindings.at("auto_advance");
+    REQUIRE(auto_advance.keyboard);
+    CHECK(auto_advance.keyboard->empty());
+    CHECK_FALSE(auto_advance.gamepad);
+    CHECK(encode_runtime_user_settings(decoded.value()).value() == document);
+    const auto scaled = decoded.value().with_ui_scale(1.25, kAccessibility);
+    REQUIRE(scaled);
+    CHECK(scaled.value().preferences() == preferences);
+    CHECK(scaled.value().with_accessibility(kAccessibility).value().preferences() == preferences);
+}
+
+TEST_CASE("runtime user settings reconcile action IDs and normalize inheritance")
+{
+    auto document = default_document();
+    document["inputBindings"] = nlohmann::json::parse(R"({
+        "rollback":{"keyboard":["wheel_up"]},
+        "retired":{"gamepad":[]},
+        "inherit":{"gamepad":null}
+    })");
+    const auto decoded = decode_runtime_user_settings(document, kAccessibility);
+    REQUIRE(decoded);
+    CHECK_FALSE(decoded.value().preferences().input_bindings.contains("inherit"));
+    const std::vector<std::string> admitted{"rollback", "new_action"};
+    const auto reconciled = decoded.value().reconcile_input_bindings(admitted);
+    const auto canonical = encode_runtime_user_settings(reconciled).value();
+    CHECK(canonical["inputBindings"] ==
+          nlohmann::json::parse(R"({"rollback":{"keyboard":["wheel_up"],"gamepad":null}})"));
+}
+
+TEST_CASE("input action rebinding removes only conflicting tokens in overlapping contexts")
+{
+    const auto catalog = builtin_input_actions();
+    const auto defaults = RuntimeUserSettings::defaults();
+    const auto changed = rebind_input_action(
+        defaults, catalog, "auto_advance",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::PageUp}});
+    REQUIRE(changed);
+    const auto rollback = effective_input_binding(changed.value(), catalog, "rollback");
+    REQUIRE(rollback.keyboard);
+    CHECK(*rollback.keyboard == std::vector<DesktopInputBinding>{DesktopWheelBinding::Up});
+    CHECK(*rollback.gamepad == std::vector<StageControllerKey>{StageControllerKey::GamepadL1});
+    const auto restored = rebind_input_action(changed.value(), catalog, "rollback", {});
+    REQUIRE(restored);
+    CHECK(effective_input_binding(restored.value(), catalog, "auto_advance").keyboard->empty());
+    CHECK(effective_input_binding(restored.value(), catalog, "rollback") ==
+          effective_input_binding(defaults, catalog, "rollback"));
+    CHECK(reset_input_actions(restored.value()).preferences().input_bindings.empty());
+}
+
+TEST_CASE("input action rebinding protects DevTools and essential navigation atomically")
+{
+    const auto catalog = builtin_input_actions();
+    const auto defaults = RuntimeUserSettings::defaults();
+    CHECK_FALSE(rebind_input_action(
+        defaults, catalog, "continue",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::F10}}));
+    CHECK_FALSE(rebind_input_action(defaults, catalog, "cancel",
+                                    {.gamepad = std::vector<StageControllerKey>{}}));
+    CHECK_FALSE(rebind_input_action(
+        defaults, catalog, "ui_up",
+        {.gamepad = std::vector<StageControllerKey>{StageControllerKey::GamepadEast}}));
+    CHECK_FALSE(rebind_input_action(defaults, catalog, "unknown", {}));
+    CHECK(defaults.preferences().input_bindings.empty());
+}
+
+TEST_CASE("input binding slot edits preserve the other device and protect essential controls")
+{
+    using K = StageControllerKey;
+    const auto catalog = builtin_input_actions();
+    const auto defaults = RuntimeUserSettings::defaults();
+    const auto changed = edit_input_binding_slot(defaults, catalog, "continue", false, 0, K::A);
+    REQUIRE(changed);
+    const auto binding = effective_input_binding(changed.value(), catalog, "continue");
+    CHECK(*binding.keyboard == std::vector<DesktopInputBinding>{K::A, K::Enter});
+    CHECK(*binding.gamepad == std::vector<K>{K::GamepadSouth});
+    CHECK(effective_input_binding(changed.value(), catalog, "auto_advance").keyboard->empty());
+    CHECK_FALSE(changed.value().preferences().input_bindings.at("continue").gamepad);
+    const auto cleared =
+        edit_input_binding_slot(changed.value(), catalog, "continue", false, 1, std::nullopt);
+    REQUIRE(cleared);
+    CHECK(*effective_input_binding(cleared.value(), catalog, "continue").keyboard ==
+          std::vector<DesktopInputBinding>{K::A});
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "cancel", true, 0, std::nullopt));
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "continue", true, 0, K::F10));
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "continue", false, 0, K::F10));
+    CHECK_FALSE(edit_input_binding_slot(defaults, catalog, "continue", false, 2, K::A));
+}
+
+TEST_CASE("Stage Controller custom actions can share VN-only bindings")
+{
+    auto catalog = builtin_input_actions();
+    catalog.push_back({.id = "move",
+                       .contexts = InputActionContext::Controller | InputActionContext::Modal,
+                       .defaults = {.keyboard = std::vector<DesktopInputBinding>{},
+                                    .gamepad = std::vector<StageControllerKey>{}}});
+    const auto changed = rebind_input_action(
+        RuntimeUserSettings::defaults(), catalog, "move",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::Space}});
+    REQUIRE(changed);
+    CHECK(effective_input_binding(changed.value(), catalog, "continue").keyboard ==
+          effective_input_binding(RuntimeUserSettings::defaults(), catalog, "continue").keyboard);
+    CHECK_FALSE(rebind_input_action(
+        changed.value(), catalog, "move",
+        {.keyboard = std::vector<DesktopInputBinding>{DesktopWheelBinding::Up}}));
+}
+
+TEST_CASE("runtime user settings reject invalid player preference wire values")
+{
+    for (const auto& binding :
+         {R"({"keyboard":["wheel_up","wheel_up"]})", R"({"keyboard":["a","b","c"]})",
+          R"({"keyboard":["gamepad_l1"]})", R"({"gamepad":["wheel_down"]})",
+          R"({"gamepad":["gamepad_l1","gamepad_l1"]})", R"({"keyboard":["unknown"]})",
+          R"({"mouse":[]})", R"([])"}) {
+        auto document = default_document();
+        document["inputBindings"]["rollback"] = nlohmann::json::parse(binding);
+        CAPTURE(binding);
+        CHECK_FALSE(decode_runtime_user_settings(document, kAccessibility));
+    }
+    for (const auto& [field, invalid] :
+         std::vector<std::pair<std::string, nlohmann::json>>{{"textRevealSpeed", 0.249},
+                                                             {"textRevealSpeed", 4.01},
+                                                             {"textRevealSpeed", "fast"},
+                                                             {"autoAdvanceDelayMs", -1},
+                                                             {"autoAdvanceDelayMs", 10001},
+                                                             {"autoAdvanceDelayMs", 1.5},
+                                                             {"autoWaitForVoice", 1},
+                                                             {"textLocale", ""},
+                                                             {"voiceLocale", ""},
+                                                             {"inputBindings", nullptr}}) {
+        auto document = default_document();
+        document[field] = invalid;
+        CAPTURE(field, invalid);
+        CHECK_FALSE(decode_runtime_user_settings(document, kAccessibility));
+    }
+    for (const auto volume : {-0.1, 1.1, std::numeric_limits<double>::infinity()}) {
+        auto document = default_document();
+        document["volumes"]["voice"] = volume;
+        CHECK_FALSE(decode_runtime_user_settings(document, kAccessibility));
+    }
 }

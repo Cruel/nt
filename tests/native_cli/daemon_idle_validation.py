@@ -21,7 +21,9 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
     shutil.copy2(binary, installed)
     shutil.copytree(binary.parent / "assets/system", root / "assets/system")
     project = root / "project"
+    quiet_ms = 600
     env = {**os.environ, "NOVELTEA_CLI_CERTIFICATION": "1",
+           "NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS": str(quiet_ms),
            "NOVELTEA_CLI_CERTIFICATION_DAEMON_RUNTIME_ROOT": str(root / "daemon")}
     env.pop("NOVELTEA_NO_DAEMON", None)
 
@@ -91,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
                 # resets that idle timer and can starve the proof indefinitely.
                 time.sleep(1)
                 if cached_generation_matches(target):
-                    assert last_publication_ms >= 4900, (
+                    assert last_publication_ms >= quiet_ms - 100, (
                         "quiet-window publication was premature", last_publication_ms)
                     return last_publication_ms
             else:
@@ -143,22 +145,22 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
         # have become due. No intermediate generation may be published.
         before = publications()
         edit_room("Maintenance Race Start")
-        time.sleep(3.5)
+        time.sleep(0.35)
         for index in range(6):
             edit_room(f"Maintenance Race {index}")
             last_changed_at = time.monotonic()
-            time.sleep(.4)
-        time.sleep(2)
+            time.sleep(.08)
+        time.sleep(0.25)
         assert publications() == before, "Maintenance published during live source edits"
         await_publication(before, since=last_changed_at)
         first_hit(0)
 
-        # A burst of edits must restart, not shorten, the five-second clock.
+        # A burst of edits must restart, not shorten, the quiet-window clock.
         before = publications()
         edit_room("Burst One")
-        time.sleep(2)
+        time.sleep(0.25)
         edit_room("Burst Two")
-        time.sleep(3)
+        time.sleep(0.35)
         assert publications() == before, "Rapid edits must reset the idle timer"
         before = hits()
         transient, _ = validate()
@@ -182,13 +184,34 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
         await_publication(before, since=time.monotonic())
         repaired_ms = first_hit(0)
 
+        # A direct client can observe a new manifest while the elected
+        # daemon has already consumed its semantic generation at idle.
+        # Old portable/notice projections must not be stamped with that
+        # new generation even though the previous watched files still exist.
+        missing_notice = authored.replace(
+            "distributionNotices: []",
+            "distributionNotices:\n    - path: notices/missing.txt")
+        assert missing_notice != authored
+        before = publications()
+        config.write_text(missing_notice, encoding="utf-8")
+        notice_changed_at = time.monotonic()
+        direct, _ = validate(expected=4, local=True)
+        assert {"WORKSPACE_SOURCE_READ", "authoring.distribution-notice.invalid"} <= {
+            item["code"] for item in direct["diagnostics"]}
+        await_publication(before, since=notice_changed_at)
+        assert validate(expected=4)[0] == direct
+        before = publications()
+        config.write_text(authored, encoding="utf-8")
+        await_publication(before, since=time.monotonic())
+        first_hit(0)
+
         # Malformed physical source must not be promoted to a public exact
         # generation; repair must restore idle publication.
         room = project / "records/rooms/entry.yaml"
         intact = room.read_bytes()
         before = publications()
         room.write_text("not: a valid Room\n", encoding="utf-8")
-        time.sleep(7)
+        time.sleep(1.0)
         assert publications() == before, "Malformed physical source was published"
         before = hits()
         invalid, _ = validate(expected=3)
@@ -223,7 +246,7 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
                 cli("--project", competing, "entity", "inspect", "rooms", "entry")
                 edit_room("Other Writer Holds Lease", target=competing)
                 last_changed_at = time.monotonic()
-                time.sleep(7)
+                time.sleep(1.0)
                 cache = competing / ".noveltea/cache/authoring"
                 assert not (cache / "native-clean-current.json").exists(), (
                     "Non-elected resident published the native cache")

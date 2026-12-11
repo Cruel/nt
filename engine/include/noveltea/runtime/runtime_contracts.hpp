@@ -11,9 +11,14 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <variant>
 #include <vector>
+
+namespace noveltea::core {
+struct StageSnapshot;
+}
 
 namespace noveltea::runtime {
 
@@ -22,9 +27,6 @@ enum class RuntimeInputDisposition : std::uint8_t {
     Unhandled,
     Failed
 };
-
-struct RuntimePublicationRevisionTag;
-using RuntimePublicationRevision = RuntimeMonotonicId<RuntimePublicationRevisionTag>;
 
 struct RuntimeObservationSnapshot {
     std::vector<core::RuntimeObservation> values;
@@ -58,6 +60,7 @@ struct RuntimePublication {
     std::optional<RuntimeSceneExecutionSnapshot> active_scene;
     std::optional<RuntimeDialogueExecutionSnapshot> active_dialogue;
     std::optional<ResidentRoomPredictionRoot> resident_room_prediction;
+    std::shared_ptr<const core::StageSnapshot> stages = nullptr;
 };
 
 struct NotificationEvent {
@@ -80,6 +83,8 @@ using RuntimeEvent = std::variant<NotificationEvent, SaveOutcomeEvent, Observati
 struct RuntimeBudgetConfiguration {
     std::size_t instruction_limit = 100'000;
     std::size_t command_limit = 4'096;
+    // Headless consumers can opt out unless a test actually uses rollback.
+    bool capture_rollback = true;
     auto operator<=>(const RuntimeBudgetConfiguration&) const = default;
 };
 
@@ -127,6 +132,7 @@ enum class MutationImpact : std::uint8_t {
     CheckpointReadinessInvalidated,
     ObservationInvalidated,
     RoomPresentationInvalidated,
+    RollbackBarrier,
     Count
 };
 

@@ -1,9 +1,27 @@
 import type { JsonPatchOperation } from '../../renderer/project/json-patch';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
 import type { JsonValue } from '../../renderer/project/json-value';
+import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
+import {
+  nativeDirtyPathsForOwner,
+  type NativeDirtyOwnerPaths,
+} from '../../shared/native-dirty-owner-paths';
 import type { NativeAuthoringCommand } from './native-authoring-worker-contract';
 import type { NativeAuthoringPreparation } from './native-authoring-worker-contract';
+import type {
+  NativeFocusedWorkingPreparation,
+  NativeFocusedWorkingRequest,
+} from './native-authoring-worker-contract';
+import type { PatchAck } from './native-authoring-worker-contract';
+import type {
+  NativeSemanticGraph,
+  NativeSemanticGraphReply,
+} from './native-authoring-worker-contract';
 import type { NativeAuthoringSessionBridge } from './native-authoring-session-bridge';
+import type {
+  WorkingValidationDiagnostic,
+  WorkingValidationProjection,
+} from '../../shared/working-validation-worker-contract';
 import type { z } from 'zod';
 import {
   nativeAuthoringResultSchema,
@@ -12,6 +30,7 @@ import {
 } from './native-authoring-worker-contract';
 
 type Snapshot = z.infer<typeof nativeAuthoringSnapshotSchema>;
+type OwnerSnapshot = NonNullable<Snapshot['recordSnapshots']>[string];
 type PatchResult = z.infer<typeof nativeAuthoringResultSchema>;
 type NativePatch = Extract<NativeAuthoringCommand, { operation: 'patch' }>['patches'][number];
 type Edit = Readonly<{ forward: NativePatch[]; inverse: NativePatch[] }>;
@@ -37,9 +56,9 @@ type RecoveryOwnerEvidence = Readonly<{
 /** Worker IPC creates mutable structured clones. Publish graph snapshots as
  * deep-frozen read-only evidence so presentation consumers cannot corrupt a
  * preflight baseline before the next native revision. */
-function freezeGraphDto<T>(value: T): T {
+function freezeNativeDto<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) freezeGraphDto(child);
+    for (const child of Object.values(value)) freezeNativeDto(child);
     Object.freeze(value);
   }
   return value;
@@ -97,25 +116,7 @@ export function patchOwner(path: string): string {
   if (path.startsWith('/editor/')) return 'editor';
   if (path.startsWith('/traits/')) return 'traits';
   const match = /^\/([^/]+)\/([^/]+)(?:\/|$)/.exec(path);
-  const recordFamilies = new Set([
-    'animations',
-    'archetypes',
-    'assets',
-    'characters',
-    'dialogues',
-    'interactables',
-    'interactions',
-    'layouts',
-    'maps',
-    'materials',
-    'rooms',
-    'scenes',
-    'scripts',
-    'tests',
-    'variables',
-    'verbs',
-  ]);
-  return match && recordFamilies.has(match[1]!) ? `${match[1]}/${match[2]}` : 'project';
+  return match && isAuthoringCollectionKey(match[1]) ? `${match[1]}/${match[2]}` : 'project';
 }
 
 function overlaps(a: string, b: string): boolean {
@@ -134,11 +135,25 @@ function ownerPath(owner: string, relative: string): string {
  */
 export class NativeAuthoringWorkingProject {
   private view: Snapshot | null = null;
+  private patchDiagnostics: { generation: number; entries: Snapshot['diagnostics'] } | null = null;
+  // Lifecycle reads may retain a full view. Detach the record table once
+  // after such a publication; subsequent ordinary patches update the
+  // resident table in place until another full view is requested.
+  private recordTableShared = true;
+  private readonly recoveryRecords = new Map<string, OwnerSnapshot>();
   private history: Edit[] = [];
   private cursor = 0;
   private retained: RetainedBatch[] = [];
   private readonly retainedTextSources = new Map<string, RetainedTextSource>();
   private readonly recoveryOwnerEvidence = new Map<string, RecoveryOwnerEvidence>();
+  // Resident snapshots are immutable per publication. Detached, frozen
+  // evidence may therefore be shared by successive recovery checkpoints
+  // without copying an untouched dirty owner's entire document.
+  private readonly checkpointEvidence = new WeakMap<
+    OwnerSnapshot['dirtyPatches'],
+    RecoveryOwnerEvidence
+  >();
+  private readonly checkpointPatches = new WeakMap<OwnerSnapshot['dirtyPatches'], NativePatch[]>();
   private readonly pendingFields = new Map<string, string>();
   private readonly pendingDeletedOwners = new Map<string, string>();
   private readonly pendingLayoutCopySources = new Map<string, string>();
@@ -148,7 +163,36 @@ export class NativeAuthoringWorkingProject {
   constructor(private readonly bridge: NativeAuthoringSessionBridge) {}
 
   snapshot(): Snapshot | null {
+    this.recordTableShared = true;
     return this.view;
+  }
+
+  workingRevision(): number | undefined {
+    return this.view?.workingRevision;
+  }
+
+  /** Lifecycle-only evidence, including dirty deleted owners whose record
+   * snapshots are necessarily absent. The manifest's dirty flag is aggregate. */
+  dirtyOwnerPaths(): NativeDirtyOwnerPaths {
+    const result: Record<string, readonly string[]> = {};
+    if (this.view?.dirtyPatches.length)
+      result.project = nativeDirtyPathsForOwner('project', this.view);
+    for (const [owner, snapshot] of this.recoveryRecords)
+      if (snapshot.dirty) result[owner] = nativeDirtyPathsForOwner(owner, snapshot);
+    for (const owner of this.pendingDeletedOwners.keys())
+      result[owner] = nativeDirtyPathsForOwner(owner, null);
+    return result;
+  }
+
+  /** Captured publisher view contains only owners that can produce recovery
+   * files, never the complete admitted record inventory. */
+  recoverySnapshot(): Snapshot | null {
+    return (
+      this.view && {
+        ...this.view,
+        recordSnapshots: Object.fromEntries(this.recoveryRecords),
+      }
+    );
   }
 
   sessionId(): string | null {
@@ -172,7 +216,7 @@ export class NativeAuthoringWorkingProject {
     const conflicts: Record<string, string[]> = {};
     const ownerEvidence: Record<string, RecoveryOwnerEvidence> = {};
     for (const [owner, source] of [
-      ...Object.entries(this.view?.recordSnapshots ?? {}),
+      ...this.recoveryRecords,
       ...(this.view ? [['project', this.view] as const] : []),
     ]) {
       if (source.conflictingPaths?.length) conflicts[owner] = [...source.conflictingPaths];
@@ -185,19 +229,24 @@ export class NativeAuthoringWorkingProject {
         typeof source.source === 'object' &&
         !Array.isArray(source.source)
       ) {
-        ownerEvidence[owner] = {
-          diskRevision: source.diskSourceRevision,
-          baseline:
-            source.diskSourceRevision === 'absent'
-              ? {}
-              : structuredClone(source.baseline as Record<string, unknown>),
-          working: structuredClone(source.source as Record<string, unknown>),
-        };
+        let evidence = this.checkpointEvidence.get(source.dirtyPatches);
+        if (!evidence) {
+          evidence = freezeNativeDto({
+            diskRevision: source.diskSourceRevision,
+            baseline:
+              source.diskSourceRevision === 'absent'
+                ? {}
+                : structuredClone(source.baseline as Record<string, unknown>),
+            working: structuredClone(source.source as Record<string, unknown>),
+          });
+          this.checkpointEvidence.set(source.dirtyPatches, evidence);
+        }
+        ownerEvidence[owner] = evidence;
       }
     }
     return {
       batches: this.currentDirtyBatches().map((entry) => ({
-        patches: structuredClone(entry.patches),
+        patches: [...entry.patches],
         diskPreconditions: { ...entry.diskPreconditions },
         ...(entry.layoutCopySources ? { layoutCopySources: { ...entry.layoutCopySources } } : {}),
       })),
@@ -245,7 +294,9 @@ export class NativeAuthoringWorkingProject {
 
   async open(sessionId: string): Promise<Snapshot> {
     return this.serial(async () => {
+      this.patchDiagnostics = null;
       this.view = null;
+      this.recoveryRecords.clear();
       this.projectSessionId = null;
       this.history = [];
       this.cursor = 0;
@@ -257,6 +308,7 @@ export class NativeAuthoringWorkingProject {
       this.pendingFields.clear();
       const opened = await this.bridge.open(sessionId);
       this.view = opened.snapshot;
+      this.rebuildRecoveryRecords(opened.snapshot);
       this.projectSessionId = sessionId;
       return opened.snapshot;
     });
@@ -319,35 +371,104 @@ export class NativeAuthoringWorkingProject {
     });
   }
 
+  /** Detach a focused closure at the caller's exact working revision. */
+  async prepareFocusedWorking(
+    expectedRevision: number,
+    request: NativeFocusedWorkingRequest,
+  ): Promise<NativeFocusedWorkingPreparation> {
+    return this.serial(async () => {
+      if (!this.view || this.view.workingRevision !== expectedRevision)
+        throw new Error('Stale focused working Project preparation revision.');
+      const result = await this.bridge.request({
+        operation: 'prepareFocusedWorking',
+        expectedRevision,
+        request,
+      });
+      if (
+        result.workingRevision !== expectedRevision ||
+        this.view.workingRevision !== expectedRevision
+      )
+        throw new Error('Native focused Project preparation returned a stale working revision.');
+      return result;
+    });
+  }
+
   /** Validate every native working owner without conflating preparation and admission.
    * The resulting diagnostics remain pinned to the observed working revision. */
   async validateWorking() {
+    // Only enqueue the revision-pinned capture on the command lane. Its
+    // detached native computation must not delay subsequent editor commands.
+    const { expectedRevision, completion } = await this.serial(async () => {
+      if (!this.view) throw new Error('Native working Project has not opened.');
+      const expectedRevision = this.view.workingRevision;
+      return {
+        expectedRevision,
+        completion: this.bridge.request({ operation: 'validateWorking', expectedRevision }),
+      };
+    });
+    const result = await completion;
+    if (result.workingRevision !== expectedRevision)
+      throw new Error('Native validation advanced past the active working generation.');
+    return result;
+  }
+
+  async workingValidationProjection() {
     return this.serial(async () => {
       if (!this.view) throw new Error('Native working Project has not opened.');
       const expectedRevision = this.view.workingRevision;
-      const result = await this.bridge.request({
-        operation: 'validateWorking',
-        expectedRevision,
-      });
-      if (result.workingRevision !== expectedRevision)
-        throw new Error('Native validation advanced past the active working generation.');
+      return this.bridge.request({ operation: 'workingValidationProjection', expectedRevision });
+    });
+  }
+
+  async observeValidationSources() {
+    return this.serial(async () => {
+      const result = await this.bridge.request({ operation: 'observe' });
+      if (!result || !('authoritative' in result))
+        throw new Error('Native validation source observation is unavailable.');
       return result;
+    });
+  }
+
+  hasStagedTextSource(path: string): boolean {
+    return this.retainedTextSources.has(path);
+  }
+
+  async locateWorkingDiagnostics(
+    projection: WorkingValidationProjection,
+    diagnostics: WorkingValidationDiagnostic[],
+  ) {
+    return this.serial(async () => {
+      if (this.view?.workingRevision !== projection.workingRevision)
+        throw new Error('Stale working diagnostic revision.');
+      const result = await this.bridge.request({
+        operation: 'locateWorkingDiagnostics',
+        expectedRevision: projection.workingRevision,
+        projectionId: projection.projectionId,
+        diagnostics,
+      });
+      return result.diagnostics;
     });
   }
 
   /** Native-owned, immutable-by-publication semantic graph for the active
    * working generation. No TypeScript authoring graph is consulted. */
-  async semanticGraph(): Promise<import('./native-authoring-worker-contract').NativeSemanticGraph> {
+  async semanticGraph(knownGraphGeneration?: undefined): Promise<NativeSemanticGraph>;
+  async semanticGraph(knownGraphGeneration?: number): Promise<NativeSemanticGraphReply>;
+  async semanticGraph(knownGraphGeneration?: number): Promise<NativeSemanticGraphReply> {
     return this.serial(async () => {
       if (!this.view) throw new Error('Native working Project has not opened.');
       const expectedRevision = this.view.workingRevision;
-      const result = await this.bridge.request({ operation: 'semanticGraph', expectedRevision });
+      const result = await this.bridge.request({
+        operation: 'semanticGraph',
+        expectedRevision,
+        ...(knownGraphGeneration === undefined ? {} : { knownGraphGeneration }),
+      });
       if (
         result.workingRevision !== expectedRevision ||
         this.view.workingRevision !== expectedRevision
       )
         throw new Error('Native graph query returned a stale working revision.');
-      return freezeGraphDto(result);
+      return freezeNativeDto(result);
     });
   }
 
@@ -417,7 +538,7 @@ export class NativeAuthoringWorkingProject {
           return {
             accepted: false,
             error: `Resolve offline text-source conflict before Save: ${path}`,
-            snapshot: this.view,
+            snapshot: this.snapshot()!,
             affectedRecords: [],
             diagnosticsAdded: [],
             diagnosticsRemoved: [],
@@ -453,8 +574,14 @@ export class NativeAuthoringWorkingProject {
 
   /** Bring one verified external source into the dirty Project, without losing
    * local fields. Conflicts remain unresolved until Use Disk or Keep Mine. */
-  async reconcile(owner: string): Promise<PatchResult> {
+  async reconcile(owner: string, expectedWorkingRevision?: number): Promise<PatchResult> {
     return this.serial(async () => {
+      if (
+        expectedWorkingRevision !== undefined &&
+        this.view?.workingRevision !== expectedWorkingRevision
+      )
+        throw new Error('Stale native Project reconciliation revision.');
+      if (owner.startsWith('source:')) return this.reconcileTextBaseline(owner.slice(7));
       const result = await this.bridge.request({ operation: 'reconcile', owner });
       if (!result || !('accepted' in result))
         throw new Error('Native Project did not return a reconciliation result.');
@@ -476,6 +603,56 @@ export class NativeAuthoringWorkingProject {
       }
       return result;
     });
+  }
+
+  private async reconcileTextBaseline(path: string): Promise<PatchResult> {
+    if (!this.view) throw new Error('Native working Project has not opened.');
+    const retained = this.retainedTextSources.get(path);
+    const unchanged = (): PatchResult => ({
+      accepted: true,
+      error: '',
+      snapshot: this.snapshot()!,
+      affectedRecords: [],
+      diagnosticsAdded: [],
+      diagnosticsRemoved: [],
+    });
+    // Never use an observer hint as authorization to open an arbitrary file.
+    // Only previously acknowledged overlays can enter this path.
+    if (!retained) return unchanged();
+    const revision = await this.bridge.currentTextSourceRevision(path);
+    if (revision === retained.diskRevision) return unchanged();
+    const result = await this.bridge.request(
+      revision === 'absent'
+        ? {
+            operation: 'recoverDeletedTextSource',
+            expectedRevision: this.view.workingRevision,
+            path,
+            text: retained.text,
+            diskPrecondition: 'absent',
+          }
+        : {
+            operation: 'stageTextSource',
+            expectedRevision: this.view.workingRevision,
+            path,
+            text: retained.text,
+            diskPrecondition: revision,
+          },
+    );
+    if (!result || !('accepted' in result))
+      throw new Error('Native text reconciliation response is unavailable.');
+    if (!result.accepted) return result;
+    if (result.textSourceStaged === undefined || result.textSourceDiskRevision !== revision)
+      throw new Error('Native text reconciliation omitted the current baseline proof.');
+    this.view = this.mergeSnapshot(result.snapshot);
+    if (result.textSourceStaged)
+      this.retainedTextSources.set(path, {
+        ...retained,
+        diskRevision: revision,
+        conflictBaseRevision: retained.conflictBaseRevision ?? retained.diskRevision,
+      });
+    else this.retainedTextSources.delete(path);
+    this.checkpointDirtyWorkingState();
+    return { ...result, snapshot: this.view, affectedRecords: [`source:${path}`] };
   }
 
   /** Reuse the native recovery conflict boundary for an externally edited
@@ -773,25 +950,10 @@ export class NativeAuthoringWorkingProject {
     expectedRevision: number,
     patches: readonly JsonPatchOperation[],
     layoutCopySources?: Record<string, string>,
-  ): Promise<PatchResult> {
+  ): Promise<PatchAck> {
     return this.serial(async () => {
       if (!this.view || this.view.workingRevision !== expectedRevision)
         throw new Error('Stale native Project mutation revision.');
-      for (const patch of patches) {
-        if (patch.op !== 'remove') continue;
-        const localized = /^\/localization\/(translations|assets)\/([^/]+)$/.exec(patch.path);
-        if (!localized && !/^\/[a-z]+\/[a-z][a-z0-9-]*$/.test(patch.path)) continue;
-        const owner = localized
-          ? `i18n/${localized[1] === 'translations' ? 'locales' : 'assets'}/${localized[2]}.yaml`
-          : patch.path.slice(1);
-        if (this.view.recordSnapshots?.[owner] || this.pendingDeletedOwners.has(owner)) continue;
-        const inspected = await this.bridge.request({ operation: 'inspect', owner });
-        if (!inspected || !('accepted' in inspected) || !inspected.accepted)
-          throw new Error(
-            `Cannot inspect native structural removal ${owner}: ${inspected && 'error' in inspected ? inspected.error : 'no response'}`,
-          );
-        this.view = this.mergeSnapshot(inspected.snapshot);
-      }
       return this.submit(nativePatches(patches), layoutCopySources);
     });
   }
@@ -799,7 +961,7 @@ export class NativeAuthoringWorkingProject {
   async applyAction(
     patches: readonly JsonPatchOperation[],
     inversePatches: readonly JsonPatchOperation[],
-  ): Promise<PatchResult> {
+  ): Promise<PatchAck> {
     return this.serial(async () => {
       const forward = nativePatches(patches);
       const inverse = nativePatches(inversePatches);
@@ -813,7 +975,7 @@ export class NativeAuthoringWorkingProject {
     });
   }
 
-  async undo(): Promise<PatchResult> {
+  async undo(): Promise<PatchAck> {
     return this.serial(async () => {
       if (!this.cursor) throw new Error('No native Project command to undo.');
       const result = await this.submit(this.history[this.cursor - 1]!.inverse);
@@ -822,7 +984,7 @@ export class NativeAuthoringWorkingProject {
     });
   }
 
-  async redo(): Promise<PatchResult> {
+  async redo(): Promise<PatchAck> {
     return this.serial(async () => {
       if (this.cursor >= this.history.length) throw new Error('No native Project command to redo.');
       const result = await this.submit(this.history[this.cursor]!.forward);
@@ -854,8 +1016,10 @@ export class NativeAuthoringWorkingProject {
       const evidence = new Map(this.recoveryOwnerEvidence);
       const reconciledOwners = new Set<string>();
       const unresolvedWithoutBase: Record<string, string[]> = {};
+      this.patchDiagnostics = null;
       const opened = await this.bridge.open(sessionId);
       this.view = opened.snapshot;
+      this.rebuildRecoveryRecords(opened.snapshot);
       this.pendingDeletedOwners.clear();
       this.pendingLayoutCopySources.clear();
       try {
@@ -939,10 +1103,7 @@ export class NativeAuthoringWorkingProject {
             result = await this.requestPatch(remaining, undefined, batch.layoutCopySources);
             if (result.accepted)
               for (const changed of Object.keys(remainingPreconditions)) {
-                const state =
-                  changed === 'project'
-                    ? result.snapshot
-                    : result.snapshot.recordSnapshots?.[changed];
+                const state = result.affectedSnapshots[changed];
                 // Older journals have no B values, so every retained dirty
                 // path must be resolved; no path can be proved disjoint.
                 const paths = state?.dirtyPatches.map((patch) => patch.path) ?? [];
@@ -950,7 +1111,7 @@ export class NativeAuthoringWorkingProject {
               }
           }
           if (!result.accepted) throw new Error(`Native Project replay conflict: ${result.error}`);
-          this.view = this.mergeSnapshot(result.snapshot, result.affectedRecords);
+          this.applyPatchAck(result);
           for (const patch of batch.patches) {
             if (patch.operation === 'add' && /^\/layouts\/[a-z][a-z0-9-]*$/.test(patch.path)) {
               const owner = patch.path.slice(1);
@@ -1077,22 +1238,23 @@ export class NativeAuthoringWorkingProject {
       } catch (error) {
         this.bridge.close();
         this.view = null;
+        this.recoveryRecords.clear();
         throw error;
       }
       this.checkpointDirtyWorkingState();
-      return this.view;
+      return this.snapshot()!;
     });
   }
 
   private async submit(
     patches: NativePatch[],
     layoutCopySources?: Record<string, string>,
-  ): Promise<PatchResult> {
-    const before = this.view;
+  ): Promise<PatchAck> {
     const result = await this.requestPatch(patches, undefined, layoutCopySources);
-    if (result.accepted && result.affectedRecords.length) {
-      const merged = this.mergeSnapshot(result.snapshot, result.affectedRecords);
-      this.view = merged;
+    if (result.accepted) {
+      this.applyPatchAck(result);
+      const merged = this.view!;
+      if (!result.affectedRecords.length) return result;
       for (const patch of patches) {
         const localized = /^\/localization\/(translations|assets)\/([^/]+)$/.exec(patch.path);
         if (!localized && !/^\/[a-z]+\/[a-z][a-z0-9-]*$/.test(patch.path)) continue;
@@ -1104,11 +1266,6 @@ export class NativeAuthoringWorkingProject {
         if (patch.operation === 'add' && layoutCopySources?.[owner])
           this.pendingLayoutCopySources.set(owner, layoutCopySources[owner]);
         if (patch.operation === 'remove') this.pendingLayoutCopySources.delete(owner);
-        if (patch.operation === 'remove' && !merged.recordSnapshots?.[owner]) {
-          const revision = before?.recordSnapshots?.[owner]?.diskSourceRevision;
-          if (revision && revision !== 'absent') this.pendingDeletedOwners.set(owner, revision);
-          else this.pendingDeletedOwners.delete(owner);
-        }
       }
       if (
         result.affectedRecords.some(
@@ -1123,19 +1280,73 @@ export class NativeAuthoringWorkingProject {
           ...(layoutCopySources ? { layoutCopySources } : {}),
         });
       }
-      return { ...result, snapshot: merged };
     }
     return result;
+  }
+
+  private applyPatchAck(ack: PatchAck): void {
+    if (!this.view || !ack.accepted || ack.baseWorkingRevision !== this.view.workingRevision)
+      throw new Error('Native PatchAck cannot advance this working Project.');
+    let records = this.view.recordSnapshots;
+    if (
+      ack.affectedRecords.some((owner) => owner !== 'project') &&
+      (this.recordTableShared || !records)
+    ) {
+      records = { ...records };
+      this.recordTableShared = false;
+    }
+    for (const owner of ack.affectedRecords) {
+      if (owner === 'project') continue;
+      const snapshot = ack.affectedSnapshots[owner];
+      const status = ack.dirtyOwnerUpdates[owner]!;
+      if (snapshot) {
+        records![owner] = snapshot;
+        this.updateRecoveryRecord(owner, snapshot);
+        this.pendingDeletedOwners.delete(owner);
+      } else {
+        delete records![owner];
+        this.recoveryRecords.delete(owner);
+        if (status.dirty) this.pendingDeletedOwners.set(owner, status.diskSourceRevision);
+        else this.pendingDeletedOwners.delete(owner);
+      }
+    }
+    const diagnostics = this.patchDiagnostics;
+    if (!diagnostics || diagnostics.generation !== ack.diagnosticsGeneration)
+      throw new Error('Native PatchAck diagnostics publication is unavailable.');
+    this.view = {
+      ...this.view,
+      ...ack.affectedSnapshots.project,
+      workingRevision: ack.workingRevision,
+      dirty: ack.projectDirty,
+      valid: ack.projectValid,
+      diagnostics: diagnostics.entries,
+      recordSnapshots: records,
+    };
   }
 
   private mergeSnapshot(incoming: Snapshot, affectedRecords: readonly string[] = []): Snapshot {
     const records = { ...this.view?.recordSnapshots, ...incoming.recordSnapshots };
     for (const owner of affectedRecords)
       if (owner !== 'project' && !incoming.recordSnapshots?.[owner]) delete records[owner];
-    return {
+    const merged = {
       ...incoming,
       recordSnapshots: records,
     };
+    this.rebuildRecoveryRecords(merged);
+    return merged;
+  }
+
+  private rebuildRecoveryRecords(snapshot: Snapshot): void {
+    this.recordTableShared = true;
+    this.recoveryRecords.clear();
+    for (const [owner, record] of Object.entries(snapshot.recordSnapshots ?? {}))
+      this.updateRecoveryRecord(owner, record);
+  }
+
+  private updateRecoveryRecord(owner: string, record: OwnerSnapshot): void {
+    if (record.dirty || record.dirtyPatches.length || record.conflictingPaths?.length)
+      this.recoveryRecords.set(owner, record);
+    else this.recoveryRecords.delete(owner);
   }
 
   private invalidateHistoryPaths(changedPaths: readonly string[]): void {
@@ -1162,7 +1373,7 @@ export class NativeAuthoringWorkingProject {
     const batches: RetainedBatch[] = [];
     const owners: Array<[string, Snapshot | NonNullable<Snapshot['recordSnapshots']>[string]]> = [
       ['project', this.view],
-      ...Object.entries(this.view.recordSnapshots ?? {}),
+      ...this.recoveryRecords,
     ];
     for (const [owner, state] of owners) {
       if (!state.dirty) continue;
@@ -1171,13 +1382,21 @@ export class NativeAuthoringWorkingProject {
       const prefix = owner === 'project' ? '' : logicalOwnerPath(owner);
       // The native owner computes the canonical B->L diff. Do not interpret
       // sparse source semantics a second time in the Electron host.
-      const patches: NativePatch[] = state.dirtyPatches.map((patch) => ({
-        ...patch,
-        path:
-          state.diskSourceRevision === 'absent' && owner !== 'project' && patch.path === '/'
-            ? prefix
-            : prefix + patch.path,
-      }));
+      let patches = this.checkpointPatches.get(state.dirtyPatches);
+      if (!patches) {
+        patches = freezeNativeDto(
+          structuredClone(
+            state.dirtyPatches.map((patch) => ({
+              ...patch,
+              path:
+                state.diskSourceRevision === 'absent' && owner !== 'project' && patch.path === '/'
+                  ? prefix
+                  : prefix + patch.path,
+            })),
+          ),
+        );
+        this.checkpointPatches.set(state.dirtyPatches, patches);
+      }
       if (patches.length)
         batches.push({
           patches,
@@ -1201,7 +1420,7 @@ export class NativeAuthoringWorkingProject {
     patches: NativePatch[],
     diskPreconditions?: Record<string, string>,
     layoutCopySources?: Record<string, string>,
-  ): Promise<PatchResult> {
+  ): Promise<PatchAck> {
     if (!this.view) throw new Error('Native working Project has not opened.');
     const result = await this.bridge.request({
       operation: 'patch',
@@ -1209,11 +1428,22 @@ export class NativeAuthoringWorkingProject {
       patches,
       ...(diskPreconditions ? { diskPreconditions } : {}),
       ...(layoutCopySources ? { layoutCopySources } : {}),
+      ...(this.patchDiagnostics
+        ? { knownDiagnosticsGeneration: this.patchDiagnostics.generation }
+        : {}),
     });
-    if (!result || !('accepted' in result))
+    if (!result || !('baseWorkingRevision' in result))
       throw new Error('Native Project did not return a patch result.');
-    if (result.accepted && result.snapshot.workingRevision < this.view.workingRevision)
-      throw new Error('Native working Project revision went backwards.');
+    if (!result.accepted && result.workingRevision !== this.view.workingRevision)
+      throw new Error('Native working Project revision diverged.');
+    if (result.projectDiagnostics !== null) {
+      this.patchDiagnostics = {
+        generation: result.diagnosticsGeneration,
+        entries: result.projectDiagnostics,
+      };
+    } else if (this.patchDiagnostics?.generation !== result.diagnosticsGeneration) {
+      throw new Error('Native PatchAck omitted the required diagnostics publication.');
+    }
     return result;
   }
 

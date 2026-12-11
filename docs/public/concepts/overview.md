@@ -12,6 +12,8 @@ playthrough. Keeping those layers distinct is the main key to choosing the right
   declared identities that exist when a playthrough starts.
 - **Rooms** describe explorable places and their navigation topology. **Maps** present that Room
   topology; they do not define a second navigation graph.
+- **Stages** own spatial presentation: Nodes, transforms, cameras, visuals and input geometry.
+  Rooms mount ordered Stage stacks; **Compositions** reuse parameterized Node subtrees.
 - **Characters** are persistent semantic people or actors. Their visual occurrences in Rooms,
   Dialogues, and Scenes do not create new Character identities.
 - **Interactable Definitions** describe reusable object kinds. **Interactable Instances** are exact
@@ -39,8 +41,8 @@ runtime session. Runtime changes do not rewrite the authored Project.
 
 Presentation is a third concern. A Character can be staged in a Dialogue without changing its world
 Location. A Scene can visually stage a Room without entering it. A Room occurrence can present an
-exact Interactable Instance at Room-local geometry without owning that Instance's Location or other
-state. A Layout can render projected state without becoming the authority for it.
+exact Interactable Instance through a Stage slot without owning that Instance's Location or other
+state. For spatial authoring, see **Stages and spatial presentation**. A Layout can render projected state without becoming the authority for it.
 
 When a distinction is unclear, ask which identity should survive presentation changes and which
 object owns the mutable gameplay value. That usually identifies the correct authoring boundary.

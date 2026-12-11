@@ -154,12 +154,7 @@ const semanticEdgeRules: readonly [
     ['reference-integrity', 'tooling-reference', 'preview-ui'],
   ],
   [
-    /^\/settings\/text\/defaultFont\/\$ref$/,
-    'default-font',
-    ['reference-integrity', 'tooling-reference', 'preview-ui', 'resource'],
-  ],
-  [
-    /^(?:\/settings\/text\/fontStack\/\d+|\/localization\/locales\/[^/]+\/fontStack\/\d+)\/\$ref$/,
+    /^\/typography\/fontFamilies\/[^/]+\/(?:regular|bold|italic|boldItalic)\/\$ref$/,
     'font-stack',
     ['reference-integrity', 'tooling-reference', 'preview-ui', 'resource'],
   ],

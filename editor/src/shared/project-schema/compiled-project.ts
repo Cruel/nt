@@ -1,8 +1,35 @@
 import { z } from 'zod';
+import { projectInputActionsSchema } from './input-actions';
+import { nativeOperation } from './native-schema-operations';
+import { compiledMotionTrackSchema } from './authoring-motion-tracks';
+import {
+  compositionBindingsSchema,
+  compiledCompositionSchemas,
+  compositionSignalsSchema,
+} from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
+import { dropSelectionSchema } from './authoring-flow';
+import {
+  authoringTypographySchema,
+  fontFamilySchema,
+  textStyleSchema,
+} from './authoring-typography';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
+import { audioFilterMutationSchemaFor, compiledAudioFilterTargetSchema } from './authoring-audio';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
+import {
+  spatialCameraSchema,
+  dropSurfaceSchemaFor,
+  roomDropSurfaceClaimSchema,
+  reactiveDriverSchema,
+  stageControllerSchemaFor,
+  validateControllerSchema,
+  validateActivityScope,
+  spatialGridMeshSchema,
+  spatialOutputSchema,
+  spatialTransformSchema,
+} from './authoring-spatial';
 
 /**
  * The sole gameplay JSON contract for the native decoder. This is
@@ -10,10 +37,16 @@ import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
  */
 export const COMPILED_PROJECT_SCHEMA = 'noveltea.compiled.project' as const;
 export const COMPILED_PROJECT_FORMAT_VERSION = 1 as const;
-export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc1:[0-9a-f]{32}$/u;
+export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc2:[0-9a-f]{32}$/u;
 
 const strict = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 const id = entityIdSchema;
+const spatialStageId = z.union([
+  id,
+  z
+    .string()
+    .regex(/^(?:room|archetype):[a-z][a-z0-9]*(?:-[a-z0-9]+)*:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u),
+]);
 const finiteNumber = z.number().finite();
 const positiveFiniteNumber = finiteNumber.positive();
 const runtimeMessageRefSchema = strict({
@@ -60,6 +93,7 @@ const compiledMaterialRoleSchema = z.enum([
   'rmlui-filter',
   'postprocess',
   'hotspot-overlay',
+  'transition',
 ]);
 const compiledMaterialParameterTypeSchema = z.enum([
   'float',
@@ -113,6 +147,7 @@ const compiledMaterialInterfaceSchema = strict({
   id,
   role: compiledMaterialRoleSchema,
   parameters: z.array(compiledMaterialParameterSchema),
+  textureAssets: z.array(assetReferenceSchema).optional(),
 });
 const materialApplicationParameterSourceSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('literal'), value: compiledMaterialParameterValueSchema }),
@@ -267,6 +302,13 @@ export type CompiledCondition =
   | { kind: 'all'; conditions: CompiledCondition[] }
   | { kind: 'any'; conditions: CompiledCondition[] }
   | { kind: 'not'; condition: CompiledCondition }
+  | { kind: 'profile-unlocked'; unlockId: string; unlocked?: boolean }
+  | {
+      kind: 'profile-property';
+      propertyId: string;
+      operator: z.infer<typeof compiledValueComparisonOperatorSchema>;
+      value: unknown;
+    }
   | {
       kind: 'global-property-comparison';
       operator: z.infer<typeof compiledPropertyComparisonOperatorSchema>;
@@ -307,6 +349,13 @@ export const compiledConditionSchema: z.ZodType<CompiledCondition> = z.lazy(() =
     strict({ kind: z.literal('all'), conditions: z.array(compiledConditionSchema) }),
     strict({ kind: z.literal('any'), conditions: z.array(compiledConditionSchema) }),
     strict({ kind: z.literal('not'), condition: compiledConditionSchema }),
+    strict({ kind: z.literal('profile-unlocked'), unlockId: id, unlocked: z.boolean().optional() }),
+    strict({
+      kind: z.literal('profile-property'),
+      propertyId: id,
+      operator: compiledValueComparisonOperatorSchema,
+      value: compiledLayoutPersistableValueSchema,
+    }),
     strict({
       kind: z.literal('global-property-comparison'),
       operator: compiledPropertyComparisonOperatorSchema,
@@ -369,6 +418,9 @@ export type CompiledGameplayCommand =
       value: z.infer<typeof runtimeValueSchema>;
     }
   | { id: string; kind: 'unset-global-property'; property: z.infer<typeof propertyReferenceSchema> }
+  | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
+  | { id: string; kind: 'set-profile-property'; propertyId: string; value: unknown }
+  | { id: string; kind: 'clear-profile-property'; propertyId: string }
   | {
       id: string;
       kind: 'set-property';
@@ -411,7 +463,8 @@ export type CompiledGameplayCommand =
       kind: 'move-instance';
       subject: z.infer<typeof compiledLocationSubjectOperandSchema>;
       location: z.infer<typeof compiledLocationOperandSchema>;
-      roomPresentation?: 'resolve' | 'none';
+      roomPresentation?: 'resolve' | 'none' | 'drop';
+      drop?: z.infer<typeof dropSelectionSchema>;
     }
   | {
       id: string;
@@ -523,6 +576,14 @@ export type CompiledGameplayCommand =
 const compiledQuantitySchema = z.number().int().positive().safe();
 export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> = z.lazy(() =>
   z.union([
+    strict({ id, kind: z.literal('unlock-profile-entry'), unlockId: id }),
+    strict({
+      id,
+      kind: z.literal('set-profile-property'),
+      propertyId: id,
+      value: compiledLayoutPersistableValueSchema,
+    }),
+    strict({ id, kind: z.literal('clear-profile-property'), propertyId: id }),
     strict({
       id,
       kind: z.literal('set-global-property'),
@@ -572,7 +633,8 @@ export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> =
       kind: z.literal('move-instance'),
       subject: compiledLocationSubjectOperandSchema,
       location: compiledLocationOperandSchema,
-      roomPresentation: z.enum(['resolve', 'none']).optional(),
+      roomPresentation: z.enum(['resolve', 'none', 'drop']).optional(),
+      drop: dropSelectionSchema.optional(),
     }),
     strict({
       id,
@@ -1027,6 +1089,15 @@ const normalizedRectSchema = strict({
       message: 'Rectangle exceeds image height.',
     });
 });
+const compiledStageMountShape = {
+  slotId: id,
+  stage: typedReference('stage'),
+  order: z.number().int().min(-2147483648).max(2147483647).optional(),
+  bounds: normalizedRectSchema.optional(),
+  visible: z.boolean().optional(),
+  admitsInput: z.boolean().optional(),
+  duringModalActivity: z.enum(['hide', 'visible']).optional(),
+};
 const compiledHotspotMotionKeyframeSchema = strict({
   timeMs: z.number().int().nonnegative(),
   interpolation: z.enum(['hold', 'linear']),
@@ -1255,42 +1326,21 @@ const characterDefinitionSchema = strict({
   }),
 });
 
-const roomPlacementSchema = strict({
-  bounds: normalizedRectSchema,
-  id,
-  presentation: strict({
-    label: compiledTextSchema.nullable(),
-    layout: layoutReferenceSchema.nullable(),
-    layoutOrder: z.number().int().min(-2147483648).max(2147483647).nullable(),
-  }),
-});
-const worldRectSchema = strict({
-  x: finiteNumber,
-  y: finiteNumber,
-  width: positiveFiniteNumber,
-  height: positiveFiniteNumber,
-});
 export const compiledCameraViewSchema = strict({
   center: vector2Schema,
   zoom: positiveFiniteNumber,
   rotationDegrees: finiteNumber,
 });
-const roomPresentationSpaceSchema = strict({
-  size: strict({ width: positiveFiniteNumber, height: positiveFiniteNumber }),
-  bounds: worldRectSchema.nullable(),
-  edgePolicy: z.enum(['contain', 'overscan']),
-  defaultView: compiledCameraViewSchema,
-  views: z.array(strict({ id, view: compiledCameraViewSchema })),
-});
-const roomAnchorSchema = strict({
-  id,
-  bounds: normalizedRectSchema,
-});
 const roomNavigationTransitionSchema = strict({
-  kind: z.enum(['cut', 'fade', 'dissolve']),
+  kind: z.enum(['cut', 'fade', 'dissolve', 'material', 'camera-blend', 'camera-track']),
   durationMs: z.number().int().nonnegative(),
   color: z.string().nullable(),
   skippable: z.boolean(),
+  resetContinuous: z.boolean().optional(),
+  material: materialReferenceSchema.nullable().optional(),
+  stage: typedReference('stage').nullable().optional(),
+  track: typedReference('motion-track').nullable().optional(),
+  easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']).optional(),
 });
 const roomExitSchema = strict({
   condition: compiledConditionSchema,
@@ -1321,28 +1371,33 @@ const roomScriptHookMappingSchema = strict({
     'after-enter',
     'before-leave',
     'after-leave',
-    'compose',
+    'resolve',
   ]),
   handler: strict({
     module: scriptReferenceSchema,
     export: z.string().check(z.trim(), z.minLength(1)),
   }),
 });
+const compiledReachabilityMatchSchema = z.union([
+  strict({ subject: compiledInteractionSubjectSchema }),
+  strict({ slotGroup: id }),
+  strict({ room: roomReferenceSchema }),
+]);
+const compiledReachabilityRuleSchema = z.union([
+  strict({ match: compiledReachabilityMatchSchema, mode: z.enum(['full', 'visual-only']) }),
+  strict({
+    match: compiledReachabilityMatchSchema,
+    mode: z.literal('distant'),
+    verbs: z.array(verbReferenceSchema).min(1),
+  }),
+  strict({ match: compiledReachabilityMatchSchema, mode: z.literal('distant'), approachExit: id }),
+]);
 const roomDefinitionSchema = strict({
   ...propertyBearingDefinition,
   properties: z.array(ownerPropertyContractSchema),
-  background: strict({
-    asset: assetReferenceSchema.nullable(),
-    color: z.string().nullable(),
-    fit: z.enum(['cover', 'contain', 'stretch', 'center']),
-    material: materialReferenceSchema.nullable(),
-    materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
-    materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-  }),
+  reachability: z.array(compiledReachabilityRuleSchema).optional(),
   description: compiledTextSchema,
   displayName: compiledTextSchema,
-  presentationSpace: roomPresentationSpaceSchema,
-  anchors: z.array(roomAnchorSchema),
   exits: z.array(roomExitSchema),
   lifecycle: strict({
     canEnter: compiledConditionSchema,
@@ -1354,83 +1409,8 @@ const roomDefinitionSchema = strict({
     onEnterRejected: z.array(compiledGameplayCommandSchema),
     onLeaveRejected: z.array(compiledGameplayCommandSchema),
   }),
-  overlays: z.array(
-    strict({
-      condition: compiledConditionSchema,
-      id,
-      layout: layoutReferenceSchema,
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  cast: z.array(
-    strict({
-      id,
-      character: characterReferenceSchema,
-      condition: compiledConditionSchema,
-      placementId: id,
-      profileId: id.nullable(),
-      poseId: id.nullable(),
-      expressionId: id.nullable(),
-      appearanceId: id.nullable(),
-      idleId: id.nullable().optional(),
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  props: z.array(
-    strict({
-      id,
-      condition: compiledConditionSchema,
-      placementId: id,
-      asset: assetReferenceSchema.nullable(),
-      material: materialReferenceSchema.nullable(),
-      materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
-      materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  interactables: z.array(
-    strict({
-      id,
-      interactable: interactableReferenceSchema,
-      condition: compiledConditionSchema,
-      placementId: id,
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  fallbackInteractablePlacementId: id.nullable(),
-  environments: z
-    .array(
-      strict({
-        id,
-        condition: compiledConditionSchema,
-        visual: compiledVisualSchema.nullable(),
-        material: materialReferenceSchema,
-        materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
-        materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-        bounds: normalizedRectSchema,
-        plane: z.enum(['world-background', 'world-content', 'world-overlay']),
-        order: z.number().int().min(-2147483648).max(2147483647),
-        clock: z.enum(['gameplay', 'unscaled-presentation']),
-        scrollPerSecond: vector2Schema,
-        opacity: finiteNumber.min(0).max(1),
-        visible: z.boolean(),
-      }),
-    )
-    .optional(),
   scriptHooks: z.array(roomScriptHookMappingSchema),
-  placements: z.array(roomPlacementSchema),
   features: z.array(featureDefinitionSchema),
-  hotspots: z.array(
-    strict({
-      ...hotspotCommonShape,
-      shape: strict({ kind: z.literal('rect'), bounds: normalizedRectSchema }),
-      target: roomHotspotTargetSchema,
-    }),
-  ),
 });
 
 const interactableLocationSchema = z.discriminatedUnion('kind', [
@@ -1452,27 +1432,48 @@ const interactableDefinitionSchema = strict({
     materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
     visual: compiledVisualSchema.nullable(),
     cursor: cursorTargetSchema.nullable().default(null),
-    hotspots: z.discriminatedUnion('kind', [
-      strict({ kind: z.literal('none') }),
-      strict({
-        kind: z.literal('visual-alpha'),
-        hotspot: strict({ ...hotspotCommonShape, target: interactableHotspotTargetSchema }),
-      }),
-      strict({
-        kind: z.literal('custom'),
-        hotspots: z.array(
-          strict({
-            ...hotspotCommonShape,
-            target: interactableHotspotTargetSchema,
-            shape: strict({
+    mesh: strict({
+      primitive: z.enum(['box', 'plane']),
+      size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
+      texture: assetReferenceSchema.optional(),
+      transparent: z.boolean().optional(),
+    }).optional(),
+    inputRegions: z
+      .array(
+        strict({
+          ...hotspotCommonShape,
+          target: interactableHotspotTargetSchema,
+          shape: z.discriminatedUnion('kind', [
+            strict({
               kind: z.literal('rect'),
               bounds: normalizedRectSchema,
               motionTracks: z.array(compiledHotspotMotionTrackSchema),
             }),
-          }),
-        ),
-      }),
-    ]),
+            strict({
+              kind: z.literal('box'),
+              minimum: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+              maximum: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+            }),
+          ]),
+          polygon: z
+            .array(
+              strict({
+                x: z.number().finite().min(0).max(1),
+                y: z.number().finite().min(0).max(1),
+              }),
+            )
+            .min(3)
+            .max(128)
+            .optional(),
+          alphaMask: assetReferenceSchema.optional(),
+          alphaThreshold: z.number().finite().min(0).max(1).optional(),
+          sampleVisualAlpha: z.boolean().optional(),
+          hitTolerance: z.number().finite().min(0).max(64).optional(),
+          maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+          maskIndex: z.number().int().min(1).max(255).optional(),
+        }),
+      )
+      .max(128),
   }),
 });
 const interactableInstanceDeclarationSchema = strict({
@@ -1755,6 +1756,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     ...sceneInstructionCommon,
     autosaveSafePoint: z.boolean(),
     kind: z.literal('show-text'),
+    seenTracking: z.enum(['normal', 'never']).optional(),
+    seenKey: z.string().min(1).optional(),
     speaker: characterReferenceSchema.nullable(),
     text: compiledTextSchema,
     wait: z.enum(['input', 'immediate']),
@@ -1784,6 +1787,15 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     instanceId: id.nullable(),
     replacementGroup: id.nullable(),
   }),
+  audioFilterMutationSchemaFor(
+    {
+      ...sceneInstructionCommon,
+      kind: z.literal('audio-filter'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    },
+    compiledAudioFilterTargetSchema,
+    true,
+  ),
   strict({
     ...sceneInstructionCommon,
     kind: z.literal('gameplay-effect-batch'),
@@ -1853,6 +1865,30 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('wait-composition-signal'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('instance'),
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      strict({
+        kind: z.literal('composition'),
+        composition: strict({ kind: z.literal('composition'), id }),
+      }),
+    ]),
+    signalId: z
+      .string()
+      .min(1)
+      .regex(/^[^./~]+$/u),
+    skippable: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     branches: z.array(strict({ condition: compiledConditionSchema, id, targetInstructionId: id })),
     fallbackInstructionId: id,
     kind: z.literal('conditional-branch'),
@@ -1869,6 +1905,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
           id,
           label: compiledTextSchema,
           targetInstructionId: id,
+          seenTracking: z.enum(['normal', 'never']).optional(),
+          seenKey: z.string().min(1).optional(),
         }),
       )
       .min(1),
@@ -1886,6 +1924,41 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     slot: z.enum(['hud', 'dialogue-box', 'overlay', 'custom']),
     transition: z.enum(['none', 'fade']),
     waitForCompletion: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('mount-stage'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    ...compiledStageMountShape,
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('unmount-stage'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    slotId: id,
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('run-stage-activity'),
+    stage: typedReference('stage'),
+    bounds: normalizedRectSchema.optional(),
+    inputs: z.record(
+      z.string().min(1),
+      z.union([
+        strict({ literal: compiledCompositionSchemas.values.valueType }),
+        strict({ globalProperty: propertyReferenceSchema }),
+        strict({ sceneInput: id }),
+      ]),
+    ),
+    outcomes: z.record(
+      z.string().min(1),
+      strict({
+        targetInstructionId: id,
+        payloadProperty: propertyReferenceSchema.optional(),
+      }),
+    ),
+    onCancel: id.optional(),
+    onFault: id.optional(),
   }),
   strict({
     ...sceneInstructionCommon,
@@ -1917,6 +1990,67 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('set-composition-inputs'),
+    owner: z.enum(['invocation', 'active-room']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1)).max(0),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    set: compiledCompositionSchemas.values,
+    clear: z.array(z.string().min(1)),
+    resetAll: z.boolean(),
+  }),
+  z.discriminatedUnion('mode', [
+    strict({
+      ...sceneInstructionCommon,
+      kind: z.literal('stage-motion'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+      target: strict({
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      mode: z.literal('ambient'),
+      action: z.enum(['set', 'disable', 'clear']),
+      track: z
+        .discriminatedUnion('kind', [
+          strict({ kind: z.literal('record'), id }),
+          strict({ kind: z.literal('inline'), id }),
+        ])
+        .nullable(),
+      enabled: z.boolean(),
+      playbackRate: finiteNumber.positive().max(64),
+    }),
+    strict({
+      ...sceneInstructionCommon,
+      kind: z.literal('stage-motion'),
+      owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+      target: strict({
+        slotId: id,
+        address: strict({
+          compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+          terminal: z.array(id).min(1).max(128),
+        }),
+      }),
+      mode: z.literal('once'),
+      track: z.discriminatedUnion('kind', [
+        strict({ kind: z.literal('record'), id }),
+        strict({ kind: z.literal('inline'), id }),
+      ]),
+      persistence: z.enum(['commit', 'transient']),
+      await: z.boolean(),
+      skippable: z.boolean(),
+      clock: z.enum(['gameplay', 'unscaled']),
+      playbackRate: finiteNumber.positive().max(64),
+    }),
+  ]),
+  strict({
+    ...sceneInstructionCommon,
     children: z.array(transitionGroupChildSchema).min(1),
     color: z.string().nullable(),
     durationMs: z.number().int().nonnegative(),
@@ -1928,6 +2062,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 const sceneEventSchema = strict({
+  blockRollback: z.boolean().optional(),
   id,
   timeline: strict({
     trackId: id,
@@ -2073,6 +2208,15 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     synchronized: z.boolean(),
     waitForCompletion: z.boolean(),
   }),
+  audioFilterMutationSchemaFor(
+    {
+      id,
+      kind: z.literal('audio-filter'),
+      position: dialogueCuePositionSchema,
+    },
+    compiledAudioFilterTargetSchema,
+    true,
+  ),
   strict({
     emphasis: z.discriminatedUnion('kind', [
       strict({
@@ -2107,8 +2251,26 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const dialogueWindowFields = {
+  presentationMode: z.string().min(1).optional(),
+  windowPolicy: z.enum(['replace', 'append']).optional(),
+  meta: z
+    .record(
+      z.string().min(1),
+      z.lazy(() => compiledLayoutPersistableValueSchema),
+    )
+    .optional(),
+};
+const dialogueSeenFields = {
+  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenKey: z.string().min(1).optional(),
+};
 const dialogueSegmentSchema = z.discriminatedUnion('kind', [
   strict({
+    ...dialogueWindowFields,
+    ...dialogueSeenFields,
+    blockRollback: z.boolean().optional(),
+    clearWindow: z.boolean().optional(),
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
     cues: z.array(dialogueSemanticCueSchema),
@@ -2141,20 +2303,27 @@ const dialogueSegmentSchema = z.discriminatedUnion('kind', [
     kind: z.literal('handoff'),
     payload: runtimeValueSchema.optional(),
   }),
+  strict({
+    condition: compiledConditionSchema.optional(),
+    id,
+    kind: z.literal('clear-window'),
+  }),
 ]);
 const dialogueBlockSchema = z.discriminatedUnion('kind', [
   strict({
+    ...dialogueWindowFields,
     defaultSpeaker: characterReferenceSchema.nullable(),
     id,
     kind: z.literal('sequence'),
     segments: z.array(dialogueSegmentSchema),
   }),
-  strict({ id, kind: z.literal('choice') }),
+  strict({ ...dialogueWindowFields, id, kind: z.literal('choice') }),
   strict({ id, kind: z.literal('redirect'), targetBlockId: id }),
 ]);
 const dialogueEdgeSchema = z.discriminatedUnion('kind', [
   strict({ fromBlockId: id, id, kind: z.literal('next'), toBlockId: id }),
   strict({
+    ...dialogueSeenFields,
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
     effects: z.array(compiledGameplayCommandSchema),
@@ -2172,6 +2341,10 @@ export const dialogueProgramSchema = strict({
   entryBlockId: id,
 });
 const dialogueDefinitionSchema = strict({
+  ...dialogueWindowFields,
+  layout: layoutReferenceSchema.nullable().optional(),
+  includeChoicesInWindow: z.boolean().optional(),
+  maxWindowEntries: z.number().int().min(1).max(100000).optional(),
   id,
   completion: compiledFlowTargetSchema,
   defaultSpeaker: characterReferenceSchema.nullable(),
@@ -2510,7 +2683,7 @@ const compiledLocaleSchema = strict({
   nativeName: z.string().min(1),
   displayName: z.string().min(1),
   rightToLeft: z.boolean(),
-  fontStack: z.array(assetReferenceSchema),
+  fontStack: z.array(entityIdSchema),
   pluralCategories: z.array(z.enum(['zero', 'one', 'two', 'few', 'many', 'other'])).min(1),
   pluralRules: z.array(
     strict({
@@ -2533,6 +2706,20 @@ const cursorHotspotTargetSchema = z.union([
 ]);
 
 const runtimeSettingsSchema = strict({
+  dialogueLineMetaShape: compiledLayoutStateShapeSchema.optional(),
+  rollback: strict({
+    enabled: z.boolean().optional(),
+    maxSteps: z.number().int().positive().max(1000).optional(),
+    memoryBudgetBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(256 * 1024 * 1024)
+      .optional(),
+    allowAcrossChoices: z.boolean().optional(),
+    allowAcrossRoomTransitions: z.boolean().optional(),
+    allowAcrossStageActivities: z.boolean().optional(),
+  }).optional(),
   display: strict({
     referenceResolution: strict({
       height: z.number().int().positive().max(MAX_REFERENCE_RESOLUTION_DIMENSION),
@@ -2605,15 +2792,12 @@ const runtimeSettingsSchema = strict({
         'command-builder',
         'scene-text',
         'scene-choice',
+        'dialogue',
         'licenses',
       ]),
     }),
   ),
   roomNavigationTransition: roomNavigationTransitionSchema,
-  text: strict({
-    defaultFont: assetReferenceSchema.nullable(),
-    fontStack: z.array(assetReferenceSchema),
-  }),
   titleScreen: strict({
     showAuthor: z.boolean(),
     showProjectTitle: z.boolean(),
@@ -2632,7 +2816,304 @@ export const compiledDiagnosticSchema = strict({
   sortKey: strict({ code: z.string(), jsonPointer: z.string(), sourcePath: z.string() }),
 });
 
+const spatialMaterialApplicationSchema = strict({
+  material: materialReferenceSchema,
+  parameters: z.array(compiledMaterialApplicationParameterOverrideSchema),
+  textures: z.array(compiledMaterialApplicationTextureOverrideSchema),
+});
+const compiledTypographySchema = authoringTypographySchema.extend({
+  fontFamilies: z.record(
+    id,
+    fontFamilySchema.extend({
+      regular: assetReferenceSchema,
+      bold: assetReferenceSchema.optional(),
+      italic: assetReferenceSchema.optional(),
+      boldItalic: assetReferenceSchema.optional(),
+      syntheticStyles: z.boolean(),
+    }),
+  ),
+  styles: z.record(
+    id,
+    textStyleSchema.extend({ material: spatialMaterialApplicationSchema.optional() }),
+  ),
+  fallbackFontStack: z.array(id),
+});
+const spatialRectSchema = strict({
+  x: finiteNumber,
+  y: finiteNumber,
+  width: positiveFiniteNumber,
+  height: positiveFiniteNumber,
+});
+const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const spatialInputRegionSchema = strict({
+  shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
+  rect: spatialRectSchema.optional(),
+  polygon: z
+    .array(z.tuple([finiteNumber.min(0).max(1), finiteNumber.min(0).max(1)]))
+    .min(3)
+    .max(128)
+    .optional(),
+  hitTolerance: finiteNumber.min(0).max(64).optional(),
+  inputOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+  minimum: spatialVec3Schema.optional(),
+  maximum: spatialVec3Schema.optional(),
+  alphaMask: assetReferenceSchema.optional(),
+  alphaThreshold: finiteNumber.min(0).max(1).optional(),
+  maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+  maskIndex: z.number().int().min(1).max(255).optional(),
+  highlight: hotspotHighlightSchema.optional(),
+  cursor: cursorTargetSchema.optional(),
+  sampleVisualAlpha: z.boolean().optional(),
+  signal: compiledCompositionSchemas.emission.optional(),
+  target: z
+    .discriminatedUnion('kind', [
+      strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
+      strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
+    ])
+    .optional(),
+});
+const stageNodeWireFields = strict({
+  id,
+  transform: spatialTransformSchema.optional(),
+  visible: z.boolean().optional(),
+  bounds: spatialRectSchema.optional(),
+  zpos: finiteNumber.optional(),
+  zzoom: z.boolean().optional(),
+  painterOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+  plane: z.enum(['world-background', 'world-content', 'world-overlay']).optional(),
+  anchor: z.boolean().optional(),
+  flatten: z.boolean().optional(),
+  gridMesh: spatialGridMeshSchema.optional(),
+  flattenMaterialApplication: spatialMaterialApplicationSchema.optional(),
+  visual: compiledVisualSchema.optional(),
+  visualColor: z
+    .string()
+    .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u)
+    .optional(),
+  sourceUv: normalizedRectSchema.optional(),
+  visualClock: z.enum(['gameplay', 'unscaled-presentation']).optional(),
+  visualOpacity: finiteNumber.min(0).max(1).optional(),
+  scrollPerSecond: z.tuple([finiteNumber, finiteNumber]).optional(),
+  canvasLayout: strict({
+    layout: layoutReferenceSchema,
+    mode: z.enum(['bounds', 'screen']),
+    condition: compiledConditionSchema.optional(),
+    order: z.number().int().min(-2147483648).max(2147483647).optional(),
+  }).optional(),
+  materialApplication: spatialMaterialApplicationSchema.optional(),
+  mesh: strict({
+    primitive: z.enum(['box', 'plane']),
+    size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
+    texture: assetReferenceSchema.optional(),
+    materialApplication: spatialMaterialApplicationSchema.optional(),
+    transparent: z.boolean().optional(),
+  }).optional(),
+  camera: spatialCameraSchema.optional(),
+  inputRegion: spatialInputRegionSchema.optional(),
+  inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
+  dropSurface: dropSurfaceSchemaFor(assetReferenceSchema).optional(),
+  layoutSurface: strict({
+    layout: layoutReferenceSchema,
+    surface: id,
+    materialApplication: spatialMaterialApplicationSchema.optional(),
+  }).optional(),
+  text: strict({
+    content: strict({
+      markup: z.enum(['plain', 'active-text']),
+      source: z.discriminatedUnion('kind', [
+        strict({ kind: z.literal('inline'), text: z.string() }),
+        strict({ kind: z.literal('message'), id: z.number().int().nonnegative() }),
+      ]),
+    }),
+    style: id.optional(),
+    bounds: spatialRectSchema,
+    alignment: z.enum(['start', 'center', 'end']).optional(),
+    wrap: z.enum(['none', 'word', 'character']).optional(),
+    reveal: finiteNumber.min(0).max(1).optional(),
+    revealFeatherGlyphs: positiveFiniteNumber.optional(),
+    pixelsPerMeter: positiveFiniteNumber.optional(),
+  }).optional(),
+  composition: typedReference('composition').optional(),
+  inputs: compiledCompositionSchemas.values.optional(),
+  bindings: compositionBindingsSchema.optional(),
+  motion: strict({
+    track: typedReference('motion-track'),
+    playbackRate: positiveFiniteNumber.max(64).optional(),
+    enabled: z.boolean().optional(),
+  }).optional(),
+  reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
+  controller: validateControllerSchema(
+    stageControllerSchemaFor(
+      scriptReferenceSchema,
+      assetReferenceSchema,
+      materialReferenceSchema,
+      animationReferenceSchema,
+      typedReference('composition'),
+      typedReference('stage'),
+    ).extend({
+      inferredDependencies: strict({
+        assets: z.array(assetReferenceSchema).optional(),
+        materials: z.array(materialReferenceSchema).optional(),
+        animations: z.array(animationReferenceSchema).optional(),
+        textStyles: z.array(id).optional(),
+        compositions: z.array(typedReference('composition')).optional(),
+        audio: z.array(assetReferenceSchema).optional(),
+      }).optional(),
+      requiresSpatial3D: z.boolean().optional(),
+    }),
+  ).optional(),
+});
+export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
+const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
+  nativeOperation(
+    'spatial.camera-id',
+    stageNodeWireFields
+      .extend({ children: z.array(stageNodeWireSchema).optional() })
+      .refine((node) => node.camera === undefined || node.id !== 'inherit', {
+        path: ['id'],
+        message: "Camera node ID 'inherit' is reserved for Room mount policy",
+      }),
+  ),
+);
+const roomMountMappingSchema = z
+  .record(
+    id,
+    z.array(
+      strict({
+        slotId: id,
+        stage: strict({ kind: z.literal('stage'), id: spatialStageId }),
+        camera: id.optional(),
+        regionBindings: z
+          .array(
+            strict({
+              node: roomDropSurfaceClaimSchema.shape.node,
+              regionId: id,
+              target: roomHotspotTargetSchema,
+            }),
+          )
+          .optional(),
+        slotClaims: z
+          .array(
+            strict({
+              node: z.array(id).min(1).max(128),
+              placementId: id,
+              group: id.optional(),
+              label: compiledTextSchema.optional(),
+              occupants: z
+                .array(
+                  strict({
+                    id,
+                    interactable: interactableReferenceSchema,
+                    condition: compiledConditionSchema,
+                    visible: z.boolean().optional(),
+                  }),
+                )
+                .optional(),
+            }),
+          )
+          .optional(),
+        signalBindings: z
+          .array(
+            strict({
+              instance: strict({
+                compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+                terminal: z.array(id).min(1).max(128),
+              }),
+              signalId: z
+                .string()
+                .min(1)
+                .regex(/^[^./~]+$/u),
+              target: z.discriminatedUnion('kind', [
+                strict({ kind: z.literal('feature'), id }),
+                strict({ kind: z.literal('exit'), id }),
+              ]),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+  )
+  .optional();
+
 export const compiledProjectWireSchema = strict({
+  inputActions: projectInputActionsSchema.optional(),
+  profiles: strict({ allowMultiple: z.boolean() }).optional(),
+  unlocks: z
+    .record(
+      id,
+      strict({
+        kind: z.enum(['cg', 'music', 'ending', 'achievement', 'custom']),
+        title: strict({
+          kind: z.literal('message'),
+          id: z.number().int().nonnegative(),
+        }).optional(),
+        description: strict({
+          kind: z.literal('message'),
+          id: z.number().int().nonnegative(),
+        }).optional(),
+        asset: typedReference('asset').optional(),
+      }),
+    )
+    .optional(),
+  profileProperties: z
+    .record(
+      id,
+      compiledLayoutStateShapeSchema.refine(
+        (shape) => (shape as { hasDefault: boolean }).hasDefault,
+        { message: 'Profile Property requires a default.' },
+      ),
+    )
+    .optional(),
+  typography: compiledTypographySchema.optional(),
+  sessionStages: z.array(strict(compiledStageMountShape)).optional(),
+  stages: z
+    .array(
+      validateActivityScope(
+        strict({
+          id: spatialStageId,
+          space: z.enum(['canvas-2d', 'world-3d']),
+          continuity: z.enum(['room-local', 'continuous']).optional(),
+          cast: z
+            .array(
+              strict({
+                id,
+                node: z.array(id).min(1).max(128),
+                character: typedReference('character'),
+                condition: compiledConditionSchema,
+                profileId: id.optional(),
+                poseId: id.optional(),
+                expressionId: id.optional(),
+                appearanceId: id.optional(),
+                idleId: id.optional(),
+                visible: z.boolean().optional(),
+              }),
+            )
+            .optional(),
+          nodes: z.array(stageNodeWireSchema),
+          outputs: z.array(spatialOutputSchema).optional(),
+          motionTracks: z.array(compiledMotionTrackSchema).optional(),
+        }),
+      ),
+    )
+    .optional(),
+  compositions: z
+    .array(
+      validateActivityScope(
+        strict({
+          id,
+          nodes: z.array(stageNodeWireSchema),
+          motionTracks: z.array(compiledMotionTrackSchema).optional(),
+          inputs: compiledCompositionSchemas.inputs.optional(),
+          signals: compositionSignalsSchema.optional(),
+        }),
+      ),
+    )
+    .optional(),
+  motionTracks: z.array(compiledMotionTrackSchema).optional(),
+  roomStageMounts: roomMountMappingSchema,
+  roomArchetypeStageMounts: roomMountMappingSchema,
+  roomArchetypeDropSurfaces: z.record(id, z.array(roomDropSurfaceClaimSchema)).optional(),
+  roomDropSurfaces: z.record(id, z.array(roomDropSurfaceClaimSchema)).optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({
     characters: z.array(characterDefinitionSchema),
@@ -2647,6 +3128,7 @@ export const compiledProjectWireSchema = strict({
   entrypoint: compiledEntrypointSchema,
   flowPrediction: flowPredictionIndexSchema.nullable().optional(),
   localization: strict({
+    audioLocales: z.array(z.string().check(z.trim(), z.minLength(1))).optional(),
     catalogs: z.array(localizationCatalogSchema),
     defaultLocale: z.string().check(z.trim(), z.minLength(1)),
     sourceLocale: z.string().check(z.trim(), z.minLength(1)),
@@ -2706,7 +3188,153 @@ export const compiledProjectWireSchema = strict({
       ids.add(record.id);
     });
   });
+  const inlineStages = new Set(
+    project.stages
+      ?.filter((stage) => stage.id.startsWith('room:') || stage.id.startsWith('archetype:'))
+      .map((stage) => stage.id),
+  );
+  const ownedInlineStages = new Set<string>();
+  const standaloneStages = new Set(
+    project.stages?.filter((stage) => !inlineStages.has(stage.id)).map((stage) => stage.id),
+  );
+  const sessionSlots = new Set<string>();
+  project.sessionStages?.forEach((mount, index) => {
+    if (sessionSlots.has(mount.slotId))
+      context.addIssue({
+        code: 'custom',
+        message: 'Duplicate Session Stage mount slot.',
+        path: ['sessionStages', index, 'slotId'],
+      });
+    sessionSlots.add(mount.slotId);
+    if (!standaloneStages.has(mount.stage.id))
+      context.addIssue({
+        code: 'custom',
+        message: 'Session mount must reference a standalone Stage.',
+        path: ['sessionStages', index, 'stage'],
+      });
+  });
+  for (const [mapping, prefix, ids] of [
+    ['roomStageMounts', 'room', project.definitions.rooms.map((room) => room.id)],
+    [
+      'roomArchetypeStageMounts',
+      'archetype',
+      project.archetypes.filter((a) => a.instanceKind === 'room').map((a) => a.id),
+    ],
+  ] as const) {
+    const owners = new Set(ids);
+    const stacks = project[mapping] ?? {};
+    for (const owner of owners)
+      if (!Object.hasOwn(stacks, owner))
+        context.addIssue({
+          code: 'custom',
+          message: 'Room configuration requires an explicit Stage stack.',
+          path: [mapping, owner],
+        });
+    for (const [room, mounts] of Object.entries(stacks)) {
+      if (!owners.has(room))
+        context.addIssue({
+          code: 'custom',
+          message: 'Unknown Stage stack owner.',
+          path: [mapping, room],
+        });
+      mounts.forEach((mount, index) => {
+        const bound = new Set<string>();
+        for (const [bindingIndex, binding] of (mount.regionBindings ?? []).entries()) {
+          const findPath = (nodes: StageNodeWire[] | undefined, path: string[]) => {
+            let node: StageNodeWire | undefined;
+            for (const id of path) {
+              node = nodes?.find((item) => item.id === id);
+              if (!node) return undefined;
+              nodes = node.children;
+            }
+            return node;
+          };
+          let nodes = project.stages?.find((stage) => stage.id === mount.stage.id)?.nodes;
+          for (const path of binding.node.compositionInstances) {
+            const instance = findPath(nodes, path);
+            nodes = project.compositions?.find(
+              (composition) => composition.id === instance?.composition?.id,
+            )?.nodes;
+          }
+          const node = findPath(nodes, binding.node.terminal);
+          const region =
+            node?.inputRegions?.find((item) => item.id === binding.regionId) ??
+            (node?.id === binding.regionId ? node.inputRegion : undefined);
+          const identity = JSON.stringify([binding.node, binding.regionId]);
+          if (bound.has(identity) || !region || region.target || region.signal)
+            context.addIssue({
+              code: 'custom',
+              message: 'Binding requires one unique neutral mounted Input Region.',
+              path: [mapping, room, index, 'regionBindings', bindingIndex],
+            });
+          bound.add(identity);
+        }
+        const identity = mount.stage.id;
+        if (!identity.startsWith('room:') && !identity.startsWith('archetype:')) return;
+        if (
+          identity !== `${prefix}:${room}:${mount.slotId}` ||
+          !inlineStages.has(identity) ||
+          ownedInlineStages.has(identity)
+        )
+          context.addIssue({
+            code: 'custom',
+            message:
+              'Inline Stage must exist and be mounted once by its owning Room and local slot.',
+            path: [mapping, room, index, 'stage'],
+          });
+        else ownedInlineStages.add(identity);
+      });
+    }
+  }
+  project.stages?.forEach((stage, index) => {
+    if (
+      (stage.id.startsWith('room:') || stage.id.startsWith('archetype:')) &&
+      (stage.continuity === 'continuous' || !ownedInlineStages.has(stage.id))
+    )
+      context.addIssue({
+        code: 'custom',
+        message: 'Inline Stage must be room-local and have its owning Room mount.',
+        path: ['stages', index, 'id'],
+      });
+  });
   const propertyIdentities = new Set<string>();
+  const voiceLocales = new Set<string>();
+  const textLocales = new Set(project.localization.locales.map((locale) => locale.locale));
+  for (const [index, locale] of (project.localization.audioLocales ?? []).entries()) {
+    if (voiceLocales.has(locale) || textLocales.has(locale))
+      context.addIssue({
+        code: 'custom',
+        message: 'Voice-only locale must be unique and separate from text locales.',
+        path: ['localization', 'audioLocales', index],
+      });
+    voiceLocales.add(locale);
+  }
+  const realizedVoiceLocales = new Set<string>();
+  const assetKinds = new Map(project.resources.assets.map((asset) => [asset.id, asset.kind]));
+  project.resources.assets.forEach((asset, index) => {
+    for (const mapping of asset.localized ?? []) {
+      if (!voiceLocales.has(mapping.locale)) continue;
+      if (asset.kind !== 'audio')
+        context.addIssue({
+          code: 'custom',
+          message: 'Voice-only locales may only contain audio Asset realizations.',
+          path: ['resources', 'assets', index, 'localized'],
+        });
+      else if (
+        mapping.state === 'variant' &&
+        mapping.asset &&
+        assetKinds.get(mapping.asset.id) === 'audio'
+      )
+        realizedVoiceLocales.add(mapping.locale);
+    }
+  });
+  for (const [index, locale] of (project.localization.audioLocales ?? []).entries())
+    if (!realizedVoiceLocales.has(locale))
+      context.addIssue({
+        code: 'custom',
+        message: 'Voice-only locale requires a localized audio variant.',
+        path: ['localization', 'audioLocales', index],
+      });
   project.properties.forEach((property, index) => {
     const identity =
       property.scope === 'global' || !('owner' in property)
@@ -2867,7 +3495,47 @@ function fnv1a32(value: string, seed: number): string {
  * deliberately excluded; persistent declarations, executable checkpoint-addressable definitions,
  * Bootstrap/module code, and referenced resource identities are included.
  */
-export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc1:${string}` {
+export function computeCompiledProjectSaveContract(
+  project: CompiledProjectWire,
+  sourceRevisions?: Readonly<Record<string, string>>,
+): `sc2:${string}` {
+  // Shape-only compiler probes may omit physical evidence. Runnable
+  // artifact preparation must provide an admitted revision inventory.
+  const dropMaskRevisions: Record<string, CanonicalJson> = {};
+  if (sourceRevisions !== undefined) {
+    const masks = new Set<string>();
+    const pending = [...(project.stages ?? []), ...(project.compositions ?? [])].flatMap(
+      (record) => record.nodes,
+    );
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (node.children) pending.push(...node.children);
+      const surface = node.dropSurface;
+      if (!surface || surface.kind === 'world-slots') continue;
+      if (surface.mask) masks.add(surface.mask.id);
+      if (surface.kind === 'canvas-region' && surface.depthMask)
+        masks.add(surface.depthMask.image.id);
+    }
+    const assets = new Map(project.resources.assets.map((asset) => [asset.id, asset]));
+    for (const mask of masks) {
+      const asset = assets.get(mask);
+      if (!asset || asset.kind !== 'image')
+        throw new Error(`Drop Surface mask is not an Image Asset: ${mask}`);
+      const revision = sourceRevisions[asset.path];
+      if (typeof revision !== 'string' || !/^xxh3-128:[0-9a-f]{32}$/u.test(revision))
+        throw new Error(`Drop Surface mask has no pinned source revision: ${asset.path}`);
+      dropMaskRevisions[mask] = {
+        revision,
+        ...(asset.localized ? { localized: asset.localized as CanonicalJson } : {}),
+      };
+      for (const realization of asset.localized ?? [])
+        if (realization.state === 'variant') masks.add(realization.asset.id);
+    }
+  }
+  const canonicalStyleDomain = <T extends { type: string; allowedStyles?: string[] }>(type: T): T =>
+    type.type === 'text-style' && type.allowedStyles
+      ? { ...type, allowedStyles: [...type.allowedStyles].sort() }
+      : type;
   const projection: CanonicalJson = {
     bootstrapModule: project.bootstrapModule as CanonicalJson,
     archetypes: project.archetypes as CanonicalJson,
@@ -2901,12 +3569,74 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
       scripts: project.resources.scripts as CanonicalJson,
     },
     traits: project.traits as CanonicalJson,
+    ...(project.sessionStages?.length
+      ? { sessionStages: project.sessionStages as CanonicalJson }
+      : {}),
+    ...(project.stages !== undefined
+      ? {
+          stages: project.stages.map(({ motionTracks, ...stage }) => ({
+            ...stage,
+            ...(motionTracks?.length ? { motionTracks } : {}),
+          })) as CanonicalJson,
+        }
+      : {}),
+    ...(project.compositions !== undefined
+      ? {
+          compositions: project.compositions.map(
+            ({ motionTracks, inputs, signals, ...composition }) => ({
+              ...composition,
+              ...(motionTracks?.length ? { motionTracks } : {}),
+              ...(inputs && Object.keys(inputs).length
+                ? {
+                    inputs: Object.fromEntries(
+                      Object.entries(inputs).map(([name, input]) => [
+                        name,
+                        canonicalStyleDomain(input),
+                      ]),
+                    ),
+                  }
+                : {}),
+              ...(signals && Object.keys(signals).length
+                ? {
+                    signals: Object.fromEntries(
+                      Object.entries(signals).map(([name, signal]) => [
+                        name,
+                        Object.fromEntries(
+                          Object.entries(signal).map(([field, type]) => [
+                            field,
+                            canonicalStyleDomain(type),
+                          ]),
+                        ),
+                      ]),
+                    ),
+                  }
+                : {}),
+            }),
+          ) as CanonicalJson,
+        }
+      : {}),
+    ...(project.motionTracks?.length
+      ? { motionTracks: project.motionTracks as CanonicalJson }
+      : {}),
+    ...(project.roomStageMounts !== undefined
+      ? { roomStageMounts: project.roomStageMounts as CanonicalJson }
+      : {}),
+    ...(project.roomArchetypeStageMounts !== undefined
+      ? { roomArchetypeStageMounts: project.roomArchetypeStageMounts as CanonicalJson }
+      : {}),
+    ...(project.roomArchetypeDropSurfaces !== undefined
+      ? { roomArchetypeDropSurfaces: project.roomArchetypeDropSurfaces as CanonicalJson }
+      : {}),
+    ...(project.roomDropSurfaces !== undefined
+      ? { roomDropSurfaces: project.roomDropSurfaces as CanonicalJson }
+      : {}),
+    ...(Object.keys(dropMaskRevisions).length ? { dropMaskRevisions } : {}),
   };
   const canonical = JSON.stringify(canonicalizeJson(projection));
   const digest = [2166136261, 2246822507, 3266489909, 668265263]
     .map((seed) => fnv1a32(canonical, seed))
     .join('');
-  return `sc1:${digest}`;
+  return `sc2:${digest}`;
 }
 
 /**

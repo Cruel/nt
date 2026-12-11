@@ -3,29 +3,32 @@ label: presentation-effects
 localProperties: []
 data:
   displayName: presentation-effects
-  background:
-    asset: pilot-room-backdrop
-    color: "#151827"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            transform: {position: [0, 0, 0], rotationDeg: [0, 0, 0]}
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              zoom: 1.1
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#151827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
+          - id: left
+            anchor: true
+            bounds: {x: 192, "y": 432, width: 192, height: 108}
   description:
     source:
       kind: inline
       text: Continue through grouped transitions, finite replacement, Material spans, postprocess and owner lifetime. Resize to see letterbox bars outside capture.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-      zoom: 1.1
-  anchors:
-    - id: left
-      bounds:
-        x: 0.1
-        "y": 0.4
-        width: 0.1
-        height: 0.1
   lifecycle:
     afterEnter:
       - id: begin

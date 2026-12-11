@@ -22,6 +22,18 @@ function pushHistory(
   return { past: [...history.past, history.present], present: next, future: [] };
 }
 
+export function replaceHotspotFocusItem(
+  history: HotspotFocusHistory,
+  item: EditableHotspot,
+): HotspotFocusHistory {
+  const current = history.present.find((candidate) => candidate.id === item.id);
+  if (!current || !hotspotGeometryChanged([current], [item])) return history;
+  return pushHistory(
+    history,
+    history.present.map((candidate) => (candidate.id === item.id ? item : candidate)),
+  );
+}
+
 export function addHotspotGeometry(
   history: HotspotFocusHistory,
   hotspot: EditableHotspot,

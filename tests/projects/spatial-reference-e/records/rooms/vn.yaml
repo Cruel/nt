@@ -1,0 +1,67 @@
+id: vn
+label: Inline visual novel
+data:
+  displayName: Inline visual novel
+  description: {source: {kind: inline, text: "Select a region or enter the continuous mansion."}}
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+          - id: backdrop
+            plane: world-background
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            visualColor: "#263548"
+          - id: table
+            bounds: {x: 300, "y": 680, width: 480, height: 240}
+            visualColor: "#a66d46"
+            dropSurface:
+              kind: canvas-region
+              bounds: {x: 300, "y": 680, width: 480, height: 240}
+              mask: coverage
+              depthMask: {image: depth, minScale: 0.5, maxScale: 1, painterOrder: [20, 30]}
+          - id: guide
+            transform: {position: [300, 600, 0]}
+            bounds: {x: 0, "y": -280, width: 140, height: 280}
+          - id: marker
+            bounds: {x: 0, "y": 0, width: 120, height: 120}
+            visualColor: "#efc33c"
+            motion: {track: vn-motion}
+            reactiveDrivers:
+              - {type: pointer-parallax, property: position, axisScale: [40, 0, 0], maxOffset: 40, smoothTimeMs: 120}
+          - id: door
+            bounds: {x: 1400, "y": 300, width: 220, height: 360}
+            visualColor: "#58a85a"
+            reactiveDrivers:
+              - {type: pointer-parallax, property: position, axisScale: [40, 0, 0], maxOffset: 40, smoothTimeMs: 120}
+            inputRegions:
+              - {id: enter, shape: bounds, hitTolerance: 6}
+          - id: painting
+            bounds: {x: 650, "y": 200, width: 480, height: 240}
+            visual: {kind: image, image: panel}
+            inputRegions:
+              - id: inspect
+                shape: bounds
+                hitTolerance: 6
+                alphaMask: mask
+                maskMode: indexed
+                maskIndex: 80
+                highlight: {kind: material, materialApplication: {material: highlight, parameters: {}, textures: {}}}
+              - {id: hidden-door, shape: bounds, hitTolerance: 6, alphaMask: mask, maskMode: indexed, maskIndex: 220}
+          - id: ornament
+            transform: {position: [1680, 80, 0]}
+            composition: ornament
+        cast:
+          - {id: guide, node: [guide], character: guide, condition: {kind: variable-comparison, variable: guide-visible, operator: truthy}}
+  dropSurfaces:
+    - {slotId: default, node: {compositionInstances: [], terminal: [table]}}
+  regionBindings:
+    - {slotId: default, node: {compositionInstances: [], terminal: [door]}, regionId: enter, target: {kind: exit, exitId: kitchen}}
+    - {slotId: default, node: {compositionInstances: [], terminal: [painting]}, regionId: inspect, target: {kind: owner-feature, featureId: painting}}
+    - {slotId: default, node: {compositionInstances: [], terminal: [painting]}, regionId: hidden-door, target: {kind: exit, exitId: kitchen}}
+  features:
+    - {id: painting, label: Painting, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: hide-guide, label: Hide cast, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: show-guide, label: Show cast, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: kitchen, label: Enter mansion, direction: east, target: kitchen}

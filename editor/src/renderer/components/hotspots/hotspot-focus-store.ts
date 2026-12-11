@@ -1,14 +1,14 @@
-import { visualImageAssetId } from '../../../shared/project-schema/authoring-animations';
+import {
+  visualImageAssetId,
+  visualSchema,
+} from '../../../shared/project-schema/authoring-animations';
 import { create } from 'zustand';
 import { z } from 'zod';
-import { projectEdits } from '@/commands/project-editing';
 import type { HotspotTool } from '@/components/image-stage/hotspot-view-state';
 import type { ImageStageCamera } from '@/components/image-stage/image-stage-transforms';
 import { editorI18n } from '@/i18n';
 import { useProjectStore } from '@/project/project-store';
 import { toJsonValue, type JsonValue } from '@/project/json-value';
-import { recordSaveUnitId } from '@/project/save-unit-registry';
-import { updateInteractableHotspots, updateRoomHotspots } from '@/project/hotspot-operations';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
@@ -17,33 +17,52 @@ import {
   imageAssetMetadataSchema,
   parseAssetData,
 } from '../../../shared/project-schema/authoring-assets';
-import { resolveGameplayInstanceRecord } from '../../../shared/project-schema/authoring-archetypes';
 import type { ImageNormalizedRect } from '../../../shared/project-schema/authoring-hotspots';
-import {
-  interactableHotspotBehaviorSchema,
-  interactableHotspotsSchema,
-  parseInteractableData,
-} from '../../../shared/project-schema/authoring-interactables';
-import {
-  parseRoomData,
-  roomHotspotDataSchema,
-} from '../../../shared/project-schema/authoring-rooms';
+import { interactableInputRegionSchema } from '../../../shared/project-schema/authoring-interactables';
 import type { EditableHotspot } from './hotspot-types';
+import { stageNamedInputRegionSchema } from '../../../shared/project-schema/authoring-spatial';
+import {
+  captureStageVisualFocus,
+  captureStageVisualMasks,
+  type StageVisualFocusBaseline,
+  type StageVisualFocusOrigin,
+  type StageVisualMaskSources,
+  type StageVisualRegion,
+} from './stage-visual-focus-session';
+import { stageFocusItem, stageFocusRect } from './stage-visual-focus-items';
+import { commitStageVisualFocus } from './stage-visual-focus-commit';
+import {
+  captureInteractableVisualFocus,
+  commitInteractableVisualFocus,
+  interactableFocusItem,
+  updateInteractableFocusGeometry,
+  type InteractableVisualFocusBaseline,
+} from './interactable-visual-focus';
 import {
   addHotspotGeometry,
   createHotspotFocusHistory,
   deleteHotspotGeometry,
   hotspotGeometryChanged,
-  mergeHotspotFocusGeometry,
   redoHotspotGeometry,
-  setHotspotGeometryBounds,
+  replaceHotspotFocusItem,
   setHotspotMotionKeyframe,
   undoHotspotGeometry,
   type HotspotFocusHistory,
 } from './hotspot-focus-session';
 
-export type HotspotFocusOwnerKind = 'room' | 'interactable';
-export type HotspotFocusMode = 'rectangles' | 'visual-alpha';
+export type HotspotFocusOwnerKind = 'interactable' | 'stage';
+export type HotspotFocusMode = 'regions';
+
+interface StageVisualFocusState {
+  baseline: StageVisualFocusBaseline;
+  maskSources: StageVisualMaskSources;
+  physicalSources?: Record<string, string | null>;
+}
+interface InteractableVisualFocusState {
+  baseline: InteractableVisualFocusBaseline;
+  maskSources: StageVisualMaskSources;
+  physicalSources?: Record<string, string | null>;
+}
 
 export interface HotspotFocusReturnViewportScreenRect {
   x: number;
@@ -80,6 +99,8 @@ export interface HotspotFocusSession {
   snapToPixels: boolean;
   returnViewportScreenRect: HotspotFocusReturnViewportScreenRect | null;
   entryTransitionPending: boolean;
+  stageVisual?: StageVisualFocusState;
+  interactableVisual?: InteractableVisualFocusState;
 }
 
 interface RememberedFocusView {
@@ -97,12 +118,18 @@ interface StartHotspotFocusSession {
   items: readonly EditableHotspot[];
   selectedHotspotId?: string | null;
   returnViewportScreenRect?: HotspotFocusReturnViewportScreenRect | null;
+  stageVisual?: StageVisualFocusState;
+  interactableVisual?: InteractableVisualFocusState;
 }
 
 interface HotspotFocusStoreState {
   sessionsByTabId: Record<string, HotspotFocusSession>;
   rememberedViewsByTarget: Record<string, RememberedFocusView>;
   start: (input: StartHotspotFocusSession) => void;
+  startStageVisual: (tabId: string, origin: StageVisualFocusOrigin) => boolean;
+  startInteractableVisual: (tabId: string, ownerId: string, selectedId?: string) => boolean;
+  restoreStageVisual: (tabId: string, stageId: string) => boolean;
+  setStageRegion: (tabId: string, region: StageVisualRegion) => void;
   restore: (input: StartHotspotFocusSession) => boolean;
   setSelection: (tabId: string, selectedHotspotId: string | null) => void;
   setTool: (tabId: string, tool: HotspotTool) => void;
@@ -131,17 +158,53 @@ interface HotspotFocusStoreState {
 
 export const HOTSPOT_FOCUS_DRAFT_SCHEMA = 'noveltea.editor.draft.hotspot-focus';
 
+const stageVisualFocusStateSchema = z
+  .object({
+    baseline: z
+      .object({
+        origin: z
+          .object({ stageId: z.string().min(1), nodePath: z.array(z.string().min(1)).min(1) })
+          .strict(),
+        storage: z.enum(['single', 'named']),
+        source: z.json(),
+        visual: visualSchema,
+        bounds: z
+          .object({
+            x: z.number().finite(),
+            y: z.number().finite(),
+            width: z.number().positive(),
+            height: z.number().positive(),
+          })
+          .strict(),
+        regions: z.array(stageNamedInputRegionSchema).max(128),
+      })
+      .strict(),
+    maskSources: z.record(z.string(), z.json()),
+    physicalSources: z.record(z.string(), z.string().nullable()).optional(),
+  })
+  .strict();
+const interactableVisualFocusStateSchema = stageVisualFocusStateSchema.extend({
+  baseline: stageVisualFocusStateSchema.shape.baseline
+    .omit({ origin: true, storage: true, regions: true })
+    .extend({
+      ownerId: z.string().min(1),
+      regions: interactableInputRegionSchema.array().max(128),
+    }),
+});
+
 const hotspotFocusDraftPayloadSchema = z
   .object({
-    ownerKind: z.enum(['room', 'interactable']),
+    ownerKind: z.enum(['interactable', 'stage']),
     ownerId: z.string(),
     assetId: z.string().nullable(),
     sourceIdentity: hotspotFocusSourceIdentitySchema.nullable(),
-    mode: z.enum(['rectangles', 'visual-alpha']),
+    mode: z.literal('regions'),
+    stageVisual: stageVisualFocusStateSchema.optional(),
+    interactableVisual: interactableVisualFocusStateSchema.optional(),
     initialItems: z.array(z.unknown()),
     currentItems: z.array(z.unknown()),
     selectedHotspotId: z.string().nullable(),
-    tool: z.enum(['select', 'draw-rect', 'pan']),
+    tool: z.enum(['select', 'draw-rect', 'draw-polygon', 'pan']),
     camera: z
       .object({
         zoom: z.number(),
@@ -154,8 +217,17 @@ const hotspotFocusDraftPayloadSchema = z
   .strict();
 
 const draftKey = (tabId: string) => `hotspot-focus:${tabId}`;
-const targetKey = (session: Pick<HotspotFocusSession, 'ownerKind' | 'ownerId' | 'assetId'>) =>
-  `${session.ownerKind}:${session.ownerId}:${session.assetId ?? 'none'}`;
+const targetKey = (
+  session: Pick<HotspotFocusSession, 'ownerKind' | 'ownerId' | 'assetId' | 'stageVisual'>,
+) =>
+  session.stageVisual
+    ? JSON.stringify([
+        'stage',
+        session.ownerId,
+        session.stageVisual.baseline.origin.nodePath,
+        session.assetId,
+      ])
+    : `${session.ownerKind}:${session.ownerId}:${session.assetId ?? 'none'}`;
 
 function sourceIdentityForAsset(
   document: ReturnType<typeof useProjectStore.getState>['document'],
@@ -179,48 +251,99 @@ function sourceIdentityForAsset(
   };
 }
 
-function currentOwnerAssetId(
-  document: ReturnType<typeof useProjectStore.getState>['document'],
-  ownerKind: HotspotFocusOwnerKind,
-  ownerId: string,
-): string | null | undefined {
-  if (!isAuthoringProjectView(document)) return undefined;
-  if (ownerKind === 'room') {
-    const record = document.rooms[ownerId];
-    if (!record) return undefined;
-    const room = parseRoomData(resolveGameplayInstanceRecord(document, 'room', record)?.data);
-    return room ? (room.background.asset?.$ref.id ?? null) : undefined;
+function stagePhysicalAssetIds(session: HotspotFocusSession): string[] {
+  const stage = session.stageVisual ?? session.interactableVisual;
+  const project = useProjectStore.getState().admittedProject;
+  if (!stage || !project) return [];
+  const visual = stage.baseline.visual;
+  const visualIds =
+    visual.kind === 'image'
+      ? [visual.image.$ref.id]
+      : (project.animations[visual.animation.$ref.id]?.data.motions ?? []).flatMap((motion) =>
+          motion.kind === 'sprite-sequence'
+            ? motion.frames.map((frame) => frame.image.$ref.id)
+            : [motion.video.$ref.id],
+        );
+  return [...new Set([...visualIds, ...Object.keys(stage.maskSources)])];
+}
+
+const stagePhysicalReads = new WeakMap<
+  StageVisualFocusBaseline | InteractableVisualFocusBaseline,
+  Map<string, Promise<string | null>>
+>();
+
+function captureStagePhysicalSources(session: HotspotFocusSession | undefined) {
+  const stage = session?.stageVisual ?? session?.interactableVisual;
+  const projectSessionId = useProjectStore.getState().projectSessionId;
+  if (!session || !stage || !projectSessionId) return;
+  let reads = stagePhysicalReads.get(stage.baseline);
+  if (!reads) {
+    reads = new Map();
+    stagePhysicalReads.set(stage.baseline, reads);
   }
-  const record = document.interactables[ownerId];
-  if (!record) return undefined;
-  const interactable = parseInteractableData(
-    resolveGameplayInstanceRecord(document, 'interactable', record)?.data,
-  );
-  return interactable ? visualImageAssetId(document, interactable.presentation.visual) : undefined;
+  for (const id of stagePhysicalAssetIds(session)) {
+    if (Object.hasOwn(stage.physicalSources ?? {}, id) || reads.has(id)) continue;
+    const read = window.noveltea.resolveProjectOriginalAssetUrl(projectSessionId, id).then(
+      (result) => (result.ok ? result.contentHash : null),
+      () => null,
+    );
+    reads.set(id, read);
+    void read.then((hash) => {
+      const current = useHotspotFocusStore.getState().sessionsByTabId[session.tabId];
+      if (
+        (current?.stageVisual ?? current?.interactableVisual)?.baseline !== stage.baseline ||
+        useProjectStore.getState().projectSessionId !== projectSessionId
+      )
+        return;
+      if (!current) return;
+      const physicalSources = { [id]: hash };
+      const next = current.stageVisual
+        ? {
+            ...current,
+            stageVisual: {
+              ...current.stageVisual,
+              physicalSources: {
+                ...current.stageVisual.physicalSources,
+                ...physicalSources,
+              },
+            },
+          }
+        : {
+            ...current,
+            interactableVisual: {
+              ...current.interactableVisual!,
+              physicalSources: {
+                ...current.interactableVisual?.physicalSources,
+                ...physicalSources,
+              },
+            },
+          };
+      useHotspotFocusStore.setState((state) => ({
+        sessionsByTabId: { ...state.sessionsByTabId, [session.tabId]: next },
+      }));
+      syncDraftEntry(next);
+    });
+  }
 }
 
-function currentOwnerMode(
-  document: ReturnType<typeof useProjectStore.getState>['document'],
-  ownerKind: HotspotFocusOwnerKind,
-  ownerId: string,
-): HotspotFocusMode | null | undefined {
-  if (!isAuthoringProjectView(document)) return undefined;
-  if (ownerKind === 'room') return document.rooms[ownerId] ? 'rectangles' : undefined;
-  const record = document.interactables[ownerId];
-  if (!record) return undefined;
-  const interactable = parseInteractableData(
-    resolveGameplayInstanceRecord(document, 'interactable', record)?.data,
-  );
-  if (!interactable) return undefined;
-  if (interactable.presentation.hotspots.kind === 'none') return null;
-  return interactable.presentation.hotspots.kind === 'custom' ? 'rectangles' : 'visual-alpha';
-}
-
-function sameSourceIdentity(
-  left: HotspotFocusSourceIdentity | null,
-  right: HotspotFocusSourceIdentity | null,
-) {
-  return JSON.stringify(left) === JSON.stringify(right);
+async function verifyStagePhysicalSources(session: HotspotFocusSession) {
+  const projectSessionId = useProjectStore.getState().projectSessionId;
+  const stage = session.stageVisual ?? session.interactableVisual;
+  if (!stage || !projectSessionId) return;
+  const reads = stagePhysicalReads.get(stage.baseline);
+  for (const id of stagePhysicalAssetIds(session)) {
+    const expected = Object.hasOwn(stage.physicalSources ?? {}, id)
+      ? stage.physicalSources![id]
+      : await reads?.get(id);
+    const result = await window.noveltea.resolveProjectOriginalAssetUrl(projectSessionId, id);
+    if (
+      !expected ||
+      !result.ok ||
+      result.contentHash !== expected ||
+      useProjectStore.getState().projectSessionId !== projectSessionId
+    )
+      throw new Error('stale-source');
+  }
 }
 
 function syncDraftEntry(session: HotspotFocusSession | undefined) {
@@ -237,8 +360,18 @@ function syncDraftEntry(session: HotspotFocusSession | undefined) {
       assetId: session.assetId,
       sourceIdentity: session.sourceIdentity,
       mode: session.mode,
-      initialItems: session.initialItems,
-      currentItems: session.history.present,
+      ...(session.stageVisual ? { stageVisual: session.stageVisual } : {}),
+      ...(session.interactableVisual ? { interactableVisual: session.interactableVisual } : {}),
+      initialItems: session.stageVisual
+        ? session.initialItems.map((item) => item.stageRegion)
+        : session.interactableVisual
+          ? session.initialItems.map((item) => item.interactableRegion)
+          : session.initialItems,
+      currentItems: session.stageVisual
+        ? session.history.present.map((item) => item.stageRegion)
+        : session.interactableVisual
+          ? session.history.present.map((item) => item.interactableRegion)
+          : session.history.present,
       selectedHotspotId: session.selectedHotspotId,
       tool: session.tool,
       camera: session.camera,
@@ -254,18 +387,38 @@ function parseDraftPayload(value: JsonValue | undefined) {
   const parsedPayload = hotspotFocusDraftPayloadSchema.safeParse(value);
   if (!parsedPayload.success) return null;
   const payload = parsedPayload.data;
+  if (payload.ownerKind === 'stage') {
+    if (
+      payload.mode !== 'regions' ||
+      !payload.stageVisual ||
+      payload.interactableVisual ||
+      payload.stageVisual.baseline.origin.stageId !== payload.ownerId
+    )
+      return null;
+  } else {
+    if (
+      !payload.interactableVisual ||
+      payload.stageVisual ||
+      payload.mode !== 'regions' ||
+      payload.interactableVisual.baseline.ownerId !== payload.ownerId
+    )
+      return null;
+  }
   const parseItems = (items: unknown[]): readonly EditableHotspot[] | null => {
-    if (payload.ownerKind === 'room') {
-      if (payload.mode !== 'rectangles') return null;
-      const parsed = roomHotspotDataSchema.array().safeParse(items);
-      return parsed.success ? parsed.data : null;
+    if (payload.interactableVisual) {
+      const parsed = interactableInputRegionSchema.array().max(128).safeParse(items);
+      return parsed.success && parsed.data.every((region) => region.shape.kind !== 'box')
+        ? parsed.data.map(interactableFocusItem)
+        : null;
     }
-    if (payload.mode === 'rectangles') {
-      const parsed = interactableHotspotsSchema.safeParse({ kind: 'custom', hotspots: items });
-      return parsed.success && parsed.data.kind === 'custom' ? parsed.data.hotspots : null;
+    if (payload.stageVisual) {
+      const parsed = stageNamedInputRegionSchema.array().max(128).safeParse(items);
+      if (!parsed.success) return null;
+      return parsed.data.map((region) =>
+        stageFocusItem(region, payload.stageVisual!.baseline.bounds),
+      );
     }
-    const parsed = interactableHotspotBehaviorSchema.array().safeParse(items);
-    return parsed.success ? parsed.data : null;
+    return null;
   };
   const initialItems = parseItems(payload.initialItems);
   const currentItems = parseItems(payload.currentItems);
@@ -283,6 +436,8 @@ function parseDraftPayload(value: JsonValue | undefined) {
     camera: payload.camera,
     cameraInitialized: payload.cameraInitialized,
     snapToPixels: payload.snapToPixels,
+    ...(payload.stageVisual ? { stageVisual: payload.stageVisual } : {}),
+    ...(payload.interactableVisual ? { interactableVisual: payload.interactableVisual } : {}),
   } satisfies Omit<
     HotspotFocusSession,
     'tabId' | 'history' | 'returnViewportScreenRect' | 'entryTransitionPending'
@@ -310,20 +465,36 @@ function closeSession(tabId: string, session: HotspotFocusSession | undefined) {
   useDraftDirtyStore.getState().clearDraftDirty(draftKey(tabId));
 }
 
+const pendingStageFocusCommits = new Set<string>();
+
 export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) => ({
   sessionsByTabId: {},
   rememberedViewsByTarget: {},
   start: (input) => {
+    if (pendingStageFocusCommits.has(input.tabId)) return;
+    if (
+      input.mode !== 'regions' ||
+      (input.ownerKind === 'stage'
+        ? !input.stageVisual ||
+          !!input.interactableVisual ||
+          input.stageVisual.baseline.origin.stageId !== input.ownerId
+        : input.ownerKind !== 'interactable' ||
+          !input.interactableVisual ||
+          !!input.stageVisual ||
+          input.interactableVisual.baseline.ownerId !== input.ownerId)
+    )
+      return;
     const existing = get().sessionsByTabId[input.tabId];
     if (
       existing &&
       existing.ownerKind === input.ownerKind &&
       existing.ownerId === input.ownerId &&
       existing.assetId === input.assetId &&
-      existing.mode === input.mode
+      existing.mode === input.mode &&
+      targetKey(existing) === targetKey(input)
     )
       return;
-    const key = `${input.ownerKind}:${input.ownerId}:${input.assetId ?? 'none'}`;
+    const key = targetKey(input);
     const remembered = get().rememberedViewsByTarget[key];
     const session: HotspotFocusSession = {
       tabId: input.tabId,
@@ -341,11 +512,119 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
       snapToPixels: remembered?.snapToPixels ?? true,
       returnViewportScreenRect: input.returnViewportScreenRect ?? null,
       entryTransitionPending: true,
+      ...(input.stageVisual ? { stageVisual: input.stageVisual } : {}),
+      ...(input.interactableVisual ? { interactableVisual: input.interactableVisual } : {}),
     };
     set((state) => ({
       sessionsByTabId: { ...state.sessionsByTabId, [input.tabId]: session },
     }));
     syncDraftEntry(session);
+  },
+  startStageVisual: (tabId, origin) => {
+    const project = useProjectStore.getState().admittedProject;
+    if (!project) return false;
+    const baseline = captureStageVisualFocus(project, origin);
+    if (!baseline) return false;
+    get().start({
+      tabId,
+      ownerKind: 'stage',
+      ownerId: origin.stageId,
+      assetId: visualImageAssetId(project, baseline.visual),
+      mode: 'regions',
+      items: baseline.regions.map((region) => stageFocusItem(region, baseline.bounds)),
+      stageVisual: { baseline, maskSources: captureStageVisualMasks(project, baseline.regions) },
+    });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
+    return true;
+  },
+  startInteractableVisual: (tabId, ownerId, selectedId) => {
+    const project = useProjectStore.getState().admittedProject;
+    if (!project) return false;
+    const baseline = captureInteractableVisualFocus(project, ownerId);
+    if (!baseline) return false;
+    const items = baseline.regions
+      .filter((region) => region.shape.kind !== 'box')
+      .map(interactableFocusItem);
+    get().start({
+      tabId,
+      ownerKind: 'interactable',
+      ownerId,
+      assetId: visualImageAssetId(project, baseline.visual),
+      mode: 'regions',
+      items,
+      selectedHotspotId: selectedId,
+      interactableVisual: {
+        baseline,
+        maskSources: captureStageVisualMasks(
+          project,
+          items.map((item) => item.stageRegion!),
+        ),
+      },
+    });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
+    return true;
+  },
+  restoreStageVisual: (tabId, stageId) =>
+    get().restore({
+      tabId,
+      ownerKind: 'stage',
+      ownerId: stageId,
+      assetId: null,
+      mode: 'regions',
+      items: [],
+    }),
+  setStageRegion: (tabId, region) => {
+    if (pendingStageFocusCommits.has(tabId)) return;
+    const project = useProjectStore.getState().admittedProject;
+    if (!project) return;
+    set((state) => {
+      const session = state.sessionsByTabId[tabId];
+      if (session?.interactableVisual) {
+        const item = session.history.present.find((candidate) => candidate.id === region.id);
+        if (!item) return state;
+        const history = replaceHotspotFocusItem(
+          session.history,
+          updateInteractableFocusGeometry(item, region),
+        );
+        if (history === session.history) return state;
+        return {
+          sessionsByTabId: {
+            ...state.sessionsByTabId,
+            [tabId]: {
+              ...session,
+              history,
+              interactableVisual: {
+                ...session.interactableVisual,
+                maskSources: captureStageVisualMasks(
+                  project,
+                  [region],
+                  session.interactableVisual.maskSources,
+                ),
+              },
+            },
+          },
+        };
+      }
+      if (!session?.stageVisual || !session.history.present.some((item) => item.id === region.id))
+        return state;
+      const history = replaceHotspotFocusItem(
+        session.history,
+        stageFocusItem(region, session.stageVisual.baseline.bounds),
+      );
+      if (history === session.history) return state;
+      const stageVisual = {
+        ...session.stageVisual,
+        maskSources: captureStageVisualMasks(project, [region], session.stageVisual.maskSources),
+      };
+      return {
+        sessionsByTabId: {
+          ...state.sessionsByTabId,
+          [tabId]: { ...session, history, stageVisual },
+        },
+      };
+    });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
+    syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   restore: (input) => {
     if (get().sessionsByTabId[input.tabId]) return true;
@@ -375,6 +654,8 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
       snapToPixels: payload.snapToPixels,
       returnViewportScreenRect: input.returnViewportScreenRect ?? null,
       entryTransitionPending: false,
+      ...(payload.stageVisual ? { stageVisual: payload.stageVisual } : {}),
+      ...(payload.interactableVisual ? { interactableVisual: payload.interactableVisual } : {}),
     };
     set((state) => ({
       sessionsByTabId: { ...state.sessionsByTabId, [input.tabId]: session },
@@ -411,7 +692,8 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
   setTool: (tabId, tool) => {
     set((state) => {
       const session = state.sessionsByTabId[tabId];
-      return session
+      return session &&
+        (tool !== 'draw-polygon' || !!session.stageVisual || !!session.interactableVisual)
         ? { sessionsByTabId: { ...state.sessionsByTabId, [tabId]: { ...session, tool } } }
         : state;
     });
@@ -475,35 +757,93 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   add: (tabId, hotspot) => {
+    if (pendingStageFocusCommits.has(tabId)) return;
     set((state) => {
       const session = state.sessionsByTabId[tabId];
-      if (!session || session.mode !== 'rectangles') return state;
+      if (!session) return state;
+      if (session.interactableVisual) {
+        const project = useProjectStore.getState().admittedProject;
+        const boxes = session.interactableVisual.baseline.regions.filter(
+          (region) => region.shape.kind === 'box',
+        );
+        if (
+          !project ||
+          !hotspot.stageRegion ||
+          boxes.length + session.history.present.length >= 128 ||
+          boxes.some((region) => region.id === hotspot.id) ||
+          session.history.present.some((item) => item.id === hotspot.id)
+        )
+          return state;
+        const item = updateInteractableFocusGeometry(hotspot, hotspot.stageRegion);
+        return {
+          sessionsByTabId: {
+            ...state.sessionsByTabId,
+            [tabId]: {
+              ...session,
+              selectedHotspotId: item.id,
+              history: addHotspotGeometry(session.history, item),
+              interactableVisual: {
+                ...session.interactableVisual,
+                maskSources: captureStageVisualMasks(
+                  project,
+                  [item.stageRegion!],
+                  session.interactableVisual.maskSources,
+                ),
+              },
+            },
+          },
+        };
+      }
+      if (
+        session.stageVisual &&
+        (!hotspot.stageRegion ||
+          session.history.present.length >= 128 ||
+          session.history.present.some((item) => item.id === hotspot.id) ||
+          (session.stageVisual.baseline.storage === 'single' && session.history.present.length))
+      )
+        return state;
+      if (!session.stageVisual && hotspot.stageRegion) return state;
+      const project = useProjectStore.getState().admittedProject;
+      if (session.stageVisual && !project) return state;
+      const item = session.stageVisual
+        ? stageFocusItem(hotspot.stageRegion!, session.stageVisual.baseline.bounds)
+        : hotspot;
+      const stageVisual =
+        session.stageVisual && project
+          ? {
+              ...session.stageVisual,
+              maskSources: captureStageVisualMasks(
+                project,
+                [item.stageRegion!],
+                session.stageVisual.maskSources,
+              ),
+            }
+          : undefined;
       const next = {
         ...session,
-        history: addHotspotGeometry(session.history, hotspot),
-        selectedHotspotId: hotspot.id,
+        history: addHotspotGeometry(session.history, item),
+        selectedHotspotId: item.id,
+        ...(stageVisual ? { stageVisual } : {}),
       };
       return { sessionsByTabId: { ...state.sessionsByTabId, [tabId]: next } };
     });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   setBounds: (tabId, hotspotId, bounds) => {
-    set((state) => {
-      const session = state.sessionsByTabId[tabId];
-      if (!session || session.mode !== 'rectangles') return state;
-      const next = {
-        ...session,
-        history: setHotspotGeometryBounds(session.history, hotspotId, bounds),
-      };
-      return { sessionsByTabId: { ...state.sessionsByTabId, [tabId]: next } };
-    });
-    syncDraftEntry(get().sessionsByTabId[tabId]);
+    const item = get().sessionsByTabId[tabId]?.history.present.find(
+      (candidate) => candidate.id === hotspotId,
+    );
+    if (item?.stageRegion) {
+      get().setStageRegion(tabId, stageFocusRect(item.stageRegion, bounds));
+      return;
+    }
   },
   setMotionKeyframe: (tabId, hotspotId, motionId, timeMs, bounds, active, interpolation) => {
     set((state) => {
       const session = state.sessionsByTabId[tabId];
-      if (!session) return state;
-      const history = setHotspotMotionKeyframe(
+      if (!session || session.stageVisual) return state;
+      let history = setHotspotMotionKeyframe(
         session.history,
         hotspotId,
         motionId,
@@ -512,6 +852,16 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
         active,
         interpolation,
       );
+      if (session.interactableVisual && history !== session.history) {
+        history = {
+          ...history,
+          present: history.present.map((item) =>
+            item.id === hotspotId && item.interactableRegion && item.shape
+              ? interactableFocusItem({ ...item.interactableRegion, shape: item.shape })
+              : item,
+          ),
+        };
+      }
       if (history === session.history) return state;
       return {
         sessionsByTabId: {
@@ -523,9 +873,10 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   delete: (tabId, hotspotId) => {
+    if (pendingStageFocusCommits.has(tabId)) return;
     set((state) => {
       const session = state.sessionsByTabId[tabId];
-      if (!session || session.mode !== 'rectangles') return state;
+      if (!session) return state;
       const history = deleteHotspotGeometry(session.history, hotspotId);
       const next = {
         ...session,
@@ -538,6 +889,7 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   undo: (tabId) => {
+    if (pendingStageFocusCommits.has(tabId)) return;
     set((state) => {
       const session = state.sessionsByTabId[tabId];
       if (!session) return state;
@@ -557,6 +909,7 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   redo: (tabId) => {
+    if (pendingStageFocusCommits.has(tabId)) return;
     set((state) => {
       const session = state.sessionsByTabId[tabId];
       if (!session) return state;
@@ -570,82 +923,55 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   commit: async (tabId) => {
+    if (pendingStageFocusCommits.has(tabId)) return false;
     const session = get().sessionsByTabId[tabId];
     if (!session) return true;
     if (!hotspotGeometryChanged(session.initialItems, session.history.present)) {
       closeSession(tabId, session);
       return true;
     }
-    const document = useProjectStore.getState().document;
-    if (!isAuthoringProjectView(document)) return false;
-    const latestOwnerAssetId = currentOwnerAssetId(document, session.ownerKind, session.ownerId);
-    const latestOwnerMode = currentOwnerMode(document, session.ownerKind, session.ownerId);
-    if (
-      latestOwnerAssetId === undefined ||
-      latestOwnerAssetId !== session.assetId ||
-      latestOwnerMode !== session.mode ||
-      !sameSourceIdentity(
-        sourceIdentityForAsset(document, latestOwnerAssetId),
-        session.sourceIdentity,
-      )
-    ) {
-      useWorkspaceStore
-        .getState()
-        .setStatusMessage(editorI18n.t('workspace:hotspots.focus.staleSourceStatus'));
-      return false;
-    }
-    const operation =
-      session.ownerKind === 'room'
-        ? updateRoomHotspots(document, session.ownerId, (data) => {
-            const hotspots = mergeHotspotFocusGeometry(
-              session.initialItems,
-              session.history.present,
-              data.hotspots,
+    if (session.stageVisual || session.interactableVisual) {
+      pendingStageFocusCommits.add(tabId);
+      try {
+        await verifyStagePhysicalSources(session);
+        const result = session.interactableVisual
+          ? await commitInteractableVisualFocus(
+              session.interactableVisual.baseline,
+              session.history.present.map((item) => item.interactableRegion!),
+              session.interactableVisual.maskSources,
+              editorI18n.t('workspace:hotspots.focus.interactableCommandLabel'),
+            )
+          : await commitStageVisualFocus(
+              session.stageVisual!.baseline,
+              session.history.present.map((item) => item.stageRegion!),
+              session.stageVisual!.maskSources,
+              editorI18n.t('workspace:hotspots.focus.draftLabel'),
             );
-            return hotspots ? { ...data, hotspots: hotspots as typeof data.hotspots } : null;
-          })
-        : updateInteractableHotspots(document, session.ownerId, (data) =>
-            data.presentation.hotspots.kind !== 'custom'
-              ? null
-              : (() => {
-                  const hotspots = mergeHotspotFocusGeometry(
-                    session.initialItems,
-                    session.history.present,
-                    data.presentation.hotspots.hotspots,
-                  );
-                  return hotspots
-                    ? {
-                        ...data,
-                        presentation: {
-                          ...data.presentation,
-                          hotspots: {
-                            kind: 'custom' as const,
-                            hotspots: hotspots as typeof data.presentation.hotspots.hotspots,
-                          },
-                        },
-                      }
-                    : null;
-                })(),
-          );
-    if (operation.diagnostics?.some((item) => item.severity === 'error')) return false;
-    const result = await projectEdits.execute({
-      type: 'project.applyPatch',
-      label:
-        session.ownerKind === 'room'
-          ? editorI18n.t('workspace:hotspots.focus.roomCommandLabel')
-          : editorI18n.t('workspace:hotspots.focus.interactableCommandLabel'),
-      payload: operation.patches,
-      originSaveUnitId: recordSaveUnitId(
-        session.ownerKind === 'room' ? 'rooms' : 'interactables',
-        session.ownerId,
-      ),
-      persistencePolicy: 'manual-save',
-    });
-    if (!result.ok) return false;
-    closeSession(tabId, session);
-    return true;
+        if (!result.ok) {
+          useWorkspaceStore
+            .getState()
+            .setStatusMessage(
+              result.diagnostics[0]?.message ??
+                editorI18n.t('workspace:hotspots.focus.staleSourceStatus'),
+            );
+          return false;
+        }
+        const current = get().sessionsByTabId[tabId];
+        if (current?.history === session.history) closeSession(tabId, current);
+        return true;
+      } catch {
+        useWorkspaceStore
+          .getState()
+          .setStatusMessage(editorI18n.t('workspace:hotspots.focus.staleSourceStatus'));
+        return false;
+      } finally {
+        pendingStageFocusCommits.delete(tabId);
+      }
+    }
+    return false;
   },
   discard: (tabId) => {
+    if (pendingStageFocusCommits.has(tabId)) return false;
     closeSession(tabId, get().sessionsByTabId[tabId]);
     return true;
   },

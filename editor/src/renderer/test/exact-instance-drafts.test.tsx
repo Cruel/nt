@@ -147,14 +147,23 @@ function SharedInstanceControl({
 function projectWithRoomInstance() {
   const project = makeProject();
   const room = defaultRoomData('Hall');
-  room.interactables = [
+  room.stages = [
     {
-      id: 'door-occurrence',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'door-1' } },
-      condition: { kind: 'always' },
-      placementId: 'door-placement',
-      visible: true,
-      order: 0,
+      inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'door-node' }] },
+      slotClaims: [
+        {
+          node: ['door-node'],
+          placementId: 'door-placement',
+          occupants: [
+            {
+              id: 'door-occurrence',
+              interactable: { $ref: { registry: 'interactableInstances', id: 'door-1' } },
+              condition: { kind: 'always' },
+              visible: true,
+            },
+          ],
+        },
+      ],
     },
   ];
   project.rooms.hall = { id: 'hall', label: 'Hall', data: room };
@@ -385,14 +394,23 @@ describe('exact Interactable Instance owner-scoped drafts', () => {
   it('rejects ordinary field ownership and unrelated Save origins', () => {
     const projectData = makeProject();
     const room = defaultRoomData('Hall');
-    room.interactables = [
+    room.stages = [
       {
-        id: 'door-occurrence',
-        interactable: { $ref: { registry: 'interactableInstances', id: 'door-1' } },
-        condition: { kind: 'always' },
-        placementId: 'door-placement',
-        visible: true,
-        order: 0,
+        inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'door-node' }] },
+        slotClaims: [
+          {
+            node: ['door-node'],
+            placementId: 'door-placement',
+            occupants: [
+              {
+                id: 'door-occurrence',
+                interactable: { $ref: { registry: 'interactableInstances', id: 'door-1' } },
+                condition: { kind: 'always' },
+                visible: true,
+              },
+            ],
+          },
+        ],
       },
     ];
     projectData.rooms.hall = { id: 'hall', label: 'Hall', data: room };

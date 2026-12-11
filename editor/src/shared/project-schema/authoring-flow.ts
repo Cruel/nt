@@ -1,10 +1,29 @@
 import { z } from 'zod';
 import { withSchemaDocumentation } from './schema-documentation';
 import { entityIdSchema } from './authoring-common';
-import { defaultedLuaExplicitDependenciesSchema } from './authoring-lua-analysis';
+import {
+  defaultedLuaExplicitDependenciesSchema,
+  luaExplicitDependenciesSchema,
+} from './authoring-lua-analysis';
 import { namedMessageKeySchema } from './authoring-localization';
+import { layoutPersistableValueSchema, type LayoutPersistableValue } from './persistable-value';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
+
+export const dropSelectionSchema = strict({
+  claimIndex: z.number().int().min(0).max(0xffffffff),
+  target: z
+    .discriminatedUnion('kind', [
+      strict({ kind: z.literal('uv'), u: z.number().min(0).max(1), v: z.number().min(0).max(1) }),
+      strict({
+        kind: z.literal('slot'),
+        index: z.number().int().min(0).max(0xffffffff),
+        offsetX: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
+        offsetY: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
+      }),
+    ])
+    .optional(),
+});
 
 const typedRef = <Collection extends string>(collection: Collection) =>
   withSchemaDocumentation(
@@ -23,6 +42,14 @@ export const dialogueRefSchema = typedRef('dialogues');
 export const layoutRefSchema = typedRef('layouts');
 export const variableRefSchema = typedRef('variables');
 export const roomRefSchema = typedRef('rooms');
+export const stageRefSchema = typedRef('stages');
+export const compositionRefSchema = typedRef('compositions');
+export const motionTrackRefSchema = withSchemaDocumentation(
+  strict({
+    $ref: strict({ collection: z.literal('motion-tracks'), id: entityIdSchema }),
+  }),
+  { name: 'MotionTrackRef' },
+);
 export const sceneRefSchema = typedRef('scenes');
 export const scriptRefSchema = typedRef('scripts');
 export const interactableRefSchema = typedRef('interactables');
@@ -92,7 +119,12 @@ export const textContentSchema = withSchemaDocumentation(
     source: textSourceSchema,
     markup: z.enum(['plain', 'active-text']),
   }),
-  { name: 'TextContent' },
+  {
+    name: 'TextContent',
+    notes: [
+      'plain is literal text; active-text uses strict BBCode v1. See technical/ACTIVE_TEXT.md for tags, operands, escaping and reference constraints.',
+    ],
+  },
 );
 
 export const valueComparisonOperatorSchema = z.enum([
@@ -232,6 +264,13 @@ export type Condition =
   | { kind: 'all'; conditions: Condition[] }
   | { kind: 'any'; conditions: Condition[] }
   | { kind: 'not'; condition: Condition }
+  | { kind: 'profile-unlocked'; unlockId: string; unlocked?: boolean }
+  | {
+      kind: 'profile-property';
+      propertyId: string;
+      operator: z.infer<typeof valueComparisonOperatorSchema>;
+      value: LayoutPersistableValue;
+    }
   | {
       kind: 'variable-comparison';
       variable: z.infer<typeof variableRefSchema>;
@@ -277,6 +316,17 @@ export const conditionSchema: z.ZodType<Condition> = z
       strict({ kind: z.literal('all'), conditions: z.array(conditionSchema) }),
       strict({ kind: z.literal('any'), conditions: z.array(conditionSchema) }),
       strict({ kind: z.literal('not'), condition: conditionSchema }),
+      strict({
+        kind: z.literal('profile-unlocked'),
+        unlockId: entityIdSchema,
+        unlocked: z.boolean().optional(),
+      }),
+      strict({
+        kind: z.literal('profile-property'),
+        propertyId: entityIdSchema,
+        operator: valueComparisonOperatorSchema,
+        value: layoutPersistableValueSchema,
+      }),
       strict({
         kind: z.literal('variable-comparison'),
         variable: variableRefSchema,
@@ -344,6 +394,9 @@ export type GameplayCommand =
       value: z.infer<typeof runtimeScalarSchema>;
     }
   | { id: string; kind: 'unset-global-property'; variable: z.infer<typeof variableRefSchema> }
+  | { id: string; kind: 'unlock-profile-entry'; unlockId: string }
+  | { id: string; kind: 'set-profile-property'; propertyId: string; value: LayoutPersistableValue }
+  | { id: string; kind: 'clear-profile-property'; propertyId: string }
   | {
       id: string;
       kind: 'set-property';
@@ -386,7 +439,8 @@ export type GameplayCommand =
       kind: 'move-instance';
       subject: z.infer<typeof locationSubjectOperandSchema>;
       location: z.infer<typeof locationOperandSchema>;
-      roomPresentation?: 'resolve' | 'none';
+      roomPresentation?: 'resolve' | 'none' | 'drop';
+      drop?: z.infer<typeof dropSelectionSchema>;
     }
   | {
       id: string;
@@ -486,7 +540,12 @@ export type GameplayCommand =
   | { id: string; kind: 'call-scene'; scene: z.infer<typeof sceneRefSchema> }
   | { id: string; kind: 'call-dialogue'; dialogue: z.infer<typeof dialogueRefSchema> }
   | { id: string; kind: 'notify'; message: z.infer<typeof textContentSchema> }
-  | { id: string; kind: 'run-lua'; source: string }
+  | {
+      id: string;
+      kind: 'run-lua';
+      source: string;
+      additionalDependencies?: z.infer<typeof luaExplicitDependenciesSchema>;
+    }
   | {
       id: string;
       kind: 'if';
@@ -499,6 +558,22 @@ const quantitySchema = z.number().int().positive().safe();
 export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
   .lazy(() =>
     z.union([
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('unlock-profile-entry'),
+        unlockId: entityIdSchema,
+      }),
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('set-profile-property'),
+        propertyId: entityIdSchema,
+        value: layoutPersistableValueSchema,
+      }),
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('clear-profile-property'),
+        propertyId: entityIdSchema,
+      }),
       strict({
         id: entityIdSchema,
         kind: z.literal('set-global-property'),
@@ -552,7 +627,8 @@ export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
         kind: z.literal('move-instance'),
         subject: locationSubjectOperandSchema,
         location: locationOperandSchema,
-        roomPresentation: z.enum(['resolve', 'none']).optional(),
+        roomPresentation: z.enum(['resolve', 'none', 'drop']).optional(),
+        drop: dropSelectionSchema.optional(),
       }),
       strict({
         id: entityIdSchema,
@@ -652,7 +728,12 @@ export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
       strict({ id: entityIdSchema, kind: z.literal('call-scene'), scene: sceneRefSchema }),
       strict({ id: entityIdSchema, kind: z.literal('call-dialogue'), dialogue: dialogueRefSchema }),
       strict({ id: entityIdSchema, kind: z.literal('notify'), message: textContentSchema }),
-      strict({ id: entityIdSchema, kind: z.literal('run-lua'), source: z.string().min(1) }),
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('run-lua'),
+        source: z.string().min(1),
+        additionalDependencies: luaExplicitDependenciesSchema.optional(),
+      }),
       strict({
         id: entityIdSchema,
         kind: z.literal('if'),

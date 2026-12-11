@@ -6,21 +6,27 @@ traits: []
 localProperties: []
 data:
   displayName: Navigation Policy Target
-  background:
-    asset: pilot-room-backdrop
-    color: "#18222c"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#18222c"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
   description:
     source:
       kind: inline
       text: Directed relocation reached this guarded Room. The same guard rejects ordinary navigation.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
   lifecycle:
     canEnter:
       kind: variable-comparison

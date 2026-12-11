@@ -65,6 +65,20 @@ strict bounded request object through the same registrar before the active-sessi
 a path. Project open and saved-Project creation likewise use strict bounded path/request tuples before
 a successful result may establish Project authority.
 
+Project preview acquisition and reload still require an active Project session
+ID. The separate guarded built-in preview acquisition accepts exactly
+`'viewport-demo'` and no Project session, root, path or arbitrary resource
+argument. It shares the loopback listener but uses the `localhost` origin and
+independent token; Project previews retain the `127.0.0.1` origin. Main
+restricts built-in HTTP resources to the engine distribution files. Project
+asset requests require the current Project token and origin, including
+opaque runtime-prepared paths; changing Project root or admitted session
+rotates that token, and closing revokes access. Acquiring or reloading the
+built-in iframe does not rotate the Project token or restart the server.
+The widget admits only its resource-free focused Stage and viewport commands;
+the existing exact iframe source/origin/token handshake and top-level
+editor IPC sender authorization remain required.
+
 Every channel invoked by `editor/src/preload.ts` now has exactly one registration through this guarded
 registrar and an explicit runtime argument parser. This includes Terminal lifecycle operations,
 Project content persistence,

@@ -21,13 +21,21 @@ std::filesystem::path temporary_directory()
     return path;
 }
 
-std::vector<std::byte> package_fixture(std::string version)
+std::vector<std::byte> package_fixture(std::string version, bool spatial = false)
 {
     std::ifstream fixture(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                           "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
     REQUIRE(fixture.good());
-    const auto project = nlohmann::json::parse(fixture, nullptr, false);
+    auto project = nlohmann::json::parse(fixture, nullptr, false);
     REQUIRE_FALSE(project.is_discarded());
+    if (spatial) {
+        project["stages"] = nlohmann::json::parse(
+            R"([{"id":"world","space":"world-3d","nodes":[
+                 {"id":"camera","camera":{"projection":"perspective-3d"}}
+            ]}])");
+        project["roomStageMounts"]["start"] =
+            nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
+    }
     PackageExportOptions options;
     options.project_name = "Bootstrap Fixture";
     options.project_version = std::move(version);
@@ -79,6 +87,19 @@ bool has_diagnostic(const PlayerBootstrapResult& result, PlayerBootstrapError ca
     });
 }
 } // namespace
+
+TEST_CASE("Player bootstrap admits Stage requirements only on a compatible build")
+{
+    const auto package = package_fixture("1", true);
+    const auto config = player_config_for(package);
+    const auto unsupported = verify_player_config_and_package_view(config, package);
+    REQUIRE_FALSE(unsupported.success());
+    CHECK(unsupported.diagnostics.front().path == "/package/required_features");
+
+    const auto supported = player_compiled_features();
+    CHECK(std::ranges::find(supported, "spatial-3d") != supported.end());
+    CHECK(verify_player_config_and_package_view(config, package, {}, supported).success());
+}
 
 TEST_CASE("player bootstrap parses the shared player runtime API version one contract")
 {

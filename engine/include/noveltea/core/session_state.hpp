@@ -8,12 +8,14 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/runtime_instance.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <cstddef>
 #include <chrono>
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <unordered_map>
@@ -123,6 +125,9 @@ protected:
     bool m_flow_running = false;
     bool m_detached_flow_active = false;
     std::vector<DetachedFlowExecution> m_detached_flow_executions;
+    // While the FlowExecutor temporarily installs a detached stack, retain only
+    // the foreground owner identities needed by Audio Filter arbitration.
+    std::vector<PresentationOwner> m_audio_filter_foreground_owners;
     std::vector<ExecutionProvenance> m_execution_provenance;
     bool m_game_completed = false;
 };
@@ -165,19 +170,23 @@ protected:
 
     PresentationSessionId m_presentation_session;
     ShellPresentationScopeId m_shell_presentation_scope;
-    std::vector<DesiredBackgroundOverride> m_background_overrides;
-    std::vector<DesiredCameraView> m_camera_views;
-    std::vector<DesiredActorPresentation> m_actors;
-    std::vector<DesiredPresentationProp> m_presentation_props;
-    std::vector<DesiredPresentationEnvironment> m_presentation_environments;
+    StageDesiredState m_stage_desired;
+    std::set<StageId> m_continuous_stages;
+    std::optional<RoomVisitInstanceId> m_continuous_reset;
+    StageFeatureState m_stage_features;
+    StageMotionState m_stage_motion;
+    CompositionDesiredInputs m_stage_composition_inputs;
     std::vector<DesiredMotionSelection> m_motion_selections;
     std::vector<DesiredMaterialSelection> m_material_selections;
     std::vector<DesiredMaterialParameter> m_material_parameters;
     std::vector<DesiredPostprocessEffect> m_postprocess_effects;
     std::vector<DesiredMountedLayout> m_mounted_layouts;
+    std::vector<DesiredMountedStage> m_desired_mounted_stages;
     std::vector<LayoutStateSlot> m_layout_state_slots;
     std::uint64_t m_next_layout_mount_occurrence = 1;
     std::vector<DesiredAudioInstance> m_desired_audio;
+    std::vector<DesiredAudioFilter> m_desired_audio_filters;
+    std::vector<AudioFilterTransitionHint> m_audio_filter_transitions;
     std::optional<PresentedTextState> m_presented_text;
     std::optional<ActiveChoiceState> m_active_choice;
 };
@@ -188,6 +197,7 @@ protected:
     std::vector<std::pair<DialogueLineHistoryKey, std::uint64_t>> m_dialogue_line_history;
     std::vector<std::pair<DialogueChoiceHistoryKey, std::uint64_t>> m_dialogue_choice_history;
     std::vector<TextLogEntry> m_text_log;
+    std::uint64_t m_next_text_log_occurrence_id = 1;
 };
 
 class TimeState {
@@ -276,6 +286,10 @@ public:
     }
     [[nodiscard]] std::optional<CurrentRoomPresentationOwner>
     current_room_presentation_owner() const noexcept;
+    [[nodiscard]] std::optional<RoomVisitInstanceId> continuous_stage_reset() const noexcept
+    {
+        return m_continuous_reset;
+    }
     [[nodiscard]] bool presentation_owner_is_active(const PresentationOwner& owner) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
     validate_presentation_owner(const PresentationOwner& owner) const;
@@ -285,18 +299,17 @@ public:
     void remove_presentation_owned_by(const PresentationOwner& owner) noexcept;
     void remove_scene_presentation(const FlowFrame& frame) noexcept;
 
-    [[nodiscard]] const std::vector<DesiredBackgroundOverride>&
-    background_overrides() const noexcept
+    [[nodiscard]] auto background_overrides() const noexcept
     {
-        return m_background_overrides;
+        return stage_features<DesiredBackgroundOverride>(m_stage_features);
     }
     [[nodiscard]] Result<void, Diagnostics>
     upsert_background_override(const CompiledProject& project, DesiredBackgroundOverride value);
     [[nodiscard]] Result<void, Diagnostics>
     remove_background_override(const PresentationOwner& owner);
-    [[nodiscard]] const std::vector<DesiredCameraView>& camera_views() const noexcept
+    [[nodiscard]] auto camera_views() const noexcept
     {
-        return m_camera_views;
+        return stage_features<DesiredCameraView>(m_stage_features);
     }
     [[nodiscard]] const DesiredCameraView*
     camera_view(const PresentationOwner& owner) const noexcept;
@@ -312,9 +325,9 @@ public:
         return set_background(project, session_presentation_owner(), std::move(background));
     }
 
-    [[nodiscard]] const std::vector<DesiredActorPresentation>& actors() const noexcept
+    [[nodiscard]] auto actors() const noexcept
     {
-        return m_actors;
+        return stage_features<DesiredActorPresentation>(m_stage_features);
     }
     [[nodiscard]] const DesiredActorPresentation*
     actor(const ActorPresentationKey& key, const PresentationOwner& owner) const noexcept;
@@ -330,19 +343,22 @@ public:
                                                                const ActorPresentationKey& key,
                                                                const PresentationOwner& owner,
                                                                bool speaking);
-    [[nodiscard]] const std::vector<DesiredPresentationProp>& presentation_props() const noexcept
+    [[nodiscard]] auto presentation_props() const noexcept
     {
-        return m_presentation_props;
+        return stage_features<DesiredPresentationProp>(m_stage_features);
     }
     [[nodiscard]] Result<void, Diagnostics> upsert_presentation_prop(const CompiledProject& project,
                                                                      DesiredPresentationProp value);
     [[nodiscard]] Result<void, Diagnostics>
     remove_presentation_prop(const PresentationPropInstanceId& instance,
                              const PresentationOwner& owner);
-    [[nodiscard]] const std::vector<DesiredPresentationEnvironment>&
-    presentation_environments() const noexcept
+    [[nodiscard]] auto presentation_environments() const noexcept
     {
-        return m_presentation_environments;
+        return stage_features<DesiredPresentationEnvironment>(m_stage_features);
+    }
+    [[nodiscard]] const StageFeatureState& stage_feature_state() const noexcept
+    {
+        return m_stage_features;
     }
     [[nodiscard]] Result<void, Diagnostics>
     upsert_presentation_environment(const CompiledProject& project,
@@ -381,14 +397,36 @@ public:
     {
         return m_material_parameters;
     }
+    [[nodiscard]] const StageDesiredState& stage_desired_state() const noexcept
+    {
+        return m_stage_desired;
+    }
+    [[nodiscard]] const StageMotionState& stage_motion_state() const noexcept
+    {
+        return m_stage_motion;
+    }
+    [[nodiscard]] const CompositionDesiredInputs& stage_composition_inputs() const noexcept
+    {
+        return m_stage_composition_inputs;
+    }
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_composition_inputs(const CompiledProject& project, StageNodeKey key,
+                                 CompositionInputs inputs);
+    [[nodiscard]] Result<void, Diagnostics> set_stage_node_transform(const CompiledProject& project,
+                                                                     StageNodeKey key,
+                                                                     TransformOverride value);
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_node_motion(const CompiledProject& project, StageNodeKey key,
+                          std::optional<DesiredStageNodeMotion> value);
     [[nodiscard]] const DesiredMaterialParameter*
-    material_parameter(const MaterialOccurrence& occurrence, const PresentationOwner& owner,
+    material_parameter(const MaterialParameterTarget& occurrence, const PresentationOwner& owner,
                        const MaterialId& material, std::string_view parameter) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
     upsert_material_parameter(const CompiledProject& project, DesiredMaterialParameter value);
     [[nodiscard]] Result<void, Diagnostics>
-    remove_material_parameter(const MaterialOccurrence& occurrence, const PresentationOwner& owner,
-                              const MaterialId& material, std::string_view parameter);
+    remove_material_parameter(const MaterialParameterTarget& occurrence,
+                              const PresentationOwner& owner, const MaterialId& material,
+                              std::string_view parameter);
     [[nodiscard]] const std::vector<DesiredPostprocessEffect>& postprocess_effects() const noexcept
     {
         return m_postprocess_effects;
@@ -467,10 +505,11 @@ public:
                                                               const RoomId& room);
     [[nodiscard]] Result<void, Diagnostics>
     commit_room_entry(const CompiledProject& project, const RoomId& room,
-                      std::optional<compiled::RoomExitRef> entry_exit = std::nullopt);
+                      std::optional<compiled::RoomExitRef> entry_exit = std::nullopt,
+                      bool reset_continuous = false);
     [[nodiscard]] Result<void, Diagnostics>
-    commit_room_navigation(const CompiledProject& project,
-                           const RoomPresentationResolution& target);
+    commit_room_navigation(const CompiledProject& project, const RoomPresentationResolution& target,
+                           bool reset_continuous = false);
     [[nodiscard]] std::uint64_t
     dialogue_line_visits(const DialogueLineHistoryKey& key) const noexcept;
     [[nodiscard]] std::uint64_t
@@ -484,6 +523,24 @@ public:
     [[nodiscard]] Result<void, Diagnostics> append_text_log(const CompiledProject& project,
                                                             TextLogEntry entry);
     void clear_text_log() noexcept { m_text_log.clear(); }
+    [[nodiscard]] std::uint64_t next_text_log_occurrence_id() const noexcept
+    {
+        return m_next_text_log_occurrence_id;
+    }
+    void reserve_text_log_occurrence_ids(std::uint64_t next) noexcept
+    {
+        if (next > m_next_text_log_occurrence_id)
+            m_next_text_log_occurrence_id = next;
+    }
+
+    [[nodiscard]] const std::vector<DesiredMountedStage>& desired_mounted_stages() const noexcept
+    {
+        return m_desired_mounted_stages;
+    }
+    [[nodiscard]] Result<void, Diagnostics> upsert_mounted_stage(const CompiledProject& project,
+                                                                 DesiredMountedStage mount);
+    [[nodiscard]] Result<void, Diagnostics> remove_mounted_stage(const StageMountKey& key);
+    [[nodiscard]] const DesiredMountedStage* mounted_stage(const StageMountKey& key) const;
 
     [[nodiscard]] const std::vector<DesiredMountedLayout>& mounted_layouts() const noexcept
     {
@@ -541,6 +598,34 @@ public:
     remove_desired_audio(const DesiredAudioInstanceId& instance, const PresentationOwner& owner);
     [[nodiscard]] Result<void, Diagnostics>
     remove_desired_audio_purpose(compiled::AudioPurpose purpose, const PresentationOwner& owner);
+    [[nodiscard]] const std::vector<DesiredAudioFilter>& desired_audio_filters() const noexcept
+    {
+        return m_desired_audio_filters;
+    }
+    [[nodiscard]] const DesiredAudioFilter*
+    desired_audio_filter(const PresentationOwner& owner, const AudioFilterTarget& target,
+                         AudioFilterKind kind) const noexcept;
+    [[nodiscard]] const DesiredAudioFilter*
+    effective_audio_filter(const AudioFilterTarget& target, AudioFilterKind kind) const noexcept;
+    [[nodiscard]] Result<void, Diagnostics>
+    upsert_desired_audio_filter(const CompiledProject& project, DesiredAudioFilter value,
+                                std::uint32_t fade_ms = 0);
+    [[nodiscard]] Result<void, Diagnostics>
+    remove_desired_audio_filter(const CompiledProject& project, const PresentationOwner& owner,
+                                const AudioFilterTarget& target,
+                                std::optional<AudioFilterKind> kind, std::uint32_t fade_ms = 0);
+    [[nodiscard]] const std::vector<AudioFilterTransitionHint>&
+    audio_filter_transitions() const noexcept
+    {
+        return m_audio_filter_transitions;
+    }
+    void clear_audio_filter_transitions() noexcept { m_audio_filter_transitions.clear(); }
+    [[nodiscard]] Result<void, Diagnostics>
+    validate_audio_filter_target(const CompiledProject& project, const PresentationOwner& owner,
+                                 const AudioFilterTarget& target) const;
+    [[nodiscard]] Result<void, Diagnostics>
+    apply_audio_filter_mutation(const CompiledProject& project, const PresentationOwner& owner,
+                                const compiled::AudioFilterMutation& mutation, bool skipping);
     [[nodiscard]] Result<double, Diagnostics>
     resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
                       double fixed_pan,
@@ -606,8 +691,13 @@ private:
     }
 
     [[nodiscard]] static Result<RoomVisitInstanceId, Diagnostics> allocate_room_visit_instance_id();
+    void reconcile_continuous_stages(const CompiledProject& project, const RoomId& room,
+                                     bool reset = false);
 
     void store_property_override(PropertyOverride value);
+    void record_audio_filter_transition(const AudioFilterTarget& target, AudioFilterKind kind,
+                                        std::optional<DesiredAudioFilter> before,
+                                        std::uint32_t fade_ms);
     void erase_property_override(const PropertyTargetRef& target,
                                  const PropertyId& property) noexcept;
 };

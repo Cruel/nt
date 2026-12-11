@@ -1,0 +1,12 @@
+id: gallery
+label: Gallery
+data:
+  displayName: Gallery
+  description: {source: {kind: inline, text: The compass retains its Session occurrence here.}}
+  scriptHooks:
+    - hook: after-enter
+      handler: {module: bootstrap, export: entered_gallery}
+  stages:
+    - {slotId: canvas, stage: canvas}
+  exits:
+    - {id: hall, label: Hall, direction: west, target: hall}

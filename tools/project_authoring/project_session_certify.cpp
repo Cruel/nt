@@ -11,12 +11,14 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <algorithm>
 #include <array>
 #include <noveltea/core/fingerprint.hpp>
 #include <set>
+#include <tuple>
 
 #ifdef __linux__
 #include <fcntl.h>
@@ -57,14 +59,36 @@ struct TemporaryProject {
     std::filesystem::path root;
     explicit TemporaryProject(const std::filesystem::path& fixture)
     {
-        root = std::filesystem::temp_directory_path() /
-               ("noveltea-project-session-" +
-                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::copy(fixture, root, std::filesystem::copy_options::recursive);
-        // The checked-in native CLI smoke Project may have disposable local
-        // caches. Every certification requires a truly cold independent copy.
-        std::error_code ignored;
-        std::filesystem::remove_all(root / ".noveltea" / "cache", ignored);
+        const auto source = std::filesystem::canonical(fixture);
+        require(std::filesystem::is_regular_file(source / "project.yaml"),
+                "Missing certification Project manifest: " + source.string());
+        std::random_device random;
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            auto candidate =
+                std::filesystem::temp_directory_path() /
+                ("noveltea-project-session-" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+                 std::to_string(random()));
+            if (std::filesystem::create_directory(candidate)) {
+                root = std::move(candidate);
+                break;
+            }
+        }
+        require(!root.empty(), "Cannot reserve independent certification Project directory");
+        try {
+            // Never traverse generated state in the shared fixture: another
+            // CTest may create or remove its local cache during this copy.
+            for (const auto& entry : std::filesystem::directory_iterator(source)) {
+                if (entry.path().filename() == ".noveltea")
+                    continue;
+                std::filesystem::copy(entry.path(), root / entry.path().filename(),
+                                      std::filesystem::copy_options::recursive);
+            }
+        } catch (...) {
+            std::error_code ignored;
+            std::filesystem::remove_all(root, ignored);
+            throw;
+        }
     }
     ~TemporaryProject()
     {
@@ -72,6 +96,130 @@ struct TemporaryProject {
         std::filesystem::remove_all(root, ignored);
     }
 };
+
+void stage_viewport_edit_roundtrip(const std::filesystem::path& fixture)
+{
+    TemporaryProject temp(fixture);
+    const auto path = temp.root / "records/stages/viewport-cert.yaml";
+    std::filesystem::create_directories(path.parent_path());
+    const std::string original = R"(id: viewport-cert
+label: Viewport certification
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      camera:
+        projection: perspective-3d
+    - id: box
+      transform:
+        position: [0, 0, 0]
+      mesh:
+        primitive: box
+)";
+    write(path, original);
+    std::string error;
+    auto project = ProjectSession::open(temp.root, error);
+    require(project != nullptr, "Stage viewport fixture opens: " + error);
+    require(project->inspect_record("stages/viewport-cert").accepted,
+            "Native Project admits Stage record");
+    const std::string position = "/stages/viewport-cert/data/nodes/1/transform/position";
+    const auto revision = project->working_revision();
+    const auto moved =
+        project->patch(revision, {{RoomPatch::Operation::Replace, position, "[1,2,3]"}});
+    require(moved.accepted && moved.snapshot.working_revision == revision + 1,
+            "Stage move accepted as one native revision: " + moved.error);
+    require(read(path) == original, "Stage drag release does not write source before Save");
+    const auto stale =
+        project->patch(revision, {{RoomPatch::Operation::Replace, position, "[9,9,9]"}});
+    require(!stale.accepted && project->working_revision() == revision + 1,
+            "Stale Stage drag is rejected without advancing revision");
+    const auto undone = project->patch(project->working_revision(),
+                                       {{RoomPatch::Operation::Replace, position, "[0,0,0]"}});
+    require(undone.accepted, "Inverse Stage move accepted: " + undone.error);
+    // Compare the fast publication with the independent, complete lazy
+    // editor snapshot, including ordering and location of every diagnostic.
+    const auto signature = [](const RoomSessionSnapshot& state) {
+        std::vector<std::tuple<std::string, std::string, std::string, std::string, std::string,
+                               std::optional<std::size_t>, std::optional<std::size_t>>>
+            result;
+        for (const auto& diagnostic : state.diagnostics)
+            result.emplace_back(diagnostic.path, diagnostic.code, diagnostic.message,
+                                diagnostic.severity, diagnostic.source_path, diagnostic.line,
+                                diagnostic.column);
+        return result;
+    };
+    const auto verify = [&](const RoomSessionResult& result) {
+        const auto fresh = project->snapshot();
+        require(result.accepted && result.snapshot.working_revision == fresh.working_revision &&
+                    result.snapshot.source_json == fresh.source_json &&
+                    result.snapshot.normalized_json == fresh.normalized_json &&
+                    result.snapshot.baseline_json == fresh.baseline_json &&
+                    result.snapshot.dirty == fresh.dirty && result.snapshot.valid == fresh.valid &&
+                    signature(result.snapshot) == signature(fresh),
+                "Stage Patch publication exactly matches full lazy diagnostic assembly");
+    };
+    const auto pose = [&](std::string_view value, bool reusable) {
+        const bool watched = project->source_watcher_proof_available();
+        ValidationWorkCounters work;
+        RoomSessionResult result;
+        {
+            ScopedValidationWork measured(work);
+            result =
+                project->patch(project->working_revision(),
+                               {{RoomPatch::Operation::Replace, position, std::string(value)}});
+        }
+        verify(result);
+        if constexpr (validation_counters_enabled) {
+            if (watched && reusable)
+                require(work.get<WorkCounter::ProjectPatchDiagnosticReuses>() == 1 &&
+                            work.get<WorkCounter::ProjectSnapshotAssemblies>() == 0 &&
+                            work.get<WorkCounter::EditorRecordContributionChecks>() == 0 &&
+                            work.get<WorkCounter::ProjectPatchOwnerClones>() == 1,
+                        "Warm direct Stage transform must not revisit unrelated owners");
+            if (!reusable)
+                require(work.get<WorkCounter::ProjectPatchDiagnosticReuses>() == 0,
+                        "Unproven Stage mutations must use the full diagnostic path");
+        }
+        return result;
+    };
+    const auto redone = pose("[1,2,3]", true);
+    require(redone.snapshot.dirty, "Redo Stage move is dirty");
+    const auto revision_before_noop = project->working_revision();
+    const auto noop = project->patch(revision_before_noop,
+                                     {{RoomPatch::Operation::Replace, position, "[1,2,3]"}});
+    require(noop.accepted && noop.affected_records.empty() &&
+                noop.snapshot.working_revision == revision_before_noop,
+            "Redundant Stage transform retains revision without losing the publication proof");
+    require(!pose("[0,0,0]", true).snapshot.dirty, "Undo last dirty Stage makes Project clean");
+    const std::string room = "/rooms/properties-and-traits/label";
+    const auto room_edit = project->patch(
+        project->working_revision(), {{RoomPatch::Operation::Replace, room, "\"Dirty Room\""}});
+    require(room_edit.accepted && room_edit.snapshot.valid, "Unrelated Room can be edited");
+    require(pose("[1,2,3]", true).snapshot.dirty, "Dirty Stage and Room remain dirty");
+    require(pose("[0,0,0]", true).snapshot.dirty,
+            "Undo of Stage must not erase unrelated Room dirty state");
+    const auto bad = pose("[\"invalid\",0,0]", false);
+    require(!bad.snapshot.valid && !bad.snapshot.diagnostics.empty(),
+            "Invalid transform is retained for repair with native diagnostics");
+    require(pose("[1,2,3]", false).snapshot.valid,
+            "Repair retracts invalid transform diagnostics through full path");
+    const auto physical_room = temp.root / "records/rooms/room-lifecycle-roundtrip.yaml";
+    write(physical_room, read(physical_room) + "\n# unrelated physical change\n");
+    pose("[2,3,4]", false);
+    require(project->observe_sources().authoritative, "External edit is observed before Save");
+    pose("[1,2,3]", false);
+    const auto saved = project->save_owners(project->working_revision(), {"stages/viewport-cert"},
+                                            false, TransactionDecision::KeepComments, {});
+    require(saved.accepted && read(path) != original, "Stage owner saves: " + saved.error);
+    auto reopened = ProjectSession::open(temp.root, error);
+    require(reopened && reopened->inspect_record("stages/viewport-cert").accepted,
+            "Saved Stage is admitted after reopening: " + error);
+    const auto document =
+        Json::parse(reopened->record_snapshots().at("stages/viewport-cert").normalized_json);
+    require(document.at("data").at("nodes").at(1).at("transform").at("position") ==
+                Json::parse("[1,2,3]"),
+            "Reopened Stage retains committed transform");
+}
 
 void settings_fallback_scoped_save(const std::filesystem::path& fixture)
 {
@@ -237,7 +385,7 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
             "Reopening must read the final saved Room display name");
 
     // Native Project Patch must not dirty a different Room because an editor
-    // submitted its fully normalized Interactable array. This also exercises
+    // submitted its fully normalized Slot Claim array. This also exercises
     // the scoped native Save boundary and physical YAML preservation.
     const std::string inventory_owner = "rooms/inventory-workbench";
     const auto inventory_path = temp.root / "records/rooms/inventory-workbench.yaml";
@@ -246,53 +394,92 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
     require(reopened->inspect_record(inventory_owner).accepted,
             "Sparse Inventory Room is admitted for native Project Patch");
     const auto inventory_baseline = reopened->record_snapshots().at(inventory_owner);
-    const auto original_items =
-        Json::parse(inventory_baseline.normalized_json).at("data").at("interactables");
+    const auto original_items = Json::parse(inventory_baseline.normalized_json)
+                                    .at("data")
+                                    .at("stages")
+                                    .at(0)
+                                    .at("slotClaims");
+    const std::string claim_path = "/rooms/inventory-workbench/data/stages/0/slotClaims";
     const auto revision = reopened->working_revision();
     const auto no_op = reopened->patch(
-        revision, {{RoomPatch::Operation::Replace, "/rooms/inventory-workbench/data/interactables",
-                    original_items.to_string()}});
+        revision, {{RoomPatch::Operation::Replace, claim_path, original_items.to_string()}});
     require(no_op.accepted && no_op.affected_records.empty() &&
                 no_op.snapshot.working_revision == revision &&
                 !reopened->record_snapshots().at(inventory_owner).dirty &&
                 read(inventory_path) == inventory_bytes,
             "Normalized nested array no-op neither patches nor dirties the native Project");
     auto edited_items = original_items;
-    edited_items[0]["order"] = 211;
+    edited_items[0]["occupants"][0]["visible"] = false;
     const auto changed = reopened->patch(
-        revision, {{RoomPatch::Operation::Replace, "/rooms/inventory-workbench/data/interactables",
-                    edited_items.to_string()}});
+        revision, {{RoomPatch::Operation::Replace, claim_path, edited_items.to_string()}});
     const auto working = reopened->record_snapshots().at(inventory_owner);
-    require(changed.accepted &&
-                changed.affected_records == std::vector<std::string>{inventory_owner} &&
-                working.dirty && working.dirty_patches.size() == 1 &&
-                working.dirty_patches.front().path == "/data/interactables" &&
-                !Json::parse(working.source_json)
-                     .at("data")
-                     .at("interactables")
-                     .at(0)
-                     .contains("visible") &&
-                read(inventory_path) == inventory_bytes && read(room_path) == unrelated_bytes,
-            "Native Project Patch changes only the selected Room and retains sparse defaults");
+    require(changed.accepted, "Slot claim patch accepted: " + changed.error);
+    require(changed.affected_records == std::vector<std::string>{inventory_owner},
+            "Slot claim patch affects only Inventory Room");
+    require(working.dirty && working.dirty_patches.size() == 1 &&
+                (working.dirty_patches.front().path == "/data/stages" ||
+                 working.dirty_patches.front().path.starts_with("/data/stages/0/slotClaims")),
+            "Slot claim patch retains one Stage-stack dirty attribution");
+    auto expected_source = Json::parse(inventory_baseline.source_json);
+    expected_source["data"]["stages"][0]["slotClaims"][0]["occupants"][0]["visible"] = false;
+    require(Json::parse(working.source_json) == expected_source,
+            "Slot claim patch changes only the selected occupant's visibility");
+    require(!Json::parse(working.source_json)
+                 .at("data")
+                 .at("stages")
+                 .at(0)
+                 .at("slotClaims")
+                 .at(1)
+                 .at("occupants")
+                 .at(0)
+                 .contains("visible"),
+            "Slot claim patch retains omission of an untouched occupant's visibility");
+    require(read(inventory_path) == inventory_bytes && read(room_path) == unrelated_bytes,
+            "Native Project Patch does not write physical source before Save");
     const auto save = reopened->save_owners(reopened->working_revision(), {inventory_owner}, false,
                                             TransactionDecision::KeepComments);
     const auto saved_bytes = read(inventory_path);
     require(save.accepted && !reopened->record_snapshots().at(inventory_owner).dirty &&
                 saved_bytes != inventory_bytes &&
-                saved_bytes.find("order: 211") != std::string::npos &&
-                saved_bytes.find("visible:") == std::string::npos &&
-                saved_bytes.find("condition:") == std::string::npos &&
+                saved_bytes.find("visible: false") != std::string::npos &&
                 read(room_path) == unrelated_bytes,
             "Scoped native Save writes only the real Interactable edit, never implicit defaults");
     auto cold = ProjectSession::open(temp.root, error);
     require(cold && cold->inspect_record(inventory_owner).accepted &&
                 Json::parse(cold->record_snapshots().at(inventory_owner).normalized_json)
                         .at("data")
-                        .at("interactables")
+                        .at("stages")
                         .at(0)
-                        .at("order") == 211 &&
+                        .at("slotClaims")
+                        .at(0)
+                        .at("occupants")
+                        .at(0)
+                        .at("visible") == false &&
                 read(inventory_path) == saved_bytes,
             "Reopening scoped Save retains the exact sparse authored Room");
+
+    // The gate lever is rendered in the Director Room but semantically located
+    // in the Workshop. Its dirty manifest fields belong to either Room's Save
+    // scope, including while the Director claim is removed but not yet saved.
+    const auto lever_edit = cold->patch(
+        cold->working_revision(),
+        {{RoomPatch::Operation::Replace, "/interactableInstances/gate-lever-1/visible", "false"}});
+    require(lever_edit.accepted, "Stage-claimed Instance edit must be accepted");
+    const auto includes_lever = [&] {
+        const auto paths = cold->resolve_save_units({"record:rooms:scene-director"});
+        const auto manifest = paths.find("project");
+        return manifest != paths.end() &&
+               std::ranges::find(manifest->second, "/interactableInstances/gate-lever-1") !=
+                   manifest->second.end();
+    };
+    require(includes_lever(), "Cold Room Save resolves Stage-claimed Instance");
+    require(cold->inspect_record("rooms/scene-director").accepted,
+            "Director Room is admitted for claim editing");
+    const auto remove_claim = cold->patch(
+        cold->working_revision(),
+        {{RoomPatch::Operation::Replace, "/rooms/scene-director/data/stages/0/slotClaims", "[]"}});
+    require(remove_claim.accepted && includes_lever(),
+            "Room Save retains dirty Instance ownership from the saved Stage claims");
 }
 
 void single_file_save_intent_roundtrip(const std::filesystem::path& fixture)
@@ -1874,6 +2061,104 @@ void structural_record_roundtrip(const std::filesystem::path& fixture)
 
 void source_analysis_roundtrip(const std::filesystem::path& fixture)
 {
+    const auto profile = analyze_project_text("scripts/progression.lua", R"lua(
+-- Game.profile.unlock('comment')
+local fake = "Game.profile.get('string')"
+Game.profile.unlock('ending')
+noveltea.profile.is_unlocked('missing')
+Game.profile.get('count')
+Game.profile.set('count', 4)
+Game.profile.set('count', 'bad')
+Game.profile.set('count', 0.5)
+Game.profile.set('data', {items={'first', Data.null}})
+Game.profile.set('data', {items={}})
+Game.profile.set('data', {items={false}})
+Game.profile.set('data', {other={}})
+Game.profile.set('data', {items=dynamic})
+Game.profile.clear('not-' .. suffix)
+other.Game.profile.get('not-api')
+Game.profile.get(dynamic_id)
+)lua");
+    require(profile.complete && profile.profile_references.size() == 11,
+            "Profile analysis distinguishes direct closed literal IDs from computed calls");
+    const auto profile_manifest = R"json({
+        "unlocks":{"ending":{"kind":"ending"}},
+        "profileProperties":{
+            "count":{"type":"integer","nullable":false,"defaultValue":0},
+            "data":{"type":"object","nullable":false,"fields":{
+                "items":{"required":true,"shape":{"type":"array","nullable":false,
+                    "items":{"type":"string","nullable":true}}}},"defaultValue":{"items":[]}}
+        }
+    })json";
+    const auto profile_issues = validate_profile_lua_references(profile_manifest, profile);
+    require(profile_issues.size() == 5 &&
+                profile_issues[0].code == "authoring.profile.lua_unknown_id" &&
+                std::all_of(profile_issues.begin() + 1, profile_issues.end(),
+                            [](const auto& issue) {
+                                return issue.code == "authoring.profile.lua_literal_type" &&
+                                       issue.line.has_value() && issue.column.has_value();
+                            }),
+            "Profile literal validation rejects unknown IDs and recursive State Shape mismatches");
+    const auto profile_layout = analyze_project_text(
+        "layouts/probe.rml",
+        "<rml><head><script>Game.profile.get('missing')</script></head>"
+        "<body onclick=\"noveltea.profile.set('count', false)\"></body></rml>");
+    require(validate_profile_lua_references(profile_manifest, profile_layout).size() == 2,
+            "Profile literal certification covers RML script blocks and event attributes");
+    const auto controller = analyze_project_text("scripts/controller.lua", R"lua(
+-- ctx:spawn_sprite({asset = "comment"})
+local a = import("helper")
+local b = import("not-" .. variable)
+ctx:spawn_sprite({asset = "sprite", animation = "idle", material = "mat",
+                  ignored = {asset = "nested"}})
+ctx:spawn_mesh({primitive = "box"})
+ctx:spawn_mesh({primitive = "plane", texture = "mesh-texture", material = "mat"})
+ctx:spawn_text({style = "caption", material = "font-mat"})
+ctx:spawn_composition({composition = "widget"})
+ctx:play_sfx("sound", {})
+ctx:play_sfx({asset = "voice"})
+ctx.cursor:set_image("cursor")
+ctx.input:is_action_down("move_left")
+ctx.input:is_action_down("move_" .. variable)
+node:set_material("override")
+ctx:spawn_sprite({asset = "dynamic" .. variable})
+other.ctx:spawn_sprite({asset = "not-ctx"})
+local ignored = 'ctx:spawn_sprite({asset = "string"})'
+)lua",
+                                                 true);
+    std::set<std::pair<std::string, std::string>> inferred;
+    for (const auto& reference : controller.controller_references)
+        inferred.emplace(reference.family, reference.id);
+    require(controller.complete && controller.controller_requires_spatial_3d &&
+                inferred ==
+                    std::set<std::pair<std::string, std::string>>{{"scripts", "helper"},
+                                                                  {"images", "sprite"},
+                                                                  {"animations", "idle"},
+                                                                  {"materials", "mat"},
+                                                                  {"images", "mesh-texture"},
+                                                                  {"textStyles", "caption"},
+                                                                  {"materials", "font-mat"},
+                                                                  {"compositions", "widget"},
+                                                                  {"audio", "sound"},
+                                                                  {"audio", "voice"},
+                                                                  {"images", "cursor"},
+                                                                  {"inputActions", "move_left"},
+                                                                  {"materials", "override"}},
+            "Controller dependency inference recognizes only closed direct literal positions");
+    const auto stage_mounts =
+        analyze_project_text("scripts/stages.lua",
+                             "-- noveltea.stages.mount('slot', 'ignored')\n"
+                             "noveltea.stages.mount('slot', 'compass', {owner='session'})\n"
+                             "noveltea.stages.mount(slot_for('corner', 1), 'map')\n"
+                             "noveltea.stages.mount('slot', 'com' .. 'puted')\n"
+                             "other.noveltea.stages.mount('slot', 'not-api')\n",
+                             true);
+    require(stage_mounts.complete && stage_mounts.recognized_references.size() == 2 &&
+                stage_mounts.recognized_references[0].collection == "stages" &&
+                stage_mounts.recognized_references[0].id == "compass" &&
+                stage_mounts.recognized_references[0].recognized_by == "noveltea.stages.mount" &&
+                stage_mounts.recognized_references[1].id == "map",
+            "Stage mount analysis recognizes only direct literal second arguments");
     const auto lua = analyze_project_text("scripts/probe.lua",
                                           "-- Text.tr('ignored')\nlocal message = "
                                           "Text.tr('Hello'); local named = Text.msg([[notice]])\n");
@@ -1999,11 +2284,18 @@ void source_analysis_roundtrip(const std::filesystem::path& fixture)
     const auto unrelated = std::string("scripts/feature-lab-bootstrap.lua");
     require(baseline.contains(unrelated), "Independent Project source must be indexed");
     const auto staged = editor->stage_text_source(clean.working_revision, path,
-                                                  "local message = Text.tr(variable)\n");
+                                                  "local message = Text.tr(variable)\n"
+                                                  "Game.profile.unlock('undeclared-unlock')\n");
     require(staged.accepted && staged.snapshot.dirty && !staged.snapshot.valid &&
                 !staged.diagnostics_added.empty() &&
                 staged.diagnostics_added.front().source_path == path,
             "Dirty source must update the working validation without writing physical bytes");
+    require(std::any_of(staged.snapshot.diagnostics.begin(), staged.snapshot.diagnostics.end(),
+                        [&](const Diagnostic& issue) {
+                            return issue.code == "authoring.profile.lua_unknown_id" &&
+                                   issue.source_path == path && issue.line == 2;
+                        }),
+            "Working source validation reports literal profile IDs at physical source locations");
     require(read(temp.root / path) == disk,
             "Dirty source validation must not write to the Project Workspace");
     const auto changed = editor->source_analyses();
@@ -2208,6 +2500,77 @@ void source_analysis_roundtrip(const std::filesystem::path& fixture)
                               "layouts/flow-counter") == stale_template.affected_records.end(),
                 "Dirty Asset retargeting removes the old source-to-Layout association");
     }
+}
+
+void typography_roundtrip(const std::filesystem::path& fixture)
+{
+    TemporaryProject temp(fixture);
+    const auto file = temp.root / "typography.yaml";
+    std::filesystem::remove(file);
+    std::string error;
+    auto project = ProjectSession::open(temp.root, error);
+    require(project != nullptr, "Cannot admit Project without Typography: " + error);
+    auto prepare = [&]() {
+        const auto prepared = project->prepare_complete_working(project->working_revision());
+        require(prepared.accepted, "Cannot prepare Typography: " + prepared.error);
+        return Json::parse(prepared.complete_project_json);
+    };
+    require(!prepare().contains("typography"), "Absent Typography retains engine defaults");
+    auto added = project->patch(
+        project->working_revision(),
+        {{RoomPatch::Operation::Add, "/typography",
+          R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":24}}})"}});
+    require(added.accepted && added.snapshot.valid, "Typography add failed: " + added.error);
+    require(!std::filesystem::exists(file), "Working Typography edit must not write disk");
+    require(prepare().at("typography").at("defaultStyle") == "body",
+            "Working Typography contributes to full preparation");
+    auto save = [&]() {
+        const auto result = project->save_owners(project->working_revision(), {"typography"}, false,
+                                                 TransactionDecision::KeepComments);
+        require(result.accepted, "Cannot save Typography: " + result.error);
+    };
+    save();
+    require(std::filesystem::is_regular_file(file), "Typography source created atomically");
+    project = ProjectSession::open(temp.root, error);
+    require(project != nullptr, "Cannot reopen Typography: " + error);
+    require(prepare().at("typography").at("styles").at("body").at("size") == 24,
+            "Saved Typography admitted on reopen");
+    const auto reject = [&](const std::string& value, std::string_view code) {
+        const auto invalid = project->patch(
+            project->working_revision(), {{RoomPatch::Operation::Replace, "/typography", value}});
+        require(invalid.accepted && !invalid.snapshot.valid &&
+                    std::any_of(invalid.snapshot.diagnostics.begin(),
+                                invalid.snapshot.diagnostics.end(),
+                                [&](const auto& diagnostic) { return diagnostic.code == code; }),
+                "Typography must reject invalid semantic references: " + std::string(code));
+        const auto restored = project->patch(
+            project->working_revision(),
+            {{RoomPatch::Operation::Replace, "/typography",
+              R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":24}}})"}});
+        require(restored.accepted && restored.snapshot.valid, "Typography recovery failed.");
+    };
+    reject(R"({"styles":{"a":{"extends":"b"},"b":{"extends":"a"}}})", "typography.extends_cycle");
+    reject(R"({"styles":{"a":{"localeOverrides":{"zz-ZZ":{"sizeScale":1}}}}})",
+           "typography.unknown_locale");
+    reject(R"({"styles":{"a":{"fontFamily":"missing"}}})", "typography.unknown_family");
+    reject(
+        R"({"styles":{"a":{"material":{"material":{"$ref":{"collection":"materials","id":"missing"}}}}}})",
+        "typography.unknown_material");
+    auto edited =
+        project->patch(project->working_revision(),
+                       {{RoomPatch::Operation::Replace, "/typography/styles/body/size", "30"}});
+    require(edited.accepted && edited.snapshot.valid, "Typography edit failed: " + edited.error);
+    require(prepare().at("typography").at("styles").at("body").at("size") == 30,
+            "Working Typography overrides the saved contribution");
+    save();
+    auto removed = project->patch(project->working_revision(),
+                                  {{RoomPatch::Operation::Remove, "/typography", ""}});
+    require(removed.accepted && removed.snapshot.valid,
+            "Typography remove failed: " + removed.error);
+    require(!prepare().contains("typography"), "Pending Typography deletion restores defaults");
+    save();
+    require(!std::filesystem::exists(file), "Typography source deleted atomically");
+    require(!prepare().contains("typography"), "Deleted Typography removed from clean preparation");
 }
 
 void working_preparation_roundtrip(const std::filesystem::path& fixture)
@@ -2584,29 +2947,29 @@ void path_precise_room_mutations(const std::filesystem::path& fixture)
                 room->validation_work().typed_consumer_invalidations == 0,
             "An explicit empty Features default does not invalidate typed consumers");
 
-    // Dirty invalid→repaired reference and cold authoritative parity. The
-    // same missing target is constructed as a physical edit in a second
-    // disposable Project, without treating unsaved YAML as disk authority.
-    TemporaryProject invalid_temp(fixture);
-    auto invalid_room = ProjectSession::open(invalid_temp.root, error);
-    require(invalid_room && invalid_room->validate_project().valid,
-            "Room reference transition begins from an authoritative valid Project");
-    const auto missing_target = invalid_room->patch(
-        invalid_room->working_revision(),
-        {{RoomPatch::Operation::Replace, "/rooms/properties-and-traits/data/exits/0/target",
-          "\"nonexistent-room-ref\""}});
+    // Dirty invalid→repaired reference and cold authoritative parity on the same
+    // disposable Project without copying Feature Lab two more times.
+    const auto missing_target =
+        room->patch(room->working_revision(), {{RoomPatch::Operation::Replace,
+                                                "/rooms/properties-and-traits/data/exits/0/target",
+                                                "\"nonexistent-room-ref\""}});
     require(missing_target.accepted, "Missing Room reference can be staged for repair");
-    const auto invalid_working = invalid_room->validate_working_project();
+    const auto invalid_working = room->validate_working_project();
     require(!invalid_working.valid, "Missing working Room reference produces a diagnostic");
-    TemporaryProject physical_invalid(invalid_temp.root);
-    const auto physical_path = physical_invalid.root / "records/rooms/properties-and-traits.yaml";
-    auto physical_source = read(physical_path);
+    const auto repaired =
+        room->patch(room->working_revision(),
+                    {{RoomPatch::Operation::Replace,
+                      "/rooms/properties-and-traits/data/exits/0/target", "\"feature-lab-home\""}});
+    require(repaired.accepted && room->validate_working_project().valid,
+            "Repairing the Room reference retracts stale dependent diagnostics");
+    room.reset();
+    auto physical_source = read(room_path);
     const auto old_ref = physical_source.find("target: feature-lab-home");
     require(old_ref != std::string::npos, "Physical Room reference fixture has expected target");
     physical_source.replace(old_ref, std::strlen("target: feature-lab-home"),
                             "target: nonexistent-room-ref");
-    write(physical_path, physical_source);
-    auto cold_invalid = ProjectSession::open(physical_invalid.root, error);
+    write(room_path, physical_source);
+    auto cold_invalid = ProjectSession::open(room_temp.root, error);
     require(cold_invalid != nullptr, "Physical invalid Project admits for diagnostics: " + error);
     const auto cold_invalid_result = cold_invalid->validate_project();
     const auto signatures = [](const RoomSessionSnapshot& snapshot) {
@@ -2618,12 +2981,6 @@ void path_precise_room_mutations(const std::filesystem::path& fixture)
     require(!cold_invalid_result.valid &&
                 signatures(invalid_working) == signatures(cold_invalid_result),
             "Incremental missing-reference diagnostics agree with cold disk validation");
-    const auto repaired = invalid_room->patch(
-        invalid_room->working_revision(),
-        {{RoomPatch::Operation::Replace, "/rooms/properties-and-traits/data/exits/0/target",
-          "\"feature-lab-home\""}});
-    require(repaired.accepted && invalid_room->validate_working_project().valid,
-            "Repairing the Room reference retracts stale dependent diagnostics");
 }
 
 void patch_publication_differential(const std::filesystem::path& fixture)
@@ -2663,6 +3020,9 @@ void patch_publication_differential(const std::filesystem::path& fixture)
             result = project->patch(project->working_revision(), changes);
         }
         require(result.accepted, "Patch publication fixture mutation accepted: " + result.error);
+        if constexpr (validation_counters_enabled)
+            require(work.get<WorkCounter::ProjectPatchOwnerClones>() == 1,
+                    "Single Room Patch clones only that Room, even with other admitted owners");
         if (expect_reuse && project->source_watcher_proof_available())
             require(work.get<WorkCounter::ProjectPatchBaselineReuses>() == 1,
                     "Second unsaved Patch reuses source-proven publication baseline");
@@ -2708,7 +3068,47 @@ void patch_publication_differential(const std::filesystem::path& fixture)
         patch({{RoomPatch::Operation::Replace, description, "\"Publication two\""}}, true);
     require(inverse.snapshot.valid, "Undo-style inverse Patch restores the edited Room value");
 
+    const auto label = "/rooms/properties-and-traits/label";
+    const auto original_label =
+        Json::parse(project->record_snapshot("rooms/properties-and-traits")->source_json)
+            .at("label")
+            .to_string();
+    for (const auto& value : {std::string("\"Presentation metadata\""), original_label}) {
+        ValidationWorkCounters work;
+        RoomSessionResult result;
+        {
+            ScopedValidationWork measured(work);
+            result = project->patch(project->working_revision(),
+                                    {{RoomPatch::Operation::Replace, label, value}});
+        }
+        require(result.accepted, "Scalar Room metadata Patch is accepted");
+        assert_snapshot(result.snapshot);
+        if constexpr (validation_counters_enabled)
+            if (project->source_watcher_proof_available())
+                require(work.get<WorkCounter::ProjectPatchDiagnosticReuses>() == 1 &&
+                            work.get<WorkCounter::ProjectSnapshotAssemblies>() == 0 &&
+                            work.get<WorkCounter::EditorRecordContributionChecks>() == 0 &&
+                            work.get<WorkCounter::ProjectPatchOwnerClones>() == 1,
+                        "Scalar metadata Patch and inverse avoid unrelated diagnostic work");
+    }
+
+    const auto other_before = project->record_snapshots().at("rooms/feature-lab-home");
+    const auto other_label = Json::parse(other_before.source_json).at("label").to_string();
+    const auto mixed = project->patch(
+        project->working_revision(),
+        {{RoomPatch::Operation::Replace, "/rooms/feature-lab-home/label", "\"Temporary label\""},
+         {RoomPatch::Operation::Replace, "/rooms/feature-lab-home/label", other_label},
+         {RoomPatch::Operation::Replace, description, "\"Mixed batch\""}});
+    const auto other_after = project->record_snapshots().at("rooms/feature-lab-home");
+    require(mixed.accepted &&
+                mixed.affected_records == std::vector<std::string>{"rooms/properties-and-traits"} &&
+                other_before.source_json == other_after.source_json &&
+                other_before.working_revision == other_after.working_revision,
+            "Net-unchanged owners in an effective batch keep their local revision");
+    assert_snapshot(mixed.snapshot);
+
     const auto prior = project->snapshot();
+    const auto owners_before_failure = project->record_snapshots();
     const auto failed =
         project->patch(project->working_revision(),
                        {{RoomPatch::Operation::Replace, display, "\"Must roll back\""},
@@ -2717,6 +3117,21 @@ void patch_publication_differential(const std::filesystem::path& fixture)
     require(!failed.accepted && failed.snapshot.working_revision == prior.working_revision,
             "Failed multi-owner batch is atomic");
     assert_snapshot(failed.snapshot);
+    const auto owners_after_failure = project->record_snapshots();
+    require(owners_before_failure.size() == owners_after_failure.size(),
+            "Failed Patch preserves the admitted owner set");
+    for (const auto& [owner, before] : owners_before_failure) {
+        const auto& after = owners_after_failure.at(owner);
+        require(before.source_json == after.source_json &&
+                    before.baseline_json == after.baseline_json &&
+                    before.normalized_json == after.normalized_json &&
+                    before.working_revision == after.working_revision &&
+                    before.disk_source_revision == after.disk_source_revision &&
+                    before.dirty == after.dirty &&
+                    before.conflicting_paths == after.conflicting_paths &&
+                    signature(before.diagnostics) == signature(after.diagnostics),
+                "Failed Patch preserves every admitted owner's working and saved state");
+    }
 
     // A physical mutation revokes even an otherwise eligible publication
     // baseline. The existing source CAS must reject an edit against old YAML.
@@ -2867,6 +3282,7 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         std::string source_error;
         require(authority.initialize(source_error),
                 "Physical Project source registry initializes: " + source_error);
+        const auto initial_generation = authority.revision_generation();
         const auto* initial =
             authority.verified_source("records/rooms/room-lifecycle-roundtrip.yaml");
         require(initial != nullptr, "Initial physical room source is retained");
@@ -2882,6 +3298,7 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         const bool supports_fence = authority.fence();
         if (supports_fence) {
             require(quiet.authoritative && quiet.unchanged &&
+                        authority.revision_generation() == initial_generation &&
                         authority.verified_source("records/rooms/room-lifecycle-roundtrip.yaml") ==
                             initial &&
                         (!validation_counters_enabled ||
@@ -2897,7 +3314,8 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
                     "Healthy repeated observations retain reusable watcher proof epoch");
             authority.coverage_lost();
             require(authority.watch_epoch() != healthy_epoch && authority.observe().authoritative &&
-                        authority.watch_epoch() != healthy_epoch,
+                        authority.watch_epoch() != healthy_epoch &&
+                        authority.revision_generation() == initial_generation,
                     "Lost watcher coverage revokes all resident binary font proofs even with "
                     "unchanged physical metadata");
             authority.hint("records/rooms/room-lifecycle-roundtrip.yaml");
@@ -2956,13 +3374,15 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         const auto previous_time = first->modified;
         const auto previous_bytes = first->bytes;
         const auto previous_revision = first->revision;
+        const auto previous_generation = authority.revision_generation();
         std::filesystem::last_write_time(temp.root / owner,
                                          previous_time - std::chrono::seconds(2));
         authority.hint(owner);
         const auto metadata_observation = authority.observe();
         const auto* timestamp_only = authority.verified_source(owner);
         require(metadata_observation.authoritative && metadata_observation.delta.changed.empty() &&
-                    timestamp_only && timestamp_only->revision == previous_revision &&
+                    authority.revision_generation() == previous_generation && timestamp_only &&
+                    timestamp_only->revision == previous_revision &&
                     timestamp_only->modified ==
                         std::filesystem::last_write_time(temp.root / owner) &&
                     timestamp_only->bytes == previous_bytes &&
@@ -2974,19 +3394,26 @@ void project_validation_roundtrip(const std::filesystem::path& fixture)
         const auto observed = authority.observe();
         const auto* changed = authority.verified_source(owner);
         require(observed.authoritative && changed && changed->yaml && changed->yaml->accepted &&
+                    authority.revision_generation() != previous_generation &&
                     changed->revision != original_revision &&
                     changed->bytes == before + "\n# physical generation change\n",
                 "Physical edit replaces source evidence even when normalized YAML is unchanged");
+        const auto changed_generation = authority.revision_generation();
         write(temp.root / owner, before);
         require(authority.observe().authoritative && authority.verified_source(owner) &&
+                    authority.revision_generation() != changed_generation &&
                     authority.verified_source(owner)->revision == original_revision,
                 "Restoring exact source bytes restores their verified identity");
+        const auto restored_generation = authority.revision_generation();
         write(temp.root / owner, before + "\n# acknowledged XXH3 write\n");
         require(authority.acknowledge_own_write(
-                    owner, noveltea::core::xxh3_128_revision(read(temp.root / owner))),
+                    owner, noveltea::core::xxh3_128_revision(read(temp.root / owner))) &&
+                    authority.revision_generation() != restored_generation,
                 "Native source observer accepts verified XXH3-128 own-write identity");
+        const auto own_write_generation = authority.revision_generation();
         const auto own_observation = authority.observe();
-        require(own_observation.authoritative && own_observation.delta.changed.empty(),
+        require(own_observation.authoritative && own_observation.delta.changed.empty() &&
+                    authority.revision_generation() == own_write_generation,
                 "Native source observer stores canonical XXH3-128 after own-write proof");
         write(temp.root / owner, before);
         require(authority.observe().authoritative,
@@ -3900,9 +4327,10 @@ void clean_cache_correctness_roundtrip(const std::filesystem::path& fixture)
     const auto room_path = temp.root / "records/rooms/dependent.yaml";
     const auto original = read(room_path);
     auto invalid = original;
-    const auto marker = invalid.find("width: 1920");
+    const auto marker = invalid.find("referenceSize: [1920, 1080]");
     require(marker != std::string::npos, "Fixture Room has a positive presentation width");
-    invalid.replace(marker, std::string("width: 1920").size(), "width: -1");
+    invalid.replace(marker, std::string("referenceSize: [1920, 1080]").size(),
+                    "referenceSize: [-1, 1080]");
     write(room_path, invalid);
     const auto first = project->validate_clean_project();
     const auto has_width_error = [](const RoomSessionSnapshot& snapshot) {
@@ -3965,6 +4393,13 @@ void clean_cache_correctness_roundtrip(const std::filesystem::path& fixture)
 void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
 {
     TemporaryProject temp(fixture);
+    {
+        auto extra = read(temp.root / "records/rooms/hall-pan.yaml");
+        const auto pos = extra.find("id: hall-pan");
+        require(pos != std::string::npos, "Offline fixture Room has expected identity");
+        extra.replace(pos, std::string("id: hall-pan").size(), "id: hall-extra");
+        write(temp.root / "records/rooms/hall-extra.yaml", extra);
+    }
     std::string error;
     auto initial = ProjectSession::open(temp.root, error);
     require(initial && initial->validate_clean_project().snapshot.valid,
@@ -4008,27 +4443,27 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
                     "Recovered physical watcher preserves offline rename diagnostic parity");
         }
     };
-    constexpr std::array changed_rooms{"room-lifecycle-roundtrip", "director-annex",
-                                       "feature-lab-home"};
-    for (const auto* name : changed_rooms) {
-        const auto path = temp.root / "records/rooms" / (std::string(name) + ".yaml");
+    constexpr std::array changed_records{"records/rooms/hall.yaml", "records/rooms/hall-pan.yaml",
+                                         "records/rooms/hall-extra.yaml"};
+    for (const auto* relative : changed_records) {
+        const auto path = temp.root / relative;
         auto source = read(path);
         const auto start = source.find("label: ");
-        require(start != std::string::npos, "Offline fixture Room has a label");
+        require(start != std::string::npos, "Offline fixture record has a label");
         source.replace(start, source.find('\n', start) - start,
-                       "label: Offline changed " + std::string(name));
+                       "label: Offline changed " + std::string(relative));
         write(path, source);
     }
     auto restarted = ProjectSession::open(temp.root, error);
     require(restarted != nullptr, "Offline changed Project must reopen");
     const auto changed = restarted->validate_clean_project();
     require(!changed.cache_hit && changed.snapshot.valid &&
-                restarted->validation_work().rechecked_records == changed_rooms.size() &&
-                restarted->validation_work().retained_records >= 200 &&
-                restarted->validation_work().rechecked_contributions < 150 &&
+                restarted->validation_work().rechecked_records == changed_records.size() &&
+                restarted->validation_work().retained_records >= 10 &&
+                restarted->validation_work().rechecked_contributions < 15 &&
                 restarted->validation_work().global_stage_reuses == 1 &&
                 restarted->validation_work().global_stage_executions == 0,
-            "Three offline edits must retain hundreds of unrelated parsed records and stages: " +
+            "Three offline edits must retain unrelated parsed records and stages: " +
                 std::to_string(restarted->validation_work().rechecked_records) + " rechecked, " +
                 std::to_string(restarted->validation_work().retained_records) + " retained, " +
                 std::to_string(restarted->validation_work().rechecked_contributions) +
@@ -4042,13 +4477,13 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
 
     // Adding and removing directory members must not leave references to an
     // earlier generation's owner inventory, even without a watcher delta.
-    const auto source_path = temp.root / "records/rooms/director-finish.yaml";
+    const auto source_path = temp.root / "records/rooms/hall-pan.yaml";
     const auto removed = read(source_path);
     std::filesystem::remove(source_path);
     auto deleted = ProjectSession::open(temp.root, error);
     require(deleted != nullptr, "Deleted-member Project must reopen");
     const auto after_delete = deleted->validate_clean_project();
-    require(!after_delete.cache_hit && deleted->validation_work().retained_records >= 200,
+    require(!after_delete.cache_hit && deleted->validation_work().retained_records >= 10,
             "Offline member deletion must preserve unrelated contributors");
     certify_fresh(after_delete.snapshot, "deleted");
     deleted.reset();
@@ -4056,7 +4491,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     auto added = ProjectSession::open(temp.root, error);
     require(added != nullptr, "Restored-member Project must reopen");
     const auto after_add = added->validate_clean_project();
-    require(!after_add.cache_hit && added->validation_work().retained_records >= 200,
+    require(!after_add.cache_hit && added->validation_work().retained_records >= 10,
             "Offline member addition must preserve unrelated contributors");
     certify_fresh(after_add.snapshot, "added");
     added.reset();
@@ -4064,19 +4499,18 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     // A rename is a removal and an addition, not an in-place source edit.
     // References to the old identity must become unresolved until that
     // identity returns, while all unrelated ledger contributors remain usable.
-    const auto renamed_path = temp.root / "records/rooms/offline-director-finish.yaml";
+    const auto renamed_path = temp.root / "records/rooms/offline-hall-pan.yaml";
     auto renamed_source = removed;
-    const auto old_id = renamed_source.find("id: director-finish");
+    const auto old_id = renamed_source.find("id: hall-pan");
     require(old_id != std::string::npos, "Rename fixture must expose the old identity");
-    renamed_source.replace(old_id, std::string("id: director-finish").size(),
-                           "id: offline-director-finish");
+    renamed_source.replace(old_id, std::string("id: hall-pan").size(), "id: offline-hall-pan");
     std::filesystem::remove(source_path);
     write(renamed_path, renamed_source);
     auto renamed = ProjectSession::open(temp.root, error);
     require(renamed != nullptr, "Renamed Project can reopen");
     const auto after_rename = renamed->validate_clean_project();
     require(!after_rename.cache_hit && !after_rename.snapshot.valid &&
-                renamed->validation_work().retained_records >= 200,
+                renamed->validation_work().retained_records >= 10,
             "Offline rename must invalidate old references but preserve unrelated contributors");
     certify_fresh(after_rename.snapshot, "renamed");
     renamed.reset();
@@ -4086,7 +4520,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     require(resolved != nullptr, "Resolved Project can reopen");
     const auto after_resolve = resolved->validate_clean_project();
     require(!after_resolve.cache_hit && after_resolve.snapshot.valid &&
-                resolved->validation_work().retained_records >= 200,
+                resolved->validation_work().retained_records >= 10,
             "Restoring a missing reference must incrementally revoke previous invalid diagnostics" +
                 std::string(" (cacheHit=") + std::to_string(after_resolve.cache_hit) +
                 ", valid=" + std::to_string(after_resolve.snapshot.valid) +
@@ -4097,12 +4531,13 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     // An invalid result may have no safely restorable contributor bundle.
     // Its deterministic diagnostics are reusable only while *all* source
     // identities are unchanged; an unrelated offline edit must revalidate.
-    const auto invalid_path = temp.root / "records/rooms/room-lifecycle-roundtrip.yaml";
+    const auto invalid_path = temp.root / "records/stages/layered.yaml";
     const auto original = read(invalid_path);
     auto invalid_bytes = original;
-    const auto width = invalid_bytes.find("width: 1920");
+    const auto width = invalid_bytes.find("referenceSize: [1920, 1080]");
     require(width != std::string::npos, "Offline invalid fixture has presentation width");
-    invalid_bytes.replace(width, std::string("width: 1920").size(), "width: -1");
+    invalid_bytes.replace(width, std::string("referenceSize: [1920, 1080]").size(),
+                          "referenceSize: [-1, 1080]");
     write(invalid_path, invalid_bytes);
     auto invalid = ProjectSession::open(temp.root, error);
     require(invalid != nullptr, "Invalid schema can be admitted for validation");
@@ -4115,7 +4550,7 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     require(exact_invalid && exact_invalid->validate_clean_project().cache_hit,
             "Unchanged deterministic invalid diagnostics may be restored exactly");
     exact_invalid.reset();
-    const auto other_path = temp.root / "records/rooms/director-annex.yaml";
+    const auto other_path = temp.root / "records/rooms/hall-pan.yaml";
     write(other_path, read(other_path) + "\n# unrelated offline edit\n");
     auto changed_invalid = ProjectSession::open(temp.root, error);
     require(changed_invalid != nullptr, "Offline edited invalid Project can reopen");
@@ -4579,6 +5014,10 @@ int main(int argc, char** argv)
             std::cout << "Source-proven Patch publication differential passed.\n";
             return 0;
         }
+        if (argc == 3 && std::string_view(argv[1]) == "--stage-viewport-edit") {
+            stage_viewport_edit_roundtrip(argv[2]);
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--path-precise-room") {
             path_precise_room_mutations(argv[2]);
             std::cout << "Native typed path-precise Room certification passed.\n";
@@ -4713,6 +5152,10 @@ int main(int argc, char** argv)
             working_preparation_roundtrip(argv[2]);
             return 0;
         }
+        if (argc == 3 && std::string_view(argv[1]) == "--typography") {
+            typography_roundtrip(argv[2]);
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--structural-records") {
             structural_record_roundtrip(argv[2]);
             return 0;
@@ -4722,11 +5165,13 @@ int main(int argc, char** argv)
             return 0;
         }
         if (argc == 2) {
-            source_analysis_roundtrip(argv[1]);
+            // source_analysis_roundtrip and structural_record_roundtrip are
+            // owned by their dedicated CTest registrations
+            // (native_authoring_source_analysis and
+            // native_authoring_structural_records).
             roundtrip(argv[1], true);
             traits_editor_roundtrip(argv[1]);
             property_semantics_roundtrip(argv[1]);
-            structural_record_roundtrip(argv[1]);
             return 0;
         }
         return 2;

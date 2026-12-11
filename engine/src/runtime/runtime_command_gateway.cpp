@@ -1,6 +1,9 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include "noveltea/core/runtime_diagnostic_context.hpp"
+#include "noveltea/core/flow_executor.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -83,7 +86,7 @@ RoomCompositionDraftAccess::set_character_visible(const core::CharacterId& chara
         return core::Result<void, core::Diagnostics>::failure(
             {core::Diagnostic{.code = "room_composition.draft_closed",
                               .message = "Room composition draft is no longer active"}});
-    if (m_restricted && !m_character_ids.contains(character.text()))
+    if (m_stage_slot || (m_restricted && !m_character_ids.contains(character.text())))
         return core::Result<void, core::Diagnostics>::failure({core::Diagnostic{
             .code = "room_composition.character_unadmitted",
             .message = "Character is not admitted for Room composition mutation"}});
@@ -106,7 +109,7 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_interactab
         return core::Result<void, core::Diagnostics>::failure(
             {core::Diagnostic{.code = "room_composition.draft_closed",
                               .message = "Room composition draft is no longer active"}});
-    if (m_restricted && !m_interactable_ids.contains(interactable.text()))
+    if (m_stage_slot || (m_restricted && !m_interactable_ids.contains(interactable.text())))
         return core::Result<void, core::Diagnostics>::failure({core::Diagnostic{
             .code = "room_composition.interactable_unadmitted",
             .message = "Interactable is not admitted for Room composition mutation"}});
@@ -119,6 +122,66 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_interactab
             .code = "room_composition.unknown_interactable",
             .message = "Interactable is not present in the Room composition draft"}});
     found->visible = visible;
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+namespace {
+core::StageNodeResolveFields* resolve_draft_node(core::RoomPresentationDraft* draft,
+                                                 const core::StageMountSlotId& slot,
+                                                 std::string_view path)
+{
+    if (!draft || path.empty())
+        return nullptr;
+    core::StageNodePath parsed;
+    while (!path.empty()) {
+        const auto slash = path.find('/');
+        auto id = core::StageNodeId::create(std::string(path.substr(0, slash)));
+        if (!id)
+            return nullptr;
+        parsed.push_back(std::move(id).value());
+        if (slash == std::string_view::npos)
+            break;
+        path.remove_prefix(slash + 1);
+        if (path.empty())
+            return nullptr;
+    }
+    const auto stage =
+        std::ranges::find(draft->stage_drafts, slot, &core::RoomStageResolveDraft::slot);
+    if (stage == draft->stage_drafts.end())
+        return nullptr;
+    const auto node = stage->nodes.find(parsed);
+    return node == stage->nodes.end() ? nullptr : &node->second;
+}
+} // namespace
+
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_visible(const core::StageMountSlotId& slot,
+                                                   std::string_view path, bool visible)
+{
+    auto* node = m_active && (!m_stage_slot || *m_stage_slot == slot)
+                     ? resolve_draft_node(m_draft, slot, path)
+                     : nullptr;
+    if (!node)
+        return core::Result<void, core::Diagnostics>::failure(gateway_error(
+            "stage_resolve.invalid_target", "Stage resolve requires an admitted public node path"));
+    node->visible = visible;
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_position(const core::StageMountSlotId& slot,
+                                                    std::string_view path, Vec3 position)
+{
+    auto* node = m_active && (!m_stage_slot || *m_stage_slot == slot)
+                     ? resolve_draft_node(m_draft, slot, path)
+                     : nullptr;
+    core::TransformOverride transform{};
+    transform.position = position;
+    if (!node || !core::valid_stage_transform_override(transform))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("stage_resolve.invalid_target",
+                          "Stage resolve requires a public node and finite position"));
+    node->position = position;
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -205,6 +268,74 @@ RuntimeCommandGateway::definition(core::ProjectDefinitionKind kind, std::string 
         gateway_error("runtime.invalid_definition_kind", "Definition kind is invalid"));
 }
 
+core::Result<bool, core::Diagnostics>
+RuntimeCommandGateway::profile_unlocked(const core::UnlockId& id) const
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    if (!m_profile)
+        return Result::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    if (!m_project.profile_declarations().unlocks.contains(id))
+        return Result::failure(gateway_error("player_profile.unknown_unlock", id.text()));
+    return Result::success(m_profile->state().unlocked().contains(id));
+}
+
+core::Result<core::PersistableValue, core::Diagnostics>
+RuntimeCommandGateway::profile_property(const core::ProfilePropertyId& id) const
+{
+    using Result = core::Result<core::PersistableValue, core::Diagnostics>;
+    if (!m_profile)
+        return Result::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    const auto& properties = m_profile->state().properties();
+    const auto value = properties.find(id);
+    if (value == properties.end())
+        return Result::failure(gateway_error("player_profile.unknown_property", id.text()));
+    return Result::success(value->second);
+}
+
+core::Result<core::LayoutStateShape, core::Diagnostics>
+RuntimeCommandGateway::profile_property_shape(const core::ProfilePropertyId& id) const
+{
+    using Result = core::Result<core::LayoutStateShape, core::Diagnostics>;
+    if (!m_profile)
+        return Result::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    const auto& properties = m_project.profile_declarations().properties;
+    const auto definition = properties.find(id);
+    if (definition == properties.end())
+        return Result::failure(gateway_error("player_profile.unknown_property", id.text()));
+    return Result::success(definition->second.shape);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::unlock_profile_entry(const core::UnlockId& id)
+{
+    if (!m_profile)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    return m_profile->unlock(id);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::set_profile_property(const core::ProfilePropertyId& id,
+                                            core::PersistableValue value)
+{
+    if (!m_profile)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    return m_profile->set_property(id, std::move(value));
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::clear_profile_property(const core::ProfilePropertyId& id)
+{
+    if (!m_profile)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.profile_unavailable", "No active Player Profile is available"));
+    return m_profile->clear_property(id);
+}
+
 core::Result<core::RuntimeValue, core::Diagnostics>
 RuntimeCommandGateway::global_property(const core::PropertyId& id) const
 {
@@ -224,6 +355,402 @@ RuntimeCommandGateway::global_property_lookup(const core::PropertyId& id) const
 {
     core::PropertyResolver resolver(m_project, m_state);
     return resolver.get_global(id);
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_property(
+    const core::ControllerPropertyCommand& command,
+    std::span<const core::ControllerCommand> prior) const
+{
+    if (prior.empty()) {
+        core::PropertyResolver resolver(m_project, m_state);
+        return command.owner
+                   ? resolver.validate_write(*command.owner, command.property, command.value)
+                   : resolver.validate_global_write(command.property, command.value);
+    }
+    auto candidate = controller_candidate(prior);
+    if (!candidate)
+        return core::Result<void, core::Diagnostics>::failure(std::move(candidate).error());
+    core::PropertyResolver resolver(m_project, candidate.value());
+    return command.owner ? resolver.validate_write(*command.owner, command.property, command.value)
+                         : resolver.validate_global_write(command.property, command.value);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::validate_controller_stage_mount(core::StageOccurrenceId owner,
+                                                       const core::StageId& stage) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* graph = m_project.feature_contract();
+    if (!m_services || !graph)
+        return Result::failure(gateway_error("spatial.resource_not_admitted",
+                                             "Controller has no Stage resource allowlist"));
+    auto allowed = graph->controller_allowlist(m_services->controller_stage_snapshot(), owner);
+    if (!allowed)
+        return Result::failure(std::move(allowed).error());
+    if (!allowed.value().admitted.contains(core::FeatureDependency{stage}))
+        return Result::failure(gateway_error("spatial.resource_not_admitted",
+                                             "Controller Stage is not admitted: " + stage.text()));
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_state_command(
+    const core::ControllerStateCommand& command,
+    std::span<const core::ControllerCommand> prior) const
+{
+    if (const auto* move = std::get_if<core::ControllerMoveOffscreen>(&command)) {
+        auto observation = interactable_visibility(move->instance);
+        if (!observation)
+            return core::Result<void, core::Diagnostics>::failure(std::move(observation).error());
+        if (observation.value().visible || observation.value().revision.number() != move->revision)
+            return core::Result<void, core::Diagnostics>::failure(
+                gateway_error("runtime.stale_visibility_revision",
+                              "Off-screen relocation requires a current invisible Interactable"));
+    }
+    auto candidate = controller_candidate(prior);
+    if (!candidate)
+        return core::Result<void, core::Diagnostics>::failure(std::move(candidate).error());
+    return apply_controller_state_command(m_project, candidate.value(), command,
+                                          m_world.drop_move_source());
+}
+
+namespace {
+using WorldResult = core::Result<core::ControllerWorldResult, core::Diagnostics>;
+
+WorldResult apply_controller_world(const core::CompiledProject& project, core::SessionState& state,
+                                   const core::ControllerWorldOperation& operation,
+                                   const DropMoveSource& drop_source)
+{
+    RuntimeWorld world(project, state);
+    world.bind_drop_move_source(drop_source);
+    const auto convert = [](auto result) -> WorldResult {
+        if (!result)
+            return WorldResult::failure(std::move(result).error());
+        using R = std::decay_t<decltype(result)>;
+        if constexpr (std::is_same_v<R, core::Result<void, core::Diagnostics>>)
+            return WorldResult::success(std::monostate{});
+        else
+            return WorldResult::success(std::move(result).value());
+    };
+    return std::visit(
+        [&](const auto& item) -> WorldResult {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::ControllerCreateCharacter>) {
+                return convert(
+                    world.create_character(item.source, item.location, item.enabled, item.visible));
+            } else if constexpr (std::is_same_v<T, core::ControllerCreateQuantity>) {
+                // Bound the native work of one non-yielding Lua call even for non-stackable
+                // definitions.
+                const auto* definition = project.find_interactable_definition(item.definition);
+                if (definition) {
+                    const auto limit = definition->stackable
+                                           ? definition->stack_limit.value_or(
+                                                 core::compiled::max_interactable_quantity)
+                                           : 1;
+                    if (limit == 0 || item.quantity / limit + (item.quantity % limit != 0) > 4096)
+                        return WorldResult::failure(
+                            gateway_error("runtime.controller_quantity_budget",
+                                          "Controller quantity creation exceeds the per-command "
+                                          "instance budget"));
+                }
+                return convert(world.create_interactable_quantity(item.definition, item.quantity,
+                                                                  item.location, item.enabled,
+                                                                  item.visible, item.presentation));
+            } else if constexpr (std::is_same_v<T, core::ControllerSplitQuantity>) {
+                return convert(world.split_interactable_quantity(item.source, item.quantity));
+            } else if constexpr (std::is_same_v<T, core::ControllerMergeQuantity>) {
+                return convert(world.merge_interactable_quantities(item.receiver, item.donor));
+            } else if constexpr (std::is_same_v<T, core::ControllerTransferQuantity>) {
+                return std::visit(
+                    [&](const auto& source) {
+                        return convert(world.transfer_interactable_quantity(source, item.quantity,
+                                                                            item.location));
+                    },
+                    item.source);
+            } else if constexpr (std::is_same_v<T, core::ControllerAddQuantity>) {
+                const auto* definition = project.find_interactable_definition(item.definition);
+                if (definition) {
+                    const auto limit = definition->stackable
+                                           ? definition->stack_limit.value_or(
+                                                 core::compiled::max_interactable_quantity)
+                                           : 1;
+                    if (limit == 0 || item.quantity / limit + (item.quantity % limit != 0) > 4096)
+                        return WorldResult::failure(
+                            gateway_error("runtime.controller_quantity_budget",
+                                          "Controller quantity addition exceeds the per-command "
+                                          "instance budget"));
+                }
+                return convert(
+                    world.add_interactable_quantity(item.definition, item.quantity, item.location));
+            } else if constexpr (std::is_same_v<T, core::ControllerConsumeQuantity>) {
+                return std::visit(
+                    [&](const auto& source) {
+                        return convert(world.consume_interactable_quantity(source, item.quantity));
+                    },
+                    item.source);
+            } else {
+                if (std::holds_alternative<core::RoomId>(item.instance))
+                    return WorldResult::failure(
+                        gateway_error("runtime.controller_instance_denied",
+                                      "Controller instance mutations are restricted to Characters "
+                                      "and Interactables"));
+                if constexpr (std::is_same_v<T, core::ControllerDestroyInstance>)
+                    return convert(world.destroy(item.instance));
+                else if constexpr (std::is_same_v<T, core::ControllerReplaceConfiguration>)
+                    return std::visit(
+                        [&](const auto& instance) {
+                            return convert(
+                                world.replace_structural_configuration(instance, item.source));
+                        },
+                        item.instance);
+                else
+                    return std::visit(
+                        [&](const auto& instance) {
+                            return convert(world.clear_structural_configuration(instance));
+                        },
+                        item.instance);
+            }
+        },
+        operation);
+}
+} // namespace
+
+core::Result<core::SessionState, core::Diagnostics>
+RuntimeCommandGateway::controller_candidate(std::span<const core::ControllerCommand> prior) const
+{
+    using Result = core::Result<core::SessionState, core::Diagnostics>;
+    auto candidate = m_state;
+    core::PropertyResolver resolver(m_project, candidate);
+    for (const auto& command : prior) {
+        auto applied = std::visit(
+            [&](const auto& item) -> core::Result<void, core::Diagnostics> {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, core::ControllerPropertyCommand>) {
+                    if (item.owner)
+                        return item.value ? resolver.set(*item.owner, item.property, *item.value)
+                                          : resolver.unset(*item.owner, item.property);
+                    return item.value ? resolver.set_global(item.property, *item.value)
+                                      : resolver.unset_global(item.property);
+                } else if constexpr (std::is_same_v<T, core::ControllerStateCommand>) {
+                    return apply_controller_state_command(m_project, candidate, item,
+                                                          m_world.drop_move_source());
+                } else if constexpr (std::is_same_v<T, core::ControllerTransformCommand>) {
+                    return candidate.set_stage_node_transform(m_project, item.key, item.transform);
+                } else if constexpr (std::is_same_v<T, core::ControllerTransition>) {
+                    return core::Result<void, core::Diagnostics>::failure(
+                        gateway_error("runtime.controller_transition_not_last",
+                                      "A Controller transition must be last"));
+                } else {
+                    return core::Result<void, core::Diagnostics>::success();
+                }
+            },
+            command);
+        if (!applied)
+            return Result::failure(std::move(applied).error());
+    }
+    return Result::success(std::move(candidate));
+}
+
+core::Result<core::ControllerWorldCommand, core::Diagnostics>
+RuntimeCommandGateway::prepare_controller_world_command(
+    std::span<const core::ControllerCommand> prior, core::ControllerWorldOperation operation) const
+{
+    using Result = core::Result<core::ControllerWorldCommand, core::Diagnostics>;
+    auto candidate = controller_candidate(prior);
+    if (!candidate)
+        return Result::failure(std::move(candidate).error());
+    auto expected =
+        apply_controller_world(m_project, candidate.value(), operation, m_world.drop_move_source());
+    if (!expected)
+        return Result::failure(std::move(expected).error());
+    return Result::success({std::move(operation), std::move(expected).value()});
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::apply_controller_state_command(
+    const core::CompiledProject& project, core::SessionState& state,
+    const core::ControllerStateCommand& command, const DropMoveSource& drop_source)
+{
+    return std::visit(
+        [&](const auto& item) -> core::Result<void, core::Diagnostics> {
+            using T = std::decay_t<decltype(item)>;
+            using Result = core::Result<void, core::Diagnostics>;
+            if constexpr (std::is_same_v<T, core::ControllerMoveInteractable>) {
+                RuntimeWorld world(project, state);
+                world.bind_drop_move_source(drop_source);
+                return world.move_interactable(item.instance, item.location,
+                                               item.require_drop
+                                                   ? InteractableRoomPresentationPolicy::Drop
+                                                   : InteractableRoomPresentationPolicy::Resolve,
+                                               item.drop);
+            } else if constexpr (std::is_same_v<T, core::ControllerMoveOffscreen>) {
+                RuntimeWorld world(project, state);
+                return world.move_interactable_to_slot(item.instance, item.room, item.mount,
+                                                       item.node);
+            } else if constexpr (std::is_same_v<T, core::ControllerMoveCharacter>) {
+                RuntimeWorld world(project, state);
+                return world.move_character(item.character, item.location);
+            } else if constexpr (std::is_same_v<T, core::ControllerMountStage>) {
+                auto valid = require_gameplay_owner(project, state, item.mount.key.owner);
+                return valid ? state.upsert_mounted_stage(project, item.mount) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerUnmountStage>) {
+                auto valid = require_gameplay_owner(project, state, item.key.owner);
+                return valid ? state.remove_mounted_stage(item.key) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerMountLayout>) {
+                if (item.entrance && item.entrance->duration.count() <= 0)
+                    return Result::failure(gateway_error("runtime.invalid_layout_transition",
+                                                         "Layout fade duration must be positive"));
+                auto valid = require_gameplay_owner(project, state, item.mount.owner);
+                return valid ? state.upsert_mounted_layout(project, item.mount) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerUnmountLayout>) {
+                if (item.exit && item.exit->duration.count() <= 0)
+                    return Result::failure(gateway_error("runtime.invalid_layout_transition",
+                                                         "Layout fade duration must be positive"));
+                auto valid = require_gameplay_owner(project, state, item.owner);
+                return valid ? state.remove_mounted_layout(item.key, item.owner) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerReservedLayout>) {
+                if (item.slot > core::compiled::LayoutSlot::Custom)
+                    return Result::failure(
+                        gateway_error("runtime.invalid_layout_slot", "Layout slot is invalid"));
+                return item.layout ? state.set_layout(project, item.slot, *item.layout)
+                                   : state.clear_layout(item.slot);
+            } else if constexpr (std::is_same_v<T, core::ControllerSetAudio>) {
+                auto valid = require_gameplay_owner(project, state, item.value.owner);
+                return valid ? state.upsert_desired_audio(project, item.value) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerRemoveAudio>) {
+                auto valid = require_gameplay_owner(project, state, item.owner);
+                return valid ? state.remove_desired_audio(item.instance, item.owner) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerRemoveAudioPurpose>) {
+                auto valid = require_gameplay_owner(project, state, item.owner);
+                return valid ? state.remove_desired_audio_purpose(item.purpose, item.owner) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerWorldCommand>) {
+                auto applied = apply_controller_world(project, state, item.operation, drop_source);
+                if (!applied)
+                    return Result::failure(std::move(applied).error());
+                if (applied.value() != item.expected)
+                    return Result::failure(gateway_error(
+                        "runtime.controller_world_result_changed",
+                        "Controller world operation no longer produces its predicted result"));
+                return Result::success();
+            }
+        },
+        command);
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_transition(
+    const core::ControllerTransition& transition,
+    std::span<const core::ControllerCommand> prior) const
+{
+    auto candidate = controller_candidate(prior);
+    if (!candidate)
+        return core::Result<void, core::Diagnostics>::failure(std::move(candidate).error());
+    return apply_controller_transition(m_project, candidate.value(), transition);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::validate_controller_audio(const core::ControllerAudioCommand& command) const
+{
+    return validate_controller_audio(m_project, command);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::validate_controller_audio(const core::CompiledProject& project,
+                                                 const core::ControllerAudioCommand& command)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const bool playing = command.action == core::compiled::AudioAction::Play ||
+                         command.action == core::compiled::AudioAction::FadeIn;
+    if (command.action > core::compiled::AudioAction::FadeOut ||
+        command.purpose > core::compiled::AudioPurpose::UiSound ||
+        command.pause_policy > core::compiled::AudioPausePolicy::Unscaled ||
+        command.causality > core::compiled::AudioCausality::Disposable ||
+        command.skip_behavior > core::compiled::AudioSkipBehavior::Play ||
+        command.fade.count() < 0 || !std::isfinite(command.gain) || command.gain < 0 ||
+        command.gain > 1 || !std::isfinite(command.pan) || command.pan < -1 || command.pan > 1 ||
+        playing != command.asset.has_value())
+        return Result::failure(
+            gateway_error("runtime.invalid_audio_request", "Invalid Controller audio request"));
+    if (command.asset) {
+        const auto* asset = project.find_asset(*command.asset);
+        if (!asset || asset->kind != core::compiled::AssetKind::Audio)
+            return Result::failure(gateway_error("runtime.invalid_audio_asset",
+                                                 "Controller audio requires an Audio Asset"));
+    }
+    if ((command.skip_behavior == core::compiled::AudioSkipBehavior::Play &&
+         command.causality != core::compiled::AudioCausality::Causal) ||
+        (command.purpose == core::compiled::AudioPurpose::UiSound &&
+         (!playing || command.causality != core::compiled::AudioCausality::Disposable ||
+          command.pause_policy != core::compiled::AudioPausePolicy::Unscaled)))
+        return Result::failure(
+            gateway_error("runtime.invalid_audio_causality", "Invalid Controller audio causality"));
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::apply_controller_transition(const core::CompiledProject& project,
+                                                   core::SessionState& state,
+                                                   const core::ControllerTransition& transition)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (state.gameplay_paused() || state.execution_fault() ||
+        (!state.flow_stack().empty() &&
+         std::holds_alternative<core::RoomTransitionFrame>(state.flow_stack().back())))
+        return Result::failure(
+            gateway_error("runtime.controller_transition_unavailable",
+                          "Controller transition requires settled, unpaused gameplay"));
+    RuntimeWorld world(project, state);
+    core::FlowExecutor flow(project, state, world);
+    auto changed = std::visit(
+        [&](const auto& item) -> Result {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::ControllerNavigate>) {
+                const auto* mode = std::get_if<core::RoomMode>(&state.mode());
+                const auto* room = mode && mode->room == item.exit.room
+                                       ? world.resolved_configuration(mode->room)
+                                       : nullptr;
+                if (room) {
+                    const auto selected = std::ranges::find(room->exits, item.exit.exit_id,
+                                                            &core::compiled::RoomExit::id);
+                    if (selected != room->exits.end())
+                        return flow.start_navigation(selected->target, item.exit);
+                }
+                return Result::failure(
+                    gateway_error("runtime.invalid_navigation",
+                                  "Controller navigation requires an exit from the active Room"));
+            } else if constexpr (std::is_same_v<T, core::ControllerStartTransient>) {
+                return std::visit([&](const auto& target) { return flow.start_transient(target); },
+                                  item.target);
+            } else if constexpr (std::is_same_v<T, core::ControllerCallChild>) {
+                if (state.flow_stack().empty() || state.blocker())
+                    return Result::failure(
+                        gateway_error("runtime.invalid_child_request",
+                                      "Controller child Flow requires an unblocked active frame"));
+                const auto position = core::flow_frame_position(state.flow_stack().back());
+                return std::visit(
+                    [&](const auto& target) -> Result {
+                        if constexpr (std::is_same_v<std::decay_t<decltype(target)>, core::SceneId>)
+                            return flow.call_child(target, position);
+                        else
+                            return flow.call_child(target, std::nullopt, position);
+                    },
+                    item.target);
+            } else {
+                // Replacing an active causal invocation would abandon its host-owned completion.
+                if (state.blocker() &&
+                    !std::holds_alternative<core::InputFlowBlocker>(*state.blocker()))
+                    return Result::failure(gateway_error(
+                        "runtime.controller_transition_unavailable",
+                        "Controller Flow replacement cannot abandon a causal blocker"));
+                return flow.apply_target(item.target);
+            }
+        },
+        transition);
+    if (!changed)
+        return changed;
+    // Admit initial Scene Stage resources before running the new Scene's instructions.
+    if (!state.flow_stack().empty())
+        if (const auto* scene = std::get_if<core::SceneFrame>(&state.flow_stack().back());
+            scene && !scene->position.stage_initialized)
+            return flow.mark_scene_stage_initialized(scene->scene);
+    return Result::success();
 }
 
 core::Result<void, core::Diagnostics>
@@ -588,9 +1115,18 @@ RuntimeCommandGateway::enqueue(DeferredRuntimeCommandPayload payload)
                   : core::Result<void, core::Diagnostics>::failure(std::move(queued).error());
 }
 
-core::Result<void, core::Diagnostics>
-RuntimeCommandGateway::request_interactable_location(core::InteractableInstanceId interactable,
-                                                     core::compiled::InteractableLocation target)
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_stage_node_transform(
+    core::StageOccurrenceId occurrence, core::StageNodeKey key, core::TransformOverride transform)
+{
+    if (!m_active)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.stale_stage_node", "Runtime command gateway is inactive"));
+    return enqueue(SetStageNodeTransformCommand{occurrence, std::move(key), std::move(transform)});
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_interactable_location(
+    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
+    bool require_drop, std::optional<core::DropSelection> drop)
 {
     if (m_world.resolved_configuration(interactable) == nullptr)
         return core::Result<void, core::Diagnostics>::failure(
@@ -603,6 +1139,16 @@ RuntimeCommandGateway::request_interactable_location(core::InteractableInstanceI
         inventory && !m_world.has_inventory(inventory->inventory))
         return core::Result<void, core::Diagnostics>::failure(gateway_error(
             "runtime.invalid_interactable_location", "Inventory Location is unresolved"));
+    if (drop && !require_drop)
+        return core::Result<void, core::Diagnostics>::failure(gateway_error(
+            "runtime.invalid_drop_selection", "Explicit target requires Drop policy"));
+    if (require_drop) {
+        if (!std::holds_alternative<core::compiled::RoomLocation>(target))
+            return core::Result<void, core::Diagnostics>::failure(
+                gateway_error("runtime.invalid_drop_location", "Drop requires a Room Location"));
+        return enqueue(MoveInteractableCommand{std::move(interactable), std::move(target), true,
+                                               std::move(drop)});
+    }
     return enqueue(SetInteractableWorldStateCommand{std::move(interactable), std::move(target),
                                                     std::nullopt, std::nullopt});
 }
@@ -627,6 +1173,46 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_interactabl
     }
     return enqueue(SetInteractableWorldStateCommand{std::move(interactable), std::move(location),
                                                     enabled, visible});
+}
+
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeCommandGateway::interactable_visibility(
+    const core::InteractableInstanceId& interactable) const
+{
+    auto services = require_services("Canonical Interactable visibility");
+    if (!services)
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            std::move(services.error()));
+    if (!m_world.interactable_state(interactable))
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            gateway_error("runtime.unknown_interactable", "Interactable is not live"));
+    if (!m_mutations.empty() || !m_commands.empty())
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            gateway_error("runtime.stale_visibility_revision",
+                          "Gameplay changes are not yet committed"));
+    return m_services->interactable_visibility(interactable);
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::move_interactable_offscreen(
+    const core::InteractableInstanceId& interactable, const core::RoomId& room,
+    const core::StageMountSlotId& mount, const core::StageNodePath& node,
+    RuntimePublicationRevision revision)
+{
+    const auto observation = interactable_visibility(interactable);
+    if (!observation)
+        return core::Result<void, core::Diagnostics>::failure(observation.error());
+    if (observation.value_if()->revision != revision)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.stale_visibility_revision",
+                          "Visibility revision no longer matches committed state"));
+    if (observation.value_if()->visible)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.interactable_visible",
+                          "Off-screen relocation rejected by the logical Camera"));
+    auto moved = m_world.move_interactable_to_slot(interactable, room, mount, node);
+    if (moved)
+        record_structural_mutation();
+    return moved;
 }
 
 core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_character_world_state(
@@ -822,6 +1408,10 @@ core::Result<double, core::Diagnostics> RuntimeCommandGateway::random_unit()
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::require_services(std::string operation) const
 {
+    if (m_controller_precommit)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.room_precommit_service_forbidden",
+                          std::move(operation) + " requires committed Room presentation"));
     if (m_services != nullptr)
         return core::Result<void, core::Diagnostics>::success();
     return core::Result<void, core::Diagnostics>::failure(
@@ -879,13 +1469,10 @@ RuntimeCommandGateway::remove_background_override(core::PresentationOwner owner)
 core::Result<std::optional<core::DesiredBackgroundOverride>, core::Diagnostics>
 RuntimeCommandGateway::background_override(const core::PresentationOwner& owner) const
 {
-    const auto found = std::find_if(
-        m_state.background_overrides().begin(), m_state.background_overrides().end(),
-        [&owner](const core::DesiredBackgroundOverride& value) { return value.owner == owner; });
+    const auto* found = core::stage_feature<core::DesiredBackgroundOverride>(
+        m_state.stage_feature_state(), core::stage_background_key(owner));
     return core::Result<std::optional<core::DesiredBackgroundOverride>, core::Diagnostics>::success(
-        found == m_state.background_overrides().end()
-            ? std::nullopt
-            : std::optional<core::DesiredBackgroundOverride>{*found});
+        !found ? std::nullopt : std::optional<core::DesiredBackgroundOverride>{*found});
 }
 
 core::Result<void, core::Diagnostics>
@@ -933,15 +1520,10 @@ core::Result<std::optional<core::DesiredPresentationProp>, core::Diagnostics>
 RuntimeCommandGateway::presentation_prop(const core::PresentationPropInstanceId& instance,
                                          const core::PresentationOwner& owner) const
 {
-    const auto found =
-        std::find_if(m_state.presentation_props().begin(), m_state.presentation_props().end(),
-                     [&instance, &owner](const core::DesiredPresentationProp& value) {
-                         return value.instance == instance && value.owner == owner;
-                     });
+    const auto* found = core::stage_feature<core::DesiredPresentationProp>(
+        m_state.stage_feature_state(), core::stage_prop_key(owner, instance));
     return core::Result<std::optional<core::DesiredPresentationProp>, core::Diagnostics>::success(
-        found == m_state.presentation_props().end()
-            ? std::nullopt
-            : std::optional<core::DesiredPresentationProp>{*found});
+        !found ? std::nullopt : std::optional<core::DesiredPresentationProp>{*found});
 }
 
 core::Result<void, core::Diagnostics>
@@ -974,15 +1556,11 @@ RuntimeCommandGateway::presentation_environment(
     const core::PresentationEnvironmentInstanceId& instance,
     const core::PresentationOwner& owner) const
 {
-    const auto found = std::find_if(
-        m_state.presentation_environments().begin(), m_state.presentation_environments().end(),
-        [&instance, &owner](const core::DesiredPresentationEnvironment& value) {
-            return value.instance == instance && value.owner == owner;
-        });
+    const auto* found = core::stage_feature<core::DesiredPresentationEnvironment>(
+        m_state.stage_feature_state(), core::stage_environment_key(owner, instance));
     return core::Result<std::optional<core::DesiredPresentationEnvironment>, core::Diagnostics>::
-        success(found == m_state.presentation_environments().end()
-                    ? std::nullopt
-                    : std::optional<core::DesiredPresentationEnvironment>{*found});
+        success(!found ? std::nullopt
+                       : std::optional<core::DesiredPresentationEnvironment>{*found});
 }
 
 core::Result<void, core::Diagnostics>
@@ -1033,7 +1611,7 @@ RuntimeCommandGateway::upsert_material_parameter(core::DesiredMaterialParameter 
 }
 
 core::Result<void, core::Diagnostics>
-RuntimeCommandGateway::remove_material_parameter(core::MaterialOccurrence occurrence,
+RuntimeCommandGateway::remove_material_parameter(core::MaterialParameterTarget occurrence,
                                                  core::PresentationOwner owner,
                                                  core::MaterialId material, std::string parameter)
 {
@@ -1045,7 +1623,7 @@ RuntimeCommandGateway::remove_material_parameter(core::MaterialOccurrence occurr
 }
 
 core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-RuntimeCommandGateway::material_parameter(const core::MaterialOccurrence& occurrence,
+RuntimeCommandGateway::material_parameter(const core::MaterialParameterTarget& occurrence,
                                           const core::PresentationOwner& owner,
                                           const core::MaterialId& material,
                                           std::string_view parameter) const
@@ -1113,6 +1691,61 @@ RuntimeCommandGateway::desired_audio(const core::DesiredAudioInstanceId& instanc
         value == nullptr ? std::nullopt : std::optional<core::DesiredAudioInstance>{*value});
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::upsert_desired_audio_filter(core::DesiredAudioFilter value,
+                                                   std::uint32_t fade_ms)
+{
+    auto valid = m_state.validate_audio_filter_target(m_project, value.owner, value.target);
+    if (!valid)
+        return valid;
+    if (fade_ms > core::max_audio_filter_fade_ms ||
+        !core::valid_audio_filter_parameters(value.kind, value.params))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_audio_filter_parameters",
+                          "Audio Filter parameters or fade are invalid"));
+    return enqueue(UpsertDesiredAudioFilterCommand{std::move(value), fade_ms});
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::remove_desired_audio_filter(
+    core::PresentationOwner owner, core::AudioFilterTarget target,
+    std::optional<core::AudioFilterKind> kind, std::uint32_t fade_ms)
+{
+    auto valid = m_state.validate_audio_filter_target(m_project, owner, target);
+    if (!valid)
+        return valid;
+    if (fade_ms > core::max_audio_filter_fade_ms || (kind && *kind > core::AudioFilterKind::Reverb))
+        return core::Result<void, core::Diagnostics>::failure(gateway_error(
+            "runtime.invalid_audio_filter_parameters", "Audio Filter kind or fade is invalid"));
+    return enqueue(
+        RemoveDesiredAudioFilterCommand{std::move(owner), std::move(target), kind, fade_ms});
+}
+
+core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+RuntimeCommandGateway::audio_filter_state(const core::PresentationOwner& owner,
+                                          const core::AudioFilterTarget& target,
+                                          std::optional<core::AudioFilterKind> kind,
+                                          bool effective) const
+{
+    using Result = core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>;
+    auto valid = m_state.validate_audio_filter_target(m_project, owner, target);
+    if (!valid)
+        return Result::failure(std::move(valid).error());
+    if (kind && *kind > core::AudioFilterKind::Reverb)
+        return Result::failure(gateway_error("runtime.invalid_audio_filter_parameters",
+                                             "Audio Filter kind is invalid"));
+    std::vector<core::DesiredAudioFilter> filters;
+    for (const auto k : {core::AudioFilterKind::HighPass, core::AudioFilterKind::LowPass,
+                         core::AudioFilterKind::Reverb}) {
+        if (kind && *kind != k)
+            continue;
+        const auto* filter = effective ? m_state.effective_audio_filter(target, k)
+                                       : m_state.desired_audio_filter(owner, target, k);
+        if (filter)
+            filters.push_back(*filter);
+    }
+    return Result::success(std::move(filters));
+}
+
 core::Result<core::PresentationOwner, core::Diagnostics>
 RuntimeCommandGateway::presentation_owner(RuntimePresentationOwnerScope scope,
                                           std::optional<core::RoomId> room) const
@@ -1129,6 +1762,17 @@ RuntimeCommandGateway::presentation_owner(RuntimePresentationOwnerScope scope,
         return core::Result<core::PresentationOwner, core::Diagnostics>::failure(
             gateway_error("runtime.scene_owner_unavailable",
                           "A Scene presentation owner requires an active Scene frame"));
+    case RuntimePresentationOwnerScope::Dialogue:
+        for (auto frame = m_state.flow_stack().rbegin(); frame != m_state.flow_stack().rend();
+             ++frame) {
+            if (const auto* dialogue = std::get_if<core::DialogueFrame>(&*frame)) {
+                return core::Result<core::PresentationOwner, core::Diagnostics>::success(
+                    core::DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
+            }
+        }
+        return core::Result<core::PresentationOwner, core::Diagnostics>::failure(
+            gateway_error("runtime.dialogue_owner_unavailable",
+                          "A Dialogue presentation owner requires an active Dialogue frame"));
     case RuntimePresentationOwnerScope::Session:
         return core::Result<core::PresentationOwner, core::Diagnostics>::success(
             m_state.session_presentation_owner());
@@ -1152,6 +1796,40 @@ RuntimeCommandGateway::presentation_owner(RuntimePresentationOwnerScope scope,
     }
     return core::Result<core::PresentationOwner, core::Diagnostics>::failure(gateway_error(
         "runtime.invalid_presentation_owner_scope", "Presentation owner scope is invalid"));
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::upsert_mounted_stage(core::DesiredMountedStage value)
+{
+    auto owner = require_gameplay_owner(m_project, m_state, value.key.owner);
+    if (!owner)
+        return owner;
+    const auto* spatial = m_project.spatial();
+    if (!core::valid_dynamic_stage_owner(value.key.owner) || !spatial ||
+        !core::valid_dynamic_stage_target(*spatial, value.stage) ||
+        value.during_modal_activity > core::StageDuringModalActivity::Visible ||
+        (value.bounds && !core::valid_stage_mount_bounds(*value.bounds)))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_mounted_stage", "Invalid Stage mount target or bounds"));
+    return enqueue(UpsertMountedStageCommand{std::move(value)});
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::remove_mounted_stage(core::StageMountKey key)
+{
+    if (!core::valid_dynamic_stage_owner(key.owner))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_mounted_stage", "Invalid dynamic Stage mount owner"));
+    auto valid = require_gameplay_owner(m_project, m_state, key.owner);
+    return valid ? enqueue(RemoveMountedStageCommand{std::move(key)}) : valid;
+}
+
+core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+RuntimeCommandGateway::mounted_stage(const core::StageMountKey& key) const
+{
+    const auto* found = m_state.mounted_stage(key);
+    return core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>::success(
+        found ? std::optional{*found} : std::nullopt);
 }
 
 core::Result<void, core::Diagnostics>

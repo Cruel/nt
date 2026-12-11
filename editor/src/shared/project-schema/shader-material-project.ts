@@ -157,6 +157,7 @@ export interface ShaderMaterialProjectBuildResult {
 }
 export interface ShaderMaterialProjectBuildOptions {
   certifyPresetPrograms?: boolean;
+  certifyActiveTextPresets?: boolean;
   materialIds?: ReadonlySet<string>;
 }
 type RuntimeShaderDefinition = z.infer<typeof runtimeShaderDefinitionSchema>;
@@ -313,7 +314,11 @@ export async function buildShaderMaterialProject(
       textures: {},
     };
     const program = custom ? await programKey(resolved) : `preset-${resolved.preset.id}`;
-    if (custom || options.certifyPresetPrograms)
+    if (
+      custom ||
+      options.certifyPresetPrograms ||
+      (options.certifyActiveTextPresets && resolved.role === 'active-text')
+    )
       programs[program] ??= customProgramRequest(resolved);
     const shaderId = custom ? `${program}-material-${materialId}` : program;
     if (!shaders[shaderId]) {
@@ -362,7 +367,17 @@ export async function buildShaderMaterialProject(
         );
         continue;
       }
-      if (!source && !rendererOwned) continue;
+      if (!source && !rendererOwned) {
+        if (resolved.role === 'transition') {
+          diagnostics.push(
+            diagnostic(
+              `/materials/${materialId}/data/textures/${name}/source`,
+              `Transition Material texture '${name}' requires an authored source.`,
+            ),
+          );
+        }
+        continue;
+      }
       textures[name] = {
         ...(source ? { source } : {}),
         address: texture.address,
@@ -479,7 +494,8 @@ function buildRuntimeShader(
       resolved.role === 'active-text' ||
       resolved.role === 'rmlui-decorator' ||
       resolved.role === 'postprocess' ||
-      resolved.role === 'hotspot-overlay';
+      resolved.role === 'hotspot-overlay' ||
+      resolved.role === 'transition';
     const rendererSamplerNames = new Set(
       migratedRendererSamplerContract
         ? (roleContract?.reservedInterface.samplers
@@ -546,7 +562,11 @@ function buildRuntimeShader(
       }
       const parameter = authoredOverrides.parameters[name];
       const effectiveParameter = resolved.parameters[name];
-      const binding = parameter?.binding ?? effectiveParameter?.binding ?? null;
+      const binding =
+        (resolved.role === 'transition' ? resolved.preset.standardUniforms[name] : undefined) ??
+        parameter?.binding ??
+        effectiveParameter?.binding ??
+        null;
       const boundLogicalType = binding ? standardSemanticTypes.get(binding) : undefined;
       if (binding && boundLogicalType === undefined)
         diagnostics.push(

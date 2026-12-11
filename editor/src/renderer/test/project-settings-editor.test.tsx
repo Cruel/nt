@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProjectSettingsEditor } from '@/editors/project/ProjectSettingsEditor';
+import { installNativeValidationFixture } from '../test-support/native-validation-fixture';
 import { useCommandStore } from '@/commands/command-store';
 import {
   configurationTabShowsDirty,
@@ -107,6 +108,16 @@ function project() {
       imageMetadata: null,
     },
   };
+  next.typography = {
+    fontFamilies: {
+      'main-font': {
+        regular: { $ref: { collection: 'assets', id: 'main-font' } },
+        syntheticStyles: true,
+      },
+    },
+    fallbackFontStack: [],
+    styles: {},
+  };
   next.assets.logo = {
     id: 'logo',
     label: 'Logo',
@@ -149,6 +160,103 @@ beforeEach(() => {
 });
 
 describe('ProjectSettingsEditor', () => {
+  it('authors Profile declarations, typed defaults and custom input actions through native history', async () => {
+    const source = project();
+    source.localization.messages['message-ending'] = {
+      kind: 'named',
+      key: 'ui.ending',
+      source: 'Ending',
+    };
+    admitNativeRendererCommandFixture(source);
+    const current = () => useProjectStore.getState().document as typeof source;
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Profiles');
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow multiple Player Profiles' }));
+    fireEvent.change(screen.getByLabelText('Unlock ID'), { target: { value: 'ending-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Unlock' }));
+    await waitFor(() => expect(current().unlocks?.['ending-a']).toEqual({ kind: 'custom' }));
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'ending' } });
+    fireEvent.change(screen.getByLabelText('Title Message'), { target: { value: 'ui.ending' } });
+    fireEvent.change(screen.getByLabelText('Asset'), { target: { value: 'logo' } });
+    fireEvent.change(screen.getByLabelText('Property ID'), { target: { value: 'visits' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Property' }));
+    await waitFor(() =>
+      expect(current().profileProperties?.visits).toMatchObject({
+        type: 'boolean',
+        defaultValue: false,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('State Shape type'), { target: { value: 'integer' } });
+    await waitFor(() =>
+      expect(current().profileProperties?.visits).toMatchObject({
+        type: 'integer',
+        defaultValue: 0,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Default value (JSON)'), { target: { value: '7' } });
+    await waitFor(() => {
+      expect(current().profiles).toEqual({ allowMultiple: false });
+      expect(current().unlocks?.['ending-a']).toEqual({
+        kind: 'ending',
+        title: { $message: 'ui.ending' },
+        asset: { $ref: { collection: 'assets', id: 'logo' } },
+      });
+      expect(current().profileProperties?.visits).toMatchObject({
+        type: 'integer',
+        defaultValue: 7,
+      });
+    });
+    selectProjectSettingsCategory('Input Actions');
+    fireEvent.change(screen.getByLabelText('Action ID'), { target: { value: 'inspect' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Action' }));
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({}));
+    fireEvent.change(screen.getByLabelText('Keyboard binding 1'), { target: { value: 'i' } });
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({ keyboard: ['i'] }));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({}));
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({ keyboard: ['i'] }));
+  });
+
+  it('authors and clears an optional Dialogue metadata State Shape', async () => {
+    admitNativeRendererCommandFixture(project());
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Runtime');
+    const current = () =>
+      (useProjectStore.getState().document as ReturnType<typeof project>).settings
+        .dialogueLineMetaShape;
+    const toggle = screen.getByRole('switch', {
+      name: 'Declare Dialogue line metadata State Shape',
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(current()).toEqual({ type: 'object', nullable: false, fields: {} }));
+    fireEvent.change(screen.getByLabelText('Field ID'), { target: { value: 'speaker' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add field' }));
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        fields: { speaker: { required: true, shape: { type: 'string' } } },
+      }),
+    );
+    fireEvent.click(toggle);
+    await waitFor(() => expect(current()).toBeUndefined());
+  });
+
+  it('authors Rollback policy from sparse settings through native history', async () => {
+    admitNativeRendererCommandFixture(project());
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Rollback');
+    const current = () =>
+      (useProjectStore.getState().document as ReturnType<typeof project>).settings.rollback;
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable Rollback' }));
+    await waitFor(() => expect(current()).toEqual({ enabled: false }));
+    fireEvent.change(screen.getByLabelText(/Maximum history steps/), { target: { value: '42' } });
+    await waitFor(() => expect(current()).toMatchObject({ enabled: false, maxSteps: 42 }));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current()).toEqual({ enabled: false }));
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current()).toMatchObject({ maxSteps: 42 }));
+  });
+
   it('never flashes the dirty tab marker through typing, native acknowledgment and scoped Save', async () => {
     const native = admitNativeRendererCommandFixture(project());
     const stop = startProjectConfigurationAutosave();
@@ -345,9 +453,8 @@ describe('ProjectSettingsEditor', () => {
     const validate = vi
       .spyOn(settings, 'validateProjectSettingsAuthoringState')
       .mockImplementation(poison);
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn().mockResolvedValue({
+    installNativeValidationFixture(
+      vi.fn().mockResolvedValue({
         ok: true,
         success: false,
         diagnostics: [
@@ -359,7 +466,7 @@ describe('ProjectSettingsEditor', () => {
           },
         ],
       }),
-    });
+    );
     const view = render(<ProjectSettingsEditor tab={tab} />);
     await waitFor(() =>
       expect(screen.getByLabelText('Version')).toHaveAttribute('aria-invalid', 'true'),
@@ -736,9 +843,8 @@ describe('ProjectSettingsEditor', () => {
 
   it('keeps representable semantic errors authoritative and visible through field diagnostics', async () => {
     admitNativeRendererCommandFixture(project());
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn(async (_session: string, revision: number) => ({
+    installNativeValidationFixture(
+      vi.fn(async (_session: string, revision: number) => ({
         ok: true,
         success: true,
         diagnostics:
@@ -756,7 +862,7 @@ describe('ProjectSettingsEditor', () => {
                 message: 'Native settings validation failed.',
               })),
       })),
-    });
+    );
     render(<ProjectSettingsEditor tab={tab} />);
 
     fireEvent.change(screen.getByLabelText('Version'), { target: { value: '' } });
@@ -789,9 +895,8 @@ describe('ProjectSettingsEditor', () => {
 
   it('preserves exact pending numeric text through recovery and clears it on a valid commit', async () => {
     admitNativeRendererCommandFixture(project());
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn(async (_session: string, revision: number) => ({
+    installNativeValidationFixture(
+      vi.fn(async (_session: string, revision: number) => ({
         ok: true,
         success: true,
         diagnostics:
@@ -806,7 +911,7 @@ describe('ProjectSettingsEditor', () => {
               ]
             : [],
       })),
-    });
+    );
     const firstRender = render(<ProjectSettingsEditor tab={tab} />);
     selectProjectSettingsCategory('Display');
 
@@ -1012,6 +1117,41 @@ describe('ProjectSettingsEditor', () => {
     expect(screen.queryByText('Stateful UI')).not.toBeInTheDocument();
   });
 
+  it('authors ordered Session Stages through the Project Settings Save owner', async () => {
+    const next = project();
+    next.stages.overlay = {
+      id: 'overlay',
+      label: 'Overlay',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
+    };
+    admitNativeRendererCommandFixture(next);
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Runtime');
+    const add = screen.getByRole('button', { name: 'Add Session Stage' });
+    fireEvent.click(add);
+    const mounts = () => (useProjectStore.getState().document as typeof next).sessionStages;
+    await waitFor(() => expect(mounts()?.[0]?.stage.$ref.id).toBe('overlay'));
+    fireEvent.click(add);
+    await waitFor(() =>
+      expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay', 'overlay-2']),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Move overlay-2 up' }));
+    await waitFor(() =>
+      expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay-2', 'overlay']),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay', 'overlay-2']);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay-2', 'overlay']);
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'project:settings',
+    );
+  });
+
   it('updates runtime defaults, title screen, and icon settings', async () => {
     admitNativeRendererCommandFixture(project());
     render(<ProjectSettingsEditor tab={tab} />);
@@ -1020,7 +1160,7 @@ describe('ProjectSettingsEditor', () => {
     fireEvent.click(screen.getByText('Built-in title screen'));
     expect(await screen.findByText('Choose Title screen')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Main Layout'));
-    fireEvent.change(screen.getByLabelText('Default font'), { target: { value: 'main-font' } });
+    expect(screen.getByRole('button', { name: 'Open Typography' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Default Inventory Layout'), {
       target: { value: 'main' },
     });
@@ -1043,7 +1183,6 @@ describe('ProjectSettingsEditor', () => {
           interaction: {
             defaultVerbMenuLayout: { $ref: { collection: 'layouts', id: 'main' } },
           },
-          text: { defaultFont: { $ref: { collection: 'assets', id: 'main-font' } } },
           titleScreen: {
             titleImage: { $ref: { collection: 'assets', id: 'logo' } },
             startLabel: 'Begin',

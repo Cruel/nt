@@ -16,9 +16,11 @@ import {
   type GameplayInstanceKind,
 } from '../../../../shared/project-schema/authoring-archetypes';
 import { defaultCharacterData } from '../../../../shared/project-schema/authoring-characters';
+import { parseAssetData } from '../../../../shared/project-schema/authoring-assets';
 import { defaultInteractableData } from '../../../../shared/project-schema/authoring-interactables';
 import { defaultHotspotBehavior } from '../../../../shared/project-schema/authoring-hotspots';
 import { defaultDialogueData } from '../../../../shared/project-schema/authoring-dialogues';
+import { defaultMotionTrackData } from '../../../../shared/project-schema/authoring-motion-tracks';
 import {
   defaultLayoutData,
   layoutKindValues,
@@ -35,6 +37,10 @@ import {
   roomBackgroundFitValues,
 } from '../../../../shared/project-schema/authoring-rooms';
 import { defaultSceneData } from '../../../../shared/project-schema/authoring-scenes';
+import {
+  defaultStageData,
+  defaultCompositionData,
+} from '../../../../shared/project-schema/authoring-spatial';
 import {
   materialPresetIdValues,
   materialPresets,
@@ -227,6 +233,48 @@ function InteractableWizardOptions({
 
 export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
   {
+    collection: 'stages',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Spatial presentation in a 2D Canvas or 3D World.',
+    currentScope: 'Creates a Stage with a camera and full viewport output.',
+    ...visual('stages'),
+    defaultOptions: () => ({ space: 'canvas-2d' }),
+    renderOptions: ({ draft, setOption }) => (
+      <div className="space-y-1">
+        <Label>Coordinate space</Label>
+        <Select
+          value={String(draft.options.space ?? 'canvas-2d')}
+          onValueChange={(value) => setOption('space', String(value))}
+        >
+          <SelectItem value="canvas-2d">2D Canvas</SelectItem>
+          <SelectItem value="world-3d">3D World</SelectItem>
+        </Select>
+      </div>
+    ),
+    buildPayload: ({ draft }) => ({
+      data: defaultStageData(draft.options.space === 'world-3d' ? 'world-3d' : 'canvas-2d'),
+    }),
+  },
+  {
+    collection: 'compositions',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Reusable Stage Node subtrees.',
+    currentScope: 'Creates a Composition ready for basic node authoring.',
+    ...visual('compositions'),
+    buildPayload: () => ({ data: defaultCompositionData() }),
+  },
+  {
+    collection: 'motion-tracks',
+    category: 'presentation',
+    supportLevel: 'typed',
+    summary: 'Reusable deterministic spatial motion.',
+    currentScope: 'Creates a Motion Track with a stationary position keyframe.',
+    ...visual('motion-tracks'),
+    buildPayload: () => ({ data: defaultMotionTrackData() }),
+  },
+  {
     collection: 'archetypes',
     category: 'world',
     supportLevel: 'typed',
@@ -270,10 +318,13 @@ export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
         draft.options.spriteId === '__inherit__' ? null : selected(draft.options.spriteId);
       if (spriteId) {
         data.presentation.visual = { kind: 'image', image: ref('assets', spriteId) };
-        data.presentation.hotspots = {
-          kind: 'visual-alpha',
-          hotspot: defaultHotspotBehavior(draft.basics.label),
-        };
+        data.presentation.inputRegions = [
+          {
+            ...defaultHotspotBehavior(draft.basics.label),
+            shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+            sampleVisualAlpha: true,
+          },
+        ];
       }
       return { data };
     },
@@ -524,13 +575,70 @@ export const typedWizardDefinitions: NewEntityWizardTypeDefinition[] = [
         </div>
       </div>
     ),
-    buildPayload: ({ draft }) => {
+    buildPayload: ({ draft, project }) => {
       const data = defaultRoomData(draft.basics.label);
       const assetId = selected(draft.options.backgroundAssetId);
       const materialId = selected(draft.options.materialId);
-      if (assetId) data.background.asset = ref('assets', assetId);
-      if (materialId) data.background.materialApplication = emptyMaterialApplication(materialId);
-      data.background.fit = String(draft.options.fit ?? 'cover') as typeof data.background.fit;
+      const { width, height } = project.settings.display.referenceResolution;
+      const fit = String(draft.options.fit ?? 'cover');
+      const image = assetId ? parseAssetData(project.assets[assetId]?.data) : null;
+      const dimensions = image?.kind === 'image' ? image.imageMetadata : null;
+      const bounds = { x: 0, y: 0, width, height };
+      const sourceUv = { x: 0, y: 0, width: 1, height: 1 };
+      if (dimensions && fit !== 'stretch') {
+        if (fit === 'cover') {
+          const aspect = dimensions.width / dimensions.height;
+          const viewport = width / height;
+          if (aspect > viewport) {
+            sourceUv.width = viewport / aspect;
+            sourceUv.x = (1 - sourceUv.width) / 2;
+          } else {
+            sourceUv.height = aspect / viewport;
+            sourceUv.y = (1 - sourceUv.height) / 2;
+          }
+        } else {
+          const scale =
+            fit === 'contain' ? Math.min(width / dimensions.width, height / dimensions.height) : 1;
+          bounds.width = dimensions.width * scale;
+          bounds.height = dimensions.height * scale;
+          bounds.x = (width - bounds.width) / 2;
+          bounds.y = (height - bounds.height) / 2;
+        }
+      }
+      data.stages = [
+        {
+          inline: {
+            id: 'default',
+            space: 'canvas-2d',
+            nodes: [
+              {
+                id: 'camera',
+                camera: {
+                  projection: 'canvas-2d',
+                  referenceSize: [width, height],
+                  containment: { x: 0, y: 0, width, height },
+                },
+              },
+            ],
+            ...(assetId || materialId
+              ? {
+                  background: {
+                    ...(assetId
+                      ? {
+                          visual: { kind: 'image' as const, image: ref('assets', assetId) },
+                          sourceUv,
+                        }
+                      : {}),
+                    ...(materialId
+                      ? { materialApplication: emptyMaterialApplication(materialId) }
+                      : {}),
+                    bounds,
+                  },
+                }
+              : {}),
+          },
+        },
+      ];
       data.description.source = { kind: 'inline', text: String(draft.options.description ?? '') };
       return { data };
     },

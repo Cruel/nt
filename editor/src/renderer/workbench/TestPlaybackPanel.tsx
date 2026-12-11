@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DiagnosticList, type EditorDiagnosticItem } from '@/diagnostics/DiagnosticList';
@@ -39,6 +40,26 @@ function JsonBlock({ value }: { value: unknown }) {
     <pre className="overflow-auto rounded border bg-muted/20 p-3 font-mono text-[11px] leading-relaxed">
       {JSON.stringify(value, null, 2)}
     </pre>
+  );
+}
+
+function SpatialWarning({ value }: { value: unknown }) {
+  const { t } = useTranslation('workspace');
+  if (!isRecord(value) || !isRecord(value.warning)) return null;
+  const warning = value.warning;
+  const code = getString(warning.code);
+  if (code !== 'test.spatial.inconclusive' && code !== 'test.spatial.provisional') return null;
+  return (
+    <div className="space-y-1 rounded bg-amber-500/10 p-2 text-amber-700 dark:text-amber-300">
+      <div className="font-medium">
+        {t(
+          code === 'test.spatial.inconclusive'
+            ? 'tests.spatialInconclusive'
+            : 'tests.spatialProvisional',
+        )}
+      </div>
+      <div>{getString(warning.message)}</div>
+    </div>
   );
 }
 
@@ -185,6 +206,7 @@ export function TestPlaybackPanel() {
                   handled {getText(item.handled, 'false')}
                 </span>
               </div>
+              <SpatialWarning value={item.preActionSpatial} />
               {expectations.length > 0 ? (
                 <div className="space-y-1">
                   {expectations.map((value, expectationIndex) => {
@@ -205,6 +227,7 @@ export function TestPlaybackPanel() {
                           <div className="text-muted-foreground">
                             {getString(expectation.message, 'No expectation message.')}
                           </div>
+                          <SpatialWarning value={expectation.spatial} />
                         </div>
                       </div>
                     );
@@ -270,6 +293,7 @@ export function TestPlaybackPanel() {
                   <div className="text-muted-foreground">
                     {getString(expectation.message, 'No expectation message.')}
                   </div>
+                  <SpatialWarning value={expectation.spatial} />
                 </div>
               </div>
             );

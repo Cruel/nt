@@ -1,100 +1,83 @@
 #include "noveltea/animation/tween_service.hpp"
 
-#include <twink/twink.hpp>
+#include <twink/evaluation/tween.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
 namespace noveltea::animation {
 namespace {
 
-constexpr int kScalarProperty = 1;
-
-struct ScalarAccessor {
-    int getValues(float& target, int property, float* values)
-    {
-        if (property != kScalarProperty)
-            return 0;
-        values[0] = target;
-        return 1;
-    }
-
-    void setValues(float& target, int property, const float* values)
-    {
-        if (property == kScalarProperty)
-            target = values[0];
-    }
-};
-
-twink::TweenEquation& equation(TweenEasing easing) noexcept
+twink::EasingPreset preset(TweenEasing easing) noexcept
 {
     switch (easing) {
     case TweenEasing::Linear:
-        return twink::TweenEquations::easeInOutLinear;
+        return twink::EasingPreset::Linear;
     case TweenEasing::QuadraticIn:
-        return twink::TweenEquations::easeInQuad;
+        return twink::EasingPreset::QuadIn;
     case TweenEasing::QuadraticOut:
-        return twink::TweenEquations::easeOutQuad;
+        return twink::EasingPreset::QuadOut;
     case TweenEasing::QuadraticInOut:
-        return twink::TweenEquations::easeInOutQuad;
+        return twink::EasingPreset::QuadInOut;
     case TweenEasing::CubicIn:
-        return twink::TweenEquations::easeInCubic;
+        return twink::EasingPreset::CubicIn;
     case TweenEasing::CubicOut:
-        return twink::TweenEquations::easeOutCubic;
+        return twink::EasingPreset::CubicOut;
     case TweenEasing::CubicInOut:
-        return twink::TweenEquations::easeInOutCubic;
+        return twink::EasingPreset::CubicInOut;
     case TweenEasing::QuarticIn:
-        return twink::TweenEquations::easeInQuart;
+        return twink::EasingPreset::QuartIn;
     case TweenEasing::QuarticOut:
-        return twink::TweenEquations::easeOutQuart;
+        return twink::EasingPreset::QuartOut;
     case TweenEasing::QuarticInOut:
-        return twink::TweenEquations::easeInOutQuart;
+        return twink::EasingPreset::QuartInOut;
     case TweenEasing::QuinticIn:
-        return twink::TweenEquations::easeInQuint;
+        return twink::EasingPreset::QuintIn;
     case TweenEasing::QuinticOut:
-        return twink::TweenEquations::easeOutQuint;
+        return twink::EasingPreset::QuintOut;
     case TweenEasing::QuinticInOut:
-        return twink::TweenEquations::easeInOutQuint;
+        return twink::EasingPreset::QuintInOut;
     case TweenEasing::SineIn:
-        return twink::TweenEquations::easeInSine;
+        return twink::EasingPreset::SineIn;
     case TweenEasing::SineOut:
-        return twink::TweenEquations::easeOutSine;
+        return twink::EasingPreset::SineOut;
     case TweenEasing::SineInOut:
-        return twink::TweenEquations::easeInOutSine;
+        return twink::EasingPreset::SineInOut;
     case TweenEasing::ExponentialIn:
-        return twink::TweenEquations::easeInExpo;
+        return twink::EasingPreset::ExpoIn;
     case TweenEasing::ExponentialOut:
-        return twink::TweenEquations::easeOutExpo;
+        return twink::EasingPreset::ExpoOut;
     case TweenEasing::ExponentialInOut:
-        return twink::TweenEquations::easeInOutExpo;
+        return twink::EasingPreset::ExpoInOut;
     case TweenEasing::CircularIn:
-        return twink::TweenEquations::easeInCirc;
+        return twink::EasingPreset::CircIn;
     case TweenEasing::CircularOut:
-        return twink::TweenEquations::easeOutCirc;
+        return twink::EasingPreset::CircOut;
     case TweenEasing::CircularInOut:
-        return twink::TweenEquations::easeInOutCirc;
+        return twink::EasingPreset::CircInOut;
     case TweenEasing::BackIn:
-        return twink::TweenEquations::easeInBack;
+        return twink::EasingPreset::BackIn;
     case TweenEasing::BackOut:
-        return twink::TweenEquations::easeOutBack;
+        return twink::EasingPreset::BackOut;
     case TweenEasing::BackInOut:
-        return twink::TweenEquations::easeInOutBack;
+        return twink::EasingPreset::BackInOut;
     case TweenEasing::BounceIn:
-        return twink::TweenEquations::easeInBounce;
+        return twink::EasingPreset::BounceIn;
     case TweenEasing::BounceOut:
-        return twink::TweenEquations::easeOutBounce;
+        return twink::EasingPreset::BounceOut;
     case TweenEasing::BounceInOut:
-        return twink::TweenEquations::easeInOutBounce;
+        return twink::EasingPreset::BounceInOut;
     case TweenEasing::ElasticIn:
-        return twink::TweenEquations::easeInElastic;
+        return twink::EasingPreset::ElasticIn;
     case TweenEasing::ElasticOut:
-        return twink::TweenEquations::easeOutElastic;
+        return twink::EasingPreset::ElasticOut;
     case TweenEasing::ElasticInOut:
-        return twink::TweenEquations::easeInOutElastic;
+        return twink::EasingPreset::ElasticInOut;
     }
-    return twink::TweenEquations::easeInOutLinear;
+    return twink::EasingPreset::Linear;
 }
 
 core::Diagnostic invalid_spec(std::string message)
@@ -102,182 +85,131 @@ core::Diagnostic invalid_spec(std::string message)
     return {.code = "animation.tween_spec_invalid", .message = std::move(message)};
 }
 
+// The public clock has integral microsecond precision; all admitted canonical times
+// are multiples of 1000 ns. Bound a delta before converting it to nanoseconds.
+constexpr auto max_duration =
+    std::chrono::microseconds{std::numeric_limits<std::int64_t>::max() / 1000};
+
 } // namespace
 
 struct TweenService::Impl {
     struct Entry {
         TweenHandle handle;
-        float value = 0.0f;
-        float target = 0.0f;
-        std::chrono::microseconds duration{0};
-        std::chrono::microseconds elapsed{0};
-        twink::BaseTween* tween = nullptr;
-        bool completed = false;
-        bool retire = false;
+        twink::Tween<double> definition;
+        twink::Time elapsed = twink::Time::zero();
+
+        [[nodiscard]] bool completed() const noexcept
+        {
+            return elapsed == definition.duration().as_time();
+        }
     };
 
-    [[nodiscard]] Entry* find(TweenHandle handle) noexcept
+    [[nodiscard]] auto find(TweenHandle handle) noexcept
     {
-        const auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
-            return entry->handle == handle && !entry->retire;
-        });
-        return found == entries.end() ? nullptr : found->get();
+        return std::find_if(entries.begin(), entries.end(),
+                            [&](const Entry& entry) { return entry.handle == handle; });
     }
 
-    [[nodiscard]] const Entry* find(TweenHandle handle) const noexcept
+    [[nodiscard]] auto find(TweenHandle handle) const noexcept
     {
-        const auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
-            return entry->handle == handle && !entry->retire;
-        });
-        return found == entries.end() ? nullptr : found->get();
+        return std::find_if(entries.begin(), entries.end(),
+                            [&](const Entry& entry) { return entry.handle == handle; });
     }
 
-    [[nodiscard]] TweenHandle allocate_handle() noexcept
-    {
-        TweenHandle handle{next_handle++};
-        if (next_handle == 0)
-            next_handle = 1;
-        if (!handle)
-            handle.value = next_handle++;
-        return handle;
-    }
-
-    twink::TweenManager manager;
-    std::vector<std::unique_ptr<Entry>> entries;
+    std::vector<Entry> entries;
     std::uint64_t next_handle = 1;
 };
 
 TweenService::TweenService() : m_impl(std::make_unique<Impl>()) {}
 
-TweenService::~TweenService() { reset(); }
+TweenService::~TweenService() = default;
 
 core::Result<TweenHandle, core::Diagnostic> TweenService::start_scalar(const ScalarTweenSpec& spec)
 {
+    using Result = core::Result<TweenHandle, core::Diagnostic>;
     if (!std::isfinite(spec.from) || !std::isfinite(spec.to)) {
-        return core::Result<TweenHandle, core::Diagnostic>::failure(
-            invalid_spec("Scalar tween endpoints must be finite"));
+        return Result::failure(invalid_spec("Scalar tween endpoints must be finite"));
     }
     if (spec.duration < std::chrono::microseconds{0}) {
-        return core::Result<TweenHandle, core::Diagnostic>::failure(
-            invalid_spec("Scalar tween duration cannot be negative"));
+        return Result::failure(invalid_spec("Scalar tween duration cannot be negative"));
     }
 
-    auto entry = std::make_unique<Impl::Entry>();
-    entry->handle = m_impl->allocate_handle();
-    entry->value = spec.from;
-    entry->target = spec.to;
-    entry->duration = spec.duration;
-    const auto handle = entry->handle;
-
-    if (spec.duration == std::chrono::microseconds{0}) {
-        entry->value = spec.to;
-        entry->completed = true;
-        m_impl->entries.push_back(std::move(entry));
-        return core::Result<TweenHandle, core::Diagnostic>::success(handle);
-    }
-
-    const float duration_seconds =
-        std::chrono::duration_cast<std::chrono::duration<float>>(spec.duration).count();
-    if (!std::isfinite(duration_seconds) || duration_seconds <= 0.0f) {
-        return core::Result<TweenHandle, core::Diagnostic>::failure(
+    auto definition =
+        twink::Tween<double>::create(spec.from, spec.to, spec.duration, preset(spec.easing));
+    if (!definition) {
+        return Result::failure(
             invalid_spec("Scalar tween duration is outside Twink's supported range"));
     }
-    auto& tween =
-        twink::Tween::to<float, ScalarAccessor>(entry->value, kScalarProperty, duration_seconds)
-            .target(spec.to)
-            .ease(equation(spec.easing))
-            .setCallback(twink::TweenCallback::Complete,
-                         [entry_ptr = entry.get()](twink::BaseTween*) {
-                             entry_ptr->value = entry_ptr->target;
-                             entry_ptr->elapsed = entry_ptr->duration;
-                             entry_ptr->completed = true;
-                         });
-    entry->tween = &tween;
-    tween.start(m_impl->manager);
-    m_impl->entries.push_back(std::move(entry));
-    return core::Result<TweenHandle, core::Diagnostic>::success(handle);
+    if (m_impl->next_handle == 0) {
+        return Result::failure(invalid_spec("Scalar tween handle space exhausted"));
+    }
+
+    const TweenHandle handle{m_impl->next_handle++};
+    m_impl->entries.push_back({handle, std::move(definition).value()});
+    return Result::success(handle);
 }
 
 void TweenService::advance(std::chrono::microseconds delta)
 {
-    delta = std::max(delta, std::chrono::microseconds{0});
-
-    // Twink auto-removes completed/killed objects at the start of update(). Clear our non-owning
-    // pointers first so retained completed samples never observe a dangling backend pointer.
-    for (auto& entry : m_impl->entries) {
-        if (entry->completed && entry->tween)
-            entry->tween = nullptr;
-    }
-
-    const float delta_seconds =
-        std::chrono::duration_cast<std::chrono::duration<float>>(delta).count();
-    m_impl->manager.update(delta_seconds);
+    delta = std::clamp(delta, std::chrono::microseconds{0}, max_duration);
+    const auto canonical_delta = twink::Duration::from_chrono(delta);
+    if (!canonical_delta)
+        return;
 
     for (auto& entry : m_impl->entries) {
-        if (entry->completed || entry->retire)
-            continue;
-        entry->elapsed = std::min(entry->elapsed + delta, entry->duration);
-        if (entry->elapsed >= entry->duration) {
-            entry->value = entry->target;
-            entry->completed = true;
-            if (entry->tween)
-                entry->tween->kill();
-        }
+        const auto elapsed = entry.elapsed.nanoseconds();
+        const auto remaining = entry.definition.duration().nanoseconds() - elapsed;
+        // Clamp before addition, including when the public delta exceeds the canonical range.
+        entry.elapsed = twink::Time::from_nanoseconds(
+            elapsed + std::min(remaining, canonical_delta.value().nanoseconds()));
     }
-
-    m_impl->entries.erase(
-        std::remove_if(m_impl->entries.begin(), m_impl->entries.end(),
-                       [](const auto& entry) { return entry->retire && !entry->tween; }),
-        m_impl->entries.end());
 }
 
 std::optional<ScalarTweenSample> TweenService::sample(TweenHandle handle) const noexcept
 {
-    const auto* entry = m_impl->find(handle);
-    if (!entry)
+    const auto& impl = *m_impl;
+    const auto entry = impl.find(handle);
+    if (entry == impl.entries.end())
         return std::nullopt;
-    const float normalized_time =
-        entry->duration <= std::chrono::microseconds{0}
-            ? 1.0f
-            : static_cast<float>(std::clamp(static_cast<double>(entry->elapsed.count()) /
-                                                static_cast<double>(entry->duration.count()),
-                                            0.0, 1.0));
-    return ScalarTweenSample{entry->value, normalized_time, entry->completed};
+
+    const auto sample = entry->definition.sample(entry->elapsed);
+    if (!sample.is_present())
+        return std::nullopt;
+
+    // Double interpolation keeps finite float endpoints safe even when a curve overshoots
+    // the representable float range. Only unrepresentable results saturate.
+    constexpr auto max_value = static_cast<double>(std::numeric_limits<float>::max());
+    const auto value = static_cast<float>(std::clamp(sample.value(), -max_value, max_value));
+    return ScalarTweenSample{
+        value, static_cast<float>(entry->definition.normalized_progress(entry->elapsed)),
+        entry->completed()};
 }
 
 bool TweenService::cancel(TweenHandle handle) noexcept
 {
-    auto* entry = m_impl->find(handle);
-    if (!entry)
+    const auto entry = m_impl->find(handle);
+    if (entry == m_impl->entries.end())
         return false;
-    if (entry->tween)
-        entry->tween->kill();
-    entry->completed = true;
-    entry->retire = true;
+    m_impl->entries.erase(entry);
     return true;
 }
 
 bool TweenService::release(TweenHandle handle) noexcept
 {
-    auto* entry = m_impl->find(handle);
-    if (!entry || !entry->completed)
+    const auto entry = m_impl->find(handle);
+    if (entry == m_impl->entries.end() || !entry->completed())
         return false;
-    entry->retire = true;
+    m_impl->entries.erase(entry);
     return true;
 }
 
-void TweenService::reset() noexcept
-{
-    m_impl->manager.killAll();
-    m_impl->manager.update(0.0f);
-    m_impl->entries.clear();
-}
+void TweenService::reset() noexcept { m_impl->entries.clear(); }
 
 std::size_t TweenService::active_count() const noexcept
 {
     return static_cast<std::size_t>(
         std::count_if(m_impl->entries.begin(), m_impl->entries.end(),
-                      [](const auto& entry) { return !entry->completed && !entry->retire; }));
+                      [](const Impl::Entry& entry) { return !entry.completed(); }));
 }
 
 } // namespace noveltea::animation

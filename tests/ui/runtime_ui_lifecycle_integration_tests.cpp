@@ -1,4 +1,8 @@
+#include "host/layout_realizer.hpp"
 #include "noveltea/assets/asset_request_orchestrator.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/layout_policies.hpp"
@@ -7,6 +11,10 @@
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/surface.hpp"
 #include "noveltea/world_presentation.hpp"
+#include "noveltea/platform.hpp"
+#include "noveltea/renderer.hpp"
+#include "platform/sdl/sdl_platform.hpp"
+#include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
@@ -25,6 +33,7 @@
 #include <SDL3/SDL_mouse.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <bgfx/bgfx.h>
 #include <lua.hpp>
 #include <nlohmann/json.hpp>
 
@@ -646,6 +655,9 @@ TEST_CASE("private RuntimeUI is a view and input adapter without runtime authori
 
     noveltea::test::RuntimeUiLifecycleFixture fixture;
     REQUIRE(fixture.initialize());
+    // RmlUi initializes each context with its internal root focused.
+    // That sentinel is not a keyboard-capturing RuntimeUI element.
+    CHECK_FALSE(fixture.runtime_ui().wants_keyboard_input());
 }
 
 TEST_CASE("RuntimeUI noveltea data model binds seeded state across authored lifecycle contexts")
@@ -1427,6 +1439,20 @@ TEST_CASE("Devtools gesture cancellation releases a captured RmlUi mouse press w
     event.type = SDL_EVENT_MOUSE_BUTTON_UP;
     (void)host.process_event(event, visible, {});
     CHECK(listener.clicks == 1);
+    SDL_Event touch{};
+    touch.type = SDL_EVENT_FINGER_DOWN;
+    touch.tfinger.fingerID = 101;
+    touch.tfinger.x = (position.x + 10.0f) / 1000.0f;
+    touch.tfinger.y = (position.y + 10.0f) / 700.0f;
+    (void)host.process_event(touch, visible, {});
+    touch.type = SDL_EVENT_FINGER_CANCELED;
+    (void)host.process_event(touch, visible, {});
+    CHECK(listener.clicks == 1);
+    touch.type = SDL_EVENT_FINGER_DOWN;
+    (void)host.process_event(touch, visible, {});
+    touch.type = SDL_EVENT_FINGER_UP;
+    (void)host.process_event(touch, visible, {});
+    CHECK(listener.clicks == 2);
     button->RemoveEventListener("click", &listener);
     document->Close();
 }
@@ -2158,6 +2184,430 @@ TEST_CASE("RuntimeUI routes pointer clicks to gameplay WorldOverlay Layouts")
     CHECK(input_sink.last_layout_owner == noveltea::core::MountedLayoutOwner::Gameplay);
 }
 
+TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh", "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    constexpr std::uint16_t size = 128;
+    const Rect viewport{0, 0, size, size};
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "LayoutSurface witness", .width = size, .height = size, .vsync = false}));
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize_scripts_only());
+    fixture.assets().mount_directory("system",
+                                     std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = platform.native_window_handles();
+    const auto presentation =
+        make_presentation_metrics(platform.surface(), {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.configure_async_assets());
+    ShaderMaterialProject materials;
+    Renderer renderer;
+    REQUIRE(renderer.initialize({.native_display = handles.display,
+                                 .native_window = handles.window,
+                                 .native_window_type = handles.type,
+                                 .presentation = presentation.value(),
+                                 .vsync = false,
+                                 .assets = &fixture.assets()}));
+    REQUIRE(bgfx::getCaps()->limits.maxViews >= bgfx_backend::render_view_capacity);
+    CHECK(bgfx_backend::native_video_view_capacity == 232);
+    CHECK(bgfx_backend::layout_surface_first_view(0) == 232);
+    CHECK(bgfx_backend::layout_surface_last_view(0) < bgfx_backend::layout_surface_first_view(1));
+    bool authored_material = false;
+    SECTION("builtin mesh sampling") {}
+    SECTION("authored panel material sampling") { authored_material = true; }
+    assets::MandatoryPublicationScope publication(fixture.assets(),
+                                                  assets::AssetLeaseLookupScope::Runtime);
+    if (authored_material) {
+        const std::string variant = renderer.active_shader_variant();
+        const auto binary = [&](std::string_view suffix) {
+            return ShaderCompiledBinaryRef::trusted_system(
+                variant,
+                "system:/shaders/bgfx/" + variant + "/quad." + std::string(suffix) + ".bin");
+        };
+        ShaderDefinition shader;
+        shader.id = ShaderId("panel-quad");
+        shader.display_name = "Panel quad";
+        shader.roles = {ShaderRole::Engine2D};
+        ShaderStageDefinition vertex;
+        vertex.stage = ShaderStage::Vertex;
+        vertex.compiled = {binary("vs")};
+        ShaderStageDefinition fragment;
+        fragment.stage = ShaderStage::Fragment;
+        fragment.compiled = {binary("fs")};
+        shader.stages = {std::move(vertex), std::move(fragment)};
+        shader.samplers.push_back({.name = "s_texColor"});
+        MaterialDefinition material;
+        material.id = noveltea::MaterialId("panel-material");
+        material.shader = shader.id;
+        materials.shaders.push_back(std::move(shader));
+        materials.materials.push_back(std::move(material));
+        renderer.set_shader_material_project(&materials);
+        const auto resolved = resolve_material_shader_program(
+            materials, noveltea::MaterialId("panel-material"), variant);
+        REQUIRE(resolved.program);
+        assets::MaterialAssetRequest material_request;
+        material_request.id = "panel-material";
+        assets::ShaderProgramAssetRequest shader_request;
+        shader_request.resolution = *resolved.program;
+        const auto generation = fixture.assets().source_generation_on_owner();
+        assets::MandatoryAssetRequestGroup group(
+            fixture.assets(),
+            {{.request = material_request,
+              .cache_key = assets::make_material_cache_key(material_request, generation)},
+             {.request = shader_request,
+              .cache_key = assets::make_shader_program_cache_key(shader_request, generation)}});
+        for (int i = 0;
+             i < 64 && group.state_on_owner() == assets::MandatoryAssetGroupState::Pending; ++i) {
+            (void)fixture.run_asset_jobs_until_idle(64);
+            fixture.assets().service_asset_progress_on_owner();
+            group.poll_on_owner();
+        }
+        REQUIRE(group.state_on_owner() == assets::MandatoryAssetGroupState::Ready);
+        auto leases = group.take_ready_leases_on_owner();
+        REQUIRE(leases);
+        auto transaction = publication.begin_transaction_on_owner(std::move(*leases), generation);
+        REQUIRE(transaction.commit_on_owner());
+    }
+    ui::rmlui::RmlUiHost host;
+    REQUIRE(host.initialize({.assets = &fixture.assets(),
+                             .window = sdl_platform::native_window(platform),
+                             .lua_state = fixture.lua_state(),
+                             .presentation = presentation.value()}));
+    auto* context = host.context_for({.plane = PresentationPlane::WorldContent,
+                                      .composition_group = static_cast<std::uint32_t>(
+                                          PresentationCompositionGroup::LayoutSurface)});
+    REQUIRE(context);
+    auto* document = context->LoadDocumentFromMemory(
+        "<rml><head><style>body { margin: 0; width: 128px; height: 128px; background-color: "
+        "rgba(255,0,0,128); }</style></head><body></body></rml>");
+    REQUIRE(document);
+    document->Show();
+    host.begin_frame({});
+    host.update_contexts();
+    auto panel = renderer.allocate_stage_surface(viewport);
+    auto world = renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(panel);
+    REQUIRE(world);
+    const auto camera = camera_matrices(Orthographic3D{4, 0.1f, 100}, identity_matrix, viewport);
+    REQUIRE(camera);
+    auto at = [](float z) {
+        auto matrix = identity_matrix;
+        matrix[14] = z;
+        return matrix;
+    };
+    std::vector<StageSurfacePass> passes{
+        {panel.value(), viewport,
+         LayoutSurfaceBatch{PresentationSnapshotRevision::from_number(1),
+                            StageOccurrenceId::from_number(1), LayoutId::create("panel").value()}},
+        {world.value(), viewport,
+         WorldMeshBatch{*camera,
+                        {{.shape = Rect{-4, -4, 8, 8}, .world = at(-5), .color = {0, 1, 0, 1}},
+                         {.shape = Rect{-1, -1, 2, 2},
+                          .world = at(-3),
+                          .transparent = true,
+                          .surface_source = panel.value()->surface}}}}};
+    if (authored_material) {
+        auto target = renderer.allocate_stage_surface(viewport);
+        REQUIRE(target);
+        QuadBatch material_batch;
+        material_batch.draw({.rect = viewport,
+                             .material = noveltea::MaterialId("panel-material"),
+                             .surface_source = panel.value()->surface});
+        std::get<WorldMeshBatch>(passes.back().content).commands.back().surface_source =
+            target.value()->surface;
+        passes.insert(passes.begin() + 1, {target.value(), viewport,
+                                           LayoutSurfaceMaterialBatch{std::move(material_batch)}});
+    }
+    CHECK_FALSE(renderer.validate_stage_surface_passes(std::span(passes).subspan(1)));
+    REQUIRE(renderer.validate_stage_surface_passes(passes));
+    struct Readback {
+        bgfx::TextureHandle color = BGFX_INVALID_HANDLE, readback = BGFX_INVALID_HANDLE;
+        bgfx::FrameBufferHandle framebuffer = BGFX_INVALID_HANDLE;
+        ~Readback()
+        {
+            if (bgfx::isValid(framebuffer))
+                bgfx::destroy(framebuffer);
+            if (bgfx::isValid(color))
+                bgfx::destroy(color);
+            if (bgfx::isValid(readback))
+                bgfx::destroy(readback);
+        }
+    } capture;
+    capture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    capture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(capture.color));
+    REQUIRE(bgfx::isValid(capture.readback));
+    capture.framebuffer = bgfx::createFrameBuffer(1, &capture.color, false);
+    REQUIRE(bgfx::isValid(capture.framebuffer));
+    unsigned submissions = 0;
+    Diagnostics submission_errors;
+    bool exhaust_arena = false;
+    const auto render_panel = [&](RenderSurfaceExtent extent, std::uint16_t framebuffer) {
+        ++submissions;
+        auto result = host.submit_layout_surface(context, extent, framebuffer);
+        if (!result)
+            submission_errors = result.error();
+        return result;
+    };
+    const auto draw_and_read = [&] {
+        renderer.begin_frame();
+        bgfx::setViewFrameBuffer(bgfx_backend::ViewWorldTargetContent, capture.framebuffer);
+        bgfx::setViewClear(bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        if (exhaust_arena) {
+            bgfx::VertexLayout layout;
+            layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+            bgfx::TransientVertexBuffer consumed;
+            const auto available = bgfx::getAvailTransientVertexBuffer(10000000, layout);
+            REQUIRE(available > 0);
+            bgfx::allocTransientVertexBuffer(&consumed, available, layout);
+        }
+        REQUIRE(renderer.draw_stage_surface_passes(
+            passes, [&](const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t) {
+                return renderer.render_layout_surface_transaction(passes.front(), 0, false,
+                                                                  render_panel);
+            }));
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = world.value()->surface});
+        renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        renderer.end_frame();
+        bgfx::TextureRegion readback_region, color_region;
+        readback_region.init(capture.readback, 0, 0, size, size);
+        color_region.init(capture.color, 0, 0, size, size);
+        bgfx::blit(0, readback_region, color_region);
+        std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
+        const auto ready_frame = bgfx::read(readback_region, pixels.data());
+        bool ready = false;
+        for (unsigned frame = 0; frame < 16; ++frame) {
+            if (bgfx::frame() >= ready_frame) {
+                ready = true;
+                break;
+            }
+        }
+        REQUIRE(ready);
+        return pixels;
+    };
+    // Admission submits before begin_frame; the ordinary draw must reuse that
+    // submission, not reconfigure the same private views or clear the result.
+    REQUIRE(renderer.render_layout_surface_transaction(passes.front(), 0, true, render_panel));
+    const auto already_rendered = [](const LayoutSurfaceBatch&, RenderSurfaceExtent,
+                                     std::uint16_t) {
+        return Result<void, Diagnostics>::success();
+    };
+    REQUIRE(renderer.draw_stage_surface_passes(passes, already_rendered, true));
+    host.begin_frame({});
+    const auto pixels = draw_and_read();
+    CHECK(submissions == 1);
+    const auto center = pixels[(size / 2) * size + size / 2];
+    CHECK(center[0] >= 125);
+    CHECK(center[0] <= 131);
+    CHECK(center[1] >= 124);
+    CHECK(center[1] <= 131);
+    CHECK(center[2] == 0);
+    CHECK(center[3] == 255);
+    CHECK(pixels[4 * size + 4] == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+
+    std::string effects;
+    for (unsigned i = 0; i < 12; ++i)
+        effects += "<div style='position:absolute;left:16px;top:16px;width:80px;"
+                   "height:80px;background-color:#00ff00;filter:blur(4px);'></div>";
+    document->SetInnerRML(effects);
+    host.begin_frame({});
+    host.update_contexts();
+    // A live, authored effect-heavy document exceeds its private pass budget.
+    // Geometry and authored panel Materials must still sample the last good image.
+    CHECK(draw_and_read() == pixels);
+    CHECK(submissions == 2);
+    REQUIRE_FALSE(submission_errors.empty());
+    CHECK(submission_errors.front().code == "stage.layout_surface_pass_capacity");
+
+    // A replacement cannot be admitted merely because its predecessor has a
+    // valid image, and rejected candidates keep their queued generations alive.
+    host.begin_frame({});
+    host.update_contexts();
+    auto candidate = renderer.allocate_stage_surface(viewport);
+    REQUIRE(candidate);
+    auto replacement = passes.front();
+    replacement.target = std::move(candidate).value();
+    const auto rejected =
+        renderer.render_layout_surface_transaction(replacement, 0, true, render_panel);
+    REQUIRE_FALSE(rejected);
+    REQUIRE_FALSE(rejected.error().empty());
+    CHECK(rejected.error().front().code == "stage.layout_surface_pass_capacity");
+    replacement.target.reset();
+    CHECK(draw_and_read() == pixels);
+    CHECK(submissions == 3);
+
+    document->SetInnerRML("");
+    REQUIRE(document->SetProperty("background-color", "rgba(0,0,255,128)"));
+    host.begin_frame({});
+    host.update_contexts();
+    submission_errors.clear();
+    const auto recovered = draw_and_read();
+    CHECK(submissions == 4);
+    CHECK(submission_errors.empty());
+    const auto recovered_center = recovered[(size / 2) * size + size / 2];
+    CHECK(recovered_center[0] == 0);
+    CHECK(recovered_center[1] >= 124);
+    CHECK(recovered_center[1] <= 131);
+    CHECK(recovered_center[2] >= 125);
+    CHECK(recovered_center[2] <= 131);
+    CHECK(recovered_center[3] == 255);
+    exhaust_arena = true;
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    CHECK(renderer.retained_stage_sample());
+    exhaust_arena = false;
+
+    // Reject a valid but oversized candidate before it can consume the arena
+    // required by the admitted image. Then force the same failure for a live
+    // sample and prove that its World output is retained pixel-for-pixel.
+    auto oversized = passes;
+    auto candidate_world = renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(candidate_world);
+    oversized.back().target = std::move(candidate_world).value();
+    auto& big = std::get<WorldMeshBatch>(oversized.back().content);
+    big.commands.resize(
+        100000, WorldMeshCommand{.shape = InputBox{{-1, -1, -1}, {1, 1, 1}}, .world = at(-3)});
+    REQUIRE(renderer.validate_stage_surface_passes(oversized));
+    const auto refused = renderer.draw_stage_surface_passes(oversized, already_rendered, true);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().front().code == "stage.transient_capacity");
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    auto normal_mesh = std::get<WorldMeshBatch>(passes.back().content);
+    passes.back().content = std::move(big);
+    host.begin_frame({});
+    host.update_contexts();
+    CHECK(draw_and_read() == recovered);
+    CHECK(renderer.retained_stage_sample());
+    passes.back().content = std::move(normal_mesh);
+
+    if (authored_material) {
+        // Shader definition and pass graph are valid, but the actual binding
+        // cannot find the mandatory lease in this publication scope.
+        auto rejected_material = passes;
+        auto material_target = renderer.allocate_stage_surface(viewport);
+        auto world_target = renderer.allocate_stage_surface(viewport, true);
+        REQUIRE(material_target);
+        REQUIRE(world_target);
+        rejected_material[1].target = std::move(material_target).value();
+        rejected_material.back().target = std::move(world_target).value();
+        std::get<WorldMeshBatch>(rejected_material.back().content).commands.back().surface_source =
+            rejected_material[1].target->surface;
+        REQUIRE(renderer.validate_stage_surface_passes(rejected_material));
+        renderer.set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope::FocusedPreview);
+        const auto failed =
+            renderer.draw_stage_surface_passes(rejected_material, already_rendered, true);
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().front().code == "stage.layout_surface_material_failed");
+        host.begin_frame({});
+        host.update_contexts();
+        CHECK(draw_and_read() == recovered);
+        CHECK(renderer.retained_stage_sample());
+        renderer.set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope::Runtime);
+        host.begin_frame({});
+        host.update_contexts();
+        CHECK(draw_and_read() == recovered);
+    }
+}
+
+TEST_CASE("LayoutSurface routes UV pointer input and restores the cursor on exit", "[spatial]")
+{
+    noveltea::test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto presentation =
+        noveltea::make_presentation_metrics(noveltea::make_host_surface_metrics(640, 360, 640, 360),
+                                            {.reference = {.size = {640, 360}}});
+    REQUIRE(presentation);
+    ui.resize(presentation.value());
+    auto policy = noveltea::core::room_overlay_policy(0, true);
+    policy.plane = noveltea::core::PresentationPlane::WorldContent;
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "panel", kDocument, "preview://panel.rml", true, policy,
+        static_cast<std::uint32_t>(noveltea::core::PresentationCompositionGroup::LayoutSurface),
+        noveltea::core::MountedLayoutOwner::Gameplay, {}, 0));
+    int activations = 0;
+    int leaves = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "action", "click",
+                                                      [&] { ++activations; }) != 0);
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "panel", "", "pointer_leave",
+                                                      [&] { ++leaves; }) != 0);
+    RecordingRuntimeUiInputSink input_sink;
+    ui.bind_input_sink(&input_sink);
+    ui.begin_frame({});
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* action = driver->element("panel", "action");
+    REQUIRE(action);
+    const auto offset = action->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = action->GetBox().GetSize(Rml::BoxArea::Content);
+    const noveltea::Vec2 uv{(offset.x + size.x * 0.5f) / 640.f, (offset.y + size.y * 0.5f) / 360.f};
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = uv.x * 640;
+    motion.motion.y = uv.y * 360;
+    (void)ui.process_event(motion);
+    CHECK_FALSE(action->IsPseudoClassSet("hover"));
+    noveltea::WorldPointerEvent event{.kind = noveltea::WorldPointerEventKind::MouseMove,
+                                      .pointer_id = 0,
+                                      .primary = true,
+                                      .admitted = true};
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(action->IsPseudoClassSet("hover"));
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective ==
+          noveltea::host::CursorShape::Hidden);
+    event.kind = noveltea::WorldPointerEventKind::MouseDown;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    event.kind = noveltea::WorldPointerEventKind::MouseUp;
+    // A release of a different button on the same SDL mouse pointer must
+    // never complete the captured left-button activation.
+    event.primary = false;
+    event.secondary = true;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 0);
+    CHECK(action->IsPseudoClassSet("active"));
+    event.primary = true;
+    event.secondary = false;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 1);
+    event.kind = noveltea::WorldPointerEventKind::MouseDown;
+    (void)ui.process_layout_surface_pointer(event, "panel", uv);
+    event.kind = noveltea::WorldPointerEventKind::MouseMove;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(leaves == 1);
+    CHECK(activations == 1);
+    CHECK_FALSE(action->IsPseudoClassSet("hover"));
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(ui).effective !=
+          noveltea::host::CursorShape::Hidden);
+    event.kind = noveltea::WorldPointerEventKind::TouchDown;
+    event.pointer_id = 17;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    REQUIRE(action->IsPseudoClassSet("active"));
+    event.kind = noveltea::WorldPointerEventKind::TouchMove;
+    event.pointer_id = 18;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(action->IsPseudoClassSet("active"));
+    CHECK(leaves == 1);
+    event.kind = noveltea::WorldPointerEventKind::Cancel;
+    CHECK(ui.process_layout_surface_pointer(event, std::nullopt, std::nullopt).consumed);
+    CHECK(action->IsPseudoClassSet("active"));
+    CHECK(leaves == 1);
+    event.kind = noveltea::WorldPointerEventKind::TouchUp;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 1);
+    event.pointer_id = 17;
+    CHECK(ui.process_layout_surface_pointer(event, "panel", uv).consumed);
+    CHECK(activations == 2);
+    ui.bind_input_sink(nullptr);
+}
+
 TEST_CASE("RuntimeUI input sink rebinding preserves gameplay revision and shell bindings")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
@@ -2288,6 +2738,80 @@ TEST_CASE("RuntimeUI built-in settings controls follow loaded project accessibil
     CHECK(text_maximum->GetInnerRML() == "1.8");
     CHECK(text_value->GetInnerRML() == "1.4");
     CHECK(shell_status->GetInnerRML() == "settings-ready");
+}
+
+TEST_CASE("RuntimeUI built-in settings dispatch typed player preferences")
+{
+    using namespace noveltea::core;
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    REQUIRE(RuntimeUiFacadeAccess::load_builtin_system_document(
+        ui, "runtime_settings_menu", "system:/ui/menu/settings-menu.rml"));
+    RecordingRuntimeUiInputSink input_sink;
+    ui.bind_input_sink(&input_sink);
+    RuntimeShellViewState view;
+    auto preferences = view.settings.preferences();
+    preferences.volumes.master = 0.5;
+    preferences.voice_locale = "en";
+    const auto settings = view.settings.with_preferences(preferences);
+    REQUIRE(settings);
+    view.settings = settings.value();
+    view.input_actions = builtin_input_actions();
+    view.available_voice_locales = {{.locale = "en",
+                                     .native_name = "English",
+                                     .display_name = "English",
+                                     .right_to_left = false,
+                                     .font_families = {}},
+                                    {.locale = "ja",
+                                     .native_name = "ja",
+                                     .display_name = "ja",
+                                     .right_to_left = false,
+                                     .font_families = {}}};
+    ui.apply_runtime_shell_view(view);
+    ui.begin_frame(RuntimeClockUpdate{});
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    const auto dispatch = [&](const char* id) {
+        auto* button = driver->element("runtime_settings_menu", id);
+        REQUIRE(button);
+        input_sink.last_shell_command.reset();
+        REQUIRE(button->DispatchEvent("click", Rml::Dictionary{}));
+        REQUIRE(input_sink.last_shell_command);
+        REQUIRE(std::holds_alternative<SetRuntimePlayerPreferenceShellCommand>(
+            *input_sink.last_shell_command));
+        return std::get<SetRuntimePlayerPreferenceShellCommand>(*input_sink.last_shell_command)
+            .change;
+    };
+    const auto master = std::get<RuntimeAudioVolumeChange>(dispatch("nt-settings-master-down"));
+    CHECK(master.bus == RuntimeAudioVolumeBus::Master);
+    CHECK(master.volume == Catch::Approx(0.45));
+    for (const auto& [id, bus] :
+         {std::pair{"nt-settings-music-down", RuntimeAudioVolumeBus::Music},
+          std::pair{"nt-settings-ambience-down", RuntimeAudioVolumeBus::Ambience},
+          std::pair{"nt-settings-voice-down", RuntimeAudioVolumeBus::Voice},
+          std::pair{"nt-settings-sfx-down", RuntimeAudioVolumeBus::Sfx}}) {
+        const auto change = std::get<RuntimeAudioVolumeChange>(dispatch(id));
+        CHECK(change.bus == bus);
+        CHECK(change.volume == Catch::Approx(0.95));
+    }
+    CHECK(std::get<double>(
+              std::get<RuntimeTextRevealSpeedChange>(dispatch("nt-settings-speed-2")).speed) ==
+          2.0);
+    CHECK(std::holds_alternative<InstantTextReveal>(
+        std::get<RuntimeTextRevealSpeedChange>(dispatch("nt-settings-speed-instant")).speed));
+    CHECK(std::get<RuntimeAutoAdvanceDelayChange>(dispatch("nt-settings-delay-up")).milliseconds ==
+          2000);
+    CHECK(std::get<RuntimePlaybackFlagChange>(dispatch("nt-settings-skip_unseen")) ==
+          RuntimePlaybackFlagChange{RuntimePlaybackFlag::SkipUnseen, true});
+    CHECK(std::get<RuntimeVoiceLocaleChange>(dispatch("nt-settings-voice-ja")).locale == "ja");
+    CHECK_FALSE(std::get<RuntimeVoiceLocaleChange>(dispatch("nt-settings-voice-follow")).locale);
+    CHECK(std::get<RuntimeInputBindingEdit>(dispatch("nt-bind-keyboard-0-continue")) ==
+          RuntimeInputBindingEdit{InputBindingEditKind::Capture, "continue", false, 0});
+    CHECK(std::get<RuntimeInputBindingEdit>(dispatch("nt-bind-gamepad-1-rollback")) ==
+          RuntimeInputBindingEdit{InputBindingEditKind::Capture, "rollback", true, 1});
+    CHECK(std::get<RuntimeInputBindingEdit>(dispatch("nt-settings-reset-bindings")).kind ==
+          InputBindingEditKind::ResetAll);
 }
 
 TEST_CASE("RuntimeUI built-in title and modal render and dispatch through the data model")
@@ -2489,14 +3013,14 @@ TEST_CASE("RuntimeUI renders gameplay collections in an ordinary non-system Layo
          .inventory = {noveltea::core::compiled::ProjectInventoryOwner{}, player_inventory.value()},
          .effective_room = std::nullopt,
          .display_name = "Inventory Key",
-         .presentation = {.hotspots = noveltea::core::compiled::CustomInteractableHotspots{}},
+         .presentation = {},
          .enabled = true,
          .visible = true},
         {.interactable = hidden_interactable.value(),
          .inventory = {noveltea::core::compiled::ProjectInventoryOwner{}, player_inventory.value()},
          .effective_room = std::nullopt,
          .display_name = "Hidden",
-         .presentation = {.hotspots = noveltea::core::compiled::CustomInteractableHotspots{}},
+         .presentation = {},
          .enabled = true,
          .visible = false}};
     values.view.selected_subjects = {
@@ -2653,7 +3177,11 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
         noveltea::core::TextLogEntry{.kind = noveltea::core::TextLogEntryKind::Line,
                                      .origin = noveltea::core::SystemTextLogOrigin{},
                                      .speaker = speaker.value(),
-                                     .text = "[b]First <unsafe>[/b]",
+                                     .text = "[b]First <unsafe>[/b] [obj=key][font=sys][size=42]"
+                                             "[fx=shake][s][color=#abcdef]linked[/color][/s]"
+                                             "[/fx][/size][/font][/obj][pause 1s lock][wait]"
+                                             "[page][fast] [i]italic[/i] [u]underline[/u]"
+                                             " [page 600ms][speed 2]timed[/speed][nw]",
                                      .markup = noveltea::core::TextMarkup::ActiveText},
         noveltea::core::TextLogEntry{.kind = noveltea::core::TextLogEntryKind::Choice,
                                      .origin = noveltea::core::SystemTextLogOrigin{},
@@ -2713,6 +3241,19 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
     REQUIRE(bodies.size() == 1);
     const auto first_body = bodies.front()->GetInnerRML();
     CHECK(first_body.find("nt-active-text__run--bold") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--strike") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--italic") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--underlined") != std::string::npos);
+    CHECK(first_body.find("abcdef") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--object") == std::string::npos);
+    CHECK(first_body.find("shake") == std::string::npos);
+    CHECK(first_body.find("font-size") == std::string::npos);
+    CHECK(first_body.find("[pause") == std::string::npos);
+    for (const auto* tag : {"[wait]", "[page", "[fast]", "[nw]", "[speed", "[/speed]", "[font",
+                            "[size", "[fx", "[obj"})
+        CHECK(first_body.find(tag) == std::string::npos);
+    CHECK(first_body.find("font-family") == std::string::npos);
+    CHECK(first_body.find("data-alpha") == std::string::npos);
     Rml::ElementList unsafe_elements;
     bodies.front()->GetElementsByTagName(unsafe_elements, "unsafe");
     CHECK(unsafe_elements.empty());
@@ -2727,6 +3268,416 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
     CHECK(std::none_of(entries.begin(), entries.end(), [](Rml::Element* element) {
         return element->HasAttribute("data-sequence");
     }));
+}
+
+TEST_CASE("RuntimeUI projects accepted profile flags and recursive properties", "[profile]")
+{
+    using namespace noveltea;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    using Value = core::PersistableValue;
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto count = core::ProfilePropertyId::create("count").value();
+    const auto data = core::ProfilePropertyId::create("data").value();
+    RuntimeUiProfileValues view{
+        .unlocks = {{ending, core::UnlockKind::Ending, "The End", "Completed", std::nullopt,
+                     false}},
+        .properties = {{count, Value{std::int64_t{3}}},
+                       {data, Value{Value::Object{
+                                  {"items", Value{Value::Array{Value{std::string("first")}}}}}}}},
+        .seen_count = 2,
+    };
+    ui.apply_profile_values(view);
+    constexpr auto document = R"RML(
+<rml><head></head><body data-model="noveltea">
+    <div id="available">{{ profile.available }}</div>
+    <div id="flag">{{ profile.unlocked.ending }}</div>
+    <div id="count">{{ profile.properties.count }}</div>
+    <div id="nested">{{ profile.properties.data.items[0] }}</div>
+    <div id="title">{{ profile.unlocks[0].title }}</div>
+    <div id="kind">{{ profile.unlocks[0].kind }}</div>
+    <div id="seen">{{ profile.seen_count }}</div>
+</body></rml>)RML";
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "profile-probe", document,
+                                                             "preview://profile-probe.rml", true));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* probe = driver->document("profile-probe");
+    REQUIRE(probe);
+    probe->GetContext()->Update();
+    const auto inner = [&](const char* id) {
+        auto* element = driver->element("profile-probe", id);
+        REQUIRE(element);
+        return element->GetInnerRML();
+    };
+    CHECK(inner("count") == "3");
+    CHECK(inner("nested") == "first");
+    CHECK(inner("title") == "The End");
+    CHECK(inner("kind") == "ending");
+    CHECK(inner("seen") == "2");
+    const auto before = inner("flag");
+    view.unlocks.front().unlocked = true;
+    view.properties.at(count) = Value{std::int64_t{8}};
+    view.seen_count = 4;
+    ui.apply_profile_values(view);
+    probe->GetContext()->Update();
+    CHECK(inner("flag") != before);
+    CHECK(inner("count") == "8");
+    CHECK(inner("seen") == "4");
+}
+
+TEST_CASE("RuntimeUI projects Dialogue Window metadata and sanitized previous line",
+          "[phase5a][dialogue-window]")
+{
+    using namespace noveltea;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    constexpr auto document = R"RML(
+<rml><head></head><body data-model="noveltea">
+    <span id="mode">{{ gameplay.dialogue.presentation_mode }}</span>
+    <span id="tone">{{ gameplay.dialogue.window_entries[0].meta.tone }}</span>
+    <span id="nested">{{ gameplay.dialogue.window_entries[0].meta.nested.count }}</span>
+    <span id="array">{{ gameplay.dialogue.window_entries[0].meta.values[1] }}</span>
+    <span id="seen">{{ gameplay.dialogue.window_entries[0].seen ? 'true' : 'false' }}</span>
+    <span id="current-seen">{{ gameplay.dialogue.window_entries[1].seen ? 'true' : 'false' }}</span>
+    <span id="previous-seen">{{ gameplay.dialogue.previous_line.seen ? 'true' : 'false' }}</span>
+    <span id="age">{{ gameplay.dialogue.window_entries[0].age }}</span>
+    <div id="previous" data-rml="gameplay.dialogue.previous_line.body_rml"></div>
+    <div id="retained" data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
+    <div id="current" data-rml="gameplay.dialogue.window_entries[1].body_rml"></div>
+    <nt-active-text id="active"></nt-active-text>
+</body></rml>)RML";
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, "window-probe", document,
+                                                             "preview://window-probe.rml", true));
+    ui.set_system_layout_documents(
+        {{.role = core::compiled::SystemLayoutRole::Dialogue, .document_id = "window-probe"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    values.view.can_continue = true;
+    const auto dialogue = core::DialogueId::create("intro").value();
+    const std::string prior = "[b]First <unsafe>[/b][fx=shake]text[/fx][pause 1s lock]";
+    const core::DialogueWindowEntry retained{
+        .sequence = 1,
+        .kind = core::DialogueWindowEntryKind::Line,
+        .record_id = dialogue,
+        .item_id = "first",
+        .markup = core::TextMarkup::ActiveText,
+        .raw_text = prior,
+        .presentation_mode = "nvl",
+        .meta = {{"tone", core::PersistableValue{std::string("quiet")}},
+                 {"nested", core::PersistableValue{core::PersistableValue::Object{
+                                {"count", core::PersistableValue{std::int64_t{3}}}}}},
+                 {"values", core::PersistableValue{core::PersistableValue::Array{
+                                core::PersistableValue{std::int64_t{4}},
+                                core::PersistableValue{std::int64_t{5}}}}}}};
+    auto current = retained;
+    current.sequence = 2;
+    current.item_id = "second";
+    current.seen_key = "shared";
+    current.markup = core::TextMarkup::Plain;
+    current.raw_text = "Second";
+    values.view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = dialogue,
+        .segment = core::DialogueSegmentId::create("second").value(),
+        .line = core::PresentedTextState{std::nullopt, "Second", core::TextMarkup::Plain},
+        .window_entries = {{retained, prior, false}, {current, "Second", true}},
+        .previous_line = core::DialogueView::WindowEntry{retained, prior, false},
+        .presentation_mode = "nvl"};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* probe = driver->document("window-probe");
+    REQUIRE(probe);
+    probe->GetContext()->Update();
+    const auto inner = [&](const char* id) {
+        auto* element = driver->element("window-probe", id);
+        REQUIRE(element);
+        return element->GetInnerRML();
+    };
+    CHECK(inner("mode") == "nvl");
+    CHECK(inner("tone") == "quiet");
+    CHECK(inner("nested") == "3");
+    CHECK(inner("array") == "5");
+    CHECK(inner("age") == "1");
+    CHECK(inner("seen") == "false");
+    CHECK(inner("current-seen") == "false");
+    RuntimeUiProfileValues profile;
+    profile.seen_content.insert(
+        core::SeenDialogueLine{dialogue, core::DialogueSegmentId::create("first").value()});
+    profile.seen_content.insert(core::SeenExplicitKey{dialogue, "shared"});
+    profile.seen_count = profile.seen_content.size();
+    ui.apply_profile_values(profile);
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "true");
+    CHECK(inner("previous-seen") == "true");
+    CHECK(inner("current-seen") == "true");
+    // The same window, restored at an older gameplay revision, uses the current profile.
+    REQUIRE(ui.replace_gameplay_ui_values(values));
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "true");
+    CHECK(inner("current-seen") == "true");
+    ui.apply_profile_values(std::nullopt);
+    probe->GetContext()->Update();
+    CHECK(inner("seen") == "false");
+    CHECK(inner("current-seen") == "false");
+    CHECK(inner("current").empty());
+    CHECK(inner("retained") == inner("previous"));
+    CHECK(inner("retained").find("nt-active-text__run--bold") != std::string::npos);
+    CHECK(inner("retained").find("shake") == std::string::npos);
+    CHECK(inner("retained").find("[pause") == std::string::npos);
+    Rml::ElementList unsafe;
+    probe->GetElementsByTagName(unsafe, "unsafe");
+    CHECK(unsafe.empty());
+    auto* active = driver->element("window-probe", "active");
+    REQUIRE(active);
+    CHECK(active->HasAttribute("data-awaiting-continue"));
+}
+
+TEST_CASE("RuntimeUI Hide UI suppresses gameplay documents without lifecycle events")
+{
+    using namespace noveltea;
+    using Role = core::compiled::SystemLayoutRole;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    constexpr auto rml = R"RML(<rml><head></head><body data-model="noveltea">
+        <span id="hidden">{{ gameplay.ui_hidden ? 'hidden' : 'visible' }}</span>
+        <button id="action">Action</button>
+    </body></rml>)RML";
+    for (const auto* id : {"hud", "dialogue", "scene", "choice", "shell", "replacement"}) {
+        REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(ui, id, rml,
+                                                                 "preview://hide-ui.rml", true));
+    }
+    ui.set_system_layout_documents({{Role::GameHud, "hud"},
+                                    {Role::Dialogue, "dialogue"},
+                                    {Role::SceneText, "scene"},
+                                    {Role::SceneChoice, "choice"},
+                                    {Role::PauseMenu, "shell"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    int lifecycle = 0;
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "dialogue", "", "show",
+                                                      [&] { ++lifecycle; }));
+    REQUIRE(RuntimeUiFacadeAccess::add_event_listener(ui, "dialogue", "", "hide",
+                                                      [&] { ++lifecycle; }));
+    REQUIRE(ui.hide_document("choice"));
+    ui.set_gameplay_ui_hidden(true);
+    CHECK(ui.gameplay_ui_hidden());
+    for (const auto* id : {"hud", "dialogue", "scene", "choice"})
+        CHECK_FALSE(driver->document(id)->IsVisible());
+    CHECK(driver->document("shell")->IsVisible());
+    CHECK_FALSE(ui.active_text_direct_render_enabled());
+    driver->document("shell")->GetContext()->Update();
+    CHECK(driver->element("shell", "hidden")->GetInnerRML() == "hidden");
+    CHECK(lifecycle == 0);
+
+    // Normal layout lifecycle changes while hidden update the underlying
+    // visibility, without revealing the document prematurely.
+    REQUIRE(ui.show_document("choice"));
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+    REQUIRE(ui.hide_document("choice"));
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+
+    // A normal publication and a role replacement must not expose hidden UI.
+    values.revision = 2;
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    ui.set_system_layout_documents({{Role::GameHud, "hud"},
+                                    {Role::Dialogue, "dialogue"},
+                                    {Role::SceneText, "replacement"},
+                                    {Role::SceneChoice, "choice"},
+                                    {Role::PauseMenu, "shell"}});
+    CHECK_FALSE(driver->document("replacement")->IsVisible());
+    REQUIRE(ui.show_document("scene"));
+    ui.set_gameplay_ui_hidden(false);
+    CHECK_FALSE(ui.gameplay_ui_hidden());
+    CHECK(driver->document("hud")->IsVisible());
+    CHECK(driver->document("dialogue")->IsVisible());
+    CHECK(driver->document("replacement")->IsVisible());
+    CHECK_FALSE(driver->document("choice")->IsVisible());
+    CHECK(lifecycle == 0);
+    driver->document("shell")->GetContext()->Update();
+    CHECK(driver->element("shell", "hidden")->GetInnerRML() == "visible");
+}
+
+TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layout fallback",
+          "[phase5a][playback]")
+{
+    using namespace noveltea;
+    using Role = core::compiled::SystemLayoutRole;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(
+        make_host_surface_metrics(1920, 1080, 1920, 1080), {.reference = {.size = {1920, 1080}}});
+    REQUIRE(metrics);
+    ui.resize(metrics.value());
+    RecordingRuntimeUiInputSink sink;
+    ui.bind_input_sink(&sink);
+    const core::MountedLayoutPolicy policy{.plane = core::PresentationPlane::GameUi,
+                                           .clock = core::LayoutClockDomain::Gameplay,
+                                           .input = core::LayoutInputMode::Normal};
+    REQUIRE(ui.load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument::Dialogue, true,
+                                       policy, 0, core::MountedLayoutOwner::Gameplay));
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(
+        ui, "custom-vn", "<rml><head></head><body><nt-active-text/></body></rml>",
+        "preview://custom-vn.rml", true));
+    ui.set_system_layout_documents({{Role::Dialogue, "runtime_dialogue"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    values.view.can_continue = true;
+    values.view.text_log.can_rollback = true;
+    values.view.text_log.can_rollforward = true;
+    values.view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("intro").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 1.0,
+        .line = core::PresentedTextState{std::nullopt, "Text", core::TextMarkup::Plain}};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    core::RuntimeShellViewState shell;
+    shell.slots.push_back({.slot = core::TypedSaveSlotId::quicksave(), .occupied = true});
+    ui.apply_runtime_shell_view(shell);
+    core::RuntimePlayerPreferences preferences;
+    host::VnPlaybackFrame playback{.context = host::VnPlaybackContext::Text,
+                                   .generation = 1,
+                                   .line = host::VnLineOccurrence{1, 1, "en"},
+                                   .seen = true};
+    const auto tick = [&] { ui.begin_frame({}, false, preferences, playback); };
+    tick();
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    constexpr auto builtin = "runtime_dialogue";
+    constexpr auto fallback = "runtime_vn_fallback_controls";
+    CHECK((!driver->document(fallback) || !driver->document(fallback)->IsVisible()));
+    const auto click = [&](const char* doc, const char* id) {
+        auto* button = driver->element(doc, id);
+        REQUIRE(button);
+        REQUIRE(button->DispatchEvent("click", Rml::Dictionary{}));
+    };
+    click(builtin, "vn-back");
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::holds_alternative<core::RollbackInput>(*sink.last_gameplay_input));
+    click(builtin, "vn-forward");
+    CHECK(std::holds_alternative<core::RollforwardInput>(*sink.last_gameplay_input));
+    click(builtin, "vn-log");
+    REQUIRE(sink.last_shell_command);
+    CHECK(std::holds_alternative<core::OpenTextLogShellCommand>(*sink.last_shell_command));
+    click(builtin, "vn-quicksave");
+    CHECK(std::holds_alternative<core::SaveRuntimeInput>(*sink.last_gameplay_input));
+    click(builtin, "vn-quickload");
+    CHECK(std::holds_alternative<core::LoadRuntimeInput>(*sink.last_gameplay_input));
+    const auto before = sink.gameplay_inputs;
+    click(builtin, "vn-auto");
+    tick();
+    CHECK(driver->element(builtin, "vn-auto")->IsClassSet("active"));
+    click(builtin, "vn-auto");
+    tick();
+    CHECK_FALSE(driver->element(builtin, "vn-auto")->IsClassSet("active"));
+    CHECK(sink.gameplay_inputs == before);
+    click(builtin, "vn-hide");
+    tick();
+    CHECK(ui.gameplay_ui_hidden());
+    CHECK_FALSE(driver->document(builtin)->IsVisible());
+    CHECK(sink.gameplay_inputs == before);
+    ui.set_gameplay_ui_hidden(false);
+    REQUIRE(ui.hide_document(builtin));
+    ui.set_system_layout_documents({{Role::Dialogue, "custom-vn"}});
+    tick();
+    tick();
+    REQUIRE(driver->document(fallback));
+    CHECK(driver->document(fallback)->IsVisible());
+    // A physical touch must be claimed by the fallback before the VN
+    // gesture router can interpret it as a generic Continue.
+    auto* back = driver->element(fallback, "vn-back");
+    REQUIRE(back);
+    const auto offset = back->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = back->GetBox().GetSize(Rml::BoxArea::Content);
+    REQUIRE(size.x > 0);
+    REQUIRE(size.y > 0);
+    SDL_Event touch{};
+    touch.type = SDL_EVENT_FINGER_DOWN;
+    touch.tfinger.fingerID = 101;
+    touch.tfinger.x = (offset.x + size.x * 0.5f) / 1920.0f;
+    touch.tfinger.y = (offset.y + size.y * 0.5f) / 1080.0f;
+    const auto down = ui.process_event(touch);
+    touch.type = SDL_EVENT_FINGER_UP;
+    const auto up = ui.process_event(touch);
+    CHECK((down.consumed || up.consumed));
+    REQUIRE(up.runtime_inputs.size() == 1);
+    CHECK(std::holds_alternative<core::RollbackInput>(up.runtime_inputs.front()));
+    click(fallback, "vn-skip");
+    tick();
+    CHECK(driver->element(fallback, "vn-skip")->IsClassSet("active"));
+    click(fallback, "vn-skip");
+    tick();
+    CHECK_FALSE(driver->element(fallback, "vn-skip")->IsClassSet("active"));
+    click(fallback, "vn-hide");
+    tick();
+    CHECK_FALSE(driver->document(fallback)->IsVisible());
+    CHECK_FALSE(driver->document("custom-vn")->IsVisible());
+    ui.set_gameplay_ui_hidden(false);
+    tick();
+    CHECK(driver->document(fallback)->IsVisible());
+    // Scene Text gets the same host-owned controls.
+    REQUIRE(ui.load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument::SceneText, true,
+                                       policy, 0, core::MountedLayoutOwner::Gameplay));
+    REQUIRE(ui.hide_document("custom-vn"));
+    ui.set_system_layout_documents({{Role::SceneText, "runtime_scene_text"}});
+    values.revision = 2;
+    values.view.mode = "scene";
+    values.view.dialogue.reset();
+    values.view.scene = core::SceneView{
+        .scene = core::SceneId::create("scene").value(),
+        .text_step = core::SceneStepId::create("text").value(),
+        .text = core::PresentedTextState{std::nullopt, "Scene text", core::TextMarkup::Plain}};
+    playback.line->wait = 2;
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    tick();
+    CHECK(driver->document(fallback)->IsVisible());
+    click(fallback, "vn-log");
+    CHECK(std::holds_alternative<core::OpenTextLogShellCommand>(*sink.last_shell_command));
+    // Auto must wait for the current cue and a fresh delay after its finish.
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.auto_advance_delay_ms = 500;
+    playback.voice_pending = true;
+    click(fallback, "vn-auto");
+    const auto auto_before = sink.gameplay_inputs;
+    using namespace std::chrono_literals;
+    const auto elapsed = [&](std::chrono::microseconds delta) {
+        ui.begin_frame({.gameplay_delta = delta}, false, preferences, playback);
+    };
+    elapsed(1s);
+    CHECK(sink.gameplay_inputs == auto_before);
+    preferences.voice_locale = "ja";
+    elapsed(1s);
+    CHECK(sink.gameplay_inputs == auto_before);
+    playback.voice_pending = false;
+    elapsed(1s);
+    CHECK(sink.gameplay_inputs == auto_before);
+    elapsed(499ms);
+    CHECK(sink.gameplay_inputs == auto_before);
+    // A rollback replacement invalidates the prior delay but preserves Auto.
+    REQUIRE(ui.replace_gameplay_ui_values(values));
+    playback.generation = playback.line->generation = 2;
+    elapsed(1ms);
+    CHECK(sink.gameplay_inputs == auto_before);
+    elapsed(500ms);
+    CHECK(sink.gameplay_inputs == auto_before + 1);
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::holds_alternative<core::ContinueInput>(*sink.last_gameplay_input));
+    shell.screen = core::RuntimeShellScreen::Pause;
+    ui.apply_runtime_shell_view(shell);
+    CHECK_FALSE(driver->document(fallback)->IsVisible());
+    ui.bind_input_sink(nullptr);
 }
 
 TEST_CASE("RuntimeUI isolates ActiveText and provisional Map updates to supported system roles")
@@ -2842,7 +3793,7 @@ TEST_CASE("RuntimeUI authored system Layouts opt into model state without role-s
     const auto metadata = noveltea::core::SaveCheckpointMetadata{
         .project = noveltea::core::ProjectId::create("project").value(),
         .project_version = "9C",
-        .save_contract = "sc1:0123456789abcdef0123456789abcdef",
+        .save_contract = "sc2:0123456789abcdef0123456789abcdef",
         .play_time = std::chrono::milliseconds{3210},
         .generations = {}};
     const auto thumbnail = noveltea::core::SaveCheckpointThumbnail{
@@ -3904,6 +4855,99 @@ TEST_CASE("RuntimeUI composes Mount-owned Lua cursor intent by occurrence and pr
     inspection = RuntimeUiFacadeAccess::cursor_inspection(ui);
     CHECK(inspection.effective == noveltea::host::CursorShape::Progress);
     CHECK(inspection.source == "gameplay-lua");
+}
+
+TEST_CASE("Layout admission rejection preserves the live RmlUi document and its cursor",
+          "[spatial]")
+{
+    using namespace noveltea;
+    using host::LayoutRealizer;
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& runtime_ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(make_host_surface_metrics(640, 360, 640, 360),
+                                                   {.reference = {.size = {640, 360}}});
+    REQUIRE(metrics);
+    runtime_ui.resize(metrics.value());
+    LayoutRealizer realizer(fixture.assets(), runtime_ui);
+    std::ifstream project_source(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(project_source.good());
+    const auto project = core::decode_compiled_project(
+        nlohmann::json::parse(project_source, nullptr, false), "layout-admission");
+    REQUIRE(project);
+    REQUIRE(realizer.bind_session(project.value(), *host::HostGeneration::from_number(4)));
+    presentation::RuntimeMountedLayout layout{
+        .mounted = {.instance = core::MountedLayoutInstanceId::from_number(1),
+                    .layout = core::LayoutId::create("form").value(),
+                    .owner = core::MountedLayoutOwner::Gameplay,
+                    .policy = {.plane = core::PresentationPlane::GameUi,
+                               .clock = core::LayoutClockDomain::Gameplay,
+                               .input = core::LayoutInputMode::Normal,
+                               .gameplay_pause = core::GameplayPausePolicy::Continue,
+                               .visibility = core::LayoutVisibility::Visible,
+                               .escape_dismissal = core::EscapeDismissalPolicy::Ignore}},
+        .source =
+            presentation::RuntimeLayoutMemorySource{
+                .source_url = "memory://form.rml",
+                .rml = "<rml><body><input id='field' type='text'/></body></rml>"},
+    };
+    layout.semantic_owner =
+        core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+    layout.semantic_key =
+        core::ScopedLayoutMountKey{core::ScopedLayoutInstanceId::create("form").value()};
+    layout.occurrence = core::LayoutMountOccurrenceId::from_number(1);
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    const auto predecessor = realizer.document_id(layout.mounted.instance);
+    REQUIRE(predecessor);
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(runtime_ui);
+    REQUIRE(driver);
+    auto* document = driver->document(*predecessor);
+    auto* field = driver->element(*predecessor, "field");
+    REQUIRE(document);
+    REQUIRE(field);
+    field->SetAttribute("value", Rml::String{"typed"});
+    REQUIRE(field->Focus());
+    CHECK(document->GetContext()->GetFocusElement() == field);
+    CHECK(runtime_ui.wants_keyboard_input());
+    REQUIRE(runtime_ui.with_layout_invocation(
+        *predecessor, [&] { return static_cast<bool>(runtime_ui.set_gameplay_cursor("wait")); }));
+
+    layout.mounted.policy.input = core::LayoutInputMode::Modal;
+    std::optional<std::string> staged;
+    const auto rejected = realizer.reconcile_layouts({layout}, [&] {
+        staged = realizer.candidate_document_id(layout.mounted.instance);
+        REQUIRE(staged);
+        REQUIRE(*staged != *predecessor);
+        auto* candidate = driver->document(*staged);
+        REQUIRE(candidate);
+        CHECK_FALSE(candidate->IsVisible());
+        CHECK(candidate->GetContext() != document->GetContext());
+        CHECK(driver->document(*predecessor) == document);
+        REQUIRE(runtime_ui.with_layout_invocation(*staged, [&] {
+            return static_cast<bool>(runtime_ui.set_gameplay_cursor("crosshair"));
+        }));
+        return core::Result<void, core::Diagnostics>::failure({{.code = "test.late_rejection"}});
+    });
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "test.late_rejection");
+    REQUIRE(staged);
+    CHECK_FALSE(driver->document(*staged));
+    CHECK(driver->document(*predecessor) == document);
+    CHECK(document->IsVisible());
+    CHECK(document->GetContext()->GetFocusElement() == field);
+    CHECK(field->GetAttribute<Rml::String>("value", "") == "typed");
+    const auto cursor = ui::rmlui::RuntimeUiFacadeAccess::cursor_inspection(runtime_ui);
+    CHECK(cursor.effective == host::CursorShape::Wait);
+    CHECK(cursor.owner == *predecessor + "#1");
+
+    REQUIRE(realizer.reconcile_layouts({layout}));
+    CHECK_FALSE(driver->document(*predecessor));
+    REQUIRE(driver->document(*staged));
+    CHECK(driver->document(*staged)->IsVisible());
+    CHECK(RuntimeUiFacadeAccess::cursor_inspection(runtime_ui).effective !=
+          host::CursorShape::Crosshair);
 }
 
 TEST_CASE("RuntimeUI resolves Project named cursors from RCSS without Layout dependencies")

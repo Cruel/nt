@@ -33,6 +33,32 @@ focus/window/touch cancellation, presentation replacement, reset, preview pause,
 world hover/press/capture state before any runtime work is submitted. Focused authoring previews keep
 this controller disabled.
 
+The semantic action routing seam accepts an explicit host action context (Hide UI, Shell, modal
+Stage Activity, VN, or Exploration), current player settings, action catalog, and context
+generation. Devtools retains first refusal, followed by unhide, Shell, modal cancel/Back,
+RuntimeUI and scroll ownership, VN actions, then Controller actions. System Back is a separate
+normalized event rather than a remappable Escape token. A semantic key claim owns its physical
+press/release sequence across context changes; held actions are released once when the context,
+binding overrides, or generation changes, and cancellation does not create a fresh press in the
+new context. Synchronize at publication/frame boundaries even when no new input arrives.
+Touch actions are decided only on release after the entire single-finger sequence remains
+unclaimed; scroll ownership is determined at the initial RmlUi hit. ActiveText owns a tap
+(including embedded interaction objects) but yields a swipe: crossing the tap radius cancels
+the RmlUi press before the eventual release, without synthesizing a click. Other non-scrollable
+UI controls retain tap ownership and do not become swipe targets. Multi-touch Devtools
+capture cancels the pending gesture. Touch-generated compatibility mouse events cannot emit a
+second gameplay action. Gesture classification uses logical host pixels (12-pixel tap radius,
+48-pixel minimum swipe, dominant axis at least 1.25 times the other axis).
+
+The live runtime supplies the committed action context and consumes
+`HostInputRouteResult::input_actions`, including release events. The inactive context retains
+the existing detached focused-preview raw key path. Continue passes through the RuntimeUI
+ActiveText admission path; modal Cancel resolves the Activity's escape behavior. Shell
+navigation uses canonical semantic navigation rather than a second physical input route.
+SettingsMenu capture runs after Devtools but before Shell navigation, claims the captured
+physical sequence, and commits a typed binding edit through the active profile repository.
+The remaining VN playback actions are an explicit consumer boundary for the playback owner.
+
 ## Layout realization
 
 `layout_realization_contracts.hpp` keeps logical mounted Layout state in the existing presentation

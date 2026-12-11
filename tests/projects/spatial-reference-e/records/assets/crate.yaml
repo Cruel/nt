@@ -1,0 +1,9 @@
+id: crate
+label: crate
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/crate.png}
+  sampling: nearest
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 8, height: 8, hasAlpha: false, orientation: 1}

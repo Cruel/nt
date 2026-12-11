@@ -27,17 +27,16 @@ interface Props {
   assetId: string | null;
   hotspots: readonly EditableHotspot[];
   selectedView: HotspotEditorViewState;
-  ownerKind: 'room' | 'interactable';
+  ownerKind: 'interactable';
   ownerId: string;
   materialProperties?: readonly {
     id: string;
     contract: { type: string; label?: string | null };
   }[];
   localFeatures: readonly { id: string; label: string }[];
-  exits?: readonly { id: string; label: string }[];
   alphaMode?: boolean;
   detailOnly?: boolean;
-  anchorPrefix: 'room' | 'interactable';
+  anchorPrefix: 'interactable';
   onViewChange(next: HotspotEditorViewState): void;
   onDelete(id: string): void;
   onRename(id: string, nextId: string): void;
@@ -74,26 +73,17 @@ export function HotspotAuthoringPanel(props: Props) {
 
   const targetOptions = useMemo<TargetOption[]>(() => {
     const options: TargetOption[] = [];
-    if (props.ownerKind === 'interactable') {
-      options.push({
-        value: 'owner',
-        label: t('hotspots.targets.owner'),
-        target: { kind: 'owner' },
-      });
-    }
+    options.push({
+      value: 'owner',
+      label: t('hotspots.targets.owner'),
+      target: { kind: 'owner' },
+    });
     options.push({ value: 'none', label: t('hotspots.targets.none'), target: { kind: 'none' } });
     for (const feature of props.localFeatures) {
       options.push({
         value: `owner-feature:${feature.id}`,
         label: t('hotspots.targets.localFeature', { label: feature.label }),
         target: { kind: 'owner-feature', featureId: feature.id },
-      });
-    }
-    for (const exit of props.exits ?? []) {
-      options.push({
-        value: `exit:${exit.id}`,
-        label: t('hotspots.targets.exit', { label: exit.label }),
-        target: { kind: 'exit', exitId: exit.id },
       });
     }
     for (const [id, record] of Object.entries(props.project.characters)) {
@@ -143,7 +133,6 @@ export function HotspotAuthoringPanel(props: Props) {
         });
     }
     for (const [id, record] of Object.entries(props.project.rooms)) {
-      if (props.ownerKind === 'room' && id === props.ownerId) continue;
       const data = parseRoomData(record.data);
       if (!data) continue;
       for (const feature of data.features)
@@ -161,7 +150,7 @@ export function HotspotAuthoringPanel(props: Props) {
         });
     }
     return options;
-  }, [props.exits, props.localFeatures, props.ownerId, props.ownerKind, props.project, t]);
+  }, [props.localFeatures, props.project, t]);
 
   const updateView = (patch: Partial<HotspotEditorViewState>) =>
     props.onViewChange({ ...props.selectedView, ...patch });
@@ -301,7 +290,7 @@ export function HotspotAuthoringPanel(props: Props) {
                 />
               </div>
             ) : null}
-            {props.ownerKind === 'room' || !props.alphaMode ? (
+            {!props.alphaMode ? (
               <div>
                 <Label>{t('hotspots.fields.cursor')}</Label>
                 <Select
@@ -334,9 +323,7 @@ export function HotspotAuthoringPanel(props: Props) {
                   }}
                 >
                   <SelectItem value="fallback">
-                    {props.ownerKind === 'room'
-                      ? t('hotspots.cursor.projectDefault')
-                      : t('hotspots.cursor.interactableDefault')}
+                    {t('hotspots.cursor.interactableDefault')}
                   </SelectItem>
                   <SelectItem value="none">{t('hotspots.cursor.none')}</SelectItem>
                   {systemCursorNames.map((cursor) => (

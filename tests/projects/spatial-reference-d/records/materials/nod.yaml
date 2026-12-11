@@ -1,0 +1,6 @@
+id: nod
+label: nod
+data:
+  base: {kind: preset, preset: nod}
+  parameters: {}
+  textures: {}

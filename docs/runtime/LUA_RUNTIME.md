@@ -12,6 +12,210 @@ preview/export readiness and again during compiled package load. Invalid inline 
 Lua source prevents publication/session construction and reports structured diagnostics without
 executing the script.
 
+Controller-specific environments are separate from the ordinary Project Module export cache.
+`ScriptRuntime::create_controller_environment()` creates a fresh import closure and cache per
+environment, including the entry module and recursively imported helpers. Destroying that
+environment or replacing the prepared Project invalidates it. Synchronous execution in these
+environments has a fresh one-million-instruction / 50 ms Lua execution budget per call, shared by
+entry, callback, and helper code executed in that call; script-created coroutines are unavailable.
+Budget exhaustion is reported even if a protected Lua call attempts to catch the error.
+An uncaught execution error or exhausted budget invalidates only the faulting environment;
+other occurrences remain live. Controller environments cannot be installed as the VM-global
+environment through the unguarded layout activation API.
+
+The controller callback boundary issues `StageControllerActivity` for read-only gameplay queries
+or a `StageControllerAmbient` capability set bound to a callback-local command buffer. The
+transaction path validates buffered Property writes, authored transforms, Character and Interactable
+location changes, drop and offscreen placement, quantity changes, instance creation, destruction
+and configuration, Stage mounts and removals, Layout mounts and removals (including reserved
+slots and finite fades), and desired or non-awaited audio changes against a candidate `SessionState` and the live Stage
+occurrence registry before publishing the candidate. An invalid later command cannot commit an
+earlier Property write. A batch changing dynamic Stage mounts, Layout mounts or desired audio retains
+its entire predecessor for mandatory asset admission rollback. Lua gameplay reads use the committed
+state throughout the callback. Callback failure discards the buffer rather than submitting it.
+
+`noveltea.navigation.via_exit` and `noveltea.flow.*` admit one trailing transition per callback;
+any further authoritative command returns an error. Transitions are validated without running Flow
+code on the candidate. Room navigation (including a directed Room replacement) retains the entire
+pre-batch state through before-hooks and mandatory asset admission. A false navigation guard rejects
+the batch without running the ordinary navigation rejection program. Controller callbacks are
+suspended while speculative Room state or a presentation admission is pending. External session
+services are unavailable during controller-originated Room precommit; finite Layout fades are
+unavailable during Room precommit. Child Flow calls require an
+unblocked caller, and replacements may not abandon a causal blocker. Non-Room Flow transitions
+commit their initial Flow state through presentation admission before running the new Flow; subsequent
+Scene/Dialogue instructions are separate runtime work. World commands predict their results from
+the buffered prefix and require identical results at dispatch. A callback may submit multiple
+finite Layout fades, including before a trailing Flow transition. Their net changes share the same
+publication admission and start together with their own durations; later mutations of the same
+mounted Layout supersede its earlier transition intent. Awaited audio is unavailable;
+non-awaited audio is released only after batch admission and is processed by the runtime step.
+
+`ctx:emit_signal(name, payload)` buffers a typed Composition Signal from the controller's own
+mounted Composition instance. A controller on a Composition mount uses that mount; a controller
+inside a Composition uses its innermost containing instance. The payload table must match the
+declared field names and types exactly (resource IDs are strings; vectors and RGBA colors are
+numeric arrays). Read-only callbacks cannot buffer authoritative signals. Dispatch revalidates the
+instance identity and contract, and resolves Scene signal waits on the candidate state. An exit
+binding starts navigation through the same pre-batch rollback boundary, and cannot be combined
+with another transition. Room Feature bindings resolve reachability, primary verb activation or
+verb-menu selection on the candidate; interaction Flow executes after admission. While a Command
+Builder is open, Feature routing captures the available subject on the candidate and restores the
+previous capture on admission failure.
+
+The native Replay boundary journals accepted nonempty controller batches while recording is
+enabled (`BeginPlaybackInput`). A pending admission is not a recorded step; admission rejection
+discards the journal candidate, and successful admission appends it exactly once. A driver can
+copy `RuntimeSession::recorded_controller_batches()` before resetting the runtime, enter Replay
+with `ReplayPlaybackInput`, and submit each `RecordedControllerBatch::replay_input()` at its
+recorded semantic input boundary. Ordinals reject repeats and gaps. Replay rebinds process-local
+Session, Room visit, and Stage occurrence IDs through exact semantic mount addresses and an
+accepted-only one-to-one lifetime map; the normal live occurrence/key checks still apply after
+rebinding. During Replay, controller presentation callbacks may run but the host discards their
+ambient batches (including already queued live batches). `EndPlaybackInput` leaves Replay mode.
+The journal is an in-memory typed stream, not yet a persisted editor test/Replay wire format.
+
+`ctx.cursor.set(name)`, `ctx.cursor.set_image(assetId, options)`, and `ctx.cursor.clear()` are
+disposable requests owned by the controller occurrence, available in both capability profiles.
+They never write `SessionState` or enter the gameplay batch. Names use the existing gameplay
+cursor vocabulary; image requests must be in the occurrence's exact admitted resource allowlist
+and have a valid source-pixel hotspot. The hit subtree's innermost request wins, capture retains
+its owner's request outside the hit, and an empty non-pass-through viewport can use its mounted
+controller request. UI and explicit gameplay Lua cursor requests retain priority. Invalid requests
+leave previous intent intact. Focus loss, UI admission loss, gameplay pause for gameplay-clock
+controllers, actual unmount, and fault quarantine remove cursor eligibility. Direct declared and
+inferred controller image dependencies and authored Composition image inputs are prepared when
+binding the package, avoiding frame-time source reads; an unprepared image cannot be displayed.
+
+Controller transient children use `ctx:spawn_node()`, `ctx:spawn_sprite(options)`,
+`ctx:spawn_mesh(options)`, `ctx:spawn_text(options)`, `ctx:spawn_input_region(options)`,
+and `ctx:spawn_composition(options)`. Each returns a disposable Node handle or `nil, errorCode`.
+Options can include a `parent` Node handle from the same controller; the default is its root.
+Children use the normal Node transform and visibility methods, and `node:destroy()` removes the
+owned transient subtree. Transient handles cannot commit authored transforms. Expanded Composition
+nodes count toward the controller's budget (default 512) and the global 2048-node budget.
+All spawn methods accept optional `position`, `scale`, and `pivot` vectors
+(`{x=...,y=...,z=...}`). The attachment-specific options are:
+
+- Sprite: `asset` or `animation` (optional `motion`), `material`, and
+  `bounds={x=...,y=...,width=...,height=...}`.
+- Mesh: `primitive="box"` or `"plane"`, `size` vector, `texture`, and `material`.
+  Meshes require World3D; material roles and rendering capabilities obey the ordinary Stage rules.
+- Text: literal `text`, optional `style` and `material`, and `bounds`.
+- Input Region: `id`, `shape="rect"` and `bounds`, or `shape="box"` with
+  `minimum` and `maximum` vectors in World3D.
+- Composition: `composition` ID, expanded with its authored/default input values.
+  Access expanded children with `node:node("child/grandchild")`.
+
+Resource IDs must be admitted for the owning controller, not merely present in the package.
+Rejected requests do not modify the committed subtree. A rollback retires disposable handles and
+voices even if the restored canonical Stage retains the same occurrence IDs. A new controller
+environment mounts after the rollback settles; Save and successful continuous Stage retention
+do not restart it.
+
+`ctx:play_sfx(assetId, {clock="gameplay", gain=1, pan=0})` or
+`ctx:play_sfx({asset=assetId, clock="unscaled"})` starts a non-looping disposable Sound Effect.
+The default clock is the controller's clock. Gain is in [0, 1] and pan in [-1, 1].
+Each controller may have at most 16 simultaneously active voices; a seventeenth request returns
+`nil, "stage.sfx_voice_limit"` rather than interrupting an existing voice. Completed voices free
+their slots. Playback requires an admitted, resident decoded Audio Asset and cannot trigger an
+asset request, gameplay command, completion event, or checkpoint barrier. Gameplay-clock voices
+pause with gameplay; unscaled voices continue. Actual owner retirement and session replacement
+stop its voices, while Save alone does not.
+
+The live gameplay host initializes a separate controller VM without running gameplay bootstrap
+hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,
+`on_update(ctx, dt)`, `on_key_down(ctx, key)`, `on_key_up(ctx, key)`, and
+`on_action(ctx, action, pressed)` functions. `dt` is in
+seconds. Key callbacks may return `true` to consume input. The host retires environments on
+unmount or session replacement and quarantines a faulted occurrence without retiring siblings.
+
+For example, the following moves a node using disposable controller samples:
+
+```lua
+local root
+return {
+    on_mount = function(ctx)
+        root = assert(ctx:root())
+    end,
+    on_update = function(ctx, dt)
+        local p = assert(root:position())
+        p.x = p.x + ctx.input:axis('left', 'right') * 120 * dt
+        assert(root:set_position(p))
+    end,
+}
+```
+
+`ctx:node('child/grandchild')` resolves a path relative to the controller's mounted root, never
+an absolute or parent path. Handles may be retained between callbacks but are revalidated on
+each access. `position`, `scale`, and `pivot` return `{x, y, z}` tables; the matching `set_*`
+methods accept a table or three numbers. `rotation` returns a quaternion `{x, y, z, w}`;
+`set_rotation` accepts Euler degrees (`x, y, z`) or a quaternion (four numbers or a table with
+`w`). `billboard`/`set_billboard` use `none`, `y-axis`, and `full`. `visible`/`set_visible`
+control disposable visibility and `set_admits_input(regionId, boolean)` controls a node's Input
+Region. `commit_transform()` queues the evaluated local transform of a writable authored node;
+it is not available under read-only authority. Parent-to-child sample merging gives the child
+controller precedence on overlapping fields. Input polling uses `ctx.input:is_down(key)`,
+`ctx.input:axis(negative, positive)` and `ctx.input:pointer()` (reference-pixel `{x, y}` or nil).
+These are presentation-side APIs; no SDL keycodes or raw node addresses are exposed.
+
+For remappable controls, declare a Project Input Action in `project.yaml`, for example
+`inputActions: {move_right: {keyboard: [right, d], gamepad: [gamepad_dpad_right]}}`.
+Each device permits zero to two unique keys. Engine action IDs and F10 are reserved; wheel tokens
+are not held Controller keys. Defaults cannot conflict within the Controller tier, but may share
+VN-only bindings. Player overrides belong to the active profile, not the Project or Save File.
+`ctx.input:is_action_down(action)` returns the current semantic held state during a callback;
+unknown dynamically computed names return `nil, "stage.unknown_input_action"`. Direct literal
+calls are checked by native Project compilation, including imported Controller modules.
+`on_action(ctx, action, pressed)` receives semantic edges rather than the physical binding.
+Use these APIs instead of raw key polling for remappable game controls.
+
+Controller calls to `noveltea.stages.mount` also require the destination Stage to be in the
+mounted occurrence's declared or statically inferred resource allowlist. The command is checked
+again when its batch is admitted, independently of other Project resource closures.
+
+Pointer events call `on_pointer_down(ctx, event)`, `on_pointer_move(ctx, event)`,
+`on_pointer_up(ctx, event)` and `on_wheel(ctx, event)` after UI and Layout Surface admission. `event` contains reference
+pixel `x` and `y`, the hit `region` ID, and boolean `primary`, `secondary`, and `touch` fields.
+The innermost controller containing the hit Region receives first refusal. Returning `true`
+consumes an event without capturing it. Call `ctx:capture_pointer()` during a pointer-down
+callback to consume and capture the pointer, and `ctx:release_pointer()` to release a capture
+owned by this Controller during a callback. Wheel events include `delta_x` and `delta_y` in
+normalized scroll units. Captured movement and release keep the
+original Region identity even outside its bounds. UI consumption, focus loss, gameplay pause
+for gameplay-clock owners, unmount, and faults release capture.
+
+Additional disposable node properties are `opacity()`/`set_opacity(value)`,
+`text_reveal()`/`set_text_reveal(value)` (both in [0, 1]),
+`text_content()`/`set_text_content(text)`, `zoom()`/`set_zoom(value)`,
+`fov()`/`set_fov(degrees)`, and `material_parameter(name)`/`set_material_parameter(name, value)`.
+`admits_input(regionId)` reads a Region's current controller override or authored default.
+Text overrides are plain UTF-8 literals of at most 16 KiB, retaining the authored style and
+bounds. Camera zoom is positive (Canvas zoom, or an orthographic magnification factor); FOV
+applies only to perspective cameras. Material writes require an unambiguous mounted application
+and a declared parameter of the matching type; vectors and colors use indexed component tables.
+These samples are not saved and are removed with their controller occurrence. Property reads
+resolve controller overrides before available sampled motion and authored literals. Text reads also
+resolve authored message references in the current locale. Material parameters resolve from the
+latest admitted CPU-side material sample, including renderer-derived standard facets and sampled
+motion, before disposable controller overrides. For a node rendered in several outputs, the first
+output containing its sample supplies the readback. No synchronous GPU readback is required.
+
+## Canonical visibility and off-screen relocation
+
+`noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and
+`revision`, or `nil, error`. Visibility means intersection with the committed logical Camera
+frustum at the project's reference resolution, not visibility through occluders or the current
+window's aspect ratio. Authored ambient Motion Tracks are sampled at the committed logical
+publication's clocks. Renderer-only motion samples and Reactive Drivers do not affect this query.
+
+`noveltea.interactables.move_offscreen(id, roomId, mountSlotId, nodePath, revision)` returns
+`true, nil` on success or `false, error`. The destination must be a claimed Stage Node path in
+the destination Room. The source entity must be outside the canonical view at the exact
+observation revision; pending mutations, stale observations, and unsettled transitions reject
+the move. Room Location and placement are committed together. The API does not require the
+destination to be off-screen. Use a fresh observation after any authoritative change.
+
 ## Developer Console API
 
 Every Lua VM installs a small `Debug` facade with `Debug.info(...)`, `Debug.warn(...)`, and
@@ -152,6 +356,9 @@ The current capability surface includes:
 - `audio.set_loop`, `audio.set_music`, `audio.clear_loop`, `audio.clear_purpose`, and `audio.state` for
   scoped reconstructible desired audio;
 - `noveltea.text_log.append` and `noveltea.text_log.clear`.
+- `noveltea.rollback.block()` clears earlier rollback and rollforward history at the
+  next admitted Gameplay Lua transaction. It is not admitted by read-only Hydration,
+  expression, Shell, or Stage Controller capability profiles.
 
 Mutation functions return `ok, error`. Query functions return `value, error`; a legitimate absent
 value is represented by `nil, nil`. Stable project IDs are used instead of file paths, resource
@@ -197,6 +404,39 @@ allocates the canonical operation ID and routes the operation through the presen
 The API cannot expose an RmlUi document, renderer object, backend handle, or arbitrary
 completion-operation ID. Mounted intent is saved and reconstructed through the existing presentation
 snapshot path; transient fade progress is not.
+
+`noveltea.stages.mount(slot, stageId, options)` creates or replaces a standalone authored Stage
+at the selected owner and slot. The default owner is `current-room`; `session`, `scene`, and
+`room` (with a Room ID) are also supported. A Session-owned Stage remains mounted across Room
+changes. The optional policy fields are `order` (signed integer), `bounds` (normalized viewport
+rectangle with `x`, `y`, `width`, and `height`), `visible`, `admits_input`, and
+`during_modal_activity` (`hide` or `visible`, default `hide`). Equal-order mounts retain their
+original insertion order on replacement and after loading a Save.
+
+```lua
+local ok, err = noveltea.stages.mount('compass', 'compass-stage', {
+  owner = 'session',
+  order = 10,
+  bounds = {x = 0.75, y = 0, width = 0.25, height = 0.25},
+  admits_input = true,
+})
+assert(ok, err)
+```
+
+Mount and unmount queue gameplay commands; `noveltea.stages.mounted(slot, options)` reads the
+committed desired mount (or returns `nil, nil` when absent), and `noveltea.stages.unmount(slot,
+options)` removes it. The projection is admitted atomically with its resources. Session overlays
+sit above Room and Scene Stages but below Screen UI: an eligible overlay Region hit consumes
+the pointer, whereas a viewport miss continues to the Stages underneath. Declare literal Stage
+IDs directly as the second argument; computed Stage IDs must be listed as typed Stage record
+targets in the script record or gameplay Lua step's `additionalDependencies.targets`.
+
+The corresponding authored fields are `sessionStages` in `project.yaml` and `mount-stage` /
+`unmount-stage` Scene instructions. They use `slotId`, `stage`, `order`, `bounds`,
+`visible`, `admitsInput`, and `duringModalActivity`, with the ordinary Scene presentation
+owner vocabulary for instructions. A Save contains the required `presentation.desiredMountedStages`
+array, including when empty; the mount sequence is derived from the saved array, not persisted as
+an extra field.
 
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional
@@ -355,6 +595,42 @@ used by scoped presentation APIs. Multiple Ambience instances may coexist. Desir
 semantic identity, Owner, Purpose, Pause Policy, gain/pan configuration, and loop/replacement intent,
 then reconstruct with fresh backend voices. Decoder state, sample position, backend handles, and fade
 progress are never exposed or persisted.
+
+Audio Filter declarations are independent of playback. Gameplay and Gameplay Layout callbacks
+may use:
+
+- `audio.set_filter(target, filter, options)` to upsert one declaring owner's filter kind.
+- `audio.clear_filter(target, kind_or_nil, options)` to remove one kind or all kinds for that owner.
+- `audio.filter_state(target, kind_or_nil, options)` to query committed state. A specific kind
+  returns a filter table or `nil, nil`; omitting the kind returns a map keyed by kind (empty when
+  no matching filters exist).
+
+The target is `{kind="bus", purpose="music"}` (Music, Ambience, Voice, or SoundEffect;
+UiSound is forbidden), or `{kind="instance", instance_id="radio", instance_owner="session"}`.
+A string target is an instance shorthand. An omitted instance owner defaults to the declaring
+owner, except `background-music` defaults to Session. Use `instance_room` for a named Room target.
+Options select the declaring `owner` (default Session; Scene, Dialogue, current-Room, and
+named-Room scopes are available), `room` for a named Room, and a mutation-only `fade_ms`
+(integer 0–30000, default 0). Queries select `scope="effective"` (default) or `scope="owner"`;
+the latter exposes stored declarations even when the target instance is absent.
+The Dialogue scope is specific to Audio Filter declarations and targets; other Lua presentation
+APIs retain their existing accepted owner scopes.
+
+Filter tables use `kind="high-pass"` or `"low-pass"` with `cutoff_hz` (20–20000),
+`order` (2 or 4, default 2), and `wet` (0–1, default 1). Reverb uses `kind="reverb"`,
+`room_size`, `damping`, `wet` (default 0.35), and `width` (default 1), all 0–1.
+Unknown fields, invalid values, and non-gameplay targets are rejected. For example:
+
+```lua
+local ok, err = audio.set_filter(
+    {kind="instance", instance_id="radio", instance_owner="session"},
+    {kind="low-pass", cutoff_hz=400, order=4},
+    {owner="scene", fade_ms=250})
+if not ok then error(err) end
+```
+
+Stage Controller callbacks cannot mutate Audio Filters. Changes are deferred through the
+runtime command gateway; queries see committed state, not queued mutations.
 
 Example:
 

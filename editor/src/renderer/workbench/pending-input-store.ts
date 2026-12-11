@@ -52,6 +52,7 @@ interface PendingInputStoreState {
     input: EditorPendingRawInput,
   ) => void;
   clearPendingInput: (saveUnitId: SaveUnitId, path: JsonPointer) => void;
+  clearPendingInputsByPrefix: (saveUnitId: SaveUnitId, pathPrefix: JsonPointer) => void;
   clearPendingInputsForSaveUnit: (saveUnitId: SaveUnitId) => void;
   hydratePendingInputs: (recovery: EditorRecoveryState) => void;
   resetPendingInputs: () => void;
@@ -84,6 +85,25 @@ export const usePendingInputStore = create<PendingInputStoreState>()((set) => ({
       if (!existing?.[path]) return state;
       const nextForUnit = { ...existing };
       delete nextForUnit[path];
+      const entriesBySaveUnitId = { ...state.entriesBySaveUnitId };
+      if (Object.keys(nextForUnit).length === 0) delete entriesBySaveUnitId[saveUnitId];
+      else entriesBySaveUnitId[saveUnitId] = nextForUnit;
+      return { entriesBySaveUnitId };
+    }),
+  clearPendingInputsByPrefix: (saveUnitId, pathPrefix) =>
+    set((state) => {
+      const existing = state.entriesBySaveUnitId[saveUnitId];
+      if (!existing) return state;
+      let changed = false;
+      const nextForUnit: Record<JsonPointer, EditorPendingRawInput> = {};
+      for (const [key, entry] of Object.entries(existing)) {
+        if (key === pathPrefix || key.startsWith(`${pathPrefix}/`)) {
+          changed = true;
+        } else {
+          nextForUnit[key] = entry;
+        }
+      }
+      if (!changed) return state;
       const entriesBySaveUnitId = { ...state.entriesBySaveUnitId };
       if (Object.keys(nextForUnit).length === 0) delete entriesBySaveUnitId[saveUnitId];
       else entriesBySaveUnitId[saveUnitId] = nextForUnit;

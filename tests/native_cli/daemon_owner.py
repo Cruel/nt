@@ -52,6 +52,12 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         flags = ('--no-daemon',) if local else ()
         return invoke(*flags, '--project', project, *args, expected=expected, cwd=cwd)
 
+    def human_validation(local=False):
+        flags = ['--no-daemon'] if local else []
+        result = subprocess.run([str(installed), *flags, '--project', str(project), 'validate'],
+                                cwd=root, env=env, capture_output=True, timeout=45)
+        return result.returncode, result.stdout, result.stderr
+
     def daemon_status():
         return invoke('daemon', 'status')['daemon']
 
@@ -194,13 +200,16 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         assert project_command('entity', 'inspect', 'rooms', 'validate')['id'] == 'validate'
         assert daemon_status()['exactValidationResults'] == 0
         baseline = project_command(*room_args, local=True)
-        assert project_command('validate') == project_command('validate', local=True)
+        assert human_validation() == human_validation(local=True)
         retained = daemon_status()
         assert retained['exactValidationResults'] >= 1, retained
         previous_hits = retained['engineeringCounters']['exactResultHits']
         assert project_command('validate') == project_command('validate', local=True)
         hits = daemon_status()
         assert hits['engineeringCounters']['exactResultHits'] > previous_hits, hits
+        previous_hits = hits['engineeringCounters']['exactResultHits']
+        assert human_validation() == human_validation(local=True)
+        assert daemon_status()['engineeringCounters']['exactResultHits'] > previous_hits
         # The broker's best-effort exact-result publication is observable on
         # disk: it must contain only the native result+physical proof, never
         # a stale parsed Project generation.
@@ -223,8 +232,14 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         feature_local = invoke('--no-daemon', '--project', feature, *args)
         assert invoke('--project', feature, *args) == feature_local
         assert daemon_status()['projectSessions'] == 2
-        feature_copy = root / 'feature-lab'
-        shutil.copytree(feature, feature_copy, ignore=shutil.ignore_patterns('.noveltea'))
+        feature_copy = root / 'shader-project'
+        shutil.copytree(project, feature_copy, ignore=shutil.ignore_patterns('.noveltea'))
+        (feature_copy / 'records/materials').mkdir(parents=True, exist_ok=True)
+        (feature_copy / 'shaders').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(feature / 'records/materials/lab-invert.yaml',
+                     feature_copy / 'records/materials/lab-invert.yaml')
+        shutil.copy2(feature / 'shaders/lab-invert.fs.sc',
+                     feature_copy / 'shaders/lab-invert.fs.sc')
         feature_shaders = invoke('--project', feature_copy, *shader_args, timeout=180)
         feature_local_shaders = invoke('--no-daemon', '--project', feature_copy,
                                        *shader_args, timeout=180)
@@ -291,7 +306,104 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         hits_before = daemon_status()['engineeringCounters']['exactResultHits']
         assert project_command('validate', expected=4) == invalid
         assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        missing_notice_source = invalid_source.replace(
+            'distributionNotices: []', 'distributionNotices:\n    - path: notes/DOESNOTEXIST.md')
+        assert missing_notice_source != invalid_source
+        config.write_text(missing_notice_source, encoding='utf-8')
+        mixed = project_command('validate', expected=4)
+        assert {'COMPILER_ENTRYPOINT_REQUIRED', 'WORKSPACE_SOURCE_READ',
+                'authoring.distribution-notice.invalid'} <= {
+                    d['code'] for d in mixed['diagnostics']}, mixed
+        assert mixed == project_command('validate', local=True, expected=4)
+        assert project_command('validate', expected=4) == mixed
         config.write_text(authored, encoding='utf-8')
+        assert project_command('validate') == project_command('validate', local=True)
+
+        # Reproducible downstream glyph failures use the same exact-generation
+        # result cache, including coordinates. A text edit must revoke it.
+        messages = project / 'i18n/messages.yaml'
+        original_messages = messages.read_text(encoding='utf-8')
+        uncovered_messages = original_messages.replace(
+            'messages: {}',
+            'messages:\n  17111111-1111-4111-8111-111111111111:\n'
+            '    kind: named\n    key: coverage.test\n    source: "珍"')
+        assert uncovered_messages != original_messages
+        messages.write_text(uncovered_messages, encoding='utf-8')
+        failure = human_validation()
+        assert failure[0] == 6 and failure == human_validation(local=True)
+        hits_before = daemon_status()['engineeringCounters']['exactResultHits']
+        uncovered = project_command('validate', expected=6)
+        assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        assert uncovered == project_command('validate', local=True, expected=6)
+        assert any(d['code'] == 'localization.font_coverage'
+                   for d in uncovered['diagnostics']), uncovered
+        hits_before = daemon_status()['engineeringCounters']['exactResultHits']
+        assert project_command('validate', expected=6) == uncovered
+        assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        messages.write_text('# Source coordinate shift\n' + uncovered_messages, encoding='utf-8')
+        shifted_human = human_validation()
+        assert shifted_human != failure and shifted_human == human_validation(local=True)
+        shifted = project_command('validate', expected=6)
+        assert shifted != uncovered
+        assert shifted == project_command('validate', local=True, expected=6)
+        hits_before = daemon_status()['engineeringCounters']['exactResultHits']
+        assert project_command('validate', expected=6) == shifted
+        assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        messages.write_text(original_messages, encoding='utf-8')
+        assert project_command('validate') == project_command('validate', local=True)
+
+        # The installed system font lives outside Project authority. A same-size,
+        # restored-mtime replacement must revoke a previously successful result.
+        messages.write_text(uncovered_messages.replace('珍', 'Hello'), encoding='utf-8')
+        covered = project_command('validate')
+        assert covered == project_command('validate', local=True)
+        assert project_command('validate') == covered
+        font = root / 'assets/system/fonts/LiberationSans.ttf'
+        original_font = font.read_bytes()
+        font_stat = font.stat()
+        try:
+            font.write_bytes(bytes(len(original_font)))
+            os.utime(font, ns=(font_stat.st_atime_ns, font_stat.st_mtime_ns))
+            damaged = project_command('validate', expected=None)
+            assert damaged['exitCode'] != 0, damaged
+            # A deliberately unreadable font can also emit native FreeType
+            # messages to stderr. Compare the structured public result and exit
+            # code rather than requiring the malformed-font probe's stderr empty.
+            direct_damaged = subprocess.run(
+                [str(installed), '--json', '--no-daemon', '--project', str(project), 'validate'],
+                cwd=root, env=env, capture_output=True, text=True, timeout=45)
+            assert direct_damaged.returncode == damaged['exitCode']
+            assert json.loads(direct_damaged.stdout) == damaged
+        finally:
+            font.write_bytes(original_font)
+            os.utime(font, ns=(font_stat.st_atime_ns, font_stat.st_mtime_ns))
+        assert project_command('validate') == covered
+        messages.write_text(original_messages, encoding='utf-8')
+
+        # Repeated read queries must be identical, and mutations must revoke
+        # cached record and reference replies rather than serving old values.
+        project_command('entity', 'create', 'rooms', 'memo-probe')
+        inspection = project_command('entity', 'inspect', 'rooms', 'memo-probe')
+        usages = project_command('usages', 'rooms', 'memo-probe')
+        assert project_command('entity', 'inspect', 'rooms', 'memo-probe') == inspection
+        assert project_command('usages', 'rooms', 'memo-probe') == usages
+        room_source = project / 'records/rooms/memo-probe.yaml'
+        before_read_edit = room_source.read_text(encoding='utf-8')
+        read_edit = re.sub(r'^label: .*$', 'label: Memo invalidation', before_read_edit, count=1,
+                           flags=re.M)
+        assert read_edit != before_read_edit
+        room_source.write_text(read_edit, encoding='utf-8')
+        assert project_command('entity', 'inspect', 'rooms', 'memo-probe') != inspection
+        assert project_command('entity', 'inspect', 'rooms', 'memo-probe') == project_command(
+            'entity', 'inspect', 'rooms', 'memo-probe', local=True)
+        room_source.write_text(before_read_edit, encoding='utf-8')
+        assert project_command('entity', 'inspect', 'rooms', 'memo-probe') == inspection
+        assert project_command('usages', 'rooms', 'memo-probe') == project_command(
+            'usages', 'rooms', 'memo-probe', local=True)
+        project_command('entity', 'delete', 'rooms', 'memo-probe')
+        missing = project_command('usages', 'rooms', 'memo-probe', expected=None)
+        assert missing['exitCode'] != 0
+        assert missing == project_command('usages', 'rooms', 'memo-probe', local=True, expected=None)
         assert project_command('validate') == project_command('validate', local=True)
 
         stopped = invoke('daemon', 'stop')['daemon']

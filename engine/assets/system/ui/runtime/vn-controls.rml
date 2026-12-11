@@ -1,0 +1,23 @@
+<rml>
+<head>
+    <title>NovelTea VN controls</title>
+    <link type="text/rcss" href="system|/ui/runtime/runtime_game.rcss"/>
+    <style>
+        .vn-controls { top: 20px; bottom: auto; }
+    </style>
+</head>
+<body data-model="noveltea">
+    <div id="nt-vn-controls" class="vn-controls">
+        <button id="vn-continue" data-attrif-disabled="!gameplay.can_continue" data-event-click="ui_continue()">Next</button>
+        <button id="vn-back" data-attrif-disabled="!gameplay.can_rollback" data-event-click="shell_rollback()">Back</button>
+        <button id="vn-forward" data-attrif-disabled="!gameplay.can_rollforward" data-event-click="shell_rollforward()">Fwd</button>
+        <button id="vn-log" data-event-click="shell_open_text_log()">Log</button>
+        <button id="vn-auto" data-class-active="gameplay.auto_advance_active" data-event-click="ui_vn_control('auto_advance')">Auto</button>
+        <button id="vn-skip" data-class-active="gameplay.skip_active" data-event-click="ui_vn_control('skip_toggle')">Skip</button>
+        <button id="vn-hide" data-event-click="ui_vn_control('hide_ui')">Hide</button>
+        <button id="vn-quicksave" data-event-click="shell_quicksave()">Q.Save</button>
+        <button id="vn-quickload" data-event-click="shell_quickload()">Q.Load</button>
+        <span class="vn-seen" data-if="gameplay.current_line_seen">Seen</span>
+    </div>
+</body>
+</rml>

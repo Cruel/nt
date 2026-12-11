@@ -148,6 +148,8 @@ Nested `[mat]` spans completely replace the outer Material occurrence rather tha
 
 The role reserves `s_textAtlas` at sampler stage 0 for the renderer-owned `engine.glyph_atlas` input. The built-in/default text Material and explicit ActiveText Materials both use this same contract, binder, certification metadata, and premultiplied-alpha pipeline state. The Material binder accepts occurrence uniform overrides independently of quad geometry, allowing ActiveText to use the same ordinary-uniform precedence seam as other Material hosts.
 
+The text ABI also reserves `u_textStyleOutline`, `u_textStyleShadow`, `u_textStyleGlow`, and `u_textStyleParams` plus per-glyph attributes for cluster order, reveal, line, local UV, baseline, and distance range. Custom Materials use the shared text style shader helpers to honor the renderer's fill and shadow passes. The built-in effect presets are `typewriter-fade`, `fade-across`, `wave`, `shake`, `tremble`, `nod`, `pop`, `glow-pulse`, `glitch`, and `dissolve`; their time input is occurrence-local gameplay time.
+
 The `noveltea.shader-source-programs` compiler envelope remains an internal compilation seam for custom-source Materials. It is not an ActiveText authoring escape hatch.
 
 ## Texture Sources
@@ -200,6 +202,9 @@ Project-backed shader rows open normal source tabs and seed the originating Mate
 Shader source preview compilation consumes the current dirty shader-buffer overlay, including dirty included files, without requiring a save. It compiles only browser variants for programs required by the attached preview set. Failed recompiles keep the last successful browser program visibly stale while reporting current diagnostics; shader source saving itself does not require a successful preview compile.
 
 Material authoring previews use the lightweight workbench-group renderer described in `docs/editor/preview/MATERIAL_PREVIEW_RENDERER.md`, not a dedicated engine-preview iframe. Project-scoped CPU resources resolve effective Material data, reflected interfaces, browser shader payloads, and decoded image textures once per Project generation; each workbench group owns one shared WebGL2 renderer/context for all of its visible Material preview surfaces.
+
+Transition previews supply distinct renderer-owned source and target colors and animate the
+standard transition progress semantic, while leaving author-owned mask textures editable.
 
 Custom-source Material previews compile the `essl-300` browser shader variant as derived state. Preview geometry/background metadata selects the lightweight harness, while context-heavy roles use documented representative fixtures and full-engine previews remain authoritative for runtime composition. Unsaved shader-buffer overlay compilation and source-tab comparison sets are owned by the subsequent shader-source-preview ticket rather than the focused Material editor.
 

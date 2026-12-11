@@ -58,6 +58,13 @@ export type ProjectOriginalAssetUrlResponse =
       boundaryCode: ProjectOriginalAssetBoundaryCode;
     };
 
+/** Bounded, straight-alpha source pixels for authoring mask feedback. */
+export interface ProjectMaskRaster {
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+}
+
 export function projectOriginalAssetUrl(projectSessionId: string, assetId: string): string {
   return `noveltea-asset://source/${encodeURIComponent(projectSessionId)}/${encodeURIComponent(assetId)}`;
 }

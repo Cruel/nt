@@ -7,6 +7,7 @@
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_user_settings.hpp"
 
 #include <memory>
 #include <optional>
@@ -42,12 +43,22 @@ public:
     void initialize(assets::AssetManager& assets, ActiveTextPresenterShaper shape_text,
                     const ShaderMaterialProject* shader_materials = nullptr);
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
-    advance(const core::TypedRuntimeUIViewState* view, float delta_seconds);
+    advance(const core::TypedRuntimeUIViewState* view, float delta_seconds,
+            bool semantic_skip = false, bool line_seen = false);
     void refresh_layout(const core::TypedRuntimeUIViewState* view,
                         const std::optional<ActiveTextPresenterSurface>& surface);
+    void reset_playback() noexcept;
+    void set_reveal_speed(const core::TextRevealSpeed& speed) noexcept;
 
     [[nodiscard]] ActiveTextPresenterActivation activate(const core::TypedRuntimeUIViewState* view,
                                                          float x, float y);
+    [[nodiscard]] ActiveTextPresenterActivation
+    activate_continue(const core::TypedRuntimeUIViewState* view);
+    [[nodiscard]] bool page_ready() const noexcept
+    {
+        return m_playback.pacing_complete && m_playback.can_continue &&
+               !m_timed_page_expired_this_tick && !m_timed_page_click_pending;
+    }
 
     [[nodiscard]] const ActiveTextLayout& render_snapshot() const noexcept { return m_layout; }
     [[nodiscard]] bool direct_render_enabled() const noexcept { return m_direct_render_enabled; }
@@ -79,7 +90,13 @@ private:
     std::string m_content_key;
     std::string m_realization_key;
     double m_overall_reveal_progress = 0.0;
+    double m_committed_reveal_progress = 0.0;
+    std::size_t m_committed_reveal_page = 0;
     double m_time_seconds = 0.0;
+    bool m_timed_page_click_pending = false;
+    bool m_timed_page_expired_this_tick = false;
+    bool m_no_wait_emitted = false;
+    bool m_dialogue_cursor_owned = false;
     bool m_direct_render_enabled = true;
 };
 

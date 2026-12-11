@@ -24,7 +24,7 @@ a narrative Story Event. See [Project narrative traceability](PROJECT.md#optiona
 ## Program
 
 Current Scene authoring is an ordered sequence of stable semantic Events. The Event operation union is
-SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue,
+SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue, AudioFilter,
 SetVariable, GameplayEffectBatch, RuntimeWorldTransaction, DirectedRoomChange, NavigationAttempt,
 CallInteraction, RunLua, Wait, ConditionalBranch, Choice, SetLayout, MaterialParameter,
 PostprocessEffect, TransitionGroup, and Comment. Comment is editor-only and
@@ -32,6 +32,72 @@ removed by compilation. Every runtime Event has a stable ID, an editor-visible t
 explicit start and duration values, and zero or more completion dependencies on earlier enabled
 runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
 and safe-point data where meaningful.
+
+### Audio Filter
+
+An `audio-filter` Event declares or clears one owner-scoped filter on an Audio Purpose bus
+or an owner-qualified desired loop. It is immediate orchestration; `fadeMs` is a nonblocking
+DSP parameter transition, not an Event duration or completion wait. The declaration's owner
+uses the normal Scene presentation ownership selector (`invocation`, `active-room`,
+`runtime-session`). For example, a Scene can temporarily muffle the Session's music:
+
+```yaml
+type: audio-filter
+owner: invocation
+action: upsert
+target:
+  kind: instance
+  instanceId: background-music
+  instanceOwner: session
+filterKind: low-pass
+params:
+  cutoffHz: 400
+  order: 4
+  wet: 1
+fadeMs: 250
+```
+
+Bus targets have `kind: bus` and `purpose: music | ambience | voice | sound-effect`.
+Instance targets accept `scene`, `dialogue`, `current-room`, `session`, or `room`
+(`instanceRoom` required for named Room). Omit `instanceOwner` to target the declaring owner;
+`background-music` defaults to Session. Instance targets may precede the actual playback.
+Use `action: remove`, `filterKind: all` or a specific kind, and omit `params` to clear
+only this owner's declaration. The next active owner's parameters (or dry audio) become effective.
+See [Audio DSP architecture](../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for
+the filter parameters and owner precedence.
+
+### Stage Activity
+
+`run-stage-activity` targets a standalone viewport Stage with exactly one primary Controller declaring
+an `activityContract`. Its `inputs` map binds named contract inputs to a `literal`, `globalProperty`
+reference, or `sceneInput` ID. Its `outcomes` map binds each declared outcome to a `targetStepId`
+and, for scalar payloads, an optional `payloadProperty` Global Property reference. `onCancel`
+is required when cancellation is allowed; `onFault` is optional. An optional normalized `bounds`
+rectangle specifies the activity viewport. The activity is not a skippable wait.
+
+The Scene editor filters the Activity Stage selector to Stages with exactly one
+Activity contract and exposes compatible literal, Global Property, and Scene-input
+sources. Outcome targets and cancel/fault targets select enabled runtime Events (not
+editor-only Comments). A contract change is reconciled explicitly with **Sync Activity
+contract**. A newly configured branch prefers the next enabled runtime Event; if no
+such Event exists, the author must select a continuation instead of implicitly looping.
+The Mount Stage and Unmount Stage event editors expose the owner and slot; Mount Stage
+also exposes Stage, order, normalized viewport bounds, visibility, input admission and
+modal-activity policy. All are Scene-owned undoable edits.
+
+The primary Controller receives evaluated inputs in `on_mount(ctx, inputs)` and can
+read them again through `ctx.inputs`. Only that Controller may settle the invocation
+with `ctx:finish(outcome, payload)` or `ctx:cancel()`. Settlement is buffered until
+the callback returns successfully; a fault discards the buffered request. All Stage
+Controllers remain read-only while the activity is active. Replay records semantic
+settlements with their evaluated inputs, not ephemeral mount or blocker handles.
+
+The runtime settles an outer transaction at a resumable pre-entry cursor before installing the
+activity blocker. A save taken during the activity retains that pre-entry checkpoint; restore
+re-enters from the cursor rather than replaying preceding Scene events. The active blocker is
+never serialized. Headless tests supply `stage-activity-outcome` with `outcome`, optional `payload`,
+and optional `expectInputs` (exact evaluated input mapping), through the same outcome settlement
+path as live activity completion.
 
 Timeline placement does not turn Scene into a graph or reorder semantic execution. Runtime starts
 Events in authored order. Non-blocking operations may remain in presentation realization after the

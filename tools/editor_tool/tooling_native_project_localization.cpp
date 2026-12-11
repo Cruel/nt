@@ -126,40 +126,29 @@ std::string fnv1a(std::string_view source)
 
 std::string linguistic(std::string_view source)
 {
-    // Mirror authoring-localization-workflow.ts: expand [[label|objectId]],
-    // strip Dialogue/ActiveText markup, retain recognized object cue IDs in
-    // their encounter order, and then normalize Unicode whitespace.
-    std::string expanded;
+    // Mirror the editor's cue projection: escaped brackets are literal, and only
+    // explicit object spans contribute object identities in encounter order.
     std::vector<std::string> objects;
-    const std::regex shorthand(R"(\[\[([^\]|]*)\|([^\]]+)\]\])");
-    const std::string input(source);
-    std::size_t cursor = 0;
-    for (std::sregex_iterator it(input.begin(), input.end(), shorthand), end; it != end; ++it) {
-        const auto& match = *it;
-        expanded += input.substr(cursor, static_cast<std::size_t>(match.position()) - cursor);
-        expanded += match[1].str();
-        objects.push_back(trimmed_text(match[2].str()));
-        cursor = static_cast<std::size_t>(match.position() + match.length());
-    }
-    expanded += input.substr(cursor);
-
     std::string plain;
-    const std::regex object_token(R"(^\[(?:o|object)(?:\s+id)?=([^\]]+)\]$)",
-                                  std::regex_constants::icase);
-    for (std::size_t index = 0; index < expanded.size();) {
-        if (expanded[index] != '[') {
-            const auto point = next_utf8(expanded, index);
-            plain.append(expanded, index, point.size);
+    for (std::size_t index = 0; index < source.size();) {
+        const char ch = source[index];
+        if ((ch == '[' || ch == ']') && index + 1 < source.size() && source[index + 1] == ch) {
+            plain.push_back(ch);
+            index += 2;
+            continue;
+        }
+        if (ch != '[') {
+            const auto point = next_utf8(source, index);
+            plain.append(source, index, point.size);
             index += point.size;
             continue;
         }
-        const auto close = expanded.find(']', index + 1);
+        const auto close = source.find(']', index + 1);
         if (close == std::string::npos)
             break; // Same invalid-markup projection as parseDialogueCueMarkup.
-        const auto token = expanded.substr(index, close - index + 1);
-        std::smatch match;
-        if (std::regex_match(token, match, object_token)) {
-            const auto id = trimmed_text(match[1].str());
+        const auto token = source.substr(index + 1, close - index - 1);
+        if (token.starts_with("obj=")) {
+            const auto id = trimmed_text(token.substr(4));
             if (!id.empty())
                 objects.push_back(id);
         }
@@ -440,7 +429,7 @@ const Json* semantic_value(const Json& root, std::string_view pointer)
     return value;
 }
 
-void named_usages(const Json& value, const std::string& path, ProjectSession& session,
+void named_usages(const Json& value, const std::string& path, ProjectSession* session,
                   const std::map<std::string, std::string>& keys,
                   std::map<std::string, std::set<std::string>>& usages)
 {
@@ -454,8 +443,9 @@ void named_usages(const Json& value, const std::string& path, ProjectSession& se
         if (value.is_string() && (path.ends_with("/source") || path.ends_with("/lua/sourceText"))) {
             const auto text = value.get<std::string>();
             if (text.find("Text.msg") != std::string::npos) {
-                const auto& analysis =
-                    session.localization_inline_analysis("inline/" + path.substr(1) + ".lua", text);
+                const auto source_path = "inline/" + path.substr(1) + ".lua";
+                const auto analysis = session ? session->localization_inline_analysis(source_path, text)
+                                              : analyze_project_text(source_path, text);
                 if (!analysis.complete)
                     throw std::runtime_error("Incomplete named localization Lua source.");
                 for (const auto& message : analysis.messages) {
@@ -593,8 +583,9 @@ std::string native_source_message_identity(const Json& localization,
 }
 } // namespace
 
-Json native_project_localization_view(const Json& request, ProjectSession& session,
-                                      bool validated_preparation)
+static Json project_localization_view(const Json& request, const Json& project,
+                                      const std::map<std::string, RoomSessionSnapshot>& record_snapshots,
+                                      ProjectSession* session, bool validated_preparation)
 {
     if (!request.contains("locale") || !request.at("locale").is_string() ||
         (request.contains("status") && !request.at("status").is_string()))
@@ -606,27 +597,6 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         "human", "ai",      "imported", "unknown",  "attention"};
     if (!accepted.contains(status))
         return failure("Unknown localization view status filter.");
-    const auto cached = validated_preparation
-                            ? session.validated_snapshot_for_preparation()
-                            : std::optional<noveltea::authoring::RoomSessionSnapshot>{};
-    if (validated_preparation && !cached)
-        return failure("Localization preparation requires a validated source snapshot.");
-    const auto verified = cached ? *cached : session.validate_project();
-    if (!verified.valid) {
-        std::string reason = "Native localization view requires a valid disk Project.";
-        for (const auto& diagnostic : verified.diagnostics) {
-            if (diagnostic.severity != "error")
-                continue;
-            reason += " " + diagnostic.code + ": " + diagnostic.path + " " + diagnostic.message;
-            if (reason.size() > 950)
-                break;
-        }
-        return failure(reason);
-    }
-    const auto prepared = session.prepare_working(session.snapshot().working_revision);
-    if (!prepared.accepted)
-        return failure(prepared.error);
-    const auto project = Json::parse(prepared.project_json);
     const auto& localization = project.at("localization");
     const bool source_locale = locale == localization.at("sourceLocale").get<std::string>();
     if ((source_locale && !request.value("allowSourceLocale", false)) ||
@@ -637,10 +607,12 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     std::map<std::string, std::string> named_keys;
     Json presentations = Json::object();
     Json guidance = Json::object();
+    Json usage_formats = Json::object();
     auto* projected_messages = &messages;
     auto* projected_usages = &usages;
     auto* projected_presentations = &presentations;
     auto* projected_guidance = &guidance;
+    auto* projected_usage_formats = &usage_formats;
     for (const auto& [id, source] : localization.at("messages").items()) {
         Json view{{"id", id}, {"kind", source.at("kind")}, {"source", source.at("source")}};
         if (source.value("kind", std::string{}) == "named") {
@@ -658,10 +630,10 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                              '\0' + source.value("translatorNote", std::string{}));
         messages[id] = std::move(view);
     }
-    const auto record_snapshots = session.validated_disk_record_snapshots();
     std::string record_dependencies = Json(named_keys).dump();
     record_dependencies.push_back('\0');
     record_dependencies.append(localization.at("structuredMessageIds").dump());
+    record_dependencies.append("\0typography-usage-v2", 20);
     // Inherited Archetypes, Traits and Variables can change effective text
     // without modifying the consumer's normalized record.
     for (const auto& [owner, snapshot] : record_snapshots)
@@ -680,6 +652,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
             presentations[id] = value;
         for (const auto& [id, value] : fragment.at("guidance").items())
             guidance[id] = value;
+        if (fragment.contains("usageFormats"))
+            for (const auto& [path, format] : fragment.at("usageFormats").items())
+                usage_formats[path] = format;
     };
     const auto add_structured = [&](const std::string& path, const std::string& source,
                                     const Json* location, const Json* parent = nullptr) {
@@ -688,6 +663,14 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         const bool text = location && location->is_object() && location->contains("source") &&
                           location->at("source").is_object();
         const auto markup = text ? location->value("markup", std::string("plain")) : "";
+        if (text) {
+            Json format{{"markup", markup}};
+            if (parent && path.ends_with("/text/content") && parent->contains("style"))
+                format["style"] = parent->at("style");
+            else if (location->contains("style"))
+                format["style"] = location->at("style");
+            (*projected_usage_formats)[path] = std::move(format);
+        }
         const auto semantic =
             text && markup == "active-text" ? linguistic(source) : normalized_text(source);
         std::string cue_contract;
@@ -746,9 +729,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         (*projected_guidance)[identity] = fnv1a(std::string("guidance\0\0", 10));
         (*projected_usages)[identity].insert(path);
     };
-    static const std::set<std::string> message_families{"characters",   "rooms",  "interactables",
-                                                        "dialogues",    "scenes", "verbs",
-                                                        "interactions", "maps"};
+    static const std::set<std::string> message_families{
+        "characters", "rooms",        "interactables", "dialogues", "scenes",
+        "verbs",      "interactions", "maps",          "stages",    "compositions"};
     const AuthoringRecordResolver resolve_record =
         [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
         const auto found = record_snapshots.find(std::string(family) + "/" + std::string(id));
@@ -762,8 +745,8 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         const auto slash = owner.find('/');
         if (slash == std::string::npos)
             continue;
-        if (const auto* cached = session.cached_localization_record(owner, snapshot.normalized_json,
-                                                                    record_dependencies)) {
+        if (const auto* cached = session ? session->cached_localization_record(
+                    owner, snapshot.normalized_json, record_dependencies) : nullptr) {
             merge_projection(Json::parse(*cached));
             continue;
         }
@@ -773,12 +756,13 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         std::map<std::string, std::set<std::string>> owner_usages;
         Json owner_presentations = Json::object();
         Json owner_guidance = Json::object();
+        Json owner_usage_formats = Json::object();
         projected_messages = &owner_messages;
         projected_usages = &owner_usages;
         projected_presentations = &owner_presentations;
         projected_guidance = &owner_guidance;
+        projected_usage_formats = &owner_usage_formats;
         auto record = Json::parse(snapshot.normalized_json);
-        named_usages(record, "/" + owner, session, named_keys, owner_usages);
         if (message_families.contains(family)) {
             if (family == "rooms" || family == "characters" || family == "interactables") {
                 const auto resolved =
@@ -797,20 +781,74 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                     const auto from_owner = path.substr(owner.size() + 1);
                     parent = semantic_value(record, from_owner.substr(0, from_owner.size() - 5));
                 }
+                if ((family == "stages" || family == "compositions") &&
+                    path.ends_with("/text/content")) {
+                    const auto from_owner = path.substr(owner.size() + 1);
+                    parent = semantic_value(record, from_owner.substr(0, from_owner.size() - 8));
+                }
                 add_structured(path, source, location, parent);
+            }
+        }
+        named_usages(record, "/" + owner, session, named_keys, owner_usages);
+        for (const auto& [_, paths] : owner_usages)
+            for (const auto& path : paths)
+                if (path.starts_with("/" + owner + "/") && path.ends_with("/source")) {
+                    const auto relative = path.substr(owner.size() + 1);
+                    const auto* location =
+                        semantic_value(record, relative.substr(0, relative.size() - 7));
+                    if (location && location->is_object() && location->contains("markup")) {
+                        Json format{{"markup", location->at("markup")}};
+                        if (location->contains("style"))
+                            format["style"] = location->at("style");
+                        if ((family == "stages" || family == "compositions") &&
+                            relative.ends_with("/text/content/source")) {
+                            const auto* parent =
+                                semantic_value(record, relative.substr(0, relative.size() - 15));
+                            if (parent && parent->contains("style"))
+                                format["style"] = parent->at("style");
+                        }
+                        owner_usage_formats[path] = std::move(format);
+                    }
+                }
+        // Coverage is a property of each effective Text Style choice, not
+        // just the authored base style. A node's local Composition contract
+        // is the closed upper bound even when nested mounts forward inputs.
+        if (family == "stages" || family == "compositions") {
+            for (auto& [path, format] : owner_usage_formats.items()) {
+                const std::string_view suffix = path.ends_with("/text/content/source")
+                                                    ? "/text/content/source"
+                                                    : "/text/content";
+                if (!path.starts_with("/" + owner + "/") || !path.ends_with(suffix))
+                    continue;
+                const auto relative = path.substr(owner.size() + 1);
+                const auto* node =
+                    semantic_value(record, relative.substr(0, relative.size() - suffix.size()));
+                if (!node || !node->contains("text"))
+                    continue;
+                format["staticText"] = true;
+                if (family != "compositions" || !node->contains("bindings"))
+                    continue;
+                const auto binding = node->at("bindings").value("text.style", std::string{});
+                const auto inputs = record.at("data").value("inputs", Json::object());
+                if (!binding.empty() && inputs.contains(binding) &&
+                    inputs.at(binding).value("type", std::string{}) == "text-style")
+                    format["allowedStyles"] = inputs.at(binding).at("allowedStyles");
             }
         }
         const Json fragment{{"messages", owner_messages},
                             {"usages", owner_usages},
                             {"presentations", owner_presentations},
-                            {"guidance", owner_guidance}};
-        session.store_localization_record(owner, snapshot.normalized_json, record_dependencies,
-                                          fragment.dump());
+                            {"guidance", owner_guidance},
+                            {"usageFormats", owner_usage_formats}};
+        if (session)
+            session->store_localization_record(owner, snapshot.normalized_json, record_dependencies,
+                                               fragment.dump());
         merge_projection(fragment);
         projected_messages = &messages;
         projected_usages = &usages;
         projected_presentations = &presentations;
         projected_guidance = &guidance;
+        projected_usage_formats = &usage_formats;
     }
     const auto& settings = project.at("settings").at("titleScreen");
     for (const auto* name : {"subtitle", "startLabel"}) {
@@ -854,7 +892,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     // The read-only identity resolver must also expose unsynced occurrences.
     // Those use deterministic ephemeral IDs until an explicit sync commits
     // their tracking, without manufacturing an on-disk Message identity.
-    for (const auto& source : native_project_localization_sources(session, validated_preparation)) {
+    for (const auto& source : session
+             ? native_project_localization_sources(*session, validated_preparation)
+             : native_working_localization_sources(project)) {
         for (const auto& occurrence : source.occurrences) {
             if (occurrence.kind == "named")
                 continue;
@@ -961,7 +1001,61 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         output.push_back(view);
     }
     Json response{{"ok", true}, {"locale", locale}, {"messages", std::move(output)}};
+    if (request.value("allowSourceLocale", false))
+        response["usageFormats"] = std::move(usage_formats);
     if (!status.empty())
         response["statusFilter"] = status;
     return response;
+}
+
+Json native_project_localization_view(const Json& request, ProjectSession& session,
+                                      bool validated_preparation)
+{
+    const auto cached = validated_preparation
+                            ? session.validated_snapshot_for_preparation()
+                            : std::optional<RoomSessionSnapshot>{};
+    if (validated_preparation && !cached)
+        return failure("Localization preparation requires a validated source snapshot.");
+    const auto verified = cached ? *cached : session.validate_project();
+    if (!verified.valid) {
+        std::string reason = "Native localization view requires a valid disk Project.";
+        for (const auto& diagnostic : verified.diagnostics) {
+            if (diagnostic.severity != "error")
+                continue;
+            reason += " " + diagnostic.code + ": " + diagnostic.path + " " + diagnostic.message;
+            if (reason.size() > 950)
+                break;
+        }
+        return failure(reason);
+    }
+    const auto prepared = session.prepare_working(session.snapshot().working_revision);
+    if (!prepared.accepted)
+        return failure(prepared.error);
+    return project_localization_view(request, Json::parse(prepared.project_json),
+                                     session.validated_disk_record_snapshots(), &session,
+                                     validated_preparation);
+}
+
+Json native_working_localization_view(const Json& project)
+{
+    std::map<std::string, RoomSessionSnapshot> records;
+    for (const auto& [family, collection] : project.items()) {
+        if (family == "traits" || family == "editor" || family == "typography") {
+            RoomSessionSnapshot snapshot;
+            snapshot.valid = true;
+            snapshot.normalized_json = collection.dump();
+            records.emplace(family, std::move(snapshot));
+        } else if (collection.is_object()) {
+            for (const auto& [id, record] : collection.items())
+                if (record.is_object() && record.contains("data") && record.contains("id")) {
+                    RoomSessionSnapshot snapshot;
+                    snapshot.valid = true;
+                    snapshot.normalized_json = record.dump();
+                    records.emplace(family + "/" + id, std::move(snapshot));
+                }
+        }
+    }
+    return project_localization_view(
+        {{"locale", project.at("localization").at("sourceLocale")}, {"allowSourceLocale", true}},
+        project, records, nullptr, false);
 }

@@ -4,6 +4,7 @@
 #include "noveltea/core/asset_telemetry.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/devtools_debug_report.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #include "noveltea/devtools_console.hpp"
@@ -11,6 +12,12 @@
 #include "noveltea/engine.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render_diagnostics.hpp"
+#include "noveltea/render/quad_batch.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/render/stage_surface_pass.hpp"
+#include "noveltea/render/editor_gizmo.hpp"
+#endif
 
 #include <cstdint>
 #include <span>
@@ -20,8 +27,53 @@
 
 namespace noveltea {
 
+namespace core::editor {
+struct StageTransformDeltaRequest;
+struct FocusedPreviewSampleTimeRequest;
+struct FocusedControllerRequest;
+struct FocusedEditorManifestProjection;
+struct TypedEditorStagePreviewDocument;
+} // namespace core::editor
+
 class RuntimePreviewController;
 class Renderer;
+struct RealizedStageFrame;
+struct RealizedStageOutput;
+
+// Borrowed owner-thread view. The frame must not be retained across ticks or
+// focused document replacement.
+struct FocusedStageToolingView {
+    const RealizedStageFrame* frame;
+    std::uint64_t generation;
+    std::string project_instance_id;
+    std::string record_id;
+    std::string revision;
+    // Only the standalone Composition presenter may grant this edit scope.
+    std::optional<core::CompositionId> composition_owner;
+};
+
+struct FocusedStageToolingSample {
+    std::uint64_t generation;
+    std::string project_instance_id;
+    std::string record_id;
+    core::StageTransformSamples transforms;
+    // Workspace lenses follow authored addresses, not generation-local occurrences.
+    std::map<core::StageNodeKey, core::StageViewOverride> views;
+    core::StageBoundsSamples bounds;
+    bool composition_adapter = false;
+};
+using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+struct EditorWorldOverlayFrame {
+    std::vector<EditorWorldOverlayOutput> outputs;
+    std::vector<EditorGizmoDraw> gizmos;
+    // Per-output 2D overlays (keyed by RealizedStageFrame::outputs index) for
+    // outputs overlapped by a later non-surface output, drawn in output order.
+    std::vector<std::pair<std::size_t, QuadBatch>> overlapped_2d_overlays;
+};
+using FocusedStageWorldOverlayDraw =
+    std::function<EditorWorldOverlayFrame(const RealizedStageFrame&)>;
+#endif
 
 enum class RmlUiRasterSnapMode : std::uint8_t {
     None,
@@ -44,6 +96,27 @@ struct ToolingScreenshotOptions {
     int png_compression_level = 6;
 };
 
+enum class ToolingCaptureState : std::uint8_t {
+    Pending,
+    Completed,
+    Failed,
+    Canceled,
+};
+
+struct ToolingCaptureResult {
+    std::uint64_t request_id = 0;
+    ToolingCaptureState state = ToolingCaptureState::Failed;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::string png_bytes;
+    core::Diagnostics diagnostics;
+};
+
+struct ToolingRendererIdentity {
+    std::string backend;
+    RendererDeviceDiagnostics device;
+};
+
 namespace assets {
 class AssetManager;
 }
@@ -60,6 +133,8 @@ struct EngineToolingConfig {
     bool rmlui_base_direct_compat = false;
     RmlUiRasterSnapMode rmlui_raster_snap = RmlUiRasterSnapMode::All;
     bool show_fps_counter = false;
+    bool static_focused_preview = false;
+    std::uint64_t static_sample_time_ms = 0;
 };
 
 // Owner-thread, non-additive Diagnostic stage durations for one completed Engine tick.
@@ -82,6 +157,18 @@ public:
                                          const EngineToolingConfig& tooling_config = {});
     [[nodiscard]] static bool request_screenshot(Engine& engine, std::string path,
                                                  ToolingScreenshotOptions options = {});
+    // One owner-thread memory capture at a time. Terminal results are consumed
+    // by polling; no destination file is opened by the Engine.
+    [[nodiscard]] static std::optional<std::uint64_t>
+    request_memory_capture(Engine& engine, ToolingScreenshotOptions options = {});
+    [[nodiscard]] static ToolingCaptureResult poll_memory_capture(Engine& engine,
+                                                                  std::uint64_t request_id);
+    static void cancel_memory_capture(Engine& engine, std::uint64_t request_id);
+    [[nodiscard]] static ToolingRendererIdentity renderer_identity(const Engine& engine);
+    [[nodiscard]] static std::string_view static_initialization_failure(const Engine& engine);
+    [[nodiscard]] static bool configure_static_stage_localization(
+        Engine& engine, const core::editor::TypedEditorStagePreviewDocument& document,
+        std::span<const core::editor::FocusedEditorManifestProjection> resources);
     static void set_preview_running(Engine& engine, bool running);
     static void set_show_fps_counter(Engine& engine, bool show);
     static void set_fps_cap(Engine& engine, uint32_t frames_per_second);
@@ -95,9 +182,86 @@ public:
     [[nodiscard]] static RuntimePreviewController& preview(Engine& engine) noexcept;
     [[nodiscard]] static const RuntimePreviewController& preview(const Engine& engine) noexcept;
     [[nodiscard]] static bool preview_running(const Engine& engine) noexcept;
+    [[nodiscard]] static std::optional<FocusedStageToolingView>
+    focused_stage_view(const Engine& engine);
+    // Read-only Room publication query. Do not grant Stage transform, sample,
+    // or overlay authority to the synthetic Room or its external mounts.
+    [[nodiscard]] static std::optional<FocusedStageToolingView>
+    focused_room_view(const Engine& engine);
+    [[nodiscard]] static std::span<const RealizedStageOutput>
+    focused_room_pick_outputs(const Engine& engine);
+    // The viewport bridge validates overlay IDs and supplies the remaining
+    // disposable transform layer when retiring a released gesture.
+    [[nodiscard]] static bool apply_stage_transform_delta(
+        Engine& engine, const core::editor::StageTransformDeltaRequest& request,
+        std::optional<core::StageTransformSamples> remaining_samples = std::nullopt);
+    [[nodiscard]] static bool
+    set_focused_controller_mode(Engine& engine,
+                                const core::editor::FocusedControllerRequest& request);
+    static void reset_focused_controller_preview(Engine& engine);
+    [[nodiscard]] static bool
+    set_focused_preview_sample_time(Engine& engine,
+                                    const core::editor::FocusedPreviewSampleTimeRequest& request);
+    [[nodiscard]] static std::optional<Vec2> focused_stage_reference_point(const Engine& engine,
+                                                                           Vec2 normalized_host,
+                                                                           bool captured = false);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] static float focused_stage_reference_per_logical_pixel(const Engine& engine);
+#endif
+    [[nodiscard]] static bool set_focused_stage_samples(Engine& engine, std::uint64_t generation,
+                                                        core::StageTransformSamples samples,
+                                                        core::StageViewOverrides views = {},
+                                                        core::StageBoundsSamples bounds = {});
+    [[nodiscard]] static core::StageViewOverrides
+    focused_stage_workspace_views(const Engine& engine);
+    [[nodiscard]] static bool set_focused_stage_overlay(Engine& engine, std::uint64_t generation,
+                                                        std::string_view lease_id,
+                                                        FocusedStageOverlayDraw draw
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                                                        ,
+                                                        FocusedStageWorldOverlayDraw world = {}
+#endif
+    );
+    static void clear_focused_stage_overlay(Engine& engine) noexcept;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    static bool set_focused_camera_preview(Engine& engine, std::optional<Rect> inset,
+                                           std::optional<Size> raster_extent = std::nullopt);
+    static std::optional<Rect> focused_camera_preview(const Engine& engine);
+    struct CameraPreviewMetrics {
+        Size viewport;
+        Size authored;
+    };
+    static std::optional<CameraPreviewMetrics> focused_camera_preview_metrics(const Engine& engine);
+#endif
+    [[nodiscard]] static const RealizedStageFrame*
+    focused_stage_sampled_frame(const Engine& engine);
+    static void clear_focused_stage_samples(Engine& engine) noexcept;
     // True only when the host explicitly requested quit (Escape/close), not
     // for arbitrary Engine tick or renderer failures. Read-only lifecycle probe.
     [[nodiscard]] static bool host_quit_requested(const Engine& engine) noexcept;
+#if !defined(NDEBUG)
+    // Debug player certification only: queue a desired transform through the
+    // same generation-qualified RuntimeCommandGateway as internal host probes.
+    // No mutation of realized frames, renderer state, or public Lua API.
+    [[nodiscard]] static bool queue_smoke_stage_position(Engine& engine, std::string_view stage,
+                                                         std::string_view root_node, Vec3 position);
+    [[nodiscard]] static bool set_smoke_gameplay_paused(Engine& engine, bool paused);
+    // Read-only witness of actual retained frame leases and ambient epochs.
+    // The caller remembers revision numbers, never renderer-owned pointers.
+    static bool
+    observe_smoke_stage_resources(const Engine& engine, std::uint32_t frame,
+                                  std::vector<core::PresentationSnapshotRevision>& observed);
+    static void arm_smoke_composition_signal_capture(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_composition_signal(Engine& engine);
+    static void arm_smoke_dialogue_advance_capture(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_dialogue_advance(Engine& engine);
+    // Copy committed semantic records before replacing the Session. Replay
+    // through the ordinary runtime input gateway, never through raw events.
+    [[nodiscard]] static bool capture_smoke_controller_recording(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_controller_batches(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_activity_outcomes(Engine& engine);
+    [[nodiscard]] static bool set_smoke_fixed_rate(Engine& engine, unsigned hz);
+#endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;
     [[nodiscard]] static core::Result<devtools::DevtoolsSnapshot, core::Diagnostic>
@@ -129,6 +293,10 @@ public:
     static void set_engine_benchmark_timing(Engine& engine, bool enabled);
     [[nodiscard]] static std::optional<EngineBenchmarkFrameTiming>
     engine_benchmark_frame_timing(const Engine& engine);
+    [[nodiscard]] static std::pair<std::uint32_t, std::uint32_t>
+    spatial_world_rebuild_counts(const Engine& engine) noexcept;
+    [[nodiscard]] static std::pair<std::uint32_t, std::uint32_t>
+    stage_controller_work_counts(const Engine& engine) noexcept;
     [[nodiscard]] static std::optional<std::pair<double, double>>
     ui_benchmark_frame_timing(const Engine& engine);
     [[nodiscard]] static bool load_ui_fixture_context(Engine& engine, std::string id,

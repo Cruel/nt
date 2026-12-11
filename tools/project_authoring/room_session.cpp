@@ -1,4 +1,7 @@
 #include "room_session.hpp"
+#include "diagnostic_location_index.hpp"
+#include "working_diagnostic_locations.hpp"
+#include "working_validation_error.hpp"
 #include "validation_work_instrumentation.hpp"
 #include "property_semantics.hpp"
 #include "character_archetype_semantics.hpp"
@@ -144,6 +147,9 @@ std::optional<std::string_view> inferred_record_kind(std::string_view family)
 {
     static const std::map<std::string_view, std::string_view> kinds{
         {"rooms", "room"},
+        {"stages", "stage"},
+        {"compositions", "composition"},
+        {"motion-tracks", "motion-track"},
         {"maps", "map"},
         {"characters", "character"},
         {"archetypes", "archetype"},
@@ -478,21 +484,37 @@ void apply_patch(Json& value, const RoomPatch& patch)
     }
 }
 
-bool same_diagnostic(const Diagnostic& a, const Diagnostic& b)
-{
-    return a.path == b.path && a.code == b.code && a.message == b.message;
-}
-
 void diagnostic_delta(RoomSessionResult& result, const RoomSessionSnapshot& prior)
 {
-    for (const auto& diagnostic : result.snapshot.diagnostics)
-        if (std::none_of(prior.diagnostics.begin(), prior.diagnostics.end(),
-                         [&](const Diagnostic& old) { return same_diagnostic(old, diagnostic); }))
-            result.diagnostics_added.push_back(diagnostic);
-    for (const auto& diagnostic : prior.diagnostics)
-        if (std::none_of(result.snapshot.diagnostics.begin(), result.snapshot.diagnostics.end(),
-                         [&](const Diagnostic& now) { return same_diagnostic(now, diagnostic); }))
-            result.diagnostics_removed.push_back(diagnostic);
+    const auto& next = result.snapshot.diagnostics;
+    if (prior.diagnostics == next)
+        return;
+    // Exact multiset differences, retaining the publication order of each
+    // side. The previous nested identity scans were quadratic and ignored
+    // severity and physical provenance changes.
+    const auto key = [](const Diagnostic& issue) {
+        return std::tuple{std::string_view(issue.path),
+                          std::string_view(issue.code),
+                          std::string_view(issue.message),
+                          std::string_view(issue.severity),
+                          std::string_view(issue.source_path),
+                          issue.line,
+                          issue.column};
+    };
+    const auto difference = [&](const auto& from, const auto& against, auto& output) {
+        std::map<decltype(key(Diagnostic{})), std::size_t> counts;
+        for (const auto& issue : against)
+            ++counts[key(issue)];
+        for (const auto& issue : from) {
+            const auto found = counts.find(key(issue));
+            if (found != counts.end() && found->second)
+                --found->second;
+            else
+                output.push_back(issue);
+        }
+    };
+    difference(next, prior.diagnostics, result.diagnostics_added);
+    difference(prior.diagnostics, next, result.diagnostics_removed);
 }
 
 std::string pointer_token(std::string_view token)
@@ -559,6 +581,53 @@ std::optional<Json> at_pointer(const Json& value, std::string_view pointer)
             jsoncons::jsonpointer::get(value, jsoncons::jsonpointer::json_pointer(pointer)));
     } catch (...) {
         return std::nullopt;
+    }
+}
+
+// Spatial authoring uses compact, statically typed source references. Only
+// collapse an exact wrapper of the expected family; malformed references must
+// remain visible to validation rather than be silently repaired.
+void compact_spatial_reference(Json& value, std::string_view family)
+{
+    if (!value.is_object() || value.size() != 1 || !value.contains("$ref"))
+        return;
+    const auto& ref = value.at("$ref");
+    if (ref.is_object() && ref.size() == 2 && ref.contains("collection") &&
+        ref.at("collection") == family && ref.contains("id") && ref.at("id").is_string()) {
+        const auto id = ref.at("id").as<std::string>();
+        value = id;
+    }
+}
+
+void compact_spatial_fields(Json& value, std::string_view field, bool room_mount)
+{
+    // The inline definition is a Stage source tree, not mount metadata.
+    if (room_mount && field == "inline")
+        room_mount = false;
+    // Composition values are polymorphic, even when an input or payload field
+    // happens to have the same name as a statically typed spatial reference.
+    if (!room_mount &&
+        (field == "inputs" || field == "signals" || field == "signal" || field == "bindings"))
+        return;
+    if (room_mount) {
+        if (field == "stage")
+            compact_spatial_reference(value, "stages");
+    } else {
+        static const std::map<std::string_view, std::string_view> references{
+            {"composition", "compositions"}, {"image", "assets"},       {"animation", "animations"},
+            {"texture", "assets"},           {"alphaMask", "assets"},   {"mask", "assets"},
+            {"layout", "layouts"},           {"room", "rooms"},         {"character", "characters"},
+            {"track", "motion-tracks"},      {"material", "materials"}, {"source", "assets"},
+        };
+        if (const auto target = references.find(field); target != references.end())
+            compact_spatial_reference(value, target->second);
+    }
+    if (value.is_array()) {
+        for (auto& item : value.array_range())
+            compact_spatial_fields(item, {}, room_mount);
+    } else if (value.is_object() && !value.contains("$ref")) {
+        for (auto& item : value.object_range())
+            compact_spatial_fields(item.value(), item.key(), room_mount);
     }
 }
 
@@ -904,6 +973,9 @@ const std::map<std::string, std::string>& record_contracts()
         {"maps", "MapsRecord"},
         {"materials", "MaterialsRecord"},
         {"rooms", "RoomsRecord"},
+        {"stages", "StagesRecord"},
+        {"compositions", "CompositionsRecord"},
+        {"motion-tracks", "MotionTracksRecord"},
         {"scenes", "ScenesRecord"},
         {"scripts", "ScriptsRecord"},
         {"tests", "TestsRecord"},
@@ -915,8 +987,9 @@ const std::map<std::string, std::string>& record_contracts()
 bool tracked_fragment(std::string_view name)
 {
     static const std::set<std::string> fixed{
-        "project.yaml",       "traits.yaml",           "editor.yaml",        "i18n/project.yaml",
-        "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml"};
+        "typography.yaml",       "project.yaml",       "traits.yaml",
+        "editor.yaml",           "i18n/project.yaml",  "i18n/messages.yaml",
+        "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml"};
     if (fixed.contains(std::string(name)))
         return true;
     for (const auto prefix :
@@ -965,7 +1038,7 @@ std::optional<LocalizationPatchTarget> localization_patch_target(std::string_vie
             end == std::string_view::npos ? "/" : std::string(suffix.substr(end))};
     }
     if (field == "sourceLocale" || field == "sourceLocaleLock" || field == "defaultLocale" ||
-        field == "locales")
+        field == "locales" || field == "audioLocales")
         return LocalizationPatchTarget{"i18n/project.yaml", "/" + std::string(tail)};
     return std::nullopt;
 }
@@ -976,9 +1049,10 @@ std::optional<std::vector<ProjectFile>> inventory_project(const std::filesystem:
                                                           bool repairable_records = false)
 {
     static const std::set<std::string> collections{
-        "animations",   "archetypes", "assets",    "characters", "dialogues", "interactables",
-        "interactions", "layouts",    "maps",      "materials",  "rooms",     "scenes",
-        "scripts",      "tests",      "variables", "verbs"};
+        "animations",    "archetypes",   "assets",       "characters",   "dialogues",
+        "interactables", "interactions", "layouts",      "maps",         "materials",
+        "rooms",         "scenes",       "scripts",      "tests",        "variables",
+        "verbs",         "stages",       "compositions", "motion-tracks"};
     static const std::set<std::string> retired{
         "project.json",       "traits.json",           "editor.json",        "i18n/project.json",
         "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json", "i18n/orphans.json"};
@@ -1100,7 +1174,7 @@ std::optional<std::vector<ProjectFile>> inventory_project(const std::filesystem:
                     // A malformed sibling must reject full Project admission,
                     // but a CLI scoped read can still open its own valid
                     // record. Never throw across the macOS ScriptC boundary.
-                    error = "Invalid record YAML: " + relative;
+                    error = "Invalid record YAML: " + relative + ": " + decoded.error;
                     return std::nullopt;
                 }
                 const auto value = Json::parse(decoded.source_json);
@@ -1144,7 +1218,7 @@ std::optional<std::vector<ProjectFile>> inventory_project(const std::filesystem:
                         continue;
                     }
                     if (!decoded.accepted) {
-                        error = "Invalid Layout metadata YAML: " + relative;
+                        error = "Invalid record YAML: " + relative + ": " + decoded.error;
                         return std::nullopt;
                     }
                     const auto layout = Json::parse(decoded.source_json);
@@ -1320,6 +1394,10 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
         // must never persist the editor-only representation as source YAML.
         if (value.contains("data") && value.at("data").is_object()) {
             auto& data = value.at("data");
+            if (family == "rooms" && data.contains("stages"))
+                compact_spatial_fields(data.at("stages"), {}, true);
+            else if ((family == "stages" || family == "compositions") && data.contains("nodes"))
+                compact_spatial_fields(data.at("nodes"), {}, false);
             if (family == "layouts") {
                 for (const char* channel : {"rml", "rcss", "lua"}) {
                     if (!data.contains(channel) || !data.at(channel).is_object())
@@ -1344,6 +1422,15 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
                 }
             } else if (data.contains("kind") && family != "assets") {
                 data.erase("kind");
+                if (family == "rooms") {
+                    // The equality proof below rejects any non-default
+                    // compatibility data removed from an effective record.
+                    for (const auto* field :
+                         {"background", "presentationSpace", "anchors", "overlays", "cast",
+                          "interactables", "fallbackInteractablePlacementId", "props",
+                          "environments", "placements", "hotspots"})
+                        data.erase(field);
+                }
                 converted_effective_record = true;
             }
         }
@@ -1485,6 +1572,38 @@ RoomSession::open_traits_source(const std::filesystem::path& project_root, std::
         error = exception.what();
         return nullptr;
     }
+}
+
+std::unique_ptr<RoomSession>
+RoomSession::open_typography_source(const std::filesystem::path& project_root, std::string& error)
+{
+    try {
+        const auto path = project_root / "typography.yaml";
+        auto bytes = admitted_bytes(path);
+        const auto opened = admitted_yaml(path, bytes);
+        if (!opened.accepted)
+            throw std::runtime_error("Invalid Typography YAML: " + opened.error);
+        auto result = std::unique_ptr<RoomSession>(
+            new RoomSession(path, "", std::move(bytes), opened.source_json));
+        result->is_typography_ = true;
+        result->validation_contract_ = "WorkspaceTypography";
+        error.clear();
+        return result;
+    } catch (const std::exception& exception) {
+        error = exception.what();
+        return nullptr;
+    }
+}
+
+std::unique_ptr<RoomSession>
+RoomSession::stage_new_typography_source(const std::filesystem::path& project_root)
+{
+    auto result = std::unique_ptr<RoomSession>(
+        new RoomSession(project_root / "typography.yaml", "", "", "{}"));
+    result->disk_revision_ = "absent";
+    result->is_typography_ = true;
+    result->validation_contract_ = "WorkspaceTypography";
+    return result;
 }
 
 std::unique_ptr<RoomSession>
@@ -1710,12 +1829,170 @@ std::unique_ptr<ProjectSession> ProjectSession::open_impl(const std::filesystem:
                     effective.at("sourceLocaleLock").as<std::string>();
         }
         error.clear();
-        project->initialize_cache_lease();
+        // The editor (including focused render preparation) imports saved
+        // evidence read-only. Only the saved CLI owners elect a ledger writer.
+        project->clean_cache_write_allowed_ = !repairable_records;
+        if (project->clean_cache_write_allowed_)
+            project->initialize_cache_lease();
         return project;
     } catch (const std::exception& e) {
         error = e.what();
         return nullptr;
     }
+}
+
+std::unique_ptr<ProjectSession> ProjectSession::fork_working_validation()
+{
+    auto authority = source_authority_->fork_for_validation();
+    if (!authority)
+        return nullptr;
+    // Do not copy deferred hydration closures: they capture the live owner.
+    // A fork can rebuild their optional evidence without acquiring a lease.
+    auto fork = std::unique_ptr<ProjectSession>(
+        new ProjectSession(source_->clone(), std::move(authority), root_, traits_baseline_json_));
+    fork->clean_cache_write_allowed_ = false;
+    fork->yaml_decode_cache_ = std::make_shared<YamlDecodeCache>();
+    for (const auto& [owner, record] : records_)
+        fork->records_.emplace(owner, record->clone());
+    for (const auto& [owner, record] : deleted_records_)
+        fork->deleted_records_.emplace(owner, record->clone());
+    for (const auto& [owner, record] : validation_records_)
+        fork->validation_records_.emplace(owner, record->clone());
+    fork->editor_source_observation_ = editor_source_observation_;
+    fork->traits_baseline_json_ = traits_baseline_json_;
+    fork->validation_source_revisions_ = validation_source_revisions_;
+    fork->validation_pending_source_revisions_ = validation_pending_source_revisions_;
+    fork->validation_pending_asset_owners_ = validation_pending_asset_owners_;
+    fork->validation_pending_uncertain_ = validation_pending_uncertain_;
+    fork->validation_shader_overlays_ = validation_shader_overlays_;
+    fork->validation_text_source_overlays_ = validation_text_source_overlays_;
+    fork->validation_source_errors_ = validation_source_errors_;
+    fork->validation_source_paths_ = validation_source_paths_;
+    fork->validation_snapshot_ = validation_snapshot_;
+    fork->validation_generation_ = validation_generation_;
+    fork->validation_work_ = validation_work_;
+    fork->validation_contributions_ = validation_contributions_;
+    fork->validation_global_contribution_ = validation_global_contribution_;
+    fork->validation_source_locations_ = validation_source_locations_;
+    fork->validation_normalized_records_ = validation_normalized_records_;
+    fork->validation_reference_consumers_ = validation_reference_consumers_;
+    fork->validation_invalidated_owners_ = validation_invalidated_owners_;
+    fork->complete_project_pending_owners_ = complete_project_pending_owners_;
+    fork->validation_spatial_contributions_ = validation_spatial_contributions_;
+    fork->validation_spatial_cursor_settings_ = validation_spatial_cursor_settings_;
+    fork->shader_overlays_ = shader_overlays_;
+    fork->text_source_overlays_ = text_source_overlays_;
+    fork->text_overlay_disk_revisions_ = text_overlay_disk_revisions_;
+    fork->inline_text_sources_ = inline_text_sources_;
+    fork->inline_source_diagnostic_paths_ = inline_source_diagnostic_paths_;
+    fork->text_source_paths_ = text_source_paths_;
+    fork->text_disk_revisions_ = text_disk_revisions_;
+    fork->text_source_owners_ = text_source_owners_;
+    fork->asset_text_consumers_ = asset_text_consumers_;
+    fork->indexed_text_sources_ = indexed_text_sources_;
+    fork->graph_text_owner_inputs_ = graph_text_owner_inputs_;
+    fork->graph_pending_text_paths_ = graph_pending_text_paths_;
+    fork->graph_pending_source_revisions_ = graph_pending_source_revisions_;
+    fork->graph_pending_asset_owners_ = graph_pending_asset_owners_;
+    fork->indexed_asset_sources_ = indexed_asset_sources_;
+    fork->layout_declared_scripts_ = layout_declared_scripts_;
+    fork->text_analysis_cache_ = text_analysis_cache_;
+    fork->localization_inline_analysis_cache_ = localization_inline_analysis_cache_;
+    fork->localization_record_cache_ = localization_record_cache_;
+    fork->localization_record_cache_hits_ = localization_record_cache_hits_;
+    fork->localization_source_paths_cache_ = localization_source_paths_cache_;
+    fork->localization_source_path_cache_hits_ = localization_source_path_cache_hits_;
+    fork->material_compiler_results_ = material_compiler_results_;
+    fork->working_revision_ = working_revision_;
+    fork->interaction_resolver_cache_ = interaction_resolver_cache_;
+    fork->interaction_resolver_revision_ = interaction_resolver_revision_;
+    fork->interaction_resolver_owner_count_ = interaction_resolver_owner_count_;
+    fork->interaction_sources_ = interaction_sources_;
+    fork->test_sources_ = test_sources_;
+    fork->interaction_resolver_sources_ = interaction_resolver_sources_;
+    fork->localization_cache_ = localization_cache_;
+    fork->localization_structured_sources_ = localization_structured_sources_;
+    fork->localization_source_lock_ = localization_source_lock_;
+    if (pending_clean_hydration_) {
+        fork->validation_snapshot_.reset();
+        fork->validation_source_revisions_.clear();
+        fork->validation_records_.clear();
+        fork->validation_contributions_.clear();
+        fork->validation_normalized_records_.clear();
+        fork->validation_reference_consumers_.clear();
+        fork->validation_global_contribution_.reset();
+        fork->validation_spatial_contributions_.clear();
+    }
+    if (!source_authority_->fence(false))
+        return nullptr;
+    return fork;
+}
+
+bool ProjectSession::adopt_working_validation(ProjectSession& fork)
+{
+    // The detached result is never publication authority. Both observers
+    // must still prove the original generation and the working revision.
+    if (fork.root_ != root_ || fork.working_revision_ != working_revision_ ||
+        !fork.source_authority_->fence(false) || !source_authority_->fence(false) ||
+        source_authority_->watch_epoch() != fork.source_authority_->watch_epoch() ||
+        source_authority_->revision_generation() != fork.source_authority_->revision_generation() ||
+        source_authority_->scoped_revisions() != fork.source_authority_->scoped_revisions())
+        return false;
+    pending_clean_hydration_ = {};
+    pending_clean_resident_json_.clear();
+    validation_records_ = std::move(fork.validation_records_);
+    validation_source_revisions_ = std::move(fork.validation_source_revisions_);
+    validation_pending_source_revisions_ = std::move(fork.validation_pending_source_revisions_);
+    validation_pending_asset_owners_ = std::move(fork.validation_pending_asset_owners_);
+    validation_pending_uncertain_ = std::move(fork.validation_pending_uncertain_);
+    validation_shader_overlays_ = std::move(fork.validation_shader_overlays_);
+    validation_text_source_overlays_ = std::move(fork.validation_text_source_overlays_);
+    validation_source_errors_ = std::move(fork.validation_source_errors_);
+    validation_source_paths_ = std::move(fork.validation_source_paths_);
+    validation_snapshot_ = std::move(fork.validation_snapshot_);
+    validation_generation_ = std::move(fork.validation_generation_);
+    validation_work_ = std::move(fork.validation_work_);
+    validation_contributions_ = std::move(fork.validation_contributions_);
+    validation_global_contribution_ = std::move(fork.validation_global_contribution_);
+    validation_source_locations_ = std::move(fork.validation_source_locations_);
+    validation_normalized_records_ = std::move(fork.validation_normalized_records_);
+    validation_reference_consumers_ = std::move(fork.validation_reference_consumers_);
+    validation_invalidated_owners_ = std::move(fork.validation_invalidated_owners_);
+    complete_project_pending_owners_ = std::move(fork.complete_project_pending_owners_);
+    validation_spatial_contributions_ = std::move(fork.validation_spatial_contributions_);
+    validation_spatial_cursor_settings_ = std::move(fork.validation_spatial_cursor_settings_);
+    localization_cache_ = std::move(fork.localization_cache_);
+    localization_structured_sources_ = std::move(fork.localization_structured_sources_);
+    text_analysis_cache_ = std::move(fork.text_analysis_cache_);
+    localization_inline_analysis_cache_ = std::move(fork.localization_inline_analysis_cache_);
+    localization_record_cache_ = std::move(fork.localization_record_cache_);
+    localization_record_cache_hits_ = std::move(fork.localization_record_cache_hits_);
+    localization_source_paths_cache_ = std::move(fork.localization_source_paths_cache_);
+    localization_source_path_cache_hits_ = std::move(fork.localization_source_path_cache_hits_);
+    interaction_resolver_cache_ = std::move(fork.interaction_resolver_cache_);
+    interaction_resolver_revision_ = std::move(fork.interaction_resolver_revision_);
+    interaction_resolver_owner_count_ = std::move(fork.interaction_resolver_owner_count_);
+    interaction_sources_ = std::move(fork.interaction_sources_);
+    test_sources_ = std::move(fork.test_sources_);
+    interaction_resolver_sources_ = std::move(fork.interaction_resolver_sources_);
+    inline_text_sources_ = std::move(fork.inline_text_sources_);
+    inline_source_diagnostic_paths_ = std::move(fork.inline_source_diagnostic_paths_);
+    text_source_paths_ = std::move(fork.text_source_paths_);
+    text_disk_revisions_ = std::move(fork.text_disk_revisions_);
+    text_source_owners_ = std::move(fork.text_source_owners_);
+    asset_text_consumers_ = std::move(fork.asset_text_consumers_);
+    indexed_text_sources_ = std::move(fork.indexed_text_sources_);
+    graph_text_owner_inputs_ = std::move(fork.graph_text_owner_inputs_);
+    graph_pending_text_paths_.merge(fork.graph_pending_text_paths_);
+    graph_pending_source_revisions_.merge(fork.graph_pending_source_revisions_);
+    graph_pending_asset_owners_.merge(fork.graph_pending_asset_owners_);
+    traits_baseline_json_ = std::move(fork.traits_baseline_json_);
+    localization_source_lock_ = std::move(fork.localization_source_lock_);
+    indexed_asset_sources_ = std::move(fork.indexed_asset_sources_);
+    layout_declared_scripts_ = std::move(fork.layout_declared_scripts_);
+    // Assembly and graph caches are independently owned by the live session.
+    // Their next read consumes the same pending validation owner changes.
+    return true;
 }
 
 RoomSessionSnapshot ProjectSession::validate_working_project()
@@ -1730,6 +2007,357 @@ RoomSessionSnapshot ProjectSession::validate_working_project()
 #else
     return validate_project();
 #endif
+}
+
+bool RoomSession::has_working_source_changes() const
+{
+    return disk_revision_ == "absent" ||
+           (disk_json_ != working_json_ && Json::parse(disk_json_) != Json::parse(working_json_));
+}
+
+const YamlSourceResult& RoomSession::working_yaml_source() const
+{
+    if (working_yaml_cache_ && working_yaml_cache_->disk_revision == disk_revision_ &&
+        working_yaml_cache_->working_json == working_json_ &&
+        working_yaml_cache_->patches == unsaved_patches_)
+        return working_yaml_cache_->result;
+    YamlSourceResult edited;
+    if (disk_revision_ == "absent")
+        edited = open_yaml_source(working_json_);
+    else if (working_json_ == disk_json_)
+        edited = open_yaml_source(disk_source_);
+    else {
+        const auto disk = Json::parse(disk_json_);
+        const auto working = Json::parse(working_json_);
+        std::vector<YamlValueEdit> edits;
+        source_diff(&disk, &working, "", unsaved_patches_, edits);
+        edited = edit_yaml_source(disk_source_, edits);
+        if (edited.accepted && Json::parse(edited.source_json) != working)
+            edited.accepted = false;
+    }
+    working_yaml_cache_ = std::make_shared<const WorkingYamlCache>(
+        WorkingYamlCache{disk_revision_, working_json_, unsaved_patches_, std::move(edited)});
+    return working_yaml_cache_->result;
+}
+
+std::string ProjectSession::working_validation_projection(std::uint64_t expected_revision)
+{
+    working_validation_admission_.reset();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Stale working validation projection revision.");
+    const auto validated = validate_working_project();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Working validation projection revision advanced.");
+    Json project = Json::null();
+    std::map<std::string, std::string> revisions, overlays;
+    std::set<std::string> deletions;
+    bool entrypoint = false;
+    if (!validated.normalized_json.empty()) {
+        const auto manifest = Json::parse(validated.normalized_json);
+        entrypoint = manifest.contains("entrypoint") && !manifest.at("entrypoint").is_null();
+    }
+    if (validated.valid) {
+        const auto prepared = prepare_complete_working(expected_revision, {}, true, true);
+        if (!prepared.accepted) {
+            if (prepared.source_conflict)
+                throw WorkingValidationSourceConflict(prepared.error);
+            throw std::runtime_error(prepared.error);
+        }
+        project = Json::parse(prepared.complete_project_json);
+        entrypoint = project.contains("entrypoint") && !project.at("entrypoint").is_null();
+        const auto exact = working_validation_exact_revisions();
+        if (!exact)
+            throw WorkingValidationSourceConflict("Working validation source proof unavailable.");
+        revisions = *exact;
+        const auto add_yaml = [&](const RoomSession& record) {
+            if (!record.has_working_source_changes()) {
+                record.working_yaml_cache_.reset();
+                return;
+            }
+            const auto relative = record.path_.lexically_relative(root_).generic_string();
+            const auto& edited = record.working_yaml_source();
+            if (!edited.accepted)
+                throw std::runtime_error("Cannot project working YAML source: " + relative);
+            overlays.insert_or_assign(relative, edited.source);
+        };
+        add_yaml(*source_);
+        for (const auto& [owner, record] : records_)
+            if (!deleted_records_.contains(owner))
+                add_yaml(*record);
+        for (const auto& [owner, record] : deleted_records_) {
+            deletions.insert(record->path_.lexically_relative(root_).generic_string());
+            if (owner.starts_with("layouts/"))
+                for (const auto* extension : {"rml", "rcss", "lua"})
+                    deletions.insert("records/" + owner + "/layout." + extension);
+        }
+        for (const auto& [path, bytes] : staged_layout_text_sources())
+            overlays.insert_or_assign(path, bytes);
+        for (const auto& [path, bytes] : text_source_overlays_)
+            overlays.insert_or_assign(path, bytes);
+        for (const auto& [path, bytes] : shader_overlays_)
+            overlays.insert_or_assign(path, bytes);
+        for (const auto& path : deletions)
+            revisions.insert_or_assign(path, "absent");
+        for (const auto& [path, bytes] : overlays)
+            revisions.insert_or_assign(path, exact_source_revision(bytes));
+        if (!fence_observed_sources()) {
+            const auto observed = observe_sources();
+            if (!observed.authoritative || working_validation_exact_revisions() != exact)
+                throw WorkingValidationSourceConflict(
+                    "Working validation sources changed during projection.");
+        }
+        if (expected_revision != working_revision_)
+            throw WorkingValidationSourceConflict(
+                "Working validation sources changed during projection.");
+        working_validation_admission_ =
+            WorkingValidationAdmission{expected_revision,
+                                       *exact,
+                                       {},
+                                       source_watcher_proof_available() ? source_watch_epoch() : 0};
+    }
+    Json domains = Json::object();
+    const auto domain = [&](const char* name, Json data) {
+        Json value = Json::object();
+        value["digest"] = exact_source_revision(data.to_string());
+        value["data"] = std::move(data);
+        domains[name] = std::move(value);
+    };
+    domain("completeProject", std::move(project));
+    Json source_revisions = Json::object(), source_overlays = Json::object(),
+         removed = Json::array();
+    for (const auto& [path, revision] : revisions)
+        source_revisions[path] = revision;
+    for (const auto& [path, bytes] : overlays)
+        source_overlays[path] = bytes;
+    for (const auto& path : deletions)
+        removed.push_back(path);
+    domain("sourceRevisions", std::move(source_revisions));
+    domain("overlays", std::move(source_overlays));
+    domain("deletions", std::move(removed));
+    Json result = Json::object();
+    result["workingRevision"] = expected_revision;
+    result["semanticValid"] = validated.valid;
+    result["entrypointConfigured"] = entrypoint;
+    result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
+    const auto projection_id = exact_source_revision(domains.to_string());
+    result["projectionId"] = projection_id;
+    if (working_validation_admission_)
+        working_validation_admission_->projection_id = projection_id;
+    result["domains"] = std::move(domains);
+    return result.to_string();
+}
+
+std::vector<Diagnostic>
+ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
+                                           std::string_view projection_id,
+                                           std::vector<Diagnostic> diagnostics)
+{
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Stale working diagnostic revision.");
+    if (!working_validation_admission_ ||
+        working_validation_admission_->revision != expected_revision ||
+        working_validation_admission_->projection_id != projection_id)
+        throw std::runtime_error("Working diagnostics require an admitted validation projection.");
+    const auto check_admission = [&] {
+        const auto epoch = working_validation_admission_->watch_epoch;
+        const bool fenced = fence_observed_sources();
+        // A watcher that saw an intervening relevant write cannot prove that
+        // the detached worker read the original bytes, even if the write was
+        // subsequently undone (ABA). Let the caller readmit and retry.
+        if (epoch != 0 &&
+            (!fenced || !source_watcher_proof_available() || source_watch_epoch() != epoch))
+            throw WorkingValidationSourceConflict(
+                "Working validation sources changed before publication.");
+        if (!fenced) {
+            const auto observed = observe_sources();
+            if (!observed.authoritative)
+                throw WorkingValidationSourceConflict(
+                    "Working diagnostic source proof unavailable.");
+        }
+        const auto current = working_validation_exact_revisions();
+        if (!current || *current != working_validation_admission_->saved_revisions)
+            throw WorkingValidationSourceConflict(
+                "Working validation sources changed before publication.");
+    };
+    check_admission();
+    const auto before = verified_source_revisions();
+    if (!before)
+        throw WorkingValidationSourceConflict("Working diagnostic source proof unavailable.");
+    resolve_working_diagnostic_locations(diagnostics, *before, false);
+    check_admission();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Working diagnostic revision advanced.");
+    return diagnostics;
+}
+
+void locate_working_diagnostic_sources(std::vector<Diagnostic>& diagnostics,
+                                       const WorkingDiagnosticSources& sources,
+                                       bool only_unlocated_working)
+{
+    std::map<std::string, DiagnosticLocationIndex, std::less<>> yaml;
+    for (auto& issue : diagnostics) {
+        if (only_unlocated_working && (issue.line || issue.column))
+            continue;
+        std::string relative = issue.source_path;
+        if (relative.starts_with("project:/"))
+            relative.erase(0, 9);
+        const auto physical = issue.path.starts_with("project:/") ? issue.path.substr(9)
+                              : issue.path.starts_with('/')       ? issue.path.substr(1)
+                                                                  : issue.path;
+        if (relative.empty() && sources.known(physical))
+            relative = physical;
+        std::string owner, local = issue.path;
+        if (issue.path.starts_with('/')) {
+            const auto split = issue.path.find('/', 1);
+            const auto family = issue.path.substr(1, split - 1);
+            if (record_contracts().contains(family) && split != std::string::npos) {
+                const auto end = issue.path.find('/', split + 1);
+                const auto id = issue.path.substr(split + 1, end - split - 1);
+                if (is_id(id)) {
+                    owner = family + "/" + id;
+                    local = end == std::string::npos ? "" : issue.path.substr(end);
+                    if (relative.empty())
+                        relative = family == "layouts" ? "records/" + owner + "/layout.yaml"
+                                                       : "records/" + owner + ".yaml";
+                }
+            } else if (family == "editor" || family == "traits" || family == "typography") {
+                owner = family;
+                local = split == std::string::npos ? "" : issue.path.substr(split);
+                if (relative.empty())
+                    relative = family + ".yaml";
+            } else if (family == "localization") {
+                local = split == std::string::npos ? "" : issue.path.substr(split);
+                std::string fragment = "i18n/project.yaml";
+                for (const auto& [prefix, directory] :
+                     {std::pair{"/translations/", "i18n/locales/"},
+                      std::pair{"/assets/", "i18n/assets/"}}) {
+                    if (!local.starts_with(prefix))
+                        continue;
+                    const auto begin = std::string_view(prefix).size();
+                    const auto end = local.find('/', begin);
+                    const auto locale = local.substr(begin, end - begin);
+                    if (std::all_of(locale.begin(), locale.end(),
+                                    [](unsigned char c) { return std::isalnum(c) || c == '-'; }) &&
+                        !locale.empty()) {
+                        fragment = std::string(directory) + locale + ".yaml";
+                        local = end == std::string::npos ? "" : local.substr(end);
+                    }
+                    break;
+                }
+                if (local.starts_with("/messages/") || local.starts_with("/structuredMessageIds/"))
+                    fragment = "i18n/messages.yaml";
+                for (const auto& [prefix, file] :
+                     {std::pair{"/usageNotes", "i18n/usage-notes.yaml"},
+                      std::pair{"/sourceMessageTracking", "i18n/tracking.yaml"},
+                      std::pair{"/orphanedMessages", "i18n/orphans.yaml"}})
+                    if (local.starts_with(prefix)) {
+                        fragment = file;
+                        local.erase(0, std::string_view(prefix).size());
+                        break;
+                    }
+                owner = fragment;
+                if (relative.empty() || (only_unlocated_working && relative == "i18n/project.yaml"))
+                    relative = fragment;
+            } else if (relative.empty() && family != "compiler" && family != "shaders" &&
+                       family != "") {
+                owner = "project";
+                relative = "project.yaml";
+            }
+        }
+        if (only_unlocated_working && !sources.dirty(owner, relative))
+            continue;
+        // Inline source diagnostics already carry semantic owner pointers;
+        // their virtual path is never a navigable physical file.
+        if (relative.starts_with("inline/")) {
+            issue.source_path.clear();
+            issue.line.reset();
+            issue.column.reset();
+            if (owner.empty())
+                continue;
+            relative = owner.starts_with("layouts/") ? "records/" + owner + "/layout.yaml"
+                                                     : "records/" + owner + ".yaml";
+        }
+        const std::filesystem::path path(relative);
+        if (relative.empty() || path.is_absolute() || path != path.lexically_normal() ||
+            *path.begin() == ".." || relative.starts_with(".noveltea/") ||
+            relative.find_first_of(":\\") != std::string::npos) {
+            issue.source_path.clear();
+            issue.line.reset();
+            issue.column.reset();
+            continue;
+        }
+        issue.source_path = only_unlocated_working ? relative : "project:/" + relative;
+        if (owner.empty() && relative.starts_with("records/layouts/")) {
+            const auto end = relative.find('/', sizeof("records/layouts/") - 1);
+            if (end != std::string::npos)
+                owner = relative.substr(sizeof("records/") - 1, end - sizeof("records/") + 1);
+        }
+        if (sources.deleted(owner, relative)) {
+            issue.line.reset();
+            issue.column.reset();
+            continue;
+        }
+        if (!relative.ends_with(".yaml")) {
+            if (!sources.present(relative)) {
+                issue.line.reset();
+                issue.column.reset();
+            }
+            continue;
+        }
+        // Never reuse coordinates from a previous working or saved revision.
+        issue.line.reset();
+        issue.column.reset();
+        auto found = yaml.find(relative);
+        if (found == yaml.end())
+            found = yaml.try_emplace(relative, sources.yaml(owner, relative),
+                                     DiagnosticLocationPolicy::Working)
+                        .first;
+        if (const auto coordinates = found->second.resolve(local)) {
+            issue.line = coordinates->line;
+            issue.column = coordinates->column;
+        }
+    }
+}
+
+void ProjectSession::resolve_working_diagnostic_locations(
+    std::vector<Diagnostic>& diagnostics, const std::map<std::string, std::string>& before,
+    bool only_unlocated_working)
+{
+    const auto staged_layouts = only_unlocated_working ? std::map<std::string, std::string>{}
+                                                       : staged_layout_text_sources();
+    const auto overlay = [&](const std::string& relative) {
+        return text_source_overlays_.contains(relative) || shader_overlays_.contains(relative) ||
+               staged_layouts.contains(relative);
+    };
+    const WorkingDiagnosticSources sources{
+        [&](const std::string& relative) { return before.contains(relative) || overlay(relative); },
+        [&](const std::string& owner, const std::string& relative) {
+            const auto record = records_.find(owner);
+            return relative == "project.yaml" ? source_->snapshot().dirty
+                   : record != records_.end() ? record->second->snapshot().dirty
+                                              : text_source_overlays_.contains(relative);
+        },
+        [&](const std::string& owner, const std::string& relative) {
+            return !overlay(relative) && deleted_records_.contains(owner);
+        },
+        [&](const std::string& relative) {
+            return overlay(relative) ||
+                   (before.contains(relative) && before.at(relative) != "absent");
+        },
+        [&](const std::string& owner, const std::string& relative) -> YamlSourceResult {
+            if (const auto text = text_source_overlays_.find(relative);
+                text != text_source_overlays_.end())
+                return open_yaml_source(text->second);
+            if (relative == "project.yaml")
+                return source_->working_yaml_source();
+            if (const auto record = records_.find(owner); record != records_.end())
+                return record->second->working_yaml_source();
+            if (const auto* verified = verified_observed_source(relative);
+                verified && verified->yaml)
+                return *verified->yaml;
+            return {};
+        }};
+    locate_working_diagnostic_sources(diagnostics, sources, only_unlocated_working);
 }
 
 RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
@@ -1770,7 +2398,19 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         validation_invalidated_owners_.insert("project");
     std::set<std::string> presentation_only_updates;
     std::string invalid_manifest;
-    if (validation_pending_source_revisions_.contains("project.yaml")) {
+    if (const auto pending = validation_pending_source_revisions_.find("project.yaml");
+        pending != validation_pending_source_revisions_.end() &&
+        pending->second != source_->snapshot().disk_source_revision) {
+        if (editor_source_observation_) {
+            auto result = source_->snapshot();
+            result.valid = false;
+            result.diagnostics = {
+                {"/", "source.conflict",
+                 "Project manifest changed on disk; reconcile before validation."}};
+            result.diagnostics.back().source_path = "project.yaml";
+            validation_snapshot_.reset();
+            return result;
+        }
         if (source_->snapshot().dirty) {
             invalid_manifest = "Project manifest changed on disk while local edits are pending.";
         } else {
@@ -1832,14 +2472,16 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
     for (const auto& [path, revision] : validation_pending_source_revisions_) {
         if (revision != "absent" || !path.ends_with(".yaml"))
             continue;
-        if (path.starts_with("i18n/locales/") || path.starts_with("i18n/assets/")) {
+        if (path == "typography.yaml" || path.starts_with("i18n/locales/") ||
+            path.starts_with("i18n/assets/")) {
+            const auto owner = path == "typography.yaml" ? "typography" : path;
             validation_source_paths_.erase(path);
-            validation_records_.erase(path);
+            validation_records_.erase(owner);
             validation_source_revisions_.erase(path);
             validation_source_errors_.erase(path);
-            validation_contributions_.erase(path);
-            validation_source_locations_.erase(path);
-            validation_invalidated_owners_.insert(path);
+            validation_contributions_.erase(owner);
+            validation_source_locations_.erase(owner);
+            validation_invalidated_owners_.insert(owner);
         } else if (path.starts_with("records/")) {
             const auto name = path.substr(sizeof("records/") - 1);
             const auto slash = name.find('/');
@@ -1884,6 +2526,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             owner = "editor";
         else if (path == "traits.yaml")
             owner = "traits";
+        else if (path == "typography.yaml")
+            owner = "typography";
         else if (path.starts_with("i18n/"))
             owner = path;
         else if (path.starts_with("records/")) {
@@ -1927,6 +2571,7 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
               !validation_records_.at(owner)->snapshot().valid));
         const bool physically_changed =
             saved == validation_source_revisions_.end() ||
+            (verified && saved->second != verified->revision) ||
             revision != validation_pending_source_revisions_.end() || asset_source_missing ||
             (!observation.authoritative && !observation.scoped_authority);
         // Changing a referenced physical Asset invalidates its consumers and
@@ -2012,6 +2657,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             record = RoomSession::open_editor_source(root_, error);
         else if (owner == "traits")
             record = RoomSession::open_traits_source(root_, error);
+        else if (owner == "typography")
+            record = RoomSession::open_typography_source(root_, error);
         else if (owner.starts_with("i18n/"))
             record = RoomSession::open_localization_source(root_, owner, error);
         else {
@@ -2350,6 +2997,11 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
     validation_work_.invalidated_owners = validation_invalidated_owners_;
 #endif
+    // Accumulate before the publication fence: a failed validation can have
+    // replaced contributors too, even though no result is published.
+    if (complete_project_cache_)
+        complete_project_pending_owners_.insert(validation_invalidated_owners_.begin(),
+                                                validation_invalidated_owners_.end());
     for (auto it = validation_contributions_.begin(); it != validation_contributions_.end();) {
         if (!validation_records_.contains(it->first))
             it = validation_contributions_.erase(it);
@@ -2537,7 +3189,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         std::set<std::tuple<std::string, std::string, std::string>> diagnostic_keys;
         for (const auto& diagnostic : result.diagnostics)
             diagnostic_keys.emplace(diagnostic.code, diagnostic.path, diagnostic.severity);
-        for (const auto& family : {"rooms/", "maps/", "interactables/"}) {
+        for (const auto& family :
+             {"rooms/", "maps/", "interactables/", "stages/", "compositions/"}) {
             // Ordered prefix ranges avoid scanning unrelated normalized
             // records; diagnostic publication still visits cached owners.
             for (auto it = validation_normalized_records_.lower_bound(family);
@@ -2578,7 +3231,7 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
                 const auto end = issue.path.find('/', slash + 1);
                 owner =
                     issue.path.substr(1, end == std::string::npos ? std::string::npos : end - 1);
-            } else if (family == "traits" || family == "editor")
+            } else if (family == "traits" || family == "editor" || family == "typography")
                 owner = family;
         }
         const auto record = validation_records_.find(owner);
@@ -2635,6 +3288,13 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             const auto split = pointer.rfind('/');
             pointer = split == std::string::npos ? "" : pointer.substr(0, split);
         }
+    }
+    // Stage 1 diagnostics must be navigable even when semantic errors make a
+    // detached downstream projection inadmissible. The ordinary validation
+    // publication fence below also covers this working YAML location pass.
+    if (editor_source_observation_ && !result.diagnostics.empty()) {
+        if (const auto* before = source_authority_->scoped_revisions_view())
+            resolve_working_diagnostic_locations(result.diagnostics, *before, true);
     }
     // Validation can be expensive for a cold Project. Confirm that its input
     // authority did not advance while we were building the diagnostic set.
@@ -2697,7 +3357,9 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
     return result;
 }
 
-RoomSessionSnapshot ProjectSession::snapshot() const
+RoomSessionSnapshot ProjectSession::snapshot() const { return snapshot_with_dirty_count(nullptr); }
+
+RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty_count) const
 {
     count_validation_work<WorkCounter::ProjectSnapshotAssemblies>();
     ScopedValidationStageTime<WorkCounter::ProjectSnapshotMicros> snapshot_time;
@@ -2710,6 +3372,9 @@ RoomSessionSnapshot ProjectSession::snapshot() const
     state.dirty |= !deleted_records_.empty();
     state.dirty |= !shader_overlays_.empty();
     state.dirty |= !text_source_overlays_.empty();
+    if (dirty_count)
+        *dirty_count = static_cast<std::size_t>(manifest_dirty) + deleted_records_.size() +
+                       shader_overlays_.size() + text_source_overlays_.size();
     const auto trait_owner = records_.find("traits");
     const auto traits_json = trait_owner == records_.end()
                                  ? traits_baseline_json_
@@ -2814,6 +3479,8 @@ RoomSessionSnapshot ProjectSession::snapshot() const
         const bool preceding_valid = state.valid;
         state.valid = true;
         const auto record = session->snapshot();
+        if (dirty_count && record.dirty)
+            ++*dirty_count;
         state.dirty |= record.dirty;
         state.valid &= record.valid;
         for (auto diagnostic : record.diagnostics) {
@@ -2848,6 +3515,15 @@ RoomSessionSnapshot ProjectSession::snapshot() const
             }
         }
         if (record.valid && (family == "dialogues" || family == "scenes")) {
+            if (family == "dialogues") {
+                const auto metadata = validate_dialogue_window_metadata(record.normalized_json,
+                                                                        state.normalized_json);
+                state.valid &= metadata.accepted;
+                for (auto diagnostic : metadata.diagnostics) {
+                    diagnostic.path = "/" + owner + diagnostic.path;
+                    state.diagnostics.push_back(std::move(diagnostic));
+                }
+            }
             const auto entrypoint = validate_dialogue_scene_entrypoint(
                 family, record.normalized_json, state.normalized_json);
             state.valid &= entrypoint.accepted;
@@ -3179,10 +3855,16 @@ RoomSessionSnapshot ProjectSession::snapshot() const
     // static subject/Feature lookup closure. Do not traverse every authored
     // Interaction for those high-frequency Inventory edits.
     bool changed_subjects = false;
+    bool changed_profile_declarations = false;
     if (manifest_dirty && !state.normalized_json.empty() &&
         !state.normalized_baseline_json.empty()) {
         const auto current_manifest = Json::parse(state.normalized_json);
         const auto baseline_manifest = Json::parse(state.normalized_baseline_json);
+        for (const auto* key : {"unlocks", "profileProperties"})
+            changed_profile_declarations |=
+                current_manifest.contains(key) != baseline_manifest.contains(key) ||
+                (current_manifest.contains(key) &&
+                 current_manifest.at(key) != baseline_manifest.at(key));
         const auto current = current_manifest.contains("interactableInstances")
                                  ? current_manifest.at("interactableInstances")
                                  : Json::object();
@@ -3349,7 +4031,7 @@ RoomSessionSnapshot ProjectSession::snapshot() const
     // A dirty referenced record can invalidate an unopened Test. Preserve the
     // full dependency answer without admitting those Tests as editable owners.
     const bool inspect_test_dependents =
-        changed_subjects || changed_features ||
+        changed_subjects || changed_features || changed_profile_declarations ||
         std::any_of(records_.begin(), records_.end(), [](const auto& entry) {
             if (!entry.second->snapshot().dirty)
                 return false;
@@ -3460,6 +4142,140 @@ RoomSessionSnapshot ProjectSession::snapshot() const
         state.valid &= locales.accepted;
         state.diagnostics.insert(state.diagnostics.end(), locales.diagnostics.begin(),
                                  locales.diagnostics.end());
+    }
+    // Optional Typography is a Project root, not a record collection. Check
+    // its cross-owner references in the same global semantic generation as
+    // localization and Material dependencies, including an unsaved deletion.
+    if (localization_cache_->accepted) {
+        Json typography = Json::object();
+        typography["fontFamilies"] = Json::object();
+        typography["styles"] = Json::object();
+        typography["fallbackFontStack"] = Json::array();
+        if (!deleted_records_.contains("typography")) {
+            std::optional<RoomSessionSnapshot> source;
+            if (const auto working = records_.find("typography"); working != records_.end())
+                source = working->second->snapshot();
+            else if (!validation_view_active_ &&
+                     std::filesystem::is_regular_file(root_ / "typography.yaml")) {
+                std::string error;
+                if (auto disk = RoomSession::open_typography_source(root_, error))
+                    source = disk->snapshot();
+            }
+            if (source && source->valid)
+                typography = Json::parse(source->normalized_json);
+            else if (source && !source->valid) {
+                state.valid = false;
+                for (auto diagnostic : source->diagnostics) {
+                    diagnostic.path = "/typography" + diagnostic.path;
+                    state.diagnostics.push_back(std::move(diagnostic));
+                }
+            }
+        }
+        const auto localization = Json::parse(localization_cache_->effective_json);
+        const auto& locales = localization.at("locales");
+        const auto& families = typography.at("fontFamilies");
+        const auto& styles = typography.at("styles");
+        const auto issue = [&](std::string path, std::string code, std::string message,
+                               std::string source = "typography.yaml") {
+            state.valid = false;
+            state.diagnostics.push_back({std::move(path),
+                                         std::move(code),
+                                         std::move(message),
+                                         "error",
+                                         std::move(source),
+                                         {},
+                                         {}});
+        };
+        const auto family_ref = [&](const Json& value, const std::string& path,
+                                    const std::string& source = "typography.yaml") {
+            const auto id = value.as<std::string>();
+            if (id != "sys" && !families.contains(id))
+                issue(path, "typography.unknown_family", "Unknown Font Family: " + id, source);
+        };
+        if (families.contains("sys"))
+            issue("/typography/fontFamilies/sys", "typography.reserved_family",
+                  "The sys Font Family is reserved by the engine.");
+        for (const auto& family : families.object_range()) {
+            const auto path = "/typography/fontFamilies/" + pointer_token(family.key());
+            for (const auto* field : {"regular", "bold", "italic", "boldItalic"}) {
+                if (!family.value().contains(field))
+                    continue;
+                const auto id = family.value().at(field).at("$ref").at("id").as<std::string>();
+                const auto asset = resolve_record("assets", id);
+                if (!asset || Json::parse(*asset).at("data").at("kind") != "font")
+                    issue(path + "/" + field, "typography.invalid_face",
+                          "Font Family face must reference a font Asset: " + id);
+            }
+        }
+        if (typography.contains("defaultFontFamily"))
+            family_ref(typography.at("defaultFontFamily"), "/typography/defaultFontFamily");
+        if (typography.contains("defaultStyle") &&
+            !styles.contains(typography.at("defaultStyle").as<std::string>()))
+            issue("/typography/defaultStyle", "typography.unknown_style",
+                  "Unknown default Text Style.");
+        std::size_t index = 0;
+        for (const auto& font : typography.at("fallbackFontStack").array_range())
+            family_ref(font, "/typography/fallbackFontStack/" + std::to_string(index++));
+        for (const auto& locale : locales.object_range()) {
+            if (!locale.value().contains("fontStack") || !locale.value().at("fontStack").is_array())
+                continue;
+            index = 0;
+            for (const auto& font : locale.value().at("fontStack").array_range())
+                family_ref(font,
+                           "/localization/locales/" + pointer_token(locale.key()) + "/fontStack/" +
+                               std::to_string(index++),
+                           "i18n/project.yaml");
+        }
+        for (const auto& style : styles.object_range()) {
+            const auto path = "/typography/styles/" + pointer_token(style.key());
+            const auto& fields = style.value();
+            if (fields.contains("fontFamily"))
+                family_ref(fields.at("fontFamily"), path + "/fontFamily");
+            if (fields.contains("localeOverrides"))
+                for (const auto& locale : fields.at("localeOverrides").object_range()) {
+                    const auto locale_path =
+                        path + "/localeOverrides/" + pointer_token(locale.key());
+                    if (!locales.contains(locale.key()))
+                        issue(locale_path, "typography.unknown_locale", "Unknown Project locale.");
+                    if (locale.value().contains("fontFamily"))
+                        family_ref(locale.value().at("fontFamily"), locale_path + "/fontFamily");
+                }
+            if (fields.contains("material")) {
+                const auto id =
+                    fields.at("material").at("material").at("$ref").at("id").as<std::string>();
+                const auto material = resolve_record("materials", id);
+                if (!material) {
+                    issue(path + "/material/material", "typography.unknown_material",
+                          "Unknown Text Style Material: " + id);
+                } else {
+                    const auto effective =
+                        resolve_material(id, *material, resolve_record, root_, shader_overlays_);
+                    if (!effective.accepted ||
+                        Json::parse(effective.effective_json).at("role") != "active-text")
+                        issue(path + "/material/material", "typography.invalid_material",
+                              "Text Style requires an active-text Material: " + id);
+                }
+            }
+            std::set<std::string> visited;
+            std::string current(style.key());
+            while (styles.contains(current)) {
+                if (!visited.insert(current).second) {
+                    issue(path + "/extends", "typography.extends_cycle",
+                          "Text Style inheritance cycle.");
+                    break;
+                }
+                const auto& ancestor = styles.at(current);
+                if (!ancestor.contains("extends"))
+                    break;
+                const auto parent = ancestor.at("extends").as<std::string>();
+                if (!styles.contains(parent)) {
+                    issue("/typography/styles/" + pointer_token(current) + "/extends",
+                          "typography.unknown_style", "Unknown parent Text Style: " + parent);
+                    break;
+                }
+                current = parent;
+            }
+        }
     }
     // Exact Instance membership is manifest-owned; its Definition and Inventory
     // owners are independent records. A dirty manifest or inspected Definition
@@ -3584,6 +4400,19 @@ void ProjectSession::append_text_source_diagnostics(RoomSessionSnapshot& state) 
         const auto owners = text_source_owners_.find(path);
         if (owners == text_source_owners_.end())
             continue;
+        // Analyze only actual Lua/RML execution surfaces owned by the Project.
+        // The native source cache retains lexical evidence across edits.
+        if (!state.normalized_json.empty()) {
+            auto profile_issues = validate_profile_lua_references(state.normalized_json, analysis);
+            for (const auto& owner : owners->second)
+                for (auto issue : profile_issues) {
+                    issue.path = inline_source_diagnostic_paths_.contains(path)
+                                     ? inline_source_diagnostic_paths_.at(path)
+                                     : source_diagnostic_owner(path, owner);
+                    state.valid = false;
+                    state.diagnostics.push_back(std::move(issue));
+                }
+        }
         for (const auto& owner : owners->second)
             for (auto issue : analysis.diagnostics) {
                 issue.path = inline_source_diagnostic_paths_.contains(path)
@@ -3823,6 +4652,21 @@ void ProjectSession::store_localization_source_paths(std::string owner, std::str
 void ProjectSession::index_text_owner(std::string_view owner, std::string_view raw_json)
 {
     const auto key = std::string(owner);
+    // Disk validation can materialize a saved record while a working
+    // deletion is pending. Its source ownership must not resurrect.
+    if (deleted_records_.contains(key))
+        raw_json = "{}";
+    auto& graph_inputs = graph_text_owner_inputs_[key];
+    auto previous_inputs = std::move(graph_inputs);
+    graph_inputs.clear();
+    const auto mark_graph_changes = [&] {
+        for (const auto& [path, content] : previous_inputs)
+            if (!graph_inputs.contains(path) || graph_inputs.at(path) != content)
+                graph_pending_text_paths_.insert(path);
+        for (const auto& [path, content] : graph_inputs)
+            if (!previous_inputs.contains(path) || previous_inputs.at(path) != content)
+                graph_pending_text_paths_.insert(path);
+    };
     const auto previous = indexed_text_sources_.find(key);
     if (previous == indexed_text_sources_.end() || previous->second != raw_json) {
         indexed_text_sources_.insert_or_assign(key, std::string(raw_json));
@@ -3853,22 +4697,42 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
             ++it;
     }
     const auto record = Json::parse(raw_json);
-    if (!record.is_object() || !record.contains("data") || !record.at("data").is_object())
+    if (!record.is_object() || !record.contains("data") || !record.at("data").is_object()) {
+        mark_graph_changes();
         return;
+    }
     const auto& data = record.at("data");
     std::map<std::string, std::string> inlined;
     collect_inline_lua(data, "/" + key + "/data", inlined);
-    for (const auto& [pointer, text] : inlined) {
-        const auto virtual_path = "inline/" + key + pointer.substr(key.size() + 1) + ".lua";
+    const auto index_inline = [&](const std::string& pointer, const std::string& text,
+                                  std::string_view extension) {
+        const auto virtual_path =
+            "inline/" + key + pointer.substr(key.size() + 1) + std::string(extension);
         inline_text_sources_.insert_or_assign(virtual_path, text);
+        graph_inputs.emplace(virtual_path, text);
         inline_source_diagnostic_paths_.insert_or_assign(virtual_path, pointer);
         text_source_paths_.insert(virtual_path);
         text_source_owners_[virtual_path].insert(key);
+    };
+    for (const auto& [pointer, text] : inlined)
+        index_inline(pointer, text, ".lua");
+    if (owner.starts_with("layouts/")) {
+        for (const auto* channel : {"lua", "rml"}) {
+            if (!data.contains(channel) || !data.at(channel).is_object())
+                continue;
+            const auto& source = data.at(channel);
+            if (source.contains("sourceMode") && source.at("sourceMode") == "inline" &&
+                source.contains("sourceText") && source.at("sourceText").is_string())
+                index_inline("/" + key + "/data/" + channel + "/sourceText",
+                             source.at("sourceText").as<std::string>(), std::string(".") + channel);
+        }
     }
     const auto track = [&](std::string_view path) {
         if (analyzable_text_path(path) && !path.starts_with("/") &&
-            path.find("..") == std::string_view::npos)
+            path.find("..") == std::string_view::npos) {
             text_source_owners_[std::string(path)].insert(key);
+            graph_inputs.try_emplace(std::string(path));
+        }
     };
     const auto track_asset = [&](std::string_view asset_id) {
         if (!is_id(asset_id))
@@ -3876,6 +4740,8 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
         const auto id = std::string(asset_id);
         asset_text_consumers_[id].insert(key);
         const auto asset = [&]() -> std::optional<std::string> {
+            if (deleted_records_.contains("assets/" + id))
+                return std::nullopt;
             if (const auto edited = records_.find("assets/" + id); edited != records_.end()) {
                 const auto state = edited->second->snapshot();
                 if (state.valid)
@@ -3961,6 +4827,7 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
                             track_asset(ref.at("$ref").at("id").as<std::string>());
         }
     }
+    mark_graph_changes();
 }
 
 void ProjectSession::reindex_asset_consumers(std::string_view asset_id)
@@ -3987,6 +4854,9 @@ void ProjectSession::reindex_asset_consumers(std::string_view asset_id)
 SourceObservation ProjectSession::observe_sources()
 {
     auto observed = source_authority_->observe();
+    if (editor_source_observation_)
+        for (const auto& [path, revision] : observed.delta_revisions)
+            pending_editor_source_revisions_.insert_or_assign(path, revision);
     // A clean-ledger hit intentionally defers materializing its contributor
     // graph while the sources are unchanged. On the first physical mutation,
     // however, the old YAML owners must be available *before* we decide
@@ -4013,12 +4883,16 @@ SourceObservation ProjectSession::observe_sources()
     }
     for (const auto& path : source_authority_->affected_asset_records(observed.delta)) {
         constexpr std::string_view prefix = "records/";
-        if (path.starts_with(prefix) && path.ends_with(".yaml"))
-            validation_pending_asset_owners_.insert(
-                path.substr(prefix.size(), path.size() - prefix.size() - 5));
+        if (path.starts_with(prefix) && path.ends_with(".yaml")) {
+            const auto owner = path.substr(prefix.size(), path.size() - prefix.size() - 5);
+            validation_pending_asset_owners_.insert(owner);
+            graph_pending_asset_owners_.insert(owner);
+        }
     }
     for (const auto& [path, revision] : observed.delta_revisions)
         validation_pending_source_revisions_.insert_or_assign(path, revision);
+    for (const auto& [path, revision] : observed.delta_revisions)
+        graph_pending_source_revisions_.insert_or_assign(path, revision);
     // A separate watcher poll may consume the coverage-loss event before the
     // next clean-validation request. Keep that revocation pending even if the
     // full rescan re-established physical authority without a byte delta.
@@ -4176,6 +5050,34 @@ SourceObservation ProjectSession::observe_sources()
     return observed;
 }
 
+SourceObservation ProjectSession::observe_editor_sources()
+{
+    auto observed = observe_sources();
+    if (!observed.authoritative || !observed.scoped_authority)
+        return observed;
+    // Internal semantic/physical reads may have consumed these deltas.
+    // Publish each latest verified identity exactly once to the editor.
+    // Added/changed both trigger the same native owner reconciliation.
+    const auto* current = source_authority_->scoped_revisions_view();
+    if (!current)
+        return observed;
+    for (const auto& [path, revision] : pending_editor_source_revisions_) {
+        (void)revision;
+        if (observed.delta_revisions.contains(path))
+            continue;
+        const auto found = current->find(path);
+        const auto latest = found == current->end() ? "absent" : found->second;
+        observed.delta_revisions.emplace(path, latest);
+        if (latest == "absent")
+            observed.delta.removed.push_back(path);
+        else
+            observed.delta.changed.push_back(path);
+    }
+    pending_editor_source_revisions_.clear();
+    observed.unchanged = observed.delta_revisions.empty();
+    return observed;
+}
+
 bool ProjectSession::repairable_raw_record(std::string_view relative_path) const
 {
     const std::string path(relative_path);
@@ -4311,9 +5213,20 @@ RoomSessionResult ProjectSession::stage_text_source(std::uint64_t revision,
         // cannot silently overwrite another writer's changes.
         const bool latest_revision_authorized =
             !disk_precondition.empty() && disk_precondition == actual_revision;
+        // Observation removes a deleted source from the physical text index,
+        // but must not remove an acknowledged dirty overlay. Reconciliation
+        // can retain that overlay against the newly verified absent baseline.
+        if (latest_revision_authorized && text_source_overlays_.contains(path) &&
+            !text_disk_revisions_.contains(path)) {
+            text_source_paths_.insert(path);
+            text_disk_revisions_.emplace(path, actual_revision);
+        }
         const bool adopting_disk = latest_revision_authorized && source_text == disk;
-        const bool rebasing_source =
-            latest_revision_authorized && actual_revision != text_disk_revisions_.at(path);
+        const auto overlay_baseline = text_overlay_disk_revisions_.find(path);
+        const bool rebasing_source = latest_revision_authorized &&
+                                     (actual_revision != text_disk_revisions_.at(path) ||
+                                      (overlay_baseline != text_overlay_disk_revisions_.end() &&
+                                       overlay_baseline->second != actual_revision));
         if (!disk_precondition.empty() && disk_precondition != text_disk_revisions_.at(path) &&
             !latest_revision_authorized)
             throw std::runtime_error("Native Project text-source recovery conflict for " + path);
@@ -4378,6 +5291,8 @@ RoomSessionResult ProjectSession::stage_text_source(std::uint64_t revision,
             response.affected_records.push_back("source:" + path);
         response.snapshot = snapshot();
         diagnostic_delta(response, before);
+        if (!shader && !raw_record && !rebasing_source && !recover_missing)
+            advance_semantic_graph_after_text(path);
     } catch (const std::exception& error) {
         if (recover_missing) {
             text_source_paths_.erase(path);
@@ -4537,7 +5452,8 @@ ProjectSession::validated_material_compiler_effective(std::string_view material_
         const auto snapshot = entry->second->snapshot();
         return snapshot.valid ? std::optional<std::string>{snapshot.normalized_json} : std::nullopt;
     };
-    const auto effective = resolve_material(material_id, source.normalized_json, resolve, root_);
+    const auto effective =
+        resolve_material(material_id, source.normalized_json, resolve, root_, shader_overlays_);
     return effective.accepted ? std::optional<std::string>{effective.effective_json} : std::nullopt;
 }
 
@@ -4651,6 +5567,14 @@ std::optional<RoomSessionSnapshot> ProjectSession::record_snapshot(std::string_v
     return found->second->snapshot();
 }
 
+std::optional<std::string> ProjectSession::deleted_record_revision(std::string_view owner) const
+{
+    const auto found = deleted_records_.find(std::string(owner));
+    if (found == deleted_records_.end())
+        return std::nullopt;
+    return found->second->snapshot().disk_source_revision;
+}
+
 std::map<std::string, std::vector<std::string>>
 ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids) const
 {
@@ -4730,7 +5654,7 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             add(family + "/" + id, "/");
             add("editor", "/recordMetadata/" + family + "/" + id);
             if (!dirty_instance_ids.empty() && (family == "rooms" || family == "interactables")) {
-                // The Room editor owns exact Instances by placement, not only
+                // The Room editor owns exact Instances by Stage slot claim, not only
                 // by their runtime world location. Those may intentionally
                 // differ (e.g. a staged lever placed in Scene Director while
                 // its gameplay location is another Room). Include current and
@@ -4743,21 +5667,31 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
                             return;
                         const auto room = Json::parse(source);
                         if (!room.is_object() || !room.contains("data") ||
-                            !room.at("data").is_object() ||
-                            !room.at("data").contains("interactables") ||
-                            !room.at("data").at("interactables").is_array())
+                            !room.at("data").is_object() || !room.at("data").contains("stages") ||
+                            !room.at("data").at("stages").is_array())
                             return;
-                        for (const auto& placed :
-                             room.at("data").at("interactables").array_range()) {
-                            if (!placed.is_object() || !placed.contains("interactable"))
+                        for (const auto& mount : room.at("data").at("stages").array_range()) {
+                            if (!mount.is_object() || !mount.contains("slotClaims") ||
+                                !mount.at("slotClaims").is_array())
                                 continue;
-                            const auto& target = placed.at("interactable");
-                            if (!target.is_object() || !target.contains("$ref") ||
-                                !target.at("$ref").is_object() ||
-                                !target.at("$ref").contains("id") ||
-                                !target.at("$ref").at("id").is_string())
-                                continue;
-                            room_placements.insert(target.at("$ref").at("id").as<std::string>());
+                            for (const auto& claim : mount.at("slotClaims").array_range()) {
+                                if (!claim.is_object() || !claim.contains("occupants") ||
+                                    !claim.at("occupants").is_array())
+                                    continue;
+                                for (const auto& occupant : claim.at("occupants").array_range()) {
+                                    if (!occupant.is_object() || !occupant.contains("interactable"))
+                                        continue;
+                                    const auto& target = occupant.at("interactable");
+                                    if (target.is_string())
+                                        room_placements.insert(target.as<std::string>());
+                                    else if (target.is_object() && target.contains("$ref") &&
+                                             target.at("$ref").is_object() &&
+                                             target.at("$ref").contains("id") &&
+                                             target.at("$ref").at("id").is_string())
+                                        room_placements.insert(
+                                            target.at("$ref").at("id").as<std::string>());
+                                }
+                            }
                         }
                     };
                     const auto room_owner = "rooms/" + id;
@@ -4765,6 +5699,8 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
                         const auto room = found->second->snapshot();
                         collect(room.source_json);
                         collect(room.baseline_json);
+                        collect(room.normalized_json);
+                        collect(room.normalized_baseline_json);
                     } else {
                         // In a cold Project session the Room might not have
                         // been inspected yet. Resolve its native record once
@@ -4794,6 +5730,8 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             if (family == "traits")
                 add("traits", "/");
             add("editor", "/recordMetadata/" + family);
+        } else if (unit == "project:typography") {
+            add("typography", "/");
         } else if (unit == "project:localization") {
             for (const auto& [owner, record] : records_)
                 if (owner.starts_with("i18n/") && record->snapshot().dirty)
@@ -4817,7 +5755,8 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
         } else if (unit == "project:settings") {
             for (const auto* path :
                  {"/project", "/settings", "/bootstrapModule", "/entrypoint",
-                  "/undefinedInteractionProgram", "/prefetchHints", "/export/assetMemoryPolicies"})
+                  "/undefinedInteractionProgram", "/prefetchHints", "/sessionStages", "/profiles",
+                  "/unlocks", "/profileProperties", "/inputActions", "/export/assetMemoryPolicies"})
                 add("project", path);
             // Project Settings also owns the initial Project Inventory. A
             // location edit may move an Instance out of it, so include the
@@ -4879,6 +5818,22 @@ ProjectSession::reconciliation_disk_record_snapshots() const
     return snapshots;
 }
 
+const ValidationResult* ProjectSession::validated_disk_localization() const
+{
+    if (!validation_snapshot_ || validation_snapshot_->working_revision != working_revision_ ||
+        validation_pending_uncertain_ || !validation_pending_source_revisions_.empty() ||
+        !localization_cache_ || !source_authority_->verified_revisions_view() ||
+        source_->has_working_source_changes() || !deleted_records_.empty() ||
+        !shader_overlays_.empty() || !text_source_overlays_.empty())
+        return nullptr;
+    for (const auto& [owner, record] : records_) {
+        (void)owner;
+        if (record->has_working_source_changes())
+            return nullptr;
+    }
+    return &*localization_cache_;
+}
+
 RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
 {
     patch_published_snapshot_.reset();
@@ -4888,8 +5843,8 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
         const auto slash = name.find('/');
         const auto family = name.substr(0, slash);
         const auto id = slash == std::string::npos ? std::string() : name.substr(slash + 1);
-        if (name != "editor" && name != "traits" && !name.starts_with("i18n/") &&
-            (!record_contracts().contains(family) || !is_id(id))) {
+        if (name != "editor" && name != "traits" && name != "typography" &&
+            !name.starts_with("i18n/") && (!record_contracts().contains(family) || !is_id(id))) {
             result.error = "Unsupported native record owner.";
         } else if (deleted_records_.contains(name)) {
             result.error = "Record has a pending native structural deletion: " + name;
@@ -4899,7 +5854,8 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
                 result.error = "External source conflict for " + name;
             else
                 result.accepted = true;
-        } else if (name != "editor" && name != "traits" && !name.starts_with("i18n/") &&
+        } else if (name != "editor" && name != "traits" && name != "typography" &&
+                   !name.starts_with("i18n/") &&
                    !std::filesystem::exists(
                        root_ / "records" / family /
                        (family == "layouts" ? id + "/layout.yaml" : id + ".yaml"))) {
@@ -4910,8 +5866,9 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
             result.error = "Record does not exist.";
         } else {
             std::string error;
-            auto record = name == "editor"   ? RoomSession::open_editor_source(root_, error)
-                          : name == "traits" ? RoomSession::open_traits_source(root_, error)
+            auto record = name == "editor"       ? RoomSession::open_editor_source(root_, error)
+                          : name == "traits"     ? RoomSession::open_traits_source(root_, error)
+                          : name == "typography" ? RoomSession::open_typography_source(root_, error)
                           : name.starts_with("i18n/")
                               ? RoomSession::open_localization_source(root_, name, error)
                               : RoomSession::open_record(root_, family, id, error);
@@ -4925,6 +5882,11 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
                     localization_cache_.reset();
                 if (name.starts_with("i18n/"))
                     localization_cache_.reset();
+                try {
+                    advance_semantic_graph_after_inspect(name);
+                } catch (const std::exception&) {
+                    invalidate_semantic_graph();
+                }
                 result.accepted = true;
             }
         }
@@ -4940,6 +5902,17 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
 RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
 {
     RoomSessionResult response;
+    const auto advance_graph = [&] {
+        if (!response.accepted || response.affected_records.empty())
+            return;
+        try {
+            advance_semantic_graph_external(
+                {response.affected_records.begin(), response.affected_records.end()});
+        } catch (const std::exception&) {
+            // A different inspected owner may still need reconciliation.
+            // The graph query will withhold publication until it is safe.
+        }
+    };
     if (deleted_records_.contains(std::string(owner))) {
         response.error = "A pending record deletion must be undone before reconciling its source.";
         response.snapshot = snapshot();
@@ -4958,12 +5931,12 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
             (name.starts_with("i18n/locales/") || name.starts_with("i18n/assets/")) &&
             name.ends_with(".yaml") &&
             name.find("/", sizeof("i18n/locales/") - 1) == std::string::npos;
-        if (optional_record || optional_locale) {
+        if (optional_record || optional_locale || name == "typography") {
             const auto path =
                 optional_record
                     ? (family == "layouts" ? root_ / "records" / family / id / "layout.yaml"
                                            : root_ / "records" / family / (id + ".yaml"))
-                    : root_ / name;
+                    : root_ / (name == "typography" ? "typography.yaml" : name);
             try {
                 if (source_revision_or_absent(path) == "absent") {
                     if (auto found = records_.find(name); found != records_.end()) {
@@ -5000,6 +5973,7 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
                     }
                     response.snapshot = snapshot();
                     diagnostic_delta(response, before);
+                    advance_graph();
                     return response;
                 }
             } catch (const std::exception& error) {
@@ -5014,6 +5988,7 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
                 ++working_revision_;
             response.snapshot = snapshot();
             diagnostic_delta(response, before);
+            advance_graph();
             return response;
         }
         response = records_.at(name)->reconcile_disk();
@@ -5040,6 +6015,7 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
     }
     response.snapshot = snapshot();
     diagnostic_delta(response, before);
+    advance_graph();
     return response;
 }
 
@@ -5077,6 +6053,10 @@ RoomSessionResult ProjectSession::recover_owner(std::uint64_t revision, std::str
                 staged = RoomSession::open_editor_source(root_, error);
             else if (name == "traits")
                 staged = RoomSession::open_traits_source(root_, error);
+            else if (name == "typography")
+                staged = source_revision_or_absent(root_ / "typography.yaml") == "absent"
+                             ? RoomSession::stage_new_typography_source(root_)
+                             : RoomSession::open_typography_source(root_, error);
             else if (name.starts_with("i18n/") && tracked_fragment(name))
                 staged = source_revision_or_absent(root_ / name) == "absent"
                              ? RoomSession::stage_new_localization_source(root_, name)
@@ -5097,7 +6077,7 @@ RoomSessionResult ProjectSession::recover_owner(std::uint64_t revision, std::str
                                          error);
         }
         if (!staged->is_project_ && !staged->is_editor_ && !staged->is_traits_ &&
-            !staged->is_localization_ &&
+            !staged->is_typography_ && !staged->is_localization_ &&
             ((old_disk_revision != "absent" &&
               (!base.contains("id") || base.at("id") != staged->room_id_)) ||
              !local.contains("id") || local.at("id") != staged->room_id_))
@@ -6171,6 +7151,18 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
             throw std::runtime_error(committed.error);
         }
         response.asset_trash_moves = std::move(asset_moves);
+        // Own-write acknowledgments advance physical proof without an external
+        // delta. Validation still needs to retire source-dependent diagnostics
+        // (for example, a Material whose shader is created by this journal).
+        for (const auto& target : prepared.targets)
+            if (target.path != "project.yaml" &&
+                (target.path.starts_with("assets/") || target.path.starts_with("support/") ||
+                 target.path.starts_with("scripts/") || target.path.starts_with("shaders/") ||
+                 target.path.starts_with("records/") || target.path.starts_with("i18n/") ||
+                 target.path == "traits.yaml" || target.path == "editor.yaml" ||
+                 target.path == "typography.yaml"))
+                validation_pending_source_revisions_.insert_or_assign(target.path,
+                                                                      target.after_revision);
         for (const auto& target : prepared.targets)
             if (const auto asset = std::find_if(targets.begin(), targets.end(),
                                                 [&](const auto& candidate) {
@@ -6292,7 +7284,8 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
         if (std::any_of(response.affected_records.begin(), response.affected_records.end(),
                         [](const auto& owner) { return owner.starts_with("i18n/"); }))
             localization_cache_.reset();
-        response.snapshot = snapshot();
+        std::size_t dirty_count = 0;
+        response.snapshot = snapshot_with_dirty_count(&dirty_count);
         try {
             if (solitary_existing_record && !source_authority_->uncertain()) {
                 // An explicit one-file Save already published this diagnostic
@@ -6309,9 +7302,11 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                         rebase_localization_after_verified_room_save(
                             localization_structured_sources_, prepared.targets.front().path,
                             saved_owner->snapshot().source_json, *revisions);
-                        patch_published_revisions_ = *revisions;
+                        patch_published_source_generation_ =
+                            source_authority_->revision_generation();
                         patch_published_watch_epoch_ = source_authority_->watch_epoch();
                         patch_published_snapshot_ = response.snapshot;
+                        patch_published_dirty_count_ = dirty_count;
                     }
                 }
             }
@@ -6338,22 +7333,41 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     // source (including Asset membership) changed since that publication.
     // Revision checks alone would miss inspections and external edits.
     const auto* revisions = source_authority_->verified_revisions_view();
-    const bool same_generation = patch_published_snapshot_ &&
-                                 patch_published_snapshot_->working_revision == working_revision_ &&
-                                 patch_published_watch_epoch_ == source_authority_->watch_epoch() &&
-                                 revisions && *revisions == patch_published_revisions_ &&
-                                 source_authority_->fence() &&
-                                 patch_published_watch_epoch_ == source_authority_->watch_epoch();
+    const bool same_generation =
+        patch_published_snapshot_ &&
+        patch_published_snapshot_->working_revision == working_revision_ &&
+        patch_published_watch_epoch_ == source_authority_->watch_epoch() && revisions &&
+        patch_published_source_generation_ == source_authority_->revision_generation() &&
+        source_authority_->fence() &&
+        patch_published_watch_epoch_ == source_authority_->watch_epoch();
     if (same_generation)
         count_validation_work<WorkCounter::ProjectPatchBaselineReuses>();
-    response.snapshot = same_generation ? *patch_published_snapshot_ : snapshot();
+    std::size_t dirty_count = 0;
+    if (same_generation) {
+        response.snapshot = *patch_published_snapshot_;
+        dirty_count = patch_published_dirty_count_;
+    } else {
+        response.snapshot = snapshot_with_dirty_count(&dirty_count);
+    }
     patch_published_snapshot_.reset();
+    const auto retain_proven_noop = [&] {
+        if (same_generation && source_authority_->verified_revisions_view() &&
+            patch_published_source_generation_ == source_authority_->revision_generation() &&
+            patch_published_watch_epoch_ == source_authority_->watch_epoch()) {
+            // The next use still fences, so a queued physical event cannot
+            // silently certify the retained no-op/rejected revision.
+            patch_published_snapshot_ = response.snapshot;
+            patch_published_dirty_count_ = dirty_count;
+        }
+    };
     if (revision != working_revision_) {
         response.error = "Stale working revision.";
+        retain_proven_noop();
         return response;
     }
     if (patches.empty()) {
         response.accepted = true;
+        retain_proven_noop();
         return response;
     }
     try {
@@ -6365,6 +7379,8 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                 path = root_ / "editor.yaml";
             else if (owner == "traits")
                 path = root_ / "traits.yaml";
+            else if (owner == "typography")
+                path = root_ / "typography.yaml";
             else if (owner.starts_with("i18n/") && tracked_fragment(owner))
                 path = root_ / owner;
             else {
@@ -6388,27 +7404,89 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     }
     // Copy-on-write for the complete batch. A failure in any owner leaves every
     // source, diagnostic, and revision exactly as it was before the command.
-    auto manifest = source_->clone();
-    std::map<std::string, std::unique_ptr<RoomSession>> staged;
-    for (const auto& [owner, session] : records_)
-        staged.emplace(owner, session->clone());
-    std::map<std::string, std::unique_ptr<RoomSession>> staged_deletions;
-    for (const auto& [owner, session] : deleted_records_)
-        staged_deletions.emplace(owner, session->clone());
+    using Sessions = std::map<std::string, std::unique_ptr<RoomSession>>;
+    struct StagedSessions {
+        Sessions& original;
+        Sessions changes;
+
+        const RoomSession* peek(const std::string& owner) const
+        {
+            if (const auto it = changes.find(owner); it != changes.end())
+                return it->second.get();
+            if (const auto it = original.find(owner); it != original.end())
+                return it->second.get();
+            return nullptr;
+        }
+
+        bool contains(const std::string& owner) const { return peek(owner) != nullptr; }
+        Sessions::iterator end() { return changes.end(); }
+        Sessions::iterator find(const std::string& owner)
+        {
+            if (const auto it = changes.find(owner); it != changes.end())
+                return it->second ? it : end();
+            if (const auto it = original.find(owner); it != original.end()) {
+                count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
+                return changes.emplace(owner, it->second->clone()).first;
+            }
+            return end();
+        }
+
+        std::pair<Sessions::iterator, bool> emplace(const std::string& owner,
+                                                    std::unique_ptr<RoomSession> record)
+        {
+            if (contains(owner))
+                return {find(owner), false};
+            return {changes.insert_or_assign(owner, std::move(record)).first, true};
+        }
+
+        void erase(Sessions::iterator it) { it->second.reset(); }
+        void erase(const std::string& owner) { changes.insert_or_assign(owner, nullptr); }
+
+        void commit(const std::set<std::string>& affected)
+        {
+            for (auto it = changes.begin(); it != changes.end();) {
+                auto node = changes.extract(it++);
+                // Intermediate edits that net to the original source must
+                // not advance the unacknowledged owner's local revision.
+                if (!affected.contains(node.key()))
+                    continue;
+                original.erase(node.key());
+                if (node.mapped())
+                    original.insert(std::move(node));
+            }
+        }
+    };
+    std::unique_ptr<RoomSession> manifest;
+    StagedSessions staged{records_, {}};
+    StagedSessions staged_deletions{deleted_records_, {}};
     std::set<std::string> affected;
     try {
         for (const auto& operation : patches) {
-            if (operation.path.starts_with("/localization/")) {
-                const auto destination = localization_patch_target(operation.path);
+            const bool typography_edit =
+                operation.path == "/typography" || operation.path.starts_with("/typography/");
+            if (typography_edit || operation.path.starts_with("/localization/")) {
+                const auto destination =
+                    typography_edit
+                        ? std::optional<LocalizationPatchTarget>(LocalizationPatchTarget{
+                              "typography", operation.path == "/typography"
+                                                ? "/"
+                                                : operation.path.substr(sizeof("/typography") - 1)})
+                        : localization_patch_target(operation.path);
                 if (!destination)
                     throw std::runtime_error("Unsupported localization edit path.");
+                const auto path =
+                    root_ / (typography_edit ? "typography.yaml" : destination->owner);
+                const auto open_fragment = [&](std::string& error) {
+                    return typography_edit ? RoomSession::open_typography_source(root_, error)
+                                           : RoomSession::open_localization_source(
+                                                 root_, destination->owner, error);
+                };
                 const bool whole_fragment = destination->relative_path == "/";
                 if (whole_fragment && operation.operation == RoomPatch::Operation::Remove) {
                     auto it = staged.find(destination->owner);
                     if (it == staged.end()) {
                         std::string error;
-                        auto fragment =
-                            RoomSession::open_localization_source(root_, destination->owner, error);
+                        auto fragment = open_fragment(error);
                         if (!fragment)
                             throw std::runtime_error("Cannot remove localization fragment: " +
                                                      error);
@@ -6417,8 +7495,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     if (source_revision_or_absent(it->second->source_path()) !=
                         it->second->snapshot().disk_source_revision)
                         throw std::runtime_error("External localization source conflict.");
-                    if (it->second->disk_revision_ != "absent")
+                    if (it->second->disk_revision_ != "absent") {
+                        count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
                         staged_deletions.emplace(destination->owner, it->second->clone());
+                    }
                     staged.erase(it);
                     affected.insert(destination->owner);
                     continue;
@@ -6428,13 +7508,12 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     std::string error;
                     std::unique_ptr<RoomSession> fragment;
                     if (whole_fragment && operation.operation == RoomPatch::Operation::Add &&
-                        !std::filesystem::exists(root_ / destination->owner) &&
-                        !std::filesystem::is_symlink(root_ / destination->owner)) {
-                        fragment =
-                            RoomSession::stage_new_localization_source(root_, destination->owner);
+                        !std::filesystem::exists(path) && !std::filesystem::is_symlink(path)) {
+                        fragment = typography_edit ? RoomSession::stage_new_typography_source(root_)
+                                                   : RoomSession::stage_new_localization_source(
+                                                         root_, destination->owner);
                     } else {
-                        fragment =
-                            RoomSession::open_localization_source(root_, destination->owner, error);
+                        fragment = open_fragment(error);
                     }
                     if (!fragment)
                         throw std::runtime_error("Cannot admit localization source: " + error);
@@ -6481,17 +7560,16 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                 // The remaining top-level paths must belong to the admitted
                 // manifest; a record-family edit must never become an unknown
                 // manifest field by accident.
+                if (!manifest) {
+                    count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
+                    manifest = source_->clone();
+                }
                 const auto manifest_snapshot = manifest->snapshot();
-                // A sparse manifest can omit an optional top-level field
-                // (notably entrypoint), although the effective Project schema
-                // admits that field. Accept edits to such implicit fields but
-                // continue rejecting unknown top-level owners.
-                const bool source_field =
-                    Json::parse(manifest_snapshot.source_json).contains(family);
-                const bool inferred_field =
-                    manifest_snapshot.valid && !manifest_snapshot.normalized_json.empty() &&
-                    Json::parse(manifest_snapshot.normalized_json).contains(family);
-                if (!source_field && !inferred_field)
+                // Optional fields without defaults (e.g. sessionStages) can
+                // be absent from both source and normalized JSON. Consult
+                // the generated physical manifest schema, not field presence.
+                if (!workspace_manifest_has_field(family) &&
+                    !Json::parse(manifest_snapshot.source_json).contains(family))
                     throw std::runtime_error("Unsupported native working Project owner.");
                 if (exact_source_revision(read_bytes(manifest->source_path())) !=
                     manifest->snapshot().disk_source_revision)
@@ -6527,6 +7605,7 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     found->second->snapshot().disk_source_revision)
                     throw std::runtime_error("External source conflict for " + owner);
                 if (found->second->snapshot().disk_source_revision != "absent") {
+                    count_validation_work<WorkCounter::ProjectPatchOwnerClones>();
                     auto deleted = found->second->clone();
                     if (family == "layouts") {
                         // Pin all owned physical companions at mutation time,
@@ -6610,43 +7689,37 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                         if (!companions.empty())
                             companion_origin = archive;
                     }
-                    const auto collect = [&](const auto& sources) {
-                        std::size_t matches = 0;
-                        for (const auto& [source_owner, source] : sources) {
-                            if (!source_owner.starts_with("layouts/"))
+                    const auto collect = [&](const std::string& source_owner,
+                                             const RoomSession* source) {
+                        if (!source)
+                            return false;
+                        std::map<std::string, std::string> source_companions;
+                        for (const char* extension : {"rml", "rcss", "lua"}) {
+                            const auto old_path = source->source_path().parent_path() /
+                                                  (std::string("layout.") + extension);
+                            if (!std::filesystem::exists(old_path) &&
+                                !std::filesystem::is_symlink(old_path))
                                 continue;
-                            if (hint != layout_copy_sources.end() && source_owner != hint->second)
-                                continue;
-                            std::map<std::string, std::string> source_companions;
-                            for (const char* extension : {"rml", "rcss", "lua"}) {
-                                const auto old_path = source->source_path().parent_path() /
-                                                      (std::string("layout.") + extension);
-                                if (!std::filesystem::exists(old_path) &&
-                                    !std::filesystem::is_symlink(old_path))
-                                    continue;
-                                if (std::filesystem::is_symlink(old_path) ||
-                                    !std::filesystem::is_regular_file(old_path))
-                                    throw std::runtime_error("Unsafe Layout companion: " +
-                                                             old_path.string());
-                                if (text_source_overlays_.contains(
-                                        old_path.lexically_relative(root_).generic_string()))
-                                    throw std::runtime_error(
-                                        "Cannot clone a Layout with an unsaved source companion.");
-                                source_companions.emplace(extension, read_bytes(old_path));
-                            }
-                            if (source_companions.empty())
-                                continue;
-                            if (++matches != 1)
+                            if (std::filesystem::is_symlink(old_path) ||
+                                !std::filesystem::is_regular_file(old_path))
+                                throw std::runtime_error("Unsafe Layout companion: " +
+                                                         old_path.string());
+                            if (text_source_overlays_.contains(
+                                    old_path.lexically_relative(root_).generic_string()))
                                 throw std::runtime_error(
-                                    "Ambiguous Layout companion origin; structural patch cannot "
-                                    "infer which source to copy.");
-                            companions = std::move(source_companions);
-                            companion_origin = source_owner;
+                                    "Cannot clone a Layout with an unsaved source companion.");
+                            source_companions.emplace(extension, read_bytes(old_path));
                         }
-                        return matches != 0;
+                        if (source_companions.empty())
+                            return false;
+                        companions = std::move(source_companions);
+                        companion_origin = source_owner;
+                        return true;
                     };
                     if (companions.empty() && hint != layout_copy_sources.end() &&
-                        hint->second != owner && !collect(staged_deletions) && !collect(staged)) {
+                        hint->second != owner &&
+                        !collect(hint->second, staged_deletions.peek(hint->second)) &&
+                        !collect(hint->second, staged.peek(hint->second))) {
                         std::string source_error;
                         auto original = RoomSession::open_record(
                             root_, "layouts", hint->second.substr(sizeof("layouts/") - 1),
@@ -6654,9 +7727,7 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                         if (!original)
                             throw std::runtime_error("Cannot inspect Layout copy source: " +
                                                      source_error);
-                        std::map<std::string, std::unique_ptr<RoomSession>> source;
-                        source.emplace(hint->second, std::move(original));
-                        collect(source);
+                        collect(hint->second, original.get());
                     }
                 }
                 auto created = RoomSession::stage_new_record(
@@ -6725,25 +7796,26 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     // A multi-step editor action can modify and restore a field in one batch.
     // Only the final working values, not transient intermediate steps, count.
     affected.clear();
-    if (manifest->snapshot().source_json != source_->snapshot().source_json)
+    if (manifest && manifest->snapshot().source_json != source_->snapshot().source_json)
         affected.insert("project");
-    for (const auto& [owner, record] : staged) {
+    for (const auto& [owner, record] : staged.changes) {
         const auto previous = records_.find(owner);
-        if (previous == records_.end()) {
-            if (record->snapshot().dirty)
+        if (!record) {
+            if (previous != records_.end())
+                affected.insert(owner);
+        } else if (previous == records_.end()) {
+            if (record->snapshot().dirty || deleted_records_.contains(owner))
                 affected.insert(owner);
         } else if (record->snapshot().source_json != previous->second->snapshot().source_json) {
             affected.insert(owner);
         }
     }
-    for (const auto& [owner, _] : records_)
-        if (!staged.contains(owner))
-            affected.insert(owner);
-    for (const auto& [owner, _] : staged_deletions)
-        if (!deleted_records_.contains(owner))
+    for (const auto& [owner, record] : staged_deletions.changes)
+        if (static_cast<bool>(record) != deleted_records_.contains(owner))
             affected.insert(owner);
     if (affected.empty()) {
         response.accepted = true;
+        retain_proven_noop();
         return response;
     }
     std::set<std::string> presentation_only;
@@ -6751,17 +7823,109 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         if (!owner.starts_with("rooms/") && !owner.starts_with("maps/"))
             continue;
         const auto previous = records_.find(owner);
-        const auto current = staged.find(owner);
-        if (previous == records_.end() || current == staged.end())
+        const auto* current = staged.peek(owner);
+        if (previous == records_.end() || !current)
             continue;
-        auto before = Json::parse(previous->second->snapshot().source_json);
-        auto after = Json::parse(current->second->snapshot().source_json);
+        auto before = Json::parse(previous->second->working_json_);
+        auto after = Json::parse(current->working_json_);
         for (const auto* key : {"label", "description"}) {
             before.erase(key);
             after.erase(key);
         }
         if (before == after)
             presentation_only.insert(owner);
+    }
+    // The lazy editor diagnostic view has no cross-owner validator which
+    // consumes Stage transform components. A validated numeric transform
+    // cannot introduce Variable/Trait references, text sources, record
+    // membership, localization inputs, or change the other global stages.
+    // Compare *normalized* values, not requested JSON pointers: a root
+    // replacement, default projection, or an invalid intermediate value
+    // must not smuggle another semantic change into this proof.
+    const auto erase_direct_transforms = [](Json& stage) {
+        if (!stage.is_object() || !stage.contains("data") || !stage.at("data").is_object() ||
+            !stage.at("data").contains("nodes") || !stage.at("data").at("nodes").is_array())
+            return false;
+        for (auto& node : stage["data"]["nodes"].array_range()) {
+            if (!node.is_object())
+                return false;
+            if (!node.contains("transform"))
+                continue;
+            auto& transform = node.at("transform");
+            if (!transform.is_object())
+                return false;
+            // Preserve pivot, billboard and every future non-pose field
+            // verbatim in the comparison.
+            for (const auto* key : {"position", "rotationDeg", "scale"}) {
+                if (!transform.contains(key))
+                    continue;
+                const auto& field = transform.at(key);
+                if (!field.is_array() || field.size() != 3)
+                    return false;
+                for (const auto& number : field.array_range())
+                    if (!number.is_number())
+                        return false;
+                transform.erase(key);
+            }
+            if (transform.empty())
+                node.erase("transform");
+        }
+        return true;
+    };
+    // Room/Map top-level presentation metadata is already excluded from
+    // localization/text reindexing and the unopened Test dependency check.
+    // Unlike data/displayName or structured description text, these scalar
+    // strings have no diagnostic inputs outside the owner's local contract.
+    const auto erase_presentation_metadata = [](Json& value) {
+        for (const auto* key : {"label", "description"}) {
+            if (value.contains(key) && !value.at(key).is_string())
+                return false;
+            value.erase(key);
+        }
+        return true;
+    };
+    bool reuse_patch_diagnostics = same_generation && response.snapshot.valid;
+    auto next_dirty_count = dirty_count;
+    if (reuse_patch_diagnostics) {
+        for (const auto& owner : affected) {
+            const auto previous = records_.find(owner);
+            const auto* next = staged.peek(owner);
+            const bool stage = owner.starts_with("stages/");
+            if ((!stage && !presentation_only.contains(owner)) || previous == records_.end() ||
+                !next || deleted_records_.contains(owner)) {
+                reuse_patch_diagnostics = false;
+                break;
+            }
+            const auto old_snapshot = previous->second->snapshot();
+            const auto new_snapshot = next->snapshot();
+            if (!old_snapshot.valid || !new_snapshot.valid || !old_snapshot.diagnostics.empty() ||
+                !new_snapshot.diagnostics.empty() ||
+                old_snapshot.disk_source_revision != new_snapshot.disk_source_revision ||
+                old_snapshot.conflicting_paths != new_snapshot.conflicting_paths) {
+                reuse_patch_diagnostics = false;
+                break;
+            }
+            auto old_value = Json::parse(old_snapshot.normalized_json);
+            auto new_value = Json::parse(new_snapshot.normalized_json);
+            const bool equivalent_inputs =
+                stage ? erase_direct_transforms(old_value) && erase_direct_transforms(new_value)
+                      : erase_presentation_metadata(old_value) &&
+                            erase_presentation_metadata(new_value);
+            if (!equivalent_inputs || old_value != new_value) {
+                reuse_patch_diagnostics = false;
+                break;
+            }
+            if (old_snapshot.dirty)
+                --next_dirty_count;
+            if (new_snapshot.dirty)
+                ++next_dirty_count;
+        }
+        // A source change during staging must revoke this shortcut, not
+        // silently promote stale aggregate diagnostics.
+        reuse_patch_diagnostics =
+            reuse_patch_diagnostics && source_authority_->fence() &&
+            patch_published_watch_epoch_ == source_authority_->watch_epoch() &&
+            patch_published_source_generation_ == source_authority_->revision_generation();
     }
     const bool localization_mutation =
         std::any_of(affected.begin(), affected.end(), [&](const auto& owner) {
@@ -6798,9 +7962,10 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
         // localization_semantics. No stale observed revision is made visible.
     }
     const auto before = response.snapshot;
-    source_ = std::move(manifest);
-    records_ = std::move(staged);
-    deleted_records_ = std::move(staged_deletions);
+    if (manifest && affected.contains("project"))
+        source_ = std::move(manifest);
+    staged.commit(affected);
+    staged_deletions.commit(affected);
     for (const auto& owner : affected)
         if (indexed_text_owner(owner) && !presentation_only.contains(owner))
             index_text_owner(owner, records_.contains(owner)
@@ -6823,14 +7988,22 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     ++working_revision_;
     response.accepted = true;
     response.affected_records.assign(affected.begin(), affected.end());
-    response.snapshot = snapshot();
-    if (const auto* verified = source_authority_->verified_revisions_view()) {
+    if (reuse_patch_diagnostics) {
+        count_validation_work<WorkCounter::ProjectPatchDiagnosticReuses>();
+        dirty_count = next_dirty_count;
+        response.snapshot.working_revision = working_revision_;
+        response.snapshot.dirty = dirty_count != 0;
+    } else {
+        response.snapshot = snapshot_with_dirty_count(&dirty_count);
+    }
+    if (source_authority_->verified_revisions_view()) {
         // Do not run an extra physical fence solely to retain a cache entry:
         // it may revoke source authority needed by a subsequent Save. The
         // next Patch fences before accepting this purely optional reuse.
-        patch_published_revisions_ = *verified;
+        patch_published_source_generation_ = source_authority_->revision_generation();
         patch_published_watch_epoch_ = source_authority_->watch_epoch();
         patch_published_snapshot_ = response.snapshot;
+        patch_published_dirty_count_ = dirty_count;
     }
     if (!localization_source_lock_ && localization_cache_ && localization_cache_->accepted) {
         const auto model = Json::parse(localization_cache_->effective_json);
@@ -6841,7 +8014,15 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
             patch_published_snapshot_.reset();
         }
     }
-    diagnostic_delta(response, before);
+    if (!reuse_patch_diagnostics)
+        diagnostic_delta(response, before);
+    try {
+        advance_semantic_graph_after_patch(affected);
+    } catch (const std::exception&) {
+        // This is an optional derived index, not a reason to reject an
+        // already committed working-state mutation.
+        invalidate_semantic_graph();
+    }
     return response;
 }
 
@@ -6908,9 +8089,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
     // their source and baseline JSON a second time merely to establish that
     // identical bytes are not dirty. Text-different sources still compare
     // decoded values so formatting-only edits retain their current behavior.
-    state.dirty =
-        disk_revision_ == "absent" ||
-        (disk_json_ != working_json_ && Json::parse(disk_json_) != Json::parse(working_json_));
+    state.dirty = has_working_source_changes();
     if (state.dirty) {
         if (disk_revision_ == "absent")
             state.dirty_patches.push_back({RoomPatch::Operation::Add, "/", working_json_});
@@ -6986,7 +8165,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
         // Preserve structurally normalized Test data for additional reference
         // diagnostics; a local semantic error still blocks native Save.
     }
-    if (result.accepted && !is_project_ && !is_editor_ && !is_traits_ &&
+    if (result.accepted && !is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
         validation_contract_.empty()) {
         const auto local =
             validate_room_map_local(is_map_ ? "maps" : "rooms", result.effective_json);
@@ -6997,7 +8176,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
             state.normalized_json.clear();
     }
     const auto value = Json::parse(working_json_);
-    if (!is_project_ && !is_editor_ && !is_traits_ && !is_localization_ &&
+    if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ && !is_localization_ &&
         (!value.is_object() || !value.contains("id") || !value.at("id").is_string() ||
          value.at("id").as<std::string>() != room_id_)) {
         state.valid = false;
@@ -7066,6 +8245,9 @@ RoomSession::validate_source(std::string_view source_json,
         return validate_asset_source(source_json);
     if (record_family_ == "materials")
         return validate_material_source(source_json);
+    if (record_family_ == "stages" || record_family_ == "compositions" ||
+        record_family_ == "motion-tracks")
+        return validate_spatial_source(record_family_, source_json);
     if (record_family_ == "scripts") {
         // Workspace script YAML deliberately omits the runtime schema's
         // discriminant. Project it only into the effective, read-only record.
@@ -7099,10 +8281,11 @@ RoomSessionResult RoomSession::result(bool accepted, std::string error, bool cha
     response.error = std::move(error);
     response.snapshot = snapshot();
     if (changed)
-        response.affected_records.push_back(is_project_  ? "project"
-                                            : is_editor_ ? "editor"
-                                            : is_traits_ ? "traits"
-                                                         : record_family_ + "/" + room_id_);
+        response.affected_records.push_back(is_project_      ? "project"
+                                            : is_editor_     ? "editor"
+                                            : is_traits_     ? "traits"
+                                            : is_typography_ ? "typography"
+                                                             : record_family_ + "/" + room_id_);
     return response;
 }
 
@@ -7182,7 +8365,7 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
         if (!projected_effective_data && operations.size() == 1 &&
             operations.front().operation == RoomPatch::Operation::Replace &&
             operations.front().path != "/data" && !is_project_ && !is_editor_ && !is_traits_ &&
-            !is_localization_ && !previous.normalized_json.empty()) {
+            !is_typography_ && !is_localization_ && !previous.normalized_json.empty()) {
             const auto replacement = Json::parse(operations.front().value_json);
             // Do not parse the full normalized Record for an ordinary scalar
             // keystroke. Only broad composite replacements need projection.
@@ -7270,6 +8453,33 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                             ref.at("id").is_string())
                             concrete.value_json = ref.at("id").to_string();
                     }
+                }
+                const bool room_mount =
+                    record_family_ == "rooms" &&
+                    (concrete.path == "/data/stages" || concrete.path.starts_with("/data/stages/"));
+                const bool spatial_node =
+                    (record_family_ == "stages" || record_family_ == "compositions") &&
+                    (concrete.path == "/data/nodes" || concrete.path.starts_with("/data/nodes/"));
+                const auto contract_value = [](std::string_view path) {
+                    for (const auto key : {"/inputs", "/signals", "/signal", "/bindings"}) {
+                        const auto position = path.find(key);
+                        if (position != std::string_view::npos) {
+                            const auto end = position + std::string_view(key).size();
+                            if (end == path.size() || path[end] == '/')
+                                return true;
+                        }
+                    }
+                    return false;
+                };
+                const bool inline_node =
+                    room_mount && concrete.path.find("/inline/") != std::string::npos;
+                if ((room_mount && !inline_node) ||
+                    ((spatial_node || inline_node) && !contract_value(concrete.path))) {
+                    auto replacement = Json::parse(concrete.value_json);
+                    compact_spatial_fields(replacement,
+                                           concrete.path.substr(concrete.path.rfind('/') + 1),
+                                           room_mount && !inline_node);
+                    concrete.value_json = replacement.to_string();
                 }
             }
             if (concrete.operation == RoomPatch::Operation::Add && !is_project_) {
@@ -7373,8 +8583,9 @@ RoomSessionResult RoomSession::reconcile_disk()
         const auto base = Json::parse(disk_json_);
         const auto local = Json::parse(working_json_);
         const auto external = Json::parse(opened.source_json);
-        if (!external.is_object() || (!is_project_ && !is_editor_ && !is_traits_ &&
-                                      (!external.contains("id") || external.at("id") != room_id_)))
+        if (!external.is_object() ||
+            (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
+             (!external.contains("id") || external.at("id") != room_id_)))
             return result(false, "External source ID or structure is invalid.");
         std::vector<RoomPatch> local_diff;
         std::vector<RoomPatch> external_diff;
@@ -7508,7 +8719,7 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
         return result(true);
     try {
         const auto working = Json::parse(working_json_);
-        if (!is_project_ && !is_editor_ && !is_traits_ &&
+        if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
             (!working.is_object() || !working.contains("id") || !working.at("id").is_string() ||
              working.at("id").as<std::string>() != room_id_))
             return result(false, "Cannot save a Room whose ID does not match its filename.");
@@ -7529,7 +8740,7 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
 
         // The same journaling writer handles both a standalone Room and Project manifest;
         // it never reopens or hashes unrelated workspace source/Asset files.
-        const auto project_root = is_project_ || is_editor_ || is_traits_
+        const auto project_root = is_project_ || is_editor_ || is_traits_ || is_typography_
                                       ? path_.parent_path()
                                       : path_.parent_path().parent_path().parent_path();
         YamlTransactionService writer(project_root);
@@ -7554,7 +8765,7 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
                 return result(false, "Rebased YAML source does not preserve the local mutation.");
         if (is_project_ && !validate_record("WorkspaceManifest", merged.source_json).accepted)
             return result(false, "Rebased Project manifest failed validation.");
-        if (!is_project_ && !is_editor_ && !is_traits_ &&
+        if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
             (!merged_json.is_object() || !merged_json.contains("id") ||
              !merged_json.at("id").is_string() || merged_json.at("id") != room_id_))
             return result(false, "Rebased Room source ID does not match filename.");

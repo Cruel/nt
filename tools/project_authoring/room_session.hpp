@@ -30,6 +30,7 @@ struct RoomPatch {
     std::string path;       // RFC 6901 within the Room record, never a filesystem path
     std::string value_json; // required for add/replace, absent for remove
     YamlCommentDisposition comments = YamlCommentDisposition::Keep;
+    bool operator==(const RoomPatch&) const = default;
 };
 
 struct RoomSessionSnapshot {
@@ -125,6 +126,10 @@ public:
     static std::unique_ptr<RoomSession>
     open_traits_source(const std::filesystem::path& project_root, std::string& error);
     static std::unique_ptr<RoomSession>
+    open_typography_source(const std::filesystem::path& project_root, std::string& error);
+    static std::unique_ptr<RoomSession>
+    stage_new_typography_source(const std::filesystem::path& project_root);
+    static std::unique_ptr<RoomSession>
     open_localization_source(const std::filesystem::path& project_root,
                              std::string_view relative_path, std::string& error);
     // Reuse the same absent-fragment representation for new edits and recovery.
@@ -157,6 +162,8 @@ private:
     RoomSession(std::filesystem::path path, std::string room_id, std::string source,
                 std::string source_json);
     RoomSessionResult result(bool accepted, std::string error = {}, bool changed = false) const;
+    const YamlSourceResult& working_yaml_source() const;
+    bool has_working_source_changes() const;
     ValidationResult
     validate_source(std::string_view source_json,
                     const std::map<std::string, std::string>* layout_companions = nullptr) const;
@@ -172,6 +179,7 @@ private:
     bool is_project_ = false;
     bool is_editor_ = false;
     bool is_traits_ = false;
+    bool is_typography_ = false;
     bool is_localization_ = false;
     bool is_map_ = false;
     std::string record_family_ = "rooms";
@@ -182,6 +190,16 @@ private:
     std::string layout_companion_origin_;
     std::vector<std::string> conflicting_paths_;
     std::vector<ProjectFile> file_inventory_;
+    // The exact projected YAML is independent of unrelated Project edits.
+    // Include the patch decisions, not just the effective JSON: equal values
+    // can deliberately retain/remove different authored comments.
+    struct WorkingYamlCache {
+        std::string disk_revision;
+        std::string working_json;
+        std::vector<RoomPatch> patches;
+        YamlSourceResult result;
+    };
+    mutable std::shared_ptr<const WorkingYamlCache> working_yaml_cache_;
     mutable std::optional<RoomSessionSnapshot> snapshot_cache_;
     // Companion contents and physical Asset membership are the external inputs
     // missing from a YAML-only snapshot revision. Never cache solely by YAML.
@@ -189,6 +207,10 @@ private:
     mutable std::map<std::string, bool> snapshot_asset_membership_;
     mutable std::optional<std::pair<std::string, ValidationResult>> asset_structural_cache_;
 };
+
+// Read only the compatible saved stage envelope; does not admit a semantic
+// generation or acquire the saved validation writer lease.
+std::optional<std::string> read_saved_validation_stage_ledger(const std::filesystem::path& root);
 
 // Certification-only resident working model: manifest and touched Room/Map owners
 // use one revision and one atomic generic patch batch. Production still uses TS.
@@ -222,6 +244,15 @@ public:
     // against the resident physical observation. An intact watcher fence
     // replaces redundant scans; physical mutations still take the full path.
     RoomSessionSnapshot validate_working_project();
+    // Isolate semantic work on a disposable, independently watched native
+    // owner. Only the serialized authoring owner can adopt its derived caches.
+    std::unique_ptr<ProjectSession> fork_working_validation();
+    bool adopt_working_validation(ProjectSession& fork);
+    // Detached, revision-pinned downstream snapshot; no saved publication.
+    std::string working_validation_projection(std::uint64_t expected_revision);
+    std::vector<Diagnostic> locate_working_diagnostics(std::uint64_t expected_revision,
+                                                       std::string_view projection_id,
+                                                       std::vector<Diagnostic> diagnostics);
     // Portable exact-result cache shared by the opt-in editor worker and the
     // existing CLI Project owner; dirty working state is never published.
     struct CleanValidation {
@@ -245,7 +276,7 @@ public:
                                            const std::map<std::string, std::string>& post_revisions,
                                            std::string_view stages_json = "null",
                                            std::function<std::string()> deferred_stages = {});
-    // Resident CLI and editor hosts call this on their serialized idle loop.
+    // Resident saved CLI hosts call this on their serialized idle loop.
     // A nonowner only attempts an OS lock at the five-second retry cadence.
     void enable_resident_cache_maintenance();
     // True only after the elected writer has fenced and settled its quiet-window
@@ -368,6 +399,7 @@ public:
     }
     struct WorkingPreparation {
         bool accepted = false;
+        bool source_conflict = false;
         std::string error;
         std::uint64_t working_revision = 0;
         std::string project_json;
@@ -409,7 +441,47 @@ public:
     // Read-only, revision-pinned semantic evidence from the resident native
     // Project. This deliberately does not require unrelated records to pass
     // semantic validation; incomplete owners are explicitly reported.
-    std::string semantic_graph(std::uint64_t expected_revision);
+    std::string semantic_graph(std::uint64_t expected_revision,
+                               std::optional<std::uint64_t> known_generation = std::nullopt);
+    struct GraphProof {
+        std::optional<std::uint64_t> generation;
+        bool complete = false;
+        std::vector<std::string> incomplete_owners;
+    };
+    GraphProof semantic_graph_proof(std::uint64_t expected_revision);
+    // Detached, scoped source projection for host focused preparation. Unlike
+    // complete working admission, unrelated invalid owners are not a gate.
+    // The host must re-prove this generation and exact physical revisions
+    // before publishing a render derived from it.
+    struct FocusedWorkingPreparation {
+        bool accepted = false;
+        std::string error;
+        std::uint64_t working_revision = 0;
+        std::optional<std::uint64_t> graph_generation;
+        std::set<std::string> owners;
+        std::string project_json;
+        std::map<std::string, std::string> source_revisions;
+        std::map<std::string, std::string> text_overlays;
+        std::map<std::string, std::string> shader_overlays;
+        std::string locale;
+        // The authored identity remains the resource identity. Only its
+        // selected physical realization changes for this detached snapshot.
+        std::map<std::string, std::string> localized_assets;
+        std::vector<Diagnostic> diagnostics;
+        // Private normalized projection for the Room schema cutover. The
+        // Stage catalogue contains exactly one Stage under its local ID;
+        // the owning Room, not a standalone Stage record, proves admission.
+        struct InlineStageOrigin {
+            std::string room;
+            std::string local;
+        };
+        std::optional<InlineStageOrigin> inline_stage_origin;
+    };
+    FocusedWorkingPreparation
+    prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
+                            std::string_view id, std::string_view locale = {},
+                            const std::set<std::string>& input_owners = {},
+                            bool interactive_editor = false, std::string_view sample_text = {});
     RoomSessionResult publish_material_compiler_result(std::uint64_t revision,
                                                        std::string_view material_id,
                                                        std::string_view native_tool_result_json);
@@ -443,6 +515,8 @@ public:
     // Read only named resident owners for operation-delta publication. Absence
     // is meaningful for deleted records and is not a disk lookup.
     std::optional<RoomSessionSnapshot> record_snapshot(std::string_view owner) const;
+    // A pending deletion retains its exact saved source revision until Save.
+    std::optional<std::string> deleted_record_revision(std::string_view owner) const;
     // Resolve editor logical Save units against the resident native working
     // records. Renderer tabs select units, but do not decide physical owners.
     std::map<std::string, std::vector<std::string>>
@@ -453,6 +527,9 @@ public:
     // Reconciliation can read disk contributors when stale localization alone
     // prevents a whole-Project validation proof.
     std::map<std::string, RoomSessionSnapshot> reconciliation_disk_record_snapshots() const;
+    // Only for disk queries immediately following validated source admission.
+    // Returns no evidence if the current revision is not the validated one.
+    const ValidationResult* validated_disk_localization() const;
     RoomSessionResult save(std::string_view disk_revision)
     {
         for (const auto& [owner, record] : records_) {
@@ -486,6 +563,10 @@ public:
     // Certified physical changes are separate from working-state mutation; #495
     // will reconcile these paths into the resident editor/daemon Project model.
     SourceObservation observe_sources();
+    // The editor observer must receive changes even if validation or another
+    // native operation was first to observe them.
+    void enable_editor_source_observation() { editor_source_observation_ = true; }
+    SourceObservation observe_editor_sources();
     bool fence_observed_sources() { return source_authority_->fence(); }
     bool source_watcher_proof_available() const noexcept
     {
@@ -504,6 +585,10 @@ public:
         return source_authority_->source_capture_count();
     }
     std::uint64_t source_watch_epoch() const noexcept { return source_authority_->watch_epoch(); }
+    std::uint64_t source_revision_generation() const noexcept
+    {
+        return source_authority_->revision_generation();
+    }
     // The observer's immutable, exactly hashed capture. Diagnostic projections
     // must consume these same bytes, not reopen files after observation.
     const VerifiedProjectSource* verified_observed_source(std::string_view path) const
@@ -518,6 +603,30 @@ public:
     }
 
 private:
+    bool editor_source_observation_ = false;
+    std::map<std::string, std::string> pending_editor_source_revisions_;
+    struct ResidentSemanticGraph;
+    std::optional<std::map<std::string, std::string>> working_validation_exact_revisions();
+    void resolve_working_diagnostic_locations(std::vector<Diagnostic>& diagnostics,
+                                              const std::map<std::string, std::string>& before,
+                                              bool only_unlocated_working);
+    struct WorkingValidationAdmission {
+        std::uint64_t revision;
+        std::map<std::string, std::string> saved_revisions;
+        std::string projection_id;
+        std::uint64_t watch_epoch;
+    };
+    std::optional<WorkingValidationAdmission> working_validation_admission_;
+    std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
+    void invalidate_semantic_graph();
+    void ensure_semantic_graph(std::uint64_t expected_revision);
+    void advance_semantic_graph_after_inspect(const std::string& owner);
+    void advance_semantic_graph_after_patch(const std::set<std::string>& affected);
+    bool advance_semantic_graph_records(const std::set<std::string>& affected, bool external);
+    bool advance_semantic_graph_owners(const std::set<std::string>& affected, bool external);
+    bool advance_semantic_graph_external(const std::set<std::string>& reconciled = {});
+    void advance_semantic_graph_after_text(const std::string& path);
+    std::string rebuild_semantic_graph(std::uint64_t expected_revision);
     struct CacheLease;
     void initialize_cache_lease();
     void note_disk_cache_change();
@@ -535,6 +644,7 @@ private:
     void reindex_asset_consumers(std::string_view asset_id);
     ValidationResult validate_working_localization() const;
     void append_text_source_diagnostics(RoomSessionSnapshot& state) const;
+    RoomSessionSnapshot snapshot_with_dirty_count(std::size_t* dirty_count) const;
     std::unique_ptr<RoomSession> source_;
     std::unique_ptr<SourceAuthority> source_authority_;
     // Immutable parsed source values shared by admission, observation and
@@ -542,6 +652,7 @@ private:
     std::shared_ptr<YamlDecodeCache> yaml_decode_cache_;
     std::filesystem::path root_;
     std::unique_ptr<CacheLease> cache_lease_;
+    bool clean_cache_write_allowed_ = true;
     bool resident_cache_maintenance_ = false;
     bool cache_maintenance_pending_ = true;
     bool cache_maintenance_active_ = false;
@@ -586,6 +697,8 @@ private:
     void revoke_clean_validation();
     std::function<bool()> pending_clean_hydration_;
     std::string pending_clean_resident_json_;
+    std::string pending_clean_cache_file_revision_;
+    std::string pending_clean_cache_stage_revision_;
     mutable ValidationWork validation_work_;
     mutable bool validation_view_active_ = false;
     struct ValidationContribution {
@@ -621,6 +734,10 @@ private:
     std::map<std::string, std::map<std::string, std::vector<std::string>>>
         validation_reference_consumers_;
     std::set<std::string> validation_invalidated_owners_;
+    // Complete Project assembly is a separate consumer of validation. Retain
+    // invalidations until it has incorporated them, even if a graph query or
+    // another validation request consumes the current validation generation.
+    std::set<std::string> complete_project_pending_owners_;
     std::map<std::string, ValidationResult> validation_spatial_contributions_;
     std::string validation_spatial_cursor_settings_;
     std::map<std::string, std::string> shader_overlays_;
@@ -637,6 +754,13 @@ private:
     // Last indexed semantic source per owner. Reindexing an unchanged owner
     // must not revoke a validated localization generation.
     std::map<std::string, std::string> indexed_text_sources_;
+    // Exact graph inputs owned by each indexed record: physical path membership
+    // and inline text bytes. Graph publication compares only the touched owner.
+    std::map<std::string, std::map<std::string, std::string>> graph_text_owner_inputs_;
+    // Graph-specific changes survive validation consuming its own pending set.
+    std::set<std::string> graph_pending_text_paths_;
+    std::map<std::string, std::string> graph_pending_source_revisions_;
+    std::set<std::string> graph_pending_asset_owners_;
     // Referenced Asset normalization is reusable while its exact on-disk YAML
     // revision remains unchanged. A working Asset always takes precedence.
     struct IndexedAsset {
@@ -667,7 +791,8 @@ private:
     // Inspections and compiler results can change the editor view without a
     // working-revision increment and explicitly discard this shortcut.
     std::optional<RoomSessionSnapshot> patch_published_snapshot_;
-    std::map<std::string, std::string> patch_published_revisions_;
+    std::size_t patch_published_dirty_count_ = 0;
+    std::uint64_t patch_published_source_generation_ = 0;
     std::uint64_t patch_published_watch_epoch_ = 0;
     std::uint64_t working_revision_ = 0;
     // Full cross-record resolver analysis is immutable between Project edit

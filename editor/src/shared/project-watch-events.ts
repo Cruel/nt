@@ -24,6 +24,9 @@ export interface ProjectWorkspaceWatchEvent {
   readonly authoringChangedPaths: readonly string[];
   readonly assetChangedPaths: readonly string[];
   readonly sourceChangedPaths?: readonly string[];
+  /** Previously observed owners still awaiting revisioned reconciliation when
+   * the renderer attaches its watcher. The native owner verifies disk again. */
+  readonly nativeReconciliationOwners?: readonly string[];
   /** Narrow Project-local ignored working-source observation hint. The renderer
    * must use the native revisioned import IPC, never interpret the file itself. */
   readonly workingSourceChanged?: boolean;

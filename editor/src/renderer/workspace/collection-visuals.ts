@@ -37,6 +37,9 @@ export const collectionVisuals: Record<AuthoringCollectionKey, VisualIdentity> =
   materials: { icon: Palette, colorClassName: 'text-orange-700 dark:text-orange-300' },
   interactables: { icon: Box, colorClassName: 'text-stone-700 dark:text-stone-300' },
   rooms: { icon: DoorOpen, colorClassName: 'text-amber-700 dark:text-amber-300' },
+  stages: { icon: Layers, colorClassName: 'text-amber-700 dark:text-amber-300' },
+  compositions: { icon: Box, colorClassName: 'text-purple-700 dark:text-purple-300' },
+  'motion-tracks': { icon: Clapperboard, colorClassName: 'text-cyan-700 dark:text-cyan-300' },
   scenes: { icon: Clapperboard, colorClassName: 'text-fuchsia-700 dark:text-fuchsia-300' },
   scripts: { icon: ScrollText, colorClassName: 'text-slate-700 dark:text-slate-300' },
   tests: { icon: FlaskConical, colorClassName: 'text-rose-700 dark:text-rose-300' },
@@ -79,6 +82,9 @@ export function visualForEditorType(
   if (editorType === 'archetype-detail') return collectionVisuals.archetypes;
   if (editorType === 'character-detail') return collectionVisuals.characters;
   if (editorType === 'room-detail') return collectionVisuals.rooms;
+  if (editorType === 'stage-detail') return collectionVisuals.stages;
+  if (editorType === 'composition-detail') return collectionVisuals.compositions;
+  if (editorType === 'motion-track-detail') return collectionVisuals['motion-tracks'];
   if (editorType === 'interactable-detail') return collectionVisuals.interactables;
   if (editorType === 'dialogue-detail') return collectionVisuals.dialogues;
   if (editorType === 'scene-detail') return collectionVisuals.scenes;

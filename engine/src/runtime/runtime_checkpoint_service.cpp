@@ -7,13 +7,223 @@
 #include "noveltea/core/typed_save_slot_store.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <type_traits>
 
 namespace noveltea::runtime {
 namespace {
+
+// Count owned structured allocations rather than JSON encoding size. The
+// portable policy charges allocated capacities plus conservative node and
+// allocation overhead, including SSO strings (which may not allocate).
+// Saturate all arithmetic so an unrepresentable snapshot is simply oversized.
+struct AggregateField {
+    // Only used in requires-expressions. Provide a definition for Clang/libc++
+    // instantiations of converting constructors during aggregate detection.
+    template<class T> operator T() const { std::abort(); }
+};
+
+template<class T, std::size_t... I> consteval bool admits_fields(std::index_sequence<I...>)
+{
+    return requires { T{(static_cast<void>(I), AggregateField{})...}; };
+}
+
+template<class T, std::size_t N = 16> consteval std::size_t aggregate_field_count()
+{
+    if constexpr (N == 0 || admits_fields<T>(std::make_index_sequence<N>{}))
+        return N;
+    else
+        return aggregate_field_count<T, N - 1>();
+}
+
+class SnapshotAllocationAccount {
+public:
+    void add(std::size_t bytes) noexcept
+    {
+        constexpr auto max = std::numeric_limits<std::size_t>::max();
+        m_bytes = bytes > max - m_bytes ? max : m_bytes + bytes;
+    }
+    void allocation(std::size_t count, std::size_t element_size) noexcept
+    {
+        if (!count)
+            return;
+        constexpr auto max = std::numeric_limits<std::size_t>::max();
+        add(count > max / element_size ? max : count * element_size);
+        add(2 * sizeof(void*));
+    }
+    void visit(const std::string& value) noexcept
+    {
+        allocation(value.capacity(), sizeof(char));
+        add(1);
+    }
+    template<class Tag, core::StrongIdSyntax Syntax>
+    void visit(const core::StrongId<Tag, Syntax>& value) noexcept
+    {
+        visit(value.text());
+    }
+    template<class T, class A> void visit(const std::vector<T, A>& value)
+    {
+        allocation(value.capacity(), sizeof(T));
+        for (const auto& item : value)
+            visit(item);
+    }
+    template<class K, class V, class C, class A> void visit(const std::map<K, V, C, A>& value)
+    {
+        for (const auto& item : value) {
+            allocation(1, sizeof(item) + 4 * sizeof(void*));
+            visit(item);
+        }
+    }
+    template<class K, class V, class H, class E, class A>
+    void visit(const std::unordered_map<K, V, H, E, A>& value)
+    {
+        allocation(value.bucket_count(), sizeof(void*));
+        for (const auto& item : value) {
+            allocation(1, sizeof(item) + 2 * sizeof(void*));
+            visit(item);
+        }
+    }
+    template<class A, class B> void visit(const std::pair<A, B>& value)
+    {
+        visit_fields(value.first, value.second);
+    }
+    template<class T> void visit(const std::optional<T>& value)
+    {
+        if (value)
+            visit(*value);
+    }
+    template<class... T> void visit(const std::variant<T...>& value)
+    {
+        std::visit([this](const auto& item) { this->visit(item); }, value);
+    }
+    template<class T, std::size_t N> void visit(const std::array<T, N>& value)
+    {
+        for (const auto& item : value)
+            visit(item);
+    }
+    void visit(const core::PersistableValue& value) { visit(value.value); }
+    void visit(const core::DialogueFramePosition& value)
+    {
+        const auto& [block, segment, edge, stage, next_effect, awaiting_completion, next_cue,
+                     reveal_progress, effect_command, reveal_page] = value;
+        visit_fields(block, segment, edge, stage, next_effect, awaiting_completion, next_cue,
+                     reveal_progress, effect_command, reveal_page);
+    }
+    template<class... T> void visit_fields(const T&... values) { (visit(values), ...); }
+
+    template<class T> void visit(const T& value)
+    {
+        if constexpr (std::is_trivially_copyable_v<T>) {
+            // Inline scalar/geometry/handle storage is already charged by
+            // its containing object or allocation.
+            return;
+        } else {
+            static_assert(std::is_aggregate_v<T>, "Account for owning snapshot value explicitly");
+            static_assert(!admits_fields<T>(std::make_index_sequence<17>{}),
+                          "Extend the structured snapshot accounting visitor");
+            constexpr auto fields = aggregate_field_count<T>();
+            static_assert(fields != 0, "Account for owning snapshot value explicitly");
+            if constexpr (fields == 1) {
+                const auto& [f1] = value;
+                visit_fields(f1);
+            } else if constexpr (fields == 2) {
+                const auto& [f1, f2] = value;
+                visit_fields(f1, f2);
+            } else if constexpr (fields == 3) {
+                const auto& [f1, f2, f3] = value;
+                visit_fields(f1, f2, f3);
+            } else if constexpr (fields == 4) {
+                const auto& [f1, f2, f3, f4] = value;
+                visit_fields(f1, f2, f3, f4);
+            } else if constexpr (fields == 5) {
+                const auto& [f1, f2, f3, f4, f5] = value;
+                visit_fields(f1, f2, f3, f4, f5);
+            } else if constexpr (fields == 6) {
+                const auto& [f1, f2, f3, f4, f5, f6] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6);
+            } else if constexpr (fields == 7) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7);
+            } else if constexpr (fields == 8) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8);
+            } else if constexpr (fields == 9) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9);
+            } else if constexpr (fields == 10) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10);
+            } else if constexpr (fields == 11) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11);
+            } else if constexpr (fields == 12) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12);
+            } else if constexpr (fields == 13) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13);
+            } else if constexpr (fields == 14) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14);
+            } else if constexpr (fields == 15) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15] =
+                    value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15);
+            } else if constexpr (fields == 16) {
+                const auto& [f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15,
+                             f16] = value;
+                visit_fields(f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16);
+            }
+        }
+    }
+
+    [[nodiscard]] std::size_t bytes() const noexcept { return m_bytes; }
+
+private:
+    std::size_t m_bytes = 0;
+};
+
+std::size_t snapshot_accounted_bytes(const core::SaveState& state)
+{
+    SnapshotAllocationAccount account;
+    account.allocation(1, sizeof(core::SaveState) + 2 * sizeof(void*));
+    account.add(sizeof(RuntimeRollbackHistory::Entry) + 2 * sizeof(void*));
+    const auto& [metadata, play_time, random_state, next_instance, room_sequence, rooms, characters,
+                 interactables, properties, character_state, interactable_state, room_visit,
+                 room_visits, line_history, choice_history, text_log, timers, timer_completions,
+                 stage_desired, stage_features, stage_motion, composition_inputs, motions,
+                 materials, parameters, effects, stages, layouts, layout_state, audio,
+                 audio_filters, text, choice, mode, stack, blocker, detached, provenance] = state;
+    account.visit_fields(metadata, play_time, random_state, next_instance, room_sequence, rooms,
+                         characters, interactables, properties, character_state, interactable_state,
+                         room_visit, room_visits, line_history, choice_history, text_log, timers,
+                         timer_completions, stage_desired, stage_features, stage_motion,
+                         composition_inputs, motions, materials, parameters, effects, stages,
+                         layouts, layout_state, audio, audio_filters, text, choice, mode, stack,
+                         blocker, detached, provenance);
+    return account.bytes();
+}
+
+// Requests are process-local, never serialized. A replacement checkpoint
+// service may reuse checkpoint and presentation revisions, but must never
+// reuse the capture token of a retired session or profile.
+std::uint64_t allocate_thumbnail_capture_token() noexcept
+{
+    static std::atomic<std::uint64_t> next{1};
+    auto current = next.load(std::memory_order_relaxed);
+    while (current != 0) {
+        const auto successor =
+            current == std::numeric_limits<std::uint64_t>::max() ? 0 : current + 1;
+        if (next.compare_exchange_weak(current, successor, std::memory_order_relaxed))
+            return current;
+    }
+    return 0;
+}
 
 core::Diagnostics checkpoint_error(std::string code, std::string message)
 {
@@ -56,11 +266,217 @@ void add_barrier_issue(std::vector<core::CheckpointReadinessIssue>& issues,
 
 } // namespace
 
+bool RuntimeRollbackHistory::capture(core::SaveState state, std::size_t accounted_bytes,
+                                     std::uint64_t text_log_occurrence_id)
+{
+    diverge();
+    m_at_entry = false;
+    if (m_limits.max_steps == 0 || accounted_bytes > m_limits.memory_budget_bytes ||
+        m_next_id == std::numeric_limits<std::uint64_t>::max())
+        return false;
+    // m_entries retains the current settled checkpoint plus up to max_steps backward steps.
+    while (!m_entries.empty() &&
+           (m_entries.size() > m_limits.max_steps ||
+            m_retained_bytes > m_limits.memory_budget_bytes - accounted_bytes)) {
+        m_retained_bytes -= m_entries.front().accounted_bytes;
+        m_entries.pop_front();
+    }
+    m_entries.push_back({m_next_id++, std::make_shared<const core::SaveState>(std::move(state)),
+                         accounted_bytes, text_log_occurrence_id});
+    m_retained_bytes += accounted_bytes;
+    m_cursor = m_entries.size() - 1;
+    m_at_entry = true;
+    return true;
+}
+
+std::size_t RuntimeRollbackHistory::backward_depth() const noexcept
+{
+    return m_at_entry ? m_cursor : m_entries.size();
+}
+
+std::size_t RuntimeRollbackHistory::forward_depth() const noexcept
+{
+    return m_at_entry ? m_entries.size() - m_cursor - 1 : 0;
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeRollbackHistory::backward_target(std::size_t steps) const noexcept
+{
+    const auto depth = backward_depth();
+    if (steps == 0 || depth == 0)
+        return nullptr;
+    return &m_entries[depth - std::min(steps, depth)];
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeRollbackHistory::forward_target(std::size_t steps) const noexcept
+{
+    const auto depth = forward_depth();
+    if (steps == 0 || depth == 0)
+        return nullptr;
+    return &m_entries[m_cursor + std::min(steps, depth)];
+}
+
+const RuntimeRollbackHistory::Entry* RuntimeRollbackHistory::find(std::uint64_t id) const noexcept
+{
+    const auto found = std::find_if(m_entries.begin(), m_entries.end(),
+                                    [id](const Entry& entry) { return entry.id == id; });
+    return found == m_entries.end() ? nullptr : &*found;
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeRollbackHistory::text_log_target(std::uint64_t occurrence_id) const noexcept
+{
+    if (occurrence_id == 0)
+        return nullptr;
+    for (std::size_t index = 0; index < backward_depth(); ++index)
+        if (m_entries[index].text_log_occurrence_id == occurrence_id)
+            return &m_entries[index];
+    return nullptr;
+}
+
+std::optional<RuntimeRollbackHistory> RuntimeRollbackHistory::fork_at(std::uint64_t id) const
+{
+    for (std::size_t index = 0; index < m_entries.size(); ++index) {
+        if (m_entries[index].id != id)
+            continue;
+        auto candidate = *this;
+        candidate.m_cursor = index;
+        candidate.m_at_entry = true;
+        return candidate;
+    }
+    return std::nullopt;
+}
+
+void RuntimeRollbackHistory::diverge() noexcept
+{
+    while (forward_depth() != 0) {
+        m_retained_bytes -= m_entries.back().accounted_bytes;
+        m_entries.pop_back();
+    }
+}
+
+void RuntimeRollbackHistory::clear() noexcept
+{
+    m_entries.clear();
+    m_cursor = 0;
+    m_retained_bytes = 0;
+    m_at_entry = false;
+}
+
 RuntimeCheckpointService::RuntimeCheckpointService(const core::CompiledProject& project,
                                                    core::TypedSaveSlotStore& saves) noexcept
     : m_project(project), m_saves(saves),
-      m_readiness{core::CheckpointReadinessRevision::from_number(1), {}}
+      m_readiness{core::CheckpointReadinessRevision::from_number(1), {}},
+      m_rollback_history({.max_steps = project.settings().rollback.max_steps,
+                          .memory_budget_bytes = project.settings().rollback.memory_budget_bytes})
 {
+}
+
+std::optional<RuntimeCheckpointService::RollbackBoundary>
+RuntimeCheckpointService::rollback_boundary(const core::SessionState& session) const
+{
+    using Kind = RollbackBoundary::Kind;
+    const auto& stack = session.flow_stack();
+    if (std::holds_alternative<core::RoomMode>(session.mode()) && stack.empty() &&
+        !session.blocker())
+        return RollbackBoundary{Kind::Room, 0, session.room_entry_sequence(), std::nullopt};
+    if (stack.empty() || std::ranges::any_of(stack, [](const auto& frame) {
+            return std::holds_alternative<core::RoomTransitionFrame>(frame);
+        }))
+        return std::nullopt;
+    const auto* scene = std::get_if<core::SceneFrame>(&stack.back());
+    if (scene && !session.blocker() &&
+        std::holds_alternative<core::SceneActivityPreEntryPosition>(scene->position.substate))
+        return RollbackBoundary{Kind::ActivityPreEntry, scene->frame_id.number(), 0,
+                                scene->position.next_step};
+    const auto* blocker =
+        session.blocker() ? std::get_if<core::InputFlowBlocker>(&*session.blocker()) : nullptr;
+    if (!blocker || blocker->owner != core::flow_frame_id(stack.back()))
+        return std::nullopt;
+    bool interactive = session.active_choice().has_value();
+    if (const auto* dialogue = std::get_if<core::DialogueFrame>(&stack.back()))
+        interactive = interactive || (dialogue->position.segment &&
+                                      dialogue->position.stage ==
+                                          core::DialogueFramePosition::Stage::ApplySegmentEffects);
+    if (scene && scene->position.next_step) {
+        const auto* definition = m_project.find_scene(scene->scene);
+        if (definition && std::holds_alternative<core::SceneInstructionCompletionPosition>(
+                              scene->position.substate)) {
+            interactive =
+                interactive ||
+                std::ranges::any_of(definition->program.instructions, [&](const auto& instruction) {
+                    const auto* text =
+                        std::get_if<core::compiled::ShowTextInstruction>(&instruction);
+                    return text && text->id == *scene->position.next_step;
+                });
+        }
+    }
+    if (!interactive)
+        return std::nullopt;
+    return RollbackBoundary{Kind::Input, blocker->owner.number(), blocker->handle.number(),
+                            std::nullopt};
+}
+
+void RuntimeCheckpointService::capture_rollback(const core::SessionState& session,
+                                                std::optional<core::SaveState> projection)
+{
+    const auto boundary = rollback_boundary(session);
+    if (!m_seed_loaded_rollback && (!boundary || boundary == m_last_rollback_boundary))
+        return;
+    m_seed_loaded_rollback = false;
+    m_last_rollback_boundary = boundary;
+    if (!projection) {
+        auto projected = core::make_save_state(m_project, session);
+        if (!projected)
+            return;
+        projection.emplace(std::move(projected).value());
+    }
+    const auto accounted = snapshot_accounted_bytes(*projection);
+    // Only a log row emitted by this exact interactive line can point to its
+    // visit. Immediate text, choices and notifications need not have their own
+    // settled checkpoint; never alias those rows to an unrelated later wait.
+    std::uint64_t occurrence = 0;
+    if (boundary && boundary->kind == RollbackBoundary::Kind::Input && !session.active_choice() &&
+        !session.flow_stack().empty()) {
+        const auto& frame = session.flow_stack().back();
+        for (auto it = session.text_log().rbegin(); it != session.text_log().rend(); ++it) {
+            if (it->occurrence_id <= m_last_log_occurrence)
+                break;
+            if (const auto* dialogue = std::get_if<core::DialogueFrame>(&frame)) {
+                const auto* origin = std::get_if<core::DialogueLineTextLogOrigin>(&it->origin);
+                if (origin && origin->dialogue == dialogue->dialogue &&
+                    dialogue->position.segment == origin->segment) {
+                    occurrence = it->occurrence_id;
+                    break;
+                }
+            } else if (const auto* scene = std::get_if<core::SceneFrame>(&frame)) {
+                const auto* origin = std::get_if<core::SceneTextLogOrigin>(&it->origin);
+                if (origin && origin->scene == scene->scene &&
+                    scene->position.next_step == origin->step) {
+                    occurrence = it->occurrence_id;
+                    break;
+                }
+            }
+        }
+    }
+    m_last_log_occurrence = session.next_text_log_occurrence_id() - 1;
+    if (!m_rollback_history.capture(std::move(*projection), accounted, occurrence))
+        m_rollback_diagnostics.push_back(
+            {.code = "rollback.checkpoint_budget_exceeded",
+             .message = "Rollback checkpoint exceeds the configured history budget.",
+             .severity = core::ErrorSeverity::Warning});
+}
+
+void RuntimeCheckpointService::adopt_rollback_history(RuntimeRollbackHistory history,
+                                                      const core::SessionState& session)
+{
+    m_rollback_history = std::move(history);
+    m_last_rollback_boundary = rollback_boundary(session);
+    m_rollback_room_sequence = session.room_entry_sequence();
+    m_rollback_activity_active = false;
+    m_last_log_occurrence = session.next_text_log_occurrence_id() - 1;
+    m_seed_loaded_rollback = false;
 }
 
 core::Result<void, core::Diagnostics> RuntimeCheckpointService::record_structural_mutation()
@@ -141,7 +557,7 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
             return;
         const auto kind = core::flow_blocker_kind(*blocker);
         if (kind == core::FlowBlockerKind::Presentation || kind == core::FlowBlockerKind::Audio ||
-            kind == core::FlowBlockerKind::Script) {
+            kind == core::FlowBlockerKind::Script || kind == core::FlowBlockerKind::StageActivity) {
             const auto owner = core::flow_blocker_owner(*blocker);
             add_barrier_issue(
                 issues, core::CheckpointReadinessReason::FlowStateNotSerializable,
@@ -172,6 +588,29 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
     const auto reconstructibility = validate_reconstructibility(facts);
     add_issue(issues, core::CheckpointReadinessReason::ReconstructibleStateInvalid,
               reconstructibility);
+    const auto& policy = m_project.settings().rollback;
+    const bool capture_enabled = facts.rollback_capture_enabled && policy.enabled;
+    // Observe committed Room/Activity crossings, not an asset-admission candidate
+    // that may still roll back to its source presentation and gameplay state.
+    if (capture_enabled && facts.presentation_acknowledgements_settled) {
+        const auto room_sequence = session.room_entry_sequence();
+        const bool activity_active =
+            session.blocker() &&
+            std::holds_alternative<core::StageActivityFlowBlocker>(*session.blocker());
+        if ((!policy.allow_across_room_transitions && m_rollback_room_sequence &&
+             *m_rollback_room_sequence != room_sequence) ||
+            (!policy.allow_across_stage_activities && activity_active &&
+             !m_rollback_activity_active))
+            block_rollback();
+        m_rollback_room_sequence = room_sequence;
+        m_rollback_activity_active = activity_active;
+    }
+    if (capture_enabled && facts.presentation_acknowledgements_settled &&
+        !rollback_boundary(session)) {
+        if (mutations.structural)
+            m_rollback_history.depart();
+        m_last_rollback_boundary.reset();
+    }
     if (!issues.empty()) {
         auto published = publish_readiness(std::move(issues));
         fulfill_deferred_autosave();
@@ -188,11 +627,19 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
                                    (time_newer && time_only_refresh_due(m_elapsed_runtime));
     core::Result<void, core::Diagnostics> captured =
         core::Result<void, core::Diagnostics>::success();
+    std::optional<core::SaveState> rollback_projection;
+    const auto boundary = capture_enabled ? rollback_boundary(session) : std::nullopt;
+    const bool capture_history =
+        capture_enabled &&
+        (m_seed_loaded_rollback || (boundary && boundary != m_last_rollback_boundary));
     if (refresh_requested)
-        captured = publish_candidate(session, facts.presentation_revision);
+        captured = publish_candidate(session, facts.presentation_revision,
+                                     capture_history ? &rollback_projection : nullptr);
     fulfill_deferred_autosave();
     if (!captured)
         return captured;
+    if (capture_history && m_latest_checkpoint)
+        capture_rollback(session, std::move(rollback_projection));
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -282,6 +729,13 @@ RuntimeCheckpointService::prepare_loaded_checkpoint(
 void RuntimeCheckpointService::commit_loaded_checkpoint(
     core::LatestSaveCheckpoint checkpoint) noexcept
 {
+    m_rollback_history.clear();
+    m_last_rollback_boundary.reset();
+    m_rollback_room_sequence.reset();
+    m_rollback_activity_active = false;
+    m_last_log_occurrence = 0;
+    m_seed_loaded_rollback = true;
+    m_rollback_diagnostics.clear();
     m_generations = {};
     m_latest_checkpoint = std::move(checkpoint);
     m_pending_deferred_autosave.reset();
@@ -294,6 +748,13 @@ void RuntimeCheckpointService::commit_loaded_checkpoint(
 
 void RuntimeCheckpointService::reset() noexcept
 {
+    m_rollback_history.clear();
+    m_last_rollback_boundary.reset();
+    m_rollback_room_sequence.reset();
+    m_rollback_activity_active = false;
+    m_last_log_occurrence = 0;
+    m_seed_loaded_rollback = false;
+    m_rollback_diagnostics.clear();
     m_generations = {};
     m_readiness = {core::CheckpointReadinessRevision::from_number(1), {}};
     m_latest_checkpoint.reset();
@@ -314,6 +775,11 @@ RuntimeCheckpointService::write_checkpoint(core::TypedSaveSlotId slot,
                                            const core::LatestSaveCheckpoint& checkpoint,
                                            core::CheckpointWriteSource source)
 {
+    if (m_candidate_writes_deferred)
+        return core::CheckpointSaveFailed{
+            slot, core::CheckpointSaveFailureStage::InvalidRequest,
+            checkpoint_error("checkpoint.candidate_not_admitted",
+                             "A speculative runtime cannot write a profile save slot.")};
     auto written = m_saves.write_checkpoint(
         slot, core::TypedSaveSlotCheckpoint{checkpoint.encoded_save, checkpoint.metadata,
                                             checkpoint.thumbnail});
@@ -327,7 +793,7 @@ RuntimeCheckpointService::write_checkpoint(core::TypedSaveSlotId slot,
 
 void RuntimeCheckpointService::fulfill_deferred_autosave()
 {
-    if (!m_deferred_autosave_target)
+    if (m_candidate_writes_deferred || !m_deferred_autosave_target)
         return;
     auto outcome = write_checkpoint(core::TypedSaveSlotId::autosave(), *m_deferred_autosave_target,
                                     core::CheckpointWriteSource::RetainedCheckpoint);
@@ -337,6 +803,33 @@ void RuntimeCheckpointService::fulfill_deferred_autosave()
         m_pending_deferred_autosave.reset();
         m_deferred_autosave_target.reset();
     }
+}
+
+void RuntimeCheckpointService::settle_candidate_writes(bool admitted)
+{
+    if (!m_candidate_writes_deferred)
+        return;
+    m_candidate_writes_deferred = false;
+    if (admitted) {
+        fulfill_deferred_autosave();
+    } else {
+        m_pending_deferred_autosave.reset();
+        m_deferred_autosave_target.reset();
+        m_pending_thumbnail_captures.clear();
+        m_written_slots.clear();
+    }
+}
+
+void RuntimeCheckpointService::fail_deferred_activity_save()
+{
+    if (!m_pending_deferred_autosave)
+        return;
+    m_completed_save_outcomes.emplace_back(core::CheckpointSaveFailed{
+        core::TypedSaveSlotId::autosave(), core::CheckpointSaveFailureStage::Capture,
+        checkpoint_error("checkpoint.activity_fault",
+                         "Deferred Save cannot capture an unhandled Stage Activity fault.")});
+    m_pending_deferred_autosave.reset();
+    m_deferred_autosave_target.reset();
 }
 
 core::Diagnostics
@@ -389,7 +882,8 @@ RuntimeCheckpointService::allocate_checkpoint_revision()
 
 core::Result<void, core::Diagnostics> RuntimeCheckpointService::publish_candidate(
     const core::SessionState& session,
-    std::optional<core::PresentationSnapshotRevision> presentation_revision)
+    std::optional<core::PresentationSnapshotRevision> presentation_revision,
+    std::optional<core::SaveState>* rollback_projection)
 {
     std::vector<core::CheckpointReadinessIssue> issues;
     auto save = core::make_save_state(m_project, session);
@@ -431,6 +925,8 @@ core::Result<void, core::Diagnostics> RuntimeCheckpointService::publish_candidat
                 m_generations.captured_structural_generation = m_generations.structural_generation;
                 m_generations.captured_time_generation = m_generations.time_generation;
                 m_next_time_only_refresh = m_elapsed_runtime + std::chrono::seconds(1);
+                if (rollback_projection)
+                    rollback_projection->emplace(std::move(*projected));
                 return core::Result<void, core::Diagnostics>::success();
             }
         }
@@ -545,8 +1041,7 @@ bool RuntimeCheckpointService::discard_thumbnail_capture(
 void RuntimeCheckpointService::queue_thumbnail_capture(
     const core::LatestSaveCheckpoint& checkpoint) noexcept
 {
-    if (checkpoint.thumbnail || !checkpoint.presentation_revision ||
-        m_next_thumbnail_capture_token == 0)
+    if (checkpoint.thumbnail || !checkpoint.presentation_revision)
         return;
     const auto already_queued =
         std::find_if(m_pending_thumbnail_captures.begin(), m_pending_thumbnail_captures.end(),
@@ -556,11 +1051,9 @@ void RuntimeCheckpointService::queue_thumbnail_capture(
     if (already_queued != m_pending_thumbnail_captures.end())
         return;
 
-    const auto token = m_next_thumbnail_capture_token;
-    if (m_next_thumbnail_capture_token == std::numeric_limits<std::uint64_t>::max())
-        m_next_thumbnail_capture_token = 0;
-    else
-        ++m_next_thumbnail_capture_token;
+    const auto token = allocate_thumbnail_capture_token();
+    if (token == 0)
+        return;
     m_pending_thumbnail_captures.push_back(PendingThumbnailCapture{
         core::CheckpointThumbnailCaptureRequest{token, checkpoint.revision,
                                                 *checkpoint.presentation_revision},

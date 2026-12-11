@@ -57,11 +57,10 @@ CompiledProject make_project()
                       compiled::WorldRasterPolicy::Capped},
                      {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
                      {},
-                     {std::nullopt},
                      {false, true, "Start", "", std::nullopt}},
         .entrypoint = id<RoomId>("hall"),
         .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc1:00000000000000000000000000000000",
+        .save_contract = "sc2:00000000000000000000000000000000",
         .localization = {"en",
                          "en",
                          {{"en", std::nullopt, true},
@@ -292,6 +291,13 @@ TEST_CASE("Message realization validates typed arguments and formats values for 
     };
 
     const MessageRealizer realizer(localization);
+    const auto escaped = realizer.realize(
+        {7,
+         "en",
+         {{"name", std::string{"[wait]"}}, {"count", std::int64_t{1}}, {"score", 2.0}},
+         TextMarkup::ActiveText});
+    REQUIRE(escaped);
+    CHECK(escaped->text.starts_with("[[wait]]:"));
     const auto realized = realizer.realize(
         {7,
          "de",

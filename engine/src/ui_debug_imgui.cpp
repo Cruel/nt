@@ -201,6 +201,11 @@ DebugUiEventResult DebugUI::process_event(const SDL_Event& event, const HostSurf
     }
 }
 
+bool DebugUI::wants_pointer_input() const noexcept
+{
+    return m_initialized && m_visible && ImGui::GetIO().WantCaptureMouse;
+}
+
 void DebugUI::begin_frame(const HostSurfaceMetrics& surface)
 {
     if (!m_initialized)
@@ -346,13 +351,31 @@ host::DebugUiFrameOutput DebugUI::end_frame(const devtools::DevtoolsSnapshot& sn
                 ImGui::Text("Pointer: %.1f, %.1f", snapshot.input.reference_pointer.x,
                             snapshot.input.reference_pointer.y);
             }
-            if (snapshot.world.hovered || snapshot.world.pressed || snapshot.world.under_pointer) {
-                ImGui::Text("World: hover=%s pressed=%s under=%s",
-                            snapshot.world.hovered ? snapshot.world.hovered->c_str() : "none",
-                            snapshot.world.pressed ? snapshot.world.pressed->c_str() : "none",
-                            snapshot.world.under_pointer ? snapshot.world.under_pointer->c_str()
+            if (snapshot.stage.hovered || snapshot.stage.pressed || snapshot.stage.under_pointer) {
+                ImGui::Text("Stage: hover=%s pressed=%s under=%s",
+                            snapshot.stage.hovered ? snapshot.stage.hovered->c_str() : "none",
+                            snapshot.stage.pressed ? snapshot.stage.pressed->c_str() : "none",
+                            snapshot.stage.under_pointer ? snapshot.stage.under_pointer->c_str()
                                                          : "none");
             }
+        }
+
+        if (ImGui::CollapsingHeader("Stage")) {
+            for (const auto& node : snapshot.stage.nodes) {
+                ImGui::Text("%llu %s (parent %s)",
+                            static_cast<unsigned long long>(node.occurrence.number()),
+                            node.authored.path.back().text().c_str(),
+                            node.parent ? std::to_string(node.parent->number()).c_str() : "none");
+            }
+            for (const auto& output : snapshot.stage.outputs)
+                ImGui::Text("Camera %llu: %s %.0f x %.0f",
+                            static_cast<unsigned long long>(output.camera.number()),
+                            output.projection.c_str(), output.viewport.width,
+                            output.viewport.height);
+            if (snapshot.stage.hit)
+                ImGui::Text("Hit %llu / %s",
+                            static_cast<unsigned long long>(snapshot.stage.hit->node.number()),
+                            snapshot.stage.hit->region.text().c_str());
         }
 
         if (ImGui::CollapsingHeader("RmlUi", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -525,6 +548,24 @@ host::DebugUiFrameOutput DebugUI::end_frame(const devtools::DevtoolsSnapshot& sn
                             input.world_hovered ? input.world_hovered->c_str() : "none",
                             input.world_pressed ? input.world_pressed->c_str() : "none",
                             input.world_target ? input.world_target->c_str() : "none");
+                        ImGui::TextWrapped("  Stage evaluated=%s panel candidate=%s consumed=%s",
+                                           input.spatial.evaluated ? "yes" : "no",
+                                           input.spatial.layout_surface_candidate
+                                               ? input.spatial.layout_surface_candidate->c_str()
+                                               : "none",
+                                           input.spatial.layout_surface_consumed ? "yes" : "no");
+                        for (const auto& document : input.spatial.layout_surface_documents)
+                            ImGui::TextWrapped("  Routed panel: %s", document.c_str());
+                        if (const auto& hit = input.spatial.hit) {
+                            ImGui::TextWrapped("  Hit %llu/%s local=(%.2f, %.2f, %.2f)",
+                                               static_cast<unsigned long long>(hit->node.number()),
+                                               hit->region.text().c_str(), hit->local_position.x,
+                                               hit->local_position.y, hit->local_position.z);
+                            if (hit->ray_distance)
+                                ImGui::Text("  Ray distance %.3f", *hit->ray_distance);
+                            if (hit->uv)
+                                ImGui::Text("  UV (%.3f, %.3f)", hit->uv->x, hit->uv->y);
+                        }
                     } else {
                         ImGui::TextWrapped(
                             "[%llu] [%s] %s", static_cast<unsigned long long>(record.sequence),

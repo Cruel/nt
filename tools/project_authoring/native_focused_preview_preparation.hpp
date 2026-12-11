@@ -1,0 +1,80 @@
+#pragma once
+
+#include "room_session.hpp"
+
+#include <noveltea/core/editor_preview_contracts.hpp>
+#include <noveltea/core/diagnostic.hpp>
+
+#include <nlohmann/json.hpp>
+#include <filesystem>
+#include <functional>
+
+namespace noveltea::cli {
+
+enum class FocusedPreparationContext {
+    StaticRender,
+    InteractiveEditor
+};
+
+struct FocusedEditorDisplayPreference {
+    std::uint64_t aspect_width = 0;
+    std::uint64_t aspect_height = 0;
+    bool portrait = false;
+};
+
+struct FocusedStageOptions {
+    std::string id;
+    std::string request_id;
+    std::string locale;
+    std::uint64_t time_ms = 0;
+    std::optional<std::uint32_t> width;
+    std::optional<std::uint32_t> height;
+    std::string shader_variant = "glsl-330";
+    std::optional<std::string> camera;
+    std::string subject = "stage";
+    std::optional<std::string> motion;
+    std::string space = "canvas-2d";
+    nlohmann::json inputs = nlohmann::json::object();
+    FocusedPreparationContext context = FocusedPreparationContext::StaticRender;
+    std::optional<std::uint64_t> editor_sample_time_ms;
+    std::optional<FocusedEditorDisplayPreference> editor_display;
+    std::optional<std::string> sample_text = std::nullopt;
+    bool text_playback = false;
+    nlohmann::json hotspot_focus = nullptr;
+};
+
+struct PreparedFocusedStage {
+    core::editor::FocusedEditorDocumentRequest request;
+    nlohmann::json request_wire;
+    std::filesystem::path resource_root;
+    std::string source_revision;
+    std::string locale;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+struct FocusedPreparationResult {
+    // 4: semantic/physical admission; 5: source drift; 6: tooling failure.
+    int exit_code = 4;
+    core::Diagnostics diagnostics;
+    std::optional<PreparedFocusedStage> prepared;
+};
+
+// private_root must be an empty, caller-owned private directory. The caller
+// owns its lifetime and is responsible for re-proving the session generation
+// and source revisions immediately before publishing the result.
+[[nodiscard]] FocusedPreparationResult
+prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+                      const std::filesystem::path& project_root,
+                      const std::filesystem::path& private_root, const FocusedStageOptions& options,
+                      const std::function<bool()>& cancelled = {});
+
+[[nodiscard]] bool verify_focused_source_revisions(
+    const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
+    const std::filesystem::path& project_root, const std::function<bool()>& cancelled = {});
+
+// Private main-to-host operation. The caller owns the empty staging directory,
+// authenticates the working-session identity, and rechecks it before publication.
+[[nodiscard]] nlohmann::json prepare_editor_focused_working(std::string_view request_text);
+
+} // namespace noveltea::cli

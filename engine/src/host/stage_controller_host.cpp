@@ -1,0 +1,930 @@
+#include "host/stage_controller_host.hpp"
+
+#include "noveltea/core/runtime_diagnostic_context.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+
+#ifdef __APPLE__
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <xlocale.h>
+#endif
+
+namespace noveltea::host {
+namespace {
+
+// Encode the module identity as a Lua literal, not executable source.
+std::string lua_literal(std::string_view value)
+{
+    std::string result = "\"";
+    for (unsigned char ch : value) {
+        result += '\\';
+        result += static_cast<char>('0' + ch / 100);
+        result += static_cast<char>('0' + (ch / 10) % 10);
+        result += static_cast<char>('0' + ch % 10);
+    }
+    result += '"';
+    return result;
+}
+
+std::string seconds(std::chrono::microseconds delta)
+{
+    // Integer microseconds preserve deterministic conversion without locale.
+    return std::to_string(delta.count()) + "/1000000";
+}
+
+core::Diagnostic controller_diagnostic(const core::MountedStageNode& node,
+                                       const core::StageControllerAttachment& attachment,
+                                       std::string code, std::string message,
+                                       core::ErrorSeverity severity = core::ErrorSeverity::Error)
+{
+    return {.code = std::move(code),
+            .message = "Stage Controller '" + attachment.script.text() + "' occurrence " +
+                       std::to_string(node.occurrence.number()) + ": " + message,
+            .severity = severity,
+            .runtime_context = std::make_shared<const core::RuntimeDiagnosticContext>(
+                core::RuntimeDiagnosticContext{core::ScriptRuntimeContext{attachment.script}})};
+}
+
+bool admits_input(const core::StageSnapshot& snapshot, const core::MountedStage& stage)
+{
+    return std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+        return output.stage == stage.key && viewport && viewport->visible && viewport->admits_input;
+    });
+}
+
+std::string lua_number(float value)
+{
+    if (!std::isfinite(value))
+        return "0";
+    char buffer[64];
+#ifdef __APPLE__
+    // Floating-point to_chars is unavailable on the macOS 11 player target.
+    // Match the shortest float round-trip using the C numeric locale, as in
+    // message_realization.cpp. Lua numeric literals must never use locale separators.
+    locale_t c_locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (c_locale == nullptr)
+        return "0";
+    for (int precision = 1; precision <= std::numeric_limits<float>::max_digits10; ++precision) {
+        const int written = snprintf_l(buffer, sizeof(buffer), c_locale, "%.*g", precision,
+                                       static_cast<double>(value));
+        if (written <= 0 || static_cast<std::size_t>(written) >= sizeof(buffer))
+            continue;
+        char* parsed_end = nullptr;
+        if (strtof_l(buffer, &parsed_end, c_locale) == value && parsed_end == buffer + written) {
+            freelocale(c_locale);
+            return std::string(buffer, static_cast<std::size_t>(written));
+        }
+    }
+    freelocale(c_locale);
+    return "0";
+#else
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    return result.ec == std::errc{} ? std::string(buffer, result.ptr) : "0";
+#endif
+}
+
+std::string lua_vector(Vec3 value)
+{
+    return "{x=" + lua_number(value.x) + ",y=" + lua_number(value.y) + ",z=" + lua_number(value.z) +
+           "}";
+}
+
+} // namespace
+
+core::Result<void, script::ScriptError> StageControllerHost::initialize(
+    const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
+    std::function<void(const script::ScriptDebugMessage&)> sink,
+    std::function<bool(const core::AssetId&)> cursor_image_ready,
+    script::StageControllerTransientForest::Admission transient_admission,
+    script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx)
+{
+    return initialize_resources(core::StageControllerResourceView(&project), sources,
+                                std::move(sink), std::move(cursor_image_ready),
+                                std::move(transient_admission), std::move(sfx),
+                                std::move(retire_sfx), false);
+}
+
+core::Result<void, script::ScriptError> StageControllerHost::initialize_preview(
+    const core::StageControllerResourceCatalog& resources, const runtime::ScriptSourcePort& sources,
+    std::function<void(const script::ScriptDebugMessage&)> sink,
+    std::function<bool(const core::AssetId&)> cursor_image_ready,
+    script::StageControllerTransientForest::Admission transient_admission,
+    script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx)
+{
+    return initialize_resources(core::StageControllerResourceView(&resources), sources,
+                                std::move(sink), std::move(cursor_image_ready),
+                                std::move(transient_admission), std::move(sfx),
+                                std::move(retire_sfx), true);
+}
+
+core::Result<void, script::ScriptError> StageControllerHost::initialize_resources(
+    core::StageControllerResourceView resources, const runtime::ScriptSourcePort& sources,
+    std::function<void(const script::ScriptDebugMessage&)> sink,
+    std::function<bool(const core::AssetId&)> cursor_image_ready,
+    script::StageControllerTransientForest::Admission transient_admission,
+    script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx, bool preview)
+{
+    reset();
+    m_scripts.set_debug_sink(std::move(sink));
+    auto initialized = m_scripts.initialize({&sources});
+    if (!initialized)
+        return initialized;
+    auto prepared = m_scripts.prepare_controller_modules(resources.scripts(), resources.assets(),
+                                                         resources.localization());
+    if (!prepared)
+        reset();
+    else {
+        m_project = resources;
+        m_preview = preview;
+        m_cursor_image_ready = std::move(cursor_image_ready);
+        m_transient_admission = std::move(transient_admission);
+        m_transients = std::make_shared<script::StageControllerTransientForest>(
+            m_transient_admission, m_counters ? &m_counters->second : nullptr);
+        m_sfx = std::move(sfx);
+        m_retire_sfx = std::move(retire_sfx);
+    }
+    return prepared;
+}
+
+void StageControllerHost::reset() noexcept
+{
+    m_capture.reset();
+    m_activity_mount.reset();
+    for (auto& [_, occurrence] : m_occurrences)
+        occurrence.context->retire();
+    m_occurrences.clear();
+    m_samples.clear();
+    m_project = {};
+    m_preview = false;
+    m_preview_activity.reset();
+    m_preview_inputs.clear();
+    m_cursor_image_ready = {};
+    m_transients.reset();
+    m_transient_admission = {};
+    m_sfx = {};
+    m_retire_sfx = {};
+    m_scripts.shutdown();
+}
+
+void StageControllerHost::set_locale(std::string_view locale)
+{
+    m_scripts.set_runtime_locale(locale);
+}
+
+std::shared_ptr<const core::StageSnapshot>
+StageControllerHost::compose_transients(std::shared_ptr<const core::StageSnapshot> base) const
+{
+    if (!base || !m_transients || m_transients->empty())
+        return base;
+    return std::make_shared<const core::StageSnapshot>(m_transients->compose(*base));
+}
+
+void StageControllerHost::retire_unmounted(const core::StageSnapshot& snapshot)
+{
+    std::set<core::StageOccurrenceId> live;
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (std::ranges::any_of(node.attachments, [](const auto& item) {
+                    return std::holds_alternative<core::StageControllerAttachment>(item);
+                }))
+                live.insert(node.occurrence);
+    std::erase_if(m_occurrences, [&](auto& item) {
+        if (live.contains(item.first))
+            return false;
+        item.second.context->retire();
+        if (m_capture && m_capture->owner == item.first)
+            m_capture.reset();
+        m_scripts.destroy_environment(item.second.environment);
+        return true;
+    });
+    if (m_transients)
+        m_transients->prune(snapshot);
+    rebuild_samples(snapshot);
+}
+
+std::optional<bool> StageControllerHost::invoke(
+    Occurrence& occurrence, const core::MountedStageNode& node, const core::StageSnapshot& snapshot,
+    const core::StageEvaluationSamples& samples, const runtime::RuntimeCapabilityIssuer& issuer,
+    bool read_only, std::string_view callback, std::string_view args,
+    StageControllerFrameResult& result)
+{
+    if (occurrence.faulted || occurrence.activity_settled || result.terminal())
+        return std::nullopt;
+    const auto& attachment = occurrence.attachment;
+    const bool preview_primary = m_preview_activity == node.occurrence;
+    const bool primary =
+        attachment.activity_contract && node.key.address.composition_instances.empty() &&
+        (preview_primary || (snapshot.activity && node.key.mount == snapshot.activity->mount));
+    std::string source =
+        "(function() local entry = import(" + lua_literal(attachment.script.text()) + ")\n";
+    source += "local callback = entry." + std::string(callback) + "\n";
+    source += "if callback == nil then return false end; assert(type(callback) == 'function'); "
+              "return callback(__nt_controller_ctx";
+    if (primary && callback == "on_mount") {
+        source += ", __nt_controller_ctx.inputs";
+    } else if (!args.empty()) {
+        source += ", ";
+        source += args;
+    }
+    source += ") == true end)()";
+    occurrence.context->set_motion_sample(m_motion_samples);
+    occurrence.context->prepare_pointer_capture(callback == "on_pointer_down" && !m_capture,
+                                                m_capture && m_capture->owner == node.occurrence);
+    if (m_counters)
+        ++m_counters->first;
+    auto invoked = m_scripts.invoke_controller_callback(
+        occurrence.environment,
+        {.source = std::move(source),
+         .chunk_name = "controller:" + attachment.script.text() + ":" + std::string(callback),
+         .owner = std::nullopt,
+         .invocation = std::nullopt,
+         .source_context = {},
+         .result_kind = runtime::ScriptInvocationResultKind::Boolean,
+         .asset_path = std::nullopt},
+        issuer,
+        (m_preview || read_only || snapshot.activity)
+            ? std::nullopt
+            : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
+        occurrence.context, &snapshot, &samples);
+    for (auto& diagnostic : occurrence.context->take_diagnostics())
+        result.diagnostics.push_back(
+            controller_diagnostic(node, attachment, std::move(diagnostic.code),
+                                  std::move(diagnostic.message), diagnostic.severity));
+    if (!invoked) {
+        occurrence.faulted = true;
+        occurrence.fault_message = invoked.error().message;
+        if (m_capture && m_capture->owner == node.occurrence)
+            m_capture.reset();
+        occurrence.context->retire();
+        if (m_transients && m_transient_admission) {
+            rebuild_samples(snapshot);
+            auto cleaned = m_transient_admission(m_transients->compose(snapshot));
+            if (!cleaned)
+                for (auto& diagnostic : cleaned.error())
+                    result.diagnostics.push_back(std::move(diagnostic));
+        }
+        if (preview_primary) {
+            result.preview_settlement =
+                script::PreviewActivitySettlement{core::StageActivitySettlement::Faulted, {}, {}};
+            occurrence.activity_settled = true;
+            clear_input();
+        } else if (primary) {
+            result.activity_completion =
+                core::CompleteStageActivityInput{snapshot.activity->session,
+                                                 snapshot.activity->owner,
+                                                 snapshot.activity->handle,
+                                                 core::StageActivitySettlement::Faulted,
+                                                 {},
+                                                 {},
+                                                 {}};
+            occurrence.activity_settled = true;
+            clear_input();
+        }
+        result.diagnostics.push_back(controller_diagnostic(
+            node, attachment, "stage.controller_fault", invoked.error().message));
+        return std::nullopt;
+    }
+    auto signals = occurrence.context->take_preview_signals();
+    if (occurrence.context->capture_request() ==
+            script::StageControllerContext::CaptureRequest::Release &&
+        m_capture && m_capture->owner == node.occurrence)
+        m_capture.reset();
+    result.preview_signals.insert(result.preview_signals.end(),
+                                  std::make_move_iterator(signals.begin()),
+                                  std::make_move_iterator(signals.end()));
+    auto& value = invoked.value();
+    if (auto terminal = occurrence.context->take_preview_settlement()) {
+        if (preview_primary) {
+            result.preview_settlement = std::move(terminal);
+            occurrence.activity_settled = true;
+            clear_input();
+        }
+    }
+    if (auto terminal = occurrence.context->take_activity_completion()) {
+        if (primary) {
+            result.activity_completion = std::move(terminal);
+            occurrence.activity_settled = true;
+            clear_input();
+        }
+    }
+    if (value.batch && !value.batch->commands.empty())
+        result.batches.push_back(std::move(*value.batch));
+    const auto* completed = std::get_if<runtime::ScriptInvocationCompleted>(&value.outcome);
+    const auto* consumed = completed ? std::get_if<bool>(&completed->value) : nullptr;
+    return consumed && *consumed;
+}
+
+StageControllerFrameResult
+StageControllerHost::advance(const core::StageSnapshot& snapshot,
+                             const core::RuntimeClockUpdate& clock,
+                             const runtime::RuntimeCapabilityIssuer& issuer,
+                             const core::StageEvaluationSamples& base, bool read_only)
+{
+    StageControllerFrameResult result;
+    const auto activity_mount =
+        snapshot.activity ? std::optional{snapshot.activity->mount} : std::nullopt;
+    if (m_activity_mount != activity_mount) {
+        clear_input();
+        m_activity_mount = activity_mount;
+    }
+    struct Entry {
+        const core::MountedStageNode* node;
+        const core::StageControllerAttachment* attachment;
+        std::size_t depth;
+    };
+    std::vector<Entry> entries;
+    for (const auto& stage : snapshot.stages) {
+        std::map<core::StageOccurrenceId, std::size_t> depths;
+        for (const auto& node : stage.nodes) {
+            // Mounted Stage nodes are emitted parent-first by lowering.
+            const auto depth = node.parent ? depths[*node.parent] + 1 : 0;
+            depths.emplace(node.occurrence, depth);
+            for (const auto& attachment : node.attachments)
+                if (const auto* controller =
+                        std::get_if<core::StageControllerAttachment>(&attachment)) {
+                    entries.push_back({&node, controller, depth});
+                }
+        }
+    }
+    retire_unmounted(snapshot);
+    std::stable_sort(entries.begin(), entries.end(),
+                     [](const Entry& a, const Entry& b) { return a.depth < b.depth; });
+    if (m_capture) {
+        const auto owner = m_occurrences.find(m_capture->owner);
+        const auto augmented =
+            compose_transients(std::make_shared<const core::StageSnapshot>(snapshot));
+        const bool target_live = std::ranges::any_of(augmented->stages, [&](const auto& stage) {
+            return admits_input(snapshot, stage) &&
+                   std::ranges::any_of(stage.nodes, [&](const auto& node) {
+                       return node.occurrence == m_capture->target;
+                   });
+        });
+        if (!target_live || owner == m_occurrences.end() || owner->second.faulted ||
+            (clock.gameplay_paused &&
+             owner->second.attachment.clock == core::LayoutClockDomain::Gameplay))
+            m_capture.reset();
+    }
+    auto samples = base;
+    samples.controllers.clear();
+    for (const auto& entry : entries) {
+        const auto& node = *entry.node;
+        const auto& attachment = *entry.attachment;
+        auto found = m_occurrences.find(node.occurrence);
+        if (found == m_occurrences.end()) {
+            auto environment = m_scripts.create_controller_environment();
+            found = m_occurrences
+                        .emplace(node.occurrence,
+                                 Occurrence{attachment,
+                                            environment ? environment.value()
+                                                        : script::ScriptEnvironmentHandle{},
+                                            std::make_shared<script::StageControllerContext>(
+                                                node.occurrence, m_project, m_cursor_image_ready,
+                                                m_transients, m_sfx, m_retire_sfx, m_preview),
+                                            {},
+                                            !environment})
+                        .first;
+            if (m_preview_activity == node.occurrence)
+                found->second.context->set_preview_activity_inputs(m_preview_inputs);
+            if (!environment) {
+                found->second.fault_message = environment.error().message;
+                result.diagnostics.push_back(controller_diagnostic(
+                    node, attachment, "stage.controller_fault", environment.error().message));
+            }
+        }
+        auto& occurrence = found->second;
+        if (occurrence.faulted) {
+            if (m_preview_activity == node.occurrence && !occurrence.activity_settled) {
+                result.preview_settlement = script::PreviewActivitySettlement{
+                    core::StageActivitySettlement::Faulted, {}, {}};
+                occurrence.activity_settled = true;
+            }
+            if (snapshot.activity && node.key.mount == snapshot.activity->mount &&
+                attachment.activity_contract && node.key.address.composition_instances.empty() &&
+                !occurrence.activity_settled) {
+                result.activity_completion =
+                    core::CompleteStageActivityInput{snapshot.activity->session,
+                                                     snapshot.activity->owner,
+                                                     snapshot.activity->handle,
+                                                     core::StageActivitySettlement::Faulted,
+                                                     {},
+                                                     {},
+                                                     {}};
+                occurrence.activity_settled = true;
+            }
+            continue;
+        }
+        if (occurrence.activity_settled || result.terminal())
+            continue;
+        if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
+            occurrence.context->clear_input();
+        if (!occurrence.mounted) {
+            occurrence.mounted = true;
+            if (!invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_mount", {},
+                        result))
+                continue;
+        }
+        const auto before = result.batches.size();
+        const auto schedule =
+            occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
+        for (std::uint32_t step = 0;
+             step < schedule.fixed_steps && !occurrence.faulted && !result.terminal(); ++step)
+            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_fixed_update",
+                         seconds(schedule.fixed_delta), result);
+        if (!occurrence.faulted && !result.terminal() && schedule.frame_delta.count() > 0)
+            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_update",
+                         seconds(schedule.frame_delta), result);
+        if (occurrence.faulted)
+            continue;
+        const bool mutated = result.batches.size() != before;
+        if (mutated && occurrence.mutated_last_frame && !occurrence.mutation_warning) {
+            occurrence.mutation_warning = true;
+            result.diagnostics.push_back(
+                controller_diagnostic(node, attachment, "stage.controller_frame_mutation",
+                                      "Gameplay writes in consecutive update frames; prefer "
+                                      "disposable controller samples",
+                                      core::ErrorSeverity::Warning));
+        }
+        occurrence.mutated_last_frame = mutated;
+        script::merge_controller_samples(samples.controllers, occurrence.context->samples());
+    }
+    m_samples = std::move(samples.controllers);
+    suppress_faulted_overlay_regions(snapshot);
+    return result;
+}
+
+std::optional<StageControllerHost::Inspection>
+StageControllerHost::inspect(core::StageOccurrenceId owner) const noexcept
+{
+    const auto found = m_occurrences.find(owner);
+    if (found == m_occurrences.end())
+        return std::nullopt;
+    const auto& occurrence = found->second;
+    return Inspection{occurrence.faulted            ? "faulted"
+                      : occurrence.activity_settled ? "settled"
+                      : occurrence.mounted          ? "mounted"
+                                                    : "unmounted",
+                      occurrence.fault_message};
+}
+
+void StageControllerHost::clear_input(bool gameplay_only) noexcept
+{
+    if (m_capture) {
+        const auto owner = m_occurrences.find(m_capture->owner);
+        if (!gameplay_only || owner == m_occurrences.end() ||
+            owner->second.attachment.clock == core::LayoutClockDomain::Gameplay)
+            m_capture.reset();
+    }
+    for (auto& [_, occurrence] : m_occurrences)
+        if (!gameplay_only || occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)
+            occurrence.context->clear_input();
+}
+
+bool StageControllerHost::has_cursor_requests() const noexcept
+{
+    return std::ranges::any_of(m_occurrences, [](const auto& item) {
+        const auto& occurrence = item.second;
+        return occurrence.mounted && !occurrence.faulted &&
+               occurrence.context->pointer_admitted() && occurrence.context->cursor().has_value();
+    });
+}
+
+std::optional<core::StageControllerCursorSelection>
+StageControllerHost::cursor(const core::StageSnapshot& base_snapshot, Vec2 normalized_pointer,
+                            const std::optional<core::SpatialHitResult>& hit) const
+{
+    const auto augmented = m_transients && !m_transients->empty()
+                               ? std::optional{m_transients->compose(base_snapshot)}
+                               : std::nullopt;
+    const auto& snapshot = augmented ? *augmented : base_snapshot;
+    const auto request =
+        [&](core::StageOccurrenceId id) -> std::optional<core::StageControllerCursorSelection> {
+        const auto found = m_occurrences.find(id);
+        if (found == m_occurrences.end() || found->second.faulted || !found->second.mounted ||
+            !found->second.context->pointer_admitted() || !found->second.context->cursor())
+            return std::nullopt;
+        return core::StageControllerCursorSelection{id.number(), *found->second.context->cursor()};
+    };
+    if (m_capture && !m_capture->touch) {
+        for (const auto& stage : snapshot.stages)
+            if (admits_input(snapshot, stage) &&
+                std::ranges::any_of(stage.nodes, [&](const auto& node) {
+                    return node.occurrence == m_capture->owner;
+                }))
+                return request(m_capture->owner);
+    }
+    if (hit) {
+        for (const auto& stage : snapshot.stages) {
+            if (!admits_input(snapshot, stage))
+                continue;
+            auto node =
+                std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence);
+            while (node != stage.nodes.end()) {
+                if (auto selected = request(node->occurrence))
+                    return selected;
+                if (!node->parent)
+                    break;
+                node = std::ranges::find(stage.nodes, *node->parent,
+                                         &core::MountedStageNode::occurrence);
+            }
+            if (std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence) !=
+                stage.nodes.end())
+                return std::nullopt;
+        }
+        return std::nullopt;
+    }
+    // A miss in a pass-through overlay belongs to the underlying Stage. For an
+    // ordinary viewport miss, the frontmost eligible mount owns cursor intent.
+    for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
+        const bool owns_pointer = std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+            const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+            return output.stage == stage->key && viewport && viewport->visible &&
+                   viewport->admits_input && !viewport->miss_pass_through &&
+                   viewport->bounds.contains(normalized_pointer);
+        });
+        if (!owns_pointer)
+            continue;
+        for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node)
+            if (auto selected = request(node->occurrence))
+                return selected;
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+void StageControllerHost::update_pointer(const core::StageSnapshot& snapshot,
+                                         std::optional<Vec2> pointer, bool gameplay_paused)
+{
+    for (const auto& stage : snapshot.stages) {
+        const bool admitted = admits_input(snapshot, stage);
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            occurrence.context->set_pointer(
+                admitted && !occurrence.faulted &&
+                        (!gameplay_paused || occurrence.attachment.clock ==
+                                                 core::LayoutClockDomain::UnscaledPresentation)
+                    ? pointer
+                    : std::nullopt);
+        }
+    }
+}
+
+void StageControllerHost::rebuild_samples(const core::StageSnapshot& snapshot)
+{
+    m_samples.clear();
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            if (found != m_occurrences.end() && !found->second.faulted)
+                script::merge_controller_samples(m_samples, found->second.context->samples());
+        }
+    suppress_faulted_overlay_regions(snapshot);
+}
+
+void StageControllerHost::suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot)
+{
+    if (std::ranges::none_of(m_occurrences, [](const auto& entry) { return entry.second.faulted; }))
+        return;
+    for (const auto& stage : snapshot.stages) {
+        if (!core::stage_output_miss_passes(snapshot, stage.key))
+            continue;
+        std::set<core::StageOccurrenceId> suppressed;
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            const bool faulted = found != m_occurrences.end()
+                                     ? found->second.faulted
+                                     : node.parent && suppressed.contains(*node.parent);
+            if (!faulted)
+                continue;
+            suppressed.insert(node.occurrence);
+            for (const auto& attachment : node.attachments)
+                if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+                    m_samples[node.occurrence].region_admission.insert_or_assign(region->id, false);
+        }
+    }
+}
+
+StageControllerFrameResult
+StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key,
+                               bool down, bool gameplay_paused,
+                               const runtime::RuntimeCapabilityIssuer& issuer,
+                               const core::StageEvaluationSamples& base, bool read_only,
+                               bool semantic_arbitrated, bool semantic_cancel)
+{
+    StageControllerFrameResult result;
+    if (key == core::StageControllerKey::Unknown || key == core::StageControllerKey::Count)
+        return result;
+    const bool escape =
+        semantic_cancel || (!semantic_arbitrated && (key == core::StageControllerKey::Escape ||
+                                                     key == core::StageControllerKey::GamepadEast));
+    if (escape && m_preview_activity) {
+        const auto found = m_occurrences.find(*m_preview_activity);
+        if (found != m_occurrences.end()) {
+            auto& occurrence = found->second;
+            if (occurrence.attachment.escape_behavior ==
+                core::StageControllerEscapeBehavior::CancelActivity) {
+                result.consumed = true;
+                if (down && !occurrence.faulted && !occurrence.activity_settled &&
+                    occurrence.attachment.activity_contract &&
+                    occurrence.attachment.activity_contract->allow_cancel) {
+                    result.preview_settlement = script::PreviewActivitySettlement{
+                        core::StageActivitySettlement::Cancelled, {}, {}};
+                    occurrence.activity_settled = true;
+                    clear_input();
+                }
+                return result;
+            }
+            if (occurrence.attachment.escape_behavior ==
+                core::StageControllerEscapeBehavior::ShellPause)
+                return result;
+        }
+    }
+    if (escape && snapshot.activity) {
+        for (const auto& stage : snapshot.stages) {
+            if (stage.key != snapshot.activity->mount)
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto found = m_occurrences.find(node.occurrence);
+                if (found == m_occurrences.end() || !node.key.address.composition_instances.empty())
+                    continue;
+                auto& occurrence = found->second;
+                if (!occurrence.attachment.activity_contract)
+                    continue;
+                if (occurrence.attachment.escape_behavior ==
+                    core::StageControllerEscapeBehavior::CancelActivity) {
+                    result.consumed = true;
+                    if (down && !occurrence.faulted && !occurrence.activity_settled &&
+                        occurrence.attachment.activity_contract->allow_cancel) {
+                        result.activity_completion = core::CompleteStageActivityInput{
+                            snapshot.activity->session,
+                            snapshot.activity->owner,
+                            snapshot.activity->handle,
+                            core::StageActivitySettlement::Cancelled,
+                            {},
+                            {},
+                            {}};
+                        occurrence.activity_settled = true;
+                        clear_input();
+                    }
+                    return result;
+                }
+                if (occurrence.attachment.escape_behavior ==
+                    core::StageControllerEscapeBehavior::ShellPause)
+                    return result;
+            }
+        }
+    }
+    if (semantic_cancel) {
+        result = route_action(snapshot, "cancel", down, gameplay_paused, issuer, base, read_only);
+        // ControllerInput never implicitly opens the Shell if its callback returns false.
+        if (snapshot.activity || m_preview_activity)
+            result.consumed = true;
+        return result;
+    }
+    std::vector<const core::MountedStageNode*> recipients;
+    // Stage stack is bottom-to-top and nodes are parent-first. Reverse both
+    // traversals so inner controllers and top overlays have first refusal.
+    for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
+        const bool admitted = admits_input(snapshot, *stage);
+        for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node) {
+            const auto found = m_occurrences.find(node->occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            if (occurrence.faulted || !occurrence.mounted || !admitted ||
+                (gameplay_paused &&
+                 occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)) {
+                occurrence.context->clear_input();
+                continue;
+            }
+            if (escape && occurrence.attachment.escape_behavior !=
+                              core::StageControllerEscapeBehavior::ControllerInput)
+                continue;
+            if (occurrence.context->set_key(key, down))
+                recipients.push_back(&*node);
+        }
+    }
+    auto samples = base;
+    for (const auto* node : recipients) {
+        auto found = m_occurrences.find(node->occurrence);
+        if (found == m_occurrences.end())
+            continue;
+        samples.controllers = m_samples;
+        auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
+                               down ? "on_key_down" : "on_key_up",
+                               lua_literal(core::stage_controller_key_name(key)), result);
+        rebuild_samples(snapshot);
+        if (result.terminal() || (consumed && (*consumed || escape))) {
+            result.consumed = true;
+            break;
+        }
+    }
+    if ((snapshot.activity || m_preview_activity) && !escape)
+        result.consumed = true;
+    return result;
+}
+
+StageControllerFrameResult
+StageControllerHost::route_action(const core::StageSnapshot& snapshot, std::string_view action,
+                                  bool pressed, bool gameplay_paused,
+                                  const runtime::RuntimeCapabilityIssuer& issuer,
+                                  const core::StageEvaluationSamples& base, bool read_only)
+{
+    StageControllerFrameResult result;
+    if (!m_project.has_input_action(action))
+        return result;
+    std::vector<const core::MountedStageNode*> recipients;
+    for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
+        const bool admitted = admits_input(snapshot, *stage);
+        for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node) {
+            const auto found = m_occurrences.find(node->occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            if (occurrence.faulted || !occurrence.mounted || !admitted ||
+                (gameplay_paused &&
+                 occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)) {
+                occurrence.context->clear_input();
+                continue;
+            }
+            if (occurrence.context->set_action(action, pressed))
+                recipients.push_back(&*node);
+        }
+    }
+    auto samples = base;
+    const auto args = lua_literal(action) + (pressed ? ", true" : ", false");
+    for (const auto* node : recipients) {
+        auto found = m_occurrences.find(node->occurrence);
+        if (found == m_occurrences.end())
+            continue;
+        samples.controllers = m_samples;
+        const auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
+                                     "on_action", args, result);
+        rebuild_samples(snapshot);
+        if (result.terminal() || (consumed && *consumed)) {
+            result.consumed = true;
+            break;
+        }
+    }
+    return result;
+}
+
+StageControllerFrameResult StageControllerHost::route_pointer(
+    const core::StageSnapshot& base_snapshot, const WorldPointerEvent& event,
+    const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
+    const runtime::RuntimeCapabilityIssuer& issuer, const core::StageEvaluationSamples& base,
+    bool read_only)
+{
+    const auto augmented = m_transients && !m_transients->empty()
+                               ? std::optional{m_transients->compose(base_snapshot)}
+                               : std::nullopt;
+    const auto& snapshot = augmented ? *augmented : base_snapshot;
+    StageControllerFrameResult result;
+    result.consumed =
+        (snapshot.activity.has_value() || m_preview_activity.has_value()) && event.admitted;
+    if (!event.admitted || event.kind == WorldPointerEventKind::Cancel) {
+        clear_input();
+        return result;
+    }
+    const bool touch = event.kind == WorldPointerEventKind::TouchDown ||
+                       event.kind == WorldPointerEventKind::TouchMove ||
+                       event.kind == WorldPointerEventKind::TouchUp;
+    if (!touch)
+        update_pointer(snapshot, event.reference_position, gameplay_paused);
+    const bool down = event.kind == WorldPointerEventKind::MouseDown ||
+                      event.kind == WorldPointerEventKind::TouchDown;
+    const bool up = event.kind == WorldPointerEventKind::MouseUp ||
+                    event.kind == WorldPointerEventKind::TouchUp;
+    if ((down || up) && !event.primary && !event.secondary)
+        return result;
+    const bool wheel = event.kind == WorldPointerEventKind::MouseWheel;
+    const auto callback = wheel  ? "on_wheel"
+                          : down ? "on_pointer_down"
+                          : up   ? "on_pointer_up"
+                                 : "on_pointer_move";
+    const auto eligible = [&](const Occurrence& occurrence) {
+        return occurrence.mounted && !occurrence.faulted &&
+               (!gameplay_paused ||
+                occurrence.attachment.clock != core::LayoutClockDomain::Gameplay);
+    };
+    const auto args = [&](const core::InputRegionId& region, core::StageOccurrenceId target) {
+        auto result = "{x=" + lua_number(event.reference_position.x) +
+                      ",y=" + lua_number(event.reference_position.y) +
+                      ",region=" + lua_literal(region.text()) +
+                      ",primary=" + (event.primary ? "true" : "false") +
+                      ",secondary=" + (event.secondary ? "true" : "false") +
+                      ",touch=" + (touch ? "true" : "false") +
+                      ",node=__nt_controller_ctx:pointer_target()";
+        if (wheel)
+            result += ",delta_x=" + lua_number(event.wheel_delta.x) +
+                      ",delta_y=" + lua_number(event.wheel_delta.y);
+        if (hit && hit->node == target && hit->region == region) {
+            result += ",local_position=" + lua_vector(hit->local_position);
+            result += ",world_position=" + lua_vector(hit->world_position);
+            if (hit->uv)
+                result += ",uv={x=" + lua_number(hit->uv->x) + ",y=" + lua_number(hit->uv->y) + "}";
+            if (hit->ray_distance)
+                result += ",ray_distance=" + lua_number(*hit->ray_distance);
+            if (hit->surface_normal)
+                result += ",surface_normal=" + lua_vector(*hit->surface_normal);
+        }
+        return result + "}";
+    };
+    auto samples = base;
+    samples.controllers = m_samples;
+    if (m_capture) {
+        if (m_capture->pointer_id != event.pointer_id || m_capture->touch != touch) {
+            result.consumed = true;
+            return result;
+        }
+        const auto capture = *m_capture;
+        if (up && !touch && capture.primary != event.primary) {
+            result.consumed = true;
+            return result;
+        }
+        for (const auto& stage : snapshot.stages) {
+            if (!admits_input(snapshot, stage))
+                continue;
+            const auto target = std::ranges::find_if(
+                stage.nodes, [&](const auto& node) { return node.occurrence == capture.target; });
+            const auto node = std::ranges::find_if(
+                stage.nodes, [&](const auto& item) { return item.occurrence == capture.owner; });
+            const auto found = m_occurrences.find(capture.owner);
+            if (target == stage.nodes.end() || node == stage.nodes.end() ||
+                found == m_occurrences.end() || !eligible(found->second))
+                continue;
+            if (!down) {
+                found->second.context->set_pointer_target(capture.target);
+                (void)invoke(found->second, *node, base_snapshot, samples, issuer, read_only,
+                             callback, args(capture.region, capture.target), result);
+            }
+            if (up)
+                m_capture.reset();
+            result.consumed = true;
+            rebuild_samples(snapshot);
+            return result;
+        }
+        // A vanished or paused owner must not deliver the end of its press to Exploration.
+        m_capture.reset();
+        result.consumed = true;
+        return result;
+    }
+    if (!hit) {
+        result.consumed = snapshot.activity.has_value() || m_preview_activity.has_value();
+        return result;
+    }
+    for (const auto& stage : snapshot.stages) {
+        if (!admits_input(snapshot, stage))
+            continue;
+        auto target = std::ranges::find_if(
+            stage.nodes, [&](const auto& node) { return node.occurrence == hit->node; });
+        if (target == stage.nodes.end())
+            continue;
+        const auto region = std::ranges::find_if(target->attachments, [&](const auto& attachment) {
+            const auto* input = std::get_if<core::InputRegion>(&attachment);
+            return input && input->id == hit->region;
+        });
+        if (region == target->attachments.end())
+            break;
+        // Walk from the hit region's node toward the Stage root, not unrelated siblings.
+        const auto* node = &*target;
+        while (node) {
+            const auto found = m_occurrences.find(node->occurrence);
+            if (found != m_occurrences.end() && eligible(found->second)) {
+                found->second.context->set_pointer_target(hit->node);
+                auto consumed = invoke(found->second, *node, base_snapshot, samples, issuer,
+                                       read_only, callback, args(hit->region, hit->node), result);
+                rebuild_samples(snapshot);
+                samples.controllers = m_samples;
+                const bool requested_capture =
+                    consumed.has_value() && down &&
+                    found->second.context->capture_request() ==
+                        script::StageControllerContext::CaptureRequest::Capture;
+                if (result.terminal() || consumed.value_or(false) || requested_capture) {
+                    if (requested_capture && !result.terminal())
+                        m_capture = PointerCapture{node->occurrence, hit->node, hit->region,
+                                                   event.pointer_id, touch,     event.primary};
+                    result.consumed = true;
+                    return result;
+                }
+            }
+            if (!node->parent)
+                break;
+            const auto parent = std::ranges::find_if(
+                stage.nodes, [&](const auto& item) { return item.occurrence == *node->parent; });
+            node = parent == stage.nodes.end() ? nullptr : &*parent;
+        }
+        break;
+    }
+    return result;
+}
+
+} // namespace noveltea::host

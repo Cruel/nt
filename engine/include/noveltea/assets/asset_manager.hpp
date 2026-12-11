@@ -17,9 +17,13 @@
 
 namespace noveltea::core {
 class EditorAssetProfilerService;
-}
+class CompiledProject;
+} // namespace noveltea::core
 
 namespace noveltea::assets {
+
+[[nodiscard]] FontAssetConfig project_font_config(const core::CompiledProject& project,
+                                                  std::string_view locale);
 
 class MandatoryPublicationScope;
 
@@ -106,6 +110,11 @@ public:
     create_prefetch_generation_on_owner() const noexcept;
     [[nodiscard]] PrefetchPlanningResidencySnapshot
     prefetch_planning_residency_on_owner() const noexcept;
+    // Occurrence-owned GPU video alpha pages are not reusable texture cache
+    // entries. Charge them to the same residency budget and release their
+    // accounting when the final render-sample owner retires.
+    [[nodiscard]] std::shared_ptr<const void>
+    retain_video_alpha_highlight_residency_on_owner(std::uint64_t gpu_bytes) const;
     [[nodiscard]] std::optional<ResidencyClass>
     prefetch_residency_class_on_owner(const AssetCacheKey& cache_key) const noexcept;
     [[nodiscard]] core::Result<AssetRequestHandle<FontAsset>, core::Diagnostic>
@@ -185,6 +194,10 @@ public:
 
 private:
     friend class MandatoryPublicationScope;
+    friend class MandatoryAssetGate;
+    [[nodiscard]] bool
+    covers_runtime_publication_lease_on_owner(const AssetCacheKey& key,
+                                              bool retain_predecessor) const noexcept;
     // Raw publication slots are an implementation detail of MandatoryPublicationScope. Production
     // consumers must use publication transactions instead of staging/committing these slots
     // directly.
@@ -197,7 +210,6 @@ private:
     void clear_published_leases_on_owner(AssetLeaseLookupScope scope) noexcept;
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     friend class core::EditorAssetProfilerService;
-    friend class MandatoryAssetGate;
     friend class MandatoryAssetRequestGroup;
 
     [[nodiscard]] std::vector<core::AssetProfilerEntry> asset_profiler_inventory_on_owner() const;

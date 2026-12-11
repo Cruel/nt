@@ -1,6 +1,8 @@
 #include "ui/rmlui/runtime_ui_action_gateway.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -216,6 +218,23 @@ void RuntimeUiActionGateway::bind_layout_gameplay_admission(std::function<bool()
     m_layout_gameplay_admission = std::move(admission);
 }
 
+void RuntimeUiActionGateway::bind_continue_handler(std::function<std::optional<bool>()> handler)
+{
+    m_continue_handler = std::move(handler);
+}
+
+void RuntimeUiActionGateway::bind_vn_control_handler(std::function<bool(std::string_view)> handler)
+{
+    m_vn_control_handler = std::move(handler);
+}
+
+void RuntimeUiActionGateway::bind_static_initialization_failure(
+    std::function<void(std::string)> failure)
+{
+    m_static_initialization_failure = std::move(failure);
+    install_lua_api();
+}
+
 void RuntimeUiActionGateway::set_startup_context(core::PersistableValue context) noexcept
 {
     m_startup_context = std::move(context);
@@ -329,6 +348,9 @@ std::uint64_t RuntimeUiActionGateway::revision() const noexcept
 
 bool RuntimeUiActionGateway::dispatch_input(const core::RuntimeInputMessage& input)
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_input_denied",
+                       "Static Layout initialization cannot dispatch gameplay input");
     if (!m_input_sink) {
         m_diagnostics.push_back(
             core::Diagnostic{.code = "runtime_ui.input_sink_unavailable",
@@ -344,6 +366,9 @@ bool RuntimeUiActionGateway::dispatch_input(const core::RuntimeInputMessage& inp
 
 bool RuntimeUiActionGateway::dispatch_layout_input(const core::RuntimeInputMessage& input)
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_input_denied",
+                       "Static Layout initialization cannot dispatch Layout input");
     if (m_layout_gameplay_admission && !m_layout_gameplay_admission())
         return invalid("runtime_ui.layout_input_blocked",
                        "Gameplay input from RuntimeUI is blocked by the active Layout policy");
@@ -352,6 +377,9 @@ bool RuntimeUiActionGateway::dispatch_layout_input(const core::RuntimeInputMessa
 
 bool RuntimeUiActionGateway::dispatch_shell_command(const core::RuntimeShellCommand& command)
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_shell_denied",
+                       "Static Layout initialization cannot dispatch shell commands");
     if (!m_input_sink) {
         m_diagnostics.push_back(
             core::Diagnostic{.code = "runtime_ui.input_sink_unavailable",
@@ -368,8 +396,38 @@ bool RuntimeUiActionGateway::dispatch_shell_command(const core::RuntimeShellComm
 bool RuntimeUiActionGateway::dispatch_layout_event(core::MountedLayoutOwner owner,
                                                    const std::function<bool()>& dispatch)
 {
-    return m_input_sink ? m_input_sink->dispatch_layout_event(owner, dispatch)
-                        : dispatch && dispatch();
+    if (!m_input_sink)
+        return dispatch && dispatch();
+    if (!dispatch)
+        return false;
+    const bool outer_capture = m_event_capture_active;
+    const auto input_start = m_captured_runtime_inputs.size();
+    const auto shell_start = m_captured_shell_commands.size();
+    const auto diagnostic_start = m_diagnostics.size();
+    RuntimeUiLayoutEventCapture capture;
+    m_event_capture_active = true;
+    const bool consumed = m_input_sink->dispatch_captured_layout_event(
+        owner,
+        [&] {
+            const bool result = dispatch();
+            capture.inputs.assign(
+                std::make_move_iterator(m_captured_runtime_inputs.begin() + input_start),
+                std::make_move_iterator(m_captured_runtime_inputs.end()));
+            capture.shell_commands.assign(
+                std::make_move_iterator(m_captured_shell_commands.begin() + shell_start),
+                std::make_move_iterator(m_captured_shell_commands.end()));
+            m_captured_runtime_inputs.resize(input_start);
+            m_captured_shell_commands.resize(shell_start);
+            capture.failed = m_diagnostics.size() != diagnostic_start;
+            return result;
+        },
+        capture);
+    m_event_capture_active = outer_capture;
+    for (const auto& input : capture.inputs)
+        (void)dispatch_input(input);
+    for (const auto& command : capture.shell_commands)
+        (void)dispatch_shell_command(command);
+    return consumed;
 }
 
 void RuntimeUiActionGateway::begin_event_capture() noexcept
@@ -392,6 +450,8 @@ RuntimeUiEventResult RuntimeUiActionGateway::finish_event_capture() noexcept
 
 bool RuntimeUiActionGateway::invalid(std::string code, std::string message)
 {
+    if (m_static_initialization_failure)
+        m_static_initialization_failure(message);
     m_diagnostics.push_back(
         core::Diagnostic{.code = std::move(code), .message = std::move(message)});
     return false;
@@ -399,6 +459,9 @@ bool RuntimeUiActionGateway::invalid(std::string code, std::string message)
 
 bool RuntimeUiActionGateway::require_view()
 {
+    if (m_static_initialization_failure)
+        return invalid("runtime_ui.static_action_denied",
+                       "Static Layout initialization cannot perform a gameplay action");
     return view() != nullptr ||
            invalid("runtime_ui.view_unavailable", "Typed runtime view is unavailable");
 }
@@ -422,9 +485,28 @@ bool RuntimeUiActionGateway::action_continue()
 {
     if (!require_view())
         return false;
+    if (m_continue_handler && !m_static_initialization_failure &&
+        (!m_layout_gameplay_admission || m_layout_gameplay_admission()))
+        if (const auto handled = m_continue_handler())
+            return *handled;
     if (!view()->can_continue)
         return invalid("runtime_ui.continue_unavailable", "Continue is not currently enabled");
     return dispatch_layout_input(core::RuntimeInputMessage{core::ContinueInput{}});
+}
+
+bool RuntimeUiActionGateway::action_vn_control(std::string_view action)
+{
+    if (!require_view())
+        return false;
+    if (!m_input_sink || !m_vn_control_handler)
+        return invalid("runtime_ui.vn_control_unavailable", "VN controls require an active host");
+    if (m_layout_gameplay_admission && !m_layout_gameplay_admission())
+        return invalid("runtime_ui.layout_input_blocked",
+                       "VN controls are blocked by the active Layout policy");
+    if (!m_vn_control_handler(action))
+        return invalid("runtime_ui.vn_control_invalid",
+                       "VN control is unknown or not available in the current context");
+    return true;
 }
 
 bool RuntimeUiActionGateway::action_choose(std::string kind, std::string text)
@@ -813,6 +895,10 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
     if (kind == "autosave") {
         if (number != 0)
             return invalid("runtime_ui.invalid_load_slot", "Autosave slot number must be zero");
+    } else if (kind == "quicksave") {
+        if (number != 0)
+            return invalid("runtime_ui.invalid_load_slot", "Quicksave slot number must be zero");
+        slot = core::TypedSaveSlotId::quicksave();
     } else if (kind == "manual") {
         if (number > std::numeric_limits<std::uint32_t>::max())
             return invalid("runtime_ui.invalid_load_slot",
@@ -820,7 +906,7 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
         slot = core::TypedSaveSlotId::manual(static_cast<std::uint32_t>(number));
     } else {
         return invalid("runtime_ui.invalid_load_slot_kind",
-                       "Load slot kind must be autosave or manual");
+                       "Load slot kind must be autosave, quicksave or manual");
     }
 
     const auto* state = shell_slot(slot);
@@ -833,9 +919,44 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
         core::RuntimeShellCommand{core::RequestLoadShellSlotCommand{slot}});
 }
 
+bool RuntimeUiActionGateway::action_rollback(bool forward)
+{
+    if (!require_view() ||
+        !(forward ? view()->text_log.can_rollforward : view()->text_log.can_rollback))
+        return invalid("rollback.target_unavailable", "Rollback target is unavailable.");
+    return dispatch_input(forward ? core::RuntimeInputMessage{core::RollforwardInput{}}
+                                  : core::RuntimeInputMessage{core::RollbackInput{}});
+}
+
+bool RuntimeUiActionGateway::action_text_log_jump(std::string occurrence)
+{
+    std::uint64_t id = 0;
+    const auto parsed =
+        std::from_chars(occurrence.data(), occurrence.data() + occurrence.size(), id);
+    if (!require_view() || parsed.ec != std::errc{} ||
+        parsed.ptr != occurrence.data() + occurrence.size() || id == 0 ||
+        std::ranges::find(view()->text_log.jumpable_occurrences, id) ==
+            view()->text_log.jumpable_occurrences.end())
+        return invalid("rollback.target_unavailable", "Text Log visit is not jumpable.");
+    return dispatch_input(core::TextLogJumpInput{id});
+}
+
+bool RuntimeUiActionGateway::action_quicksave()
+{
+    return dispatch_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()});
+}
+
+bool RuntimeUiActionGateway::action_quickload()
+{
+    const auto* slot = shell_slot(core::TypedSaveSlotId::quicksave());
+    if (!slot || !slot->occupied)
+        return invalid("runtime_ui.invalid_load_slot", "Quicksave slot is not occupied");
+    return dispatch_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()});
+}
+
 void RuntimeUiActionGateway::install_lua_api()
 {
-    if (!m_lua_state || !m_input_sink)
+    if (!m_lua_state || (!m_input_sink && !m_static_initialization_failure))
         return;
 
     sol::state_view lua(m_lua_state);
@@ -850,6 +971,13 @@ void RuntimeUiActionGateway::install_lua_api()
     sol::table ui = lua.create_table();
 
     ui.set_function("continue", [this]() { return action_continue(); });
+    ui.set_function("vn_control", [this](std::string action) { return action_vn_control(action); });
+    ui.set_function("rollback", [this]() { return action_rollback(); });
+    ui.set_function("rollforward", [this]() { return action_rollback(true); });
+    ui.set_function("text_log_jump",
+                    [this](std::string id) { return action_text_log_jump(std::move(id)); });
+    ui.set_function("quicksave", [this]() { return action_quicksave(); });
+    ui.set_function("quickload", [this]() { return action_quickload(); });
     ui.set_function("choose_scene",
                     [this](std::string text) { return action_choose("scene", std::move(text)); });
     ui.set_function("choose_dialogue", [this](std::string text) {
@@ -888,8 +1016,8 @@ void RuntimeUiActionGateway::install_lua_api()
             !connection->actionable || !connection->active_exit)
             return invalid("runtime_ui.invalid_map_connection",
                            "Map connection is stale, unknown, hidden, or disabled");
-        return dispatch_layout_input(
-            core::RuntimeInputMessage{core::NavigateRoomInput{connection->active_exit->exit_id}});
+        return dispatch_layout_input(core::RuntimeInputMessage{core::NavigateRoomInput{
+            connection->active_exit->exit_id, connection->active_exit->room}});
     });
     ui.set_function("navigate_map_location", [this, require_view](std::string map_text,
                                                                   std::string location_text) {
@@ -919,8 +1047,8 @@ void RuntimeUiActionGateway::install_lua_api()
         if (location == map->locations.end() || !location->visible || !location->actionable ||
             !location->convenience_exit)
             return false;
-        return dispatch_layout_input(core::RuntimeInputMessage{
-            core::NavigateRoomInput{location->convenience_exit->exit_id}});
+        return dispatch_layout_input(core::RuntimeInputMessage{core::NavigateRoomInput{
+            location->convenience_exit->exit_id, location->convenience_exit->room}});
     });
     ui.set_function("toggle_interactable", [this](std::string text) {
         return action_toggle_subject("interactable", std::move(text));

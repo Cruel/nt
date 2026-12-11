@@ -21,6 +21,27 @@ public:
     definition(core::ProjectDefinitionKind kind, std::string id) const = 0;
     [[nodiscard]] virtual core::Result<core::RuntimeValue, core::Diagnostics>
     global_property(const core::PropertyId& id) const = 0;
+    [[nodiscard]] virtual core::Result<bool, core::Diagnostics>
+    profile_unlocked(const core::UnlockId&) const
+    {
+        return core::Result<bool, core::Diagnostics>::failure(
+            {core::Diagnostic{.code = "runtime.profile_unavailable",
+                              .message = "No active Player Profile is available"}});
+    }
+    [[nodiscard]] virtual core::Result<core::PersistableValue, core::Diagnostics>
+    profile_property(const core::ProfilePropertyId&) const
+    {
+        return core::Result<core::PersistableValue, core::Diagnostics>::failure(
+            {core::Diagnostic{.code = "runtime.profile_unavailable",
+                              .message = "No active Player Profile is available"}});
+    }
+    [[nodiscard]] virtual core::Result<core::LayoutStateShape, core::Diagnostics>
+    profile_property_shape(const core::ProfilePropertyId&) const
+    {
+        return core::Result<core::LayoutStateShape, core::Diagnostics>::failure(
+            {core::Diagnostic{.code = "runtime.profile_unavailable",
+                              .message = "No active Player Profile is available"}});
+    }
     [[nodiscard]] virtual core::Result<core::PropertyLookupResult, core::Diagnostics>
     global_property_lookup(const core::PropertyId& id) const
     {

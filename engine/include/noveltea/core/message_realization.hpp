@@ -31,14 +31,16 @@ struct CapturedMessageOccurrence {
 
 struct MessageRealizationRequest {
     MessageRealizationRequest(MessageId message_id, std::string_view locale,
-                              std::vector<MessageArgument> arguments = {})
-        : message_id(message_id), locale(locale), arguments(std::move(arguments))
+                              std::vector<MessageArgument> arguments = {},
+                              TextMarkup markup = TextMarkup::Plain)
+        : message_id(message_id), locale(locale), arguments(std::move(arguments)), markup(markup)
     {
     }
 
     MessageId message_id = 0;
     std::string_view locale;
     std::vector<MessageArgument> arguments;
+    TextMarkup markup = TextMarkup::Plain;
 };
 
 struct RealizedMessage {

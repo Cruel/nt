@@ -1,3 +1,9 @@
+import { SessionStagesEditor } from './SessionStagesEditor';
+import {
+  PlayerProfileSettingsEditor,
+  InputActionSettingsEditor,
+  DialogueMetadataSettingsEditor,
+} from './PlayerLoopSettingsEditors';
 import { listComfyUiWorkflowLibrary } from '@/comfyui/comfyui-service';
 import { PackagedReactInputBaseline } from '@/benchmarks/PackagedReactInputBaseline';
 import { projectEdits } from '@/commands/project-editing';
@@ -36,7 +42,12 @@ import { toJsonValue } from '@/project/json-value';
 import { useProjectStore } from '@/project/project-store';
 import { PROJECT_SETTINGS_SAVE_UNIT_ID } from '@/project/save-unit-registry';
 import { usePreferencesStore } from '@/stores/preferences-store';
-import { buildComfyUiWorkflowsTab, type WorkbenchEditorProps } from '@/workbench/editor-registry';
+import {
+  buildComfyUiWorkflowsTab,
+  buildLocalizationTab,
+  buildTypographyTab,
+  type WorkbenchEditorProps,
+} from '@/workbench/editor-registry';
 import {
   withPendingInputCommit,
   collectPendingInputDiagnostics,
@@ -79,6 +90,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { RoomNavigationTransition } from '../../../shared/project-schema/authoring-rooms';
+import {
+  changeRoomNavigationKind,
+  RoomNavigationPolicyFields,
+} from '../rooms/RoomNavigationPolicyFields';
 import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import {
   audioPurposeValues,
@@ -139,6 +155,9 @@ const AUDIO_PURPOSE_LABELS: Record<AudioPurpose, string> = {
 type ProjectSettingsCategory =
   | 'general'
   | 'runtime'
+  | 'rollback'
+  | 'profiles'
+  | 'input-actions'
   | 'asset-memory'
   | 'display'
   | 'audio'
@@ -162,6 +181,24 @@ const projectSettingsCategories: readonly CategorizedEditorCategory<ProjectSetti
     label: 'Runtime',
     description: 'Built-in layouts and default runtime resources.',
     icon: LayoutTemplate,
+  },
+  {
+    id: 'profiles',
+    label: 'projectSettings.profiles.categoryLabel',
+    description: 'projectSettings.profiles.categoryDescription',
+    icon: BadgeInfo,
+  },
+  {
+    id: 'input-actions',
+    label: 'projectSettings.inputActions.categoryLabel',
+    description: 'projectSettings.inputActions.categoryDescription',
+    icon: MousePointer2,
+  },
+  {
+    id: 'rollback',
+    label: 'projectSettings.rollback.categoryLabel',
+    description: 'projectSettings.rollback.categoryDescription',
+    icon: Gauge,
   },
   {
     id: 'asset-memory',
@@ -231,6 +268,16 @@ function isProjectSettingsCategory(value: unknown): value is ProjectSettingsCate
 
 function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCategory {
   if (
+    [
+      'projectSettings.profiles',
+      'projectSettings.unlocks',
+      'projectSettings.profileProperties',
+    ].some((prefix) => targetId.startsWith(prefix))
+  )
+    return 'profiles';
+  if (targetId.startsWith('projectSettings.inputActions')) return 'input-actions';
+  if (targetId.startsWith('projectSettings.rollback')) return 'rollback';
+  if (
     targetId.startsWith('projectSettings.distributionNotices') ||
     targetId.startsWith('projectSettings.field.distributionNotice')
   )
@@ -246,8 +293,10 @@ function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCate
     return 'general';
   if (
     targetId.startsWith('projectSettings.runtime') ||
+    targetId.startsWith('projectSettings.dialogueLineMetaShape') ||
+    targetId.startsWith('projectSettings.sessionStages') ||
     targetId.startsWith('projectSettings.field.systemLayout') ||
-    targetId === PROJECT_SETTINGS_FIELD_ANCHORS['/settings/text/defaultFont']
+    targetId === PROJECT_SETTINGS_FIELD_ANCHORS['/typography/defaultFontFamily']
   )
     return 'runtime';
   if (targetId.startsWith('projectSettings.assetMemory')) return 'asset-memory';
@@ -292,11 +341,13 @@ function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCate
 }
 
 const PROJECT_SETTINGS_FIELD_ANCHORS: Record<string, string> = {
+  '/settings/rollback/maxSteps': 'projectSettings.rollback.maxSteps',
+  '/settings/rollback/memoryBudgetBytes': 'projectSettings.rollback.memoryBudgetBytes',
   '/entrypoint': 'projectSettings.field.entrypoint',
   '/bootstrapModule': 'projectSettings.field.bootstrapModule',
   '/project/name': 'projectSettings.field.projectName',
   '/project/version': 'projectSettings.field.projectVersion',
-  '/settings/text/defaultFont': 'projectSettings.field.defaultFont',
+  '/typography/defaultFontFamily': 'projectSettings.field.defaultFont',
   '/settings/display/referenceResolution/width': 'projectSettings.field.referenceResolutionWidth',
   '/settings/display/referenceResolution/height': 'projectSettings.field.referenceResolutionHeight',
   '/settings/display/worldRasterPolicy': 'projectSettings.field.worldRasterPolicy',
@@ -418,6 +469,7 @@ interface PendingNumberInputProps {
   optional?: boolean;
   invalid: boolean;
   onCommit: (value: number | undefined) => boolean | Promise<boolean>;
+  onBlur?: () => void;
 }
 
 /** A numeric input may commit the exact raw value it just staged. Keep all
@@ -448,6 +500,7 @@ function PendingNumberInput({
   optional = false,
   invalid,
   onCommit,
+  onBlur,
 }: PendingNumberInputProps) {
   const pending = usePendingInputStore(
     (state) => state.entriesBySaveUnitId[PROJECT_SETTINGS_SAVE_UNIT_ID]?.[path],
@@ -462,6 +515,7 @@ function PendingNumberInput({
       value={rawValue}
       aria-invalid={invalid || Boolean(pending)}
       data-workbench-anchor={PROJECT_SETTINGS_FIELD_ANCHORS[path]}
+      onBlur={onBlur}
       onChange={async (event) => {
         const raw = event.currentTarget.value;
         setPendingInput(PROJECT_SETTINGS_SAVE_UNIT_ID, path, {
@@ -520,6 +574,95 @@ function PendingDecimalInput({ id, path, value, invalid, onCommit }: PendingDeci
   );
 }
 
+function RollbackPolicyEditor({
+  project,
+  tabId,
+  fieldInvalid,
+}: {
+  project: AuthoringProject;
+  tabId: string;
+  fieldInvalid: (path: string) => boolean;
+}) {
+  const { t } = useTranslation('workspace');
+  const field = useProjectField({
+    tabId,
+    saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
+    path: '/settings/rollback',
+    label: t('projectSettings.rollback.updateCommand'),
+    value: toJsonValue(project.settings.rollback ?? {}),
+  });
+  const policy = field.value as NonNullable<AuthoringProject['settings']['rollback']>;
+  const update = (patch: Partial<typeof policy>) => {
+    const next = { ...policy, ...patch };
+    field.change(JSON.parse(JSON.stringify(next)));
+    return field.flush();
+  };
+  const switches = [
+    ['enabled', t('projectSettings.rollback.enabled')],
+    ['allowAcrossChoices', t('projectSettings.rollback.allowAcrossChoices')],
+    ['allowAcrossRoomTransitions', t('projectSettings.rollback.allowAcrossRoomTransitions')],
+    ['allowAcrossStageActivities', t('projectSettings.rollback.allowAcrossStageActivities')],
+  ] as const;
+  return (
+    <Card data-workbench-anchor="projectSettings.rollback">
+      <CardHeader>
+        <CardTitle>{t('projectSettings.rollback.title')}</CardTitle>
+        <CardDescription>{t('projectSettings.rollback.description')}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {switches.map(([key, label]) => (
+          <label
+            key={key}
+            className="flex items-center gap-2"
+            data-workbench-anchor={`projectSettings.rollback.${key}`}
+          >
+            <Switch
+              checked={policy[key] ?? true}
+              aria-invalid={fieldInvalid(`/settings/rollback/${key}`)}
+              onCheckedChange={(checked) => {
+                void update({ [key]: checked });
+                field.endSession();
+              }}
+            />
+            {label}
+          </label>
+        ))}
+        <div className="grid gap-2 @3xl:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="rollback-max-steps">
+              {t('projectSettings.rollback.maxStepsLabel')}
+            </Label>
+            <PendingNumberInput
+              id="rollback-max-steps"
+              path="/settings/rollback/maxSteps"
+              value={policy.maxSteps}
+              optional
+              invalid={fieldInvalid('/settings/rollback/maxSteps')}
+              onCommit={(maxSteps) => update({ maxSteps })}
+              onBlur={field.endSession}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="rollback-memory-budget">
+              {t('projectSettings.rollback.memoryBudgetLabel')}
+            </Label>
+            <PendingNumberInput
+              id="rollback-memory-budget"
+              path="/settings/rollback/memoryBudgetBytes"
+              value={policy.memoryBudgetBytes}
+              optional
+              invalid={fieldInvalid('/settings/rollback/memoryBudgetBytes')}
+              onCommit={(memoryBudgetBytes) => update({ memoryBudgetBytes })}
+              onBlur={field.endSession}
+            />
+          </div>
+        </div>
+        <ProjectFieldError field={field} />
+      </CardContent>
+    </Card>
+  );
+}
+
 function ProjectTransitionColorField({ tabId, value }: { tabId: string; value: string | null }) {
   const draft = useProjectField({
     tabId,
@@ -564,10 +707,6 @@ function parseProjectSettingsEditorTabState(
     scroll: isScrollViewState(payload.scroll) ? payload.scroll : undefined,
     sourceViewStates: parseSourceEditorViewStates(payload.sourceViewStates),
   };
-}
-
-function valueOrNone(value: string | null | undefined) {
-  return value ?? '__built_in__';
 }
 
 function systemLayoutSelectedId(role: SystemLayoutRole, layoutId: string | null | undefined) {
@@ -1176,6 +1315,7 @@ const systemLayoutRoleLabels: Record<SystemLayoutRole, string> = {
   'command-builder': 'Command builder',
   'scene-text': 'Scene text',
   'scene-choice': 'Scene choice',
+  dialogue: 'Dialogue',
   licenses: 'Licenses',
 };
 
@@ -1426,10 +1566,6 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
   const imageAssets = Object.entries(project.assets)
     .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
     .map(([id, asset]) => ({ id, label: asset.label || id }));
-  const fontAssets = Object.entries(project.assets)
-    .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'font')
-    .map(([id, asset]) => ({ id, label: asset.label || id }));
-  const projectFontStack = settings.text.fontStack;
   const entrypointIsRoom = project.entrypoint?.kind === 'room' ? project.entrypoint.id : null;
   const entrypointCollection = project.entrypoint ? (`${project.entrypoint.kind}s` as const) : null;
   const entrypointRecord =
@@ -1468,25 +1604,6 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
   function setSystemLayout(role: SystemLayoutRole, layoutId: string | null) {
     return commandSucceeded(
       runProjectCommand('project.setSystemLayout', { role, layoutId }, `Set ${role} layout`),
-    );
-  }
-
-  function setDefaultFont(assetId: string | null) {
-    return commandSucceeded(
-      runProjectCommand('project.setDefaultFont', { assetId }, 'Set default font'),
-    );
-  }
-
-  function setProjectFontStack(assetIds: readonly string[]) {
-    return commandSucceeded(
-      runProjectCommand(
-        'project.replaceAtPath',
-        {
-          path: '/settings/text/fontStack',
-          value: assetIds.map((id) => ({ $ref: { collection: 'assets', id } })),
-        },
-        'Set Project font stack',
-      ),
     );
   }
 
@@ -1724,57 +1841,51 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
     setResolutionDialogOpen(true);
   }
 
-  function setRoomNavigationTransition(
-    patch: Partial<{
-      kind: 'cut' | 'fade' | 'dissolve';
-      durationMs: number;
-      color: string | null;
-      skippable: boolean;
-    }>,
-  ) {
+  function setRoomNavigationTransition(transition: RoomNavigationTransition) {
     if (!settings) return false;
     return commandSucceeded(
       runProjectCommand(
         'project.setRoomNavigationTransition',
         {
-          transition: {
-            ...settings.presentation.roomNavigationTransition,
-            ...patch,
-          },
+          transition,
         },
         'Update room navigation transition',
       ),
     );
   }
 
-  function setRoomNavigationTransitionKind(kind: 'cut' | 'fade' | 'dissolve') {
+  function setRoomNavigationTransitionKind(kind: RoomNavigationTransition['kind']) {
     if (!settings) return false;
     const current = settings.presentation.roomNavigationTransition;
-    return setRoomNavigationTransition({
-      kind,
-      ...(kind !== 'cut' && current.durationMs === 0 ? { durationMs: 500 } : {}),
-    });
+    return setRoomNavigationTransition(changeRoomNavigationKind(current, kind));
   }
 
   function openWorkflowManager() {
     navigateToWorkbenchTarget({ tab: buildComfyUiWorkflowsTab() });
   }
 
-  const localizedProjectSettingsCategories = projectSettingsCategories.map((category) =>
-    category.id === 'cursors'
-      ? {
-          ...category,
-          label: t('projectSettings.cursors.categoryLabel'),
-          description: t('projectSettings.cursors.categoryDescription'),
-        }
-      : category.id === 'distribution-notices'
-        ? {
-            ...category,
-            label: t('projectSettings.distributionNotices.categoryLabel'),
-            description: t('projectSettings.distributionNotices.categoryDescription'),
-          }
-        : category,
-  );
+  const localizedProjectSettingsCategories = projectSettingsCategories.map((category) => {
+    if (
+      category.id === 'profiles' ||
+      category.id === 'input-actions' ||
+      category.id === 'rollback' ||
+      category.id === 'cursors'
+    ) {
+      return {
+        ...category,
+        label: t(category.label),
+        description: category.description ? t(category.description) : undefined,
+      };
+    }
+    if (category.id === 'distribution-notices') {
+      return {
+        ...category,
+        label: t('projectSettings.distributionNotices.categoryLabel'),
+        description: t('projectSettings.distributionNotices.categoryDescription'),
+      };
+    }
+    return category;
+  });
 
   return (
     <CategorizedEditorLayout
@@ -1989,110 +2100,18 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 </div>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="default-font">Default font</Label>
-                <select
-                  id="default-font"
-                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                  aria-invalid={fieldInvalid('/settings/text/defaultFont')}
-                  data-workbench-anchor={
-                    PROJECT_SETTINGS_FIELD_ANCHORS['/settings/text/defaultFont']
-                  }
-                  value={valueOrNone(settings.text.defaultFont?.$ref.id)}
-                  onChange={(event) => setDefaultFont(nullableValue(event.currentTarget.value))}
-                >
-                  <option value="__built_in__">Built-in default font</option>
-                  {fontAssets.map((asset) => (
-                    <option key={asset.id} value={asset.id}>
-                      {asset.label} ({asset.id})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1" data-workbench-anchor="projectSettings.field.fontStack">
-                <Label htmlFor="project-font-stack-add">Fallback font stack</Label>
+                <Label>Typography</Label>
                 <p className="text-xs text-muted-foreground">
-                  Used after the selected or default font. Locale-specific stacks may override this
-                  order.
+                  Manage Font Families, Text Styles, and the project fallback stack in Typography.
                 </p>
-                <select
-                  id="project-font-stack-add"
-                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                  value=""
-                  onChange={(event) => {
-                    const assetId = event.currentTarget.value;
-                    if (assetId && !projectFontStack.some((ref) => ref.$ref.id === assetId))
-                      void setProjectFontStack([
-                        ...projectFontStack.map((ref) => ref.$ref.id),
-                        assetId,
-                      ]);
-                    event.currentTarget.value = '';
-                  }}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigateToWorkbenchTarget({ tab: buildTypographyTab() })}
                 >
-                  <option value="">Add fallback font…</option>
-                  {fontAssets
-                    .filter((asset) => !projectFontStack.some((ref) => ref.$ref.id === asset.id))
-                    .map((asset) => (
-                      <option key={asset.id} value={asset.id}>
-                        {asset.label} ({asset.id})
-                      </option>
-                    ))}
-                </select>
-                <div className="flex flex-wrap gap-1">
-                  {projectFontStack.map((ref, index) => (
-                    <div
-                      key={ref.$ref.id}
-                      className="flex items-center gap-1 rounded border px-2 py-1 text-xs"
-                    >
-                      <span>{project.assets[ref.$ref.id]?.label ?? ref.$ref.id}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1"
-                        disabled={index === 0}
-                        onClick={() => {
-                          const ids = projectFontStack.map((entry) => entry.$ref.id);
-                          [ids[index - 1], ids[index]] = [ids[index]!, ids[index - 1]!];
-                          void setProjectFontStack(ids);
-                        }}
-                        aria-label={`Move ${ref.$ref.id} earlier`}
-                      >
-                        ↑
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1"
-                        disabled={index === projectFontStack.length - 1}
-                        onClick={() => {
-                          const ids = projectFontStack.map((entry) => entry.$ref.id);
-                          [ids[index], ids[index + 1]] = [ids[index + 1]!, ids[index]!];
-                          void setProjectFontStack(ids);
-                        }}
-                        aria-label={`Move ${ref.$ref.id} later`}
-                      >
-                        ↓
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1"
-                        onClick={() =>
-                          setProjectFontStack(
-                            projectFontStack
-                              .filter((entry) => entry.$ref.id !== ref.$ref.id)
-                              .map((entry) => entry.$ref.id),
-                          )
-                        }
-                        aria-label={`Remove ${ref.$ref.id} from fallback stack`}
-                      >
-                        ×
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                  Open Typography
+                </Button>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="default-inventory-layout">Default Inventory Layout</Label>
@@ -2141,6 +2160,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
               </div>
             </CardContent>
           </Card>
+          <SessionStagesEditor project={project} />
           <Card data-workbench-anchor="projectSettings.undefinedInteraction">
             <CardHeader>
               <CardTitle>Undefined Interaction Behavior</CardTitle>
@@ -2172,6 +2192,22 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
             </CardContent>
           </Card>
         </>
+      ) : null}
+
+      {activeCategory === 'runtime' ? (
+        <DialogueMetadataSettingsEditor project={project} tabId={tab.id} />
+      ) : null}
+
+      {activeCategory === 'profiles' ? (
+        <PlayerProfileSettingsEditor project={project} tabId={tab.id} />
+      ) : null}
+
+      {activeCategory === 'input-actions' ? (
+        <InputActionSettingsEditor project={project} tabId={tab.id} />
+      ) : null}
+
+      {activeCategory === 'rollback' ? (
+        <RollbackPolicyEditor project={project} tabId={tab.id} fieldInvalid={fieldInvalid} />
       ) : null}
 
       {activeCategory === 'asset-memory' ? (
@@ -2330,6 +2366,27 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 </div>
               );
             })}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {activeCategory === 'audio' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Voice-only locales</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Button
+              variant="outline"
+              onClick={() =>
+                navigateToWorkbenchTarget({
+                  tab: buildLocalizationTab(),
+                  target: { id: 'localization.audioLocales' },
+                })
+              }
+            >
+              Manage voice-only locales in Localization
+            </Button>
           </CardContent>
         </Card>
       ) : null}
@@ -3250,6 +3307,9 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 <option value="cut">cut</option>
                 <option value="fade">fade</option>
                 <option value="dissolve">dissolve</option>
+                <option value="material">{t('roomNavigation.material')}</option>
+                <option value="camera-blend">{t('roomNavigation.camera-blend')}</option>
+                <option value="camera-track">{t('roomNavigation.camera-track')}</option>
               </select>
             </div>
             {settings.presentation.roomNavigationTransition.kind !== 'cut' ? (
@@ -3286,6 +3346,13 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 />
               </div>
             ) : null}
+            {project && (
+              <RoomNavigationPolicyFields
+                project={project}
+                transition={settings.presentation.roomNavigationTransition}
+                onChange={setRoomNavigationTransition}
+              />
+            )}
             <label className="flex items-center gap-2">
               <ProjectFieldSwitch
                 tabId={tab.id}

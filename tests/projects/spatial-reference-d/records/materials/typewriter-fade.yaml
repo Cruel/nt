@@ -1,0 +1,6 @@
+id: typewriter-fade
+label: typewriter-fade
+data:
+  base: {kind: preset, preset: typewriter-fade}
+  parameters: {}
+  textures: {}

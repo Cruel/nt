@@ -13,12 +13,15 @@ import {
 } from 'react';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
 import { useEnginePreview, type EnginePreviewController } from '@/hooks/use-engine-preview';
+import { useWorldViewportStyle } from '@/preview/use-world-viewport-style';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import {
   routePreviewWheelToScrollAncestors,
   type PreviewWheelMessage,
 } from '@/preview/preview-wheel-routing';
 import type { PreviewMode, PreviewToEditorMessage } from '../../shared/preview-protocol';
+import { dispatchStageViewportEvent } from './stage-viewport-events';
+import { StageViewportInputSurface } from './StageViewportInputSurface';
 import type { AppliedPreviewDocumentResult } from '../../shared/focused-preview-contracts';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type { PreviewWheelPolicy } from '../../shared/preview-wheel-routing';
@@ -60,8 +63,8 @@ export interface PreviewHostLease {
   activeShaderVariant(): ShaderVariant | null;
   committedContentKey(): string | null;
   committedFocusedResult(): AppliedPreviewDocumentResult | null;
-  commitContent(key: string): void;
-  commitFocusedResult(result: AppliedPreviewDocumentResult): void;
+  commitContent(key: string | null): void;
+  commitFocusedResult(result: AppliedPreviewDocumentResult | null): void;
   nextFocusedApplySequence(): number;
   subscribeReady(listener: () => void): () => void;
   reveal(): void;
@@ -316,6 +319,7 @@ function PreviewHostSlot({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<EnginePreviewController | null>(null);
   const readyRef = useRef(false);
+  const [styleGeneration, setStyleGeneration] = useState<string | null>(null);
   const previousMeasuredRectRef = useRef<{ leaseId: string | null; renderable: boolean }>({
     leaseId: null,
     renderable: false,
@@ -341,14 +345,29 @@ function PreviewHostSlot({
       if (message.type === 'ready') {
         markHostReady(host.hostId, message);
         readyRef.current = true;
+        setStyleGeneration(`${message.hostGeneration}:${message.transportGeneration}`);
         void controllerRef.current
           ?.setEngineSettings(previewSettingsRef.current)
           .catch(() => undefined);
       }
       if (message.type === 'preview-interacted') activateOwningTab();
       if (message.type === 'preview-wheel') routeWheel(host.hostId, message);
+      if (
+        (message.type === 'stage-viewport-drag' ||
+          message.type === 'stage-viewport-selection' ||
+          message.type === 'room-viewport-selection' ||
+          message.type === 'stage-viewport-drop' ||
+          message.type === 'stage-viewport-hover' ||
+          message.type === 'stage-viewport-shortcut') &&
+        (host.lease?.mode === 'stage' ||
+          (host.lease?.mode === 'room' &&
+            (message.type === 'room-viewport-selection' ||
+              message.type === 'stage-viewport-drop'))) &&
+        host.lease.visible
+      )
+        return dispatchStageViewportEvent(host.lease.leaseId, message);
     },
-    [activateOwningTab, host.hostId, markHostReady, routeWheel],
+    [activateOwningTab, host.hostId, host.lease, markHostReady, routeWheel],
   );
   const handleHostWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -379,6 +398,16 @@ function PreviewHostSlot({
     onError: () => undefined,
   });
   controllerRef.current = controller;
+  const retainedKind = host.committedFocusedResult?.kind;
+  const spatialHost = host.lease
+    ? host.lease.mode === 'stage'
+    : retainedKind === 'stage-preview' || retainedKind === 'composition-preview';
+  useWorldViewportStyle(
+    spatialHost && styleGeneration ? controller.setStageViewportStyle : null,
+    false,
+    undefined,
+    styleGeneration,
+  );
   const { iframeRef, iframeKey, iframeSrc, loadSession } = controller;
 
   useEffect(() => {
@@ -514,6 +543,15 @@ function PreviewHostSlot({
         onError={() => undefined}
         onWheel={handleHostWheel}
       />
+      {(host.lease?.mode === 'stage' || host.lease?.mode === 'room') && (
+        <StageViewportInputSurface
+          controller={controller}
+          routeId={host.lease.leaseId}
+          ownerTabId={host.lease.ownerTabId}
+          visible={isVisible && !pointerEventsDisabled}
+          activate={activateOwningTab}
+        />
+      )}
     </div>
   );
 }

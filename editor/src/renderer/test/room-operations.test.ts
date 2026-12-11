@@ -11,7 +11,6 @@ import { defaultInteractionData } from '../../shared/project-schema/authoring-in
 import { defaultInteractionProgram } from '../../shared/project-schema/authoring-interaction-programs';
 import { defaultRoomData, roomRoomRef } from '../../shared/project-schema/authoring-rooms';
 import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
-import { inlineTextContent } from '../../shared/project-schema/authoring-flow';
 import { structuredMessageId } from '../../shared/authoring-structured-messages';
 import { testTranslation } from './fixtures/localization-workflow';
 
@@ -27,7 +26,7 @@ describe('room commands', () => {
 
     expect(result.ok).toBe(true);
     expect(result.document).toMatchObject({
-      rooms: { foyer: { data: { kind: 'room', displayName: 'Foyer', exits: [], placements: [] } } },
+      rooms: { foyer: { data: { kind: 'room', displayName: 'Foyer', exits: [] } } },
     });
   });
 
@@ -57,25 +56,26 @@ describe('room commands', () => {
   it('repairs Room presentation occurrences without rewriting semantic Locations', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'lamp-placement',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
     const lamp = defaultInteractableData('Lamp');
-    room.interactables = [
+    room.stages = [
       {
-        id: 'lamp',
-        interactable: { $ref: { registry: 'interactableInstances', id: 'lamp' } },
-        condition: { kind: 'always' },
-        placementId: 'lamp-placement',
-        visible: true,
-        order: 0,
+        inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'lamp-node' }] },
+        slotClaims: [
+          {
+            node: ['lamp-node'],
+            placementId: 'lamp-slot',
+            occupants: [
+              {
+                id: 'lamp',
+                interactable: { $ref: { registry: 'interactableInstances', id: 'lamp' } },
+                condition: { kind: 'always' },
+                visible: true,
+              },
+            ],
+          },
+        ],
       },
     ];
-    room.fallbackInteractablePlacementId = 'lamp-placement';
     const guard = defaultCharacterData('Guard');
     guard.initialWorldState.location = {
       kind: 'room',
@@ -91,7 +91,7 @@ describe('room commands', () => {
     let state = createInitialCommandBusState(toJsonValue(project));
 
     const renamed = structuredClone(room);
-    renamed.placements[0].id = 'lamp-anchor';
+    renamed.stages[0]!.slotClaims![0]!.placementId = 'lamp-anchor';
     const renameResult = executeCommand(state, {
       type: 'room.replaceData',
       payload: { roomId: 'foyer', data: renamed },
@@ -101,8 +101,11 @@ describe('room commands', () => {
       rooms: {
         foyer: {
           data: {
-            fallbackInteractablePlacementId: 'lamp-anchor',
-            interactables: [expect.objectContaining({ id: 'lamp', placementId: 'lamp-anchor' })],
+            stages: [
+              expect.objectContaining({
+                slotClaims: [expect.objectContaining({ placementId: 'lamp-anchor' })],
+              }),
+            ],
           },
         },
       },
@@ -124,15 +127,24 @@ describe('room commands', () => {
 
     state = renameResult.state;
     const removed = structuredClone(renamed);
-    removed.placements = [];
-    removed.fallbackInteractablePlacementId = null;
+    removed.stages[0]!.slotClaims = [];
     const removeResult = executeCommand(state, {
       type: 'room.replaceData',
       payload: { roomId: 'foyer', data: removed },
     });
     expect(removeResult.ok).toBe(true);
     expect(removeResult.document).toMatchObject({
-      rooms: { foyer: { data: { interactables: [] } } },
+      rooms: {
+        foyer: {
+          data: {
+            stages: [
+              expect.objectContaining({
+                slotClaims: [],
+              }),
+            ],
+          },
+        },
+      },
     });
     expect(removeResult.document).toMatchObject({
       characters: {
@@ -150,13 +162,6 @@ describe('room commands', () => {
   it('preserves structured Message identity when Room semantic owner IDs are renamed', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'door',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: inlineTextContent('Door', 'plain'), layout: null },
-      },
-    ];
     room.exits = [
       {
         id: 'north',
@@ -170,19 +175,13 @@ describe('room commands', () => {
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
     project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
     project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
-    const placementMessageId = structuredMessageId(
-      '/rooms/foyer/data/placements/@door/presentation/label',
-    );
     const exitMessageId = structuredMessageId('/rooms/foyer/data/exits/@north/label');
-    const placementTranslation = testTranslation('Porte');
     const exitTranslation = testTranslation('Nord');
     project.localization.translations.fr = {
-      [placementMessageId]: placementTranslation,
       [exitMessageId]: exitTranslation,
     };
 
     const renamed = structuredClone(room);
-    renamed.placements[0]!.id = 'entry-door';
     renamed.exits[0]!.id = 'north-exit';
     const result = executeCommand(createInitialCommandBusState(toJsonValue(project)), {
       type: 'room.replaceData',
@@ -193,12 +192,10 @@ describe('room commands', () => {
     expect(result.document).toMatchObject({
       localization: {
         structuredMessageIds: {
-          '/rooms/foyer/data/placements/@entry-door/presentation/label': placementMessageId,
           '/rooms/foyer/data/exits/@north-exit/label': exitMessageId,
         },
         translations: {
           fr: {
-            [placementMessageId]: placementTranslation,
             [exitMessageId]: exitTranslation,
           },
         },
@@ -209,24 +206,14 @@ describe('room commands', () => {
   it('repairs Room-local placement references without coupling Interaction resolution to placement state', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.placements = [
+    room.stages = [
       {
-        id: 'anchor',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    room.cast = [
-      {
-        id: 'guard-cast',
-        character: { $ref: { collection: 'characters', id: 'guard' } },
-        condition: { kind: 'always' },
-        placementId: 'anchor',
-        poseId: null,
-        expressionId: null,
-        idleId: null,
-        visible: true,
-        order: 0,
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [{ id: 'anchor', bounds: { x: 0, y: 0, width: 100, height: 100 } }],
+        },
+        slotClaims: [{ node: ['anchor'], placementId: 'anchor' }],
       },
     ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
@@ -288,14 +275,24 @@ describe('room commands', () => {
     let state = createInitialCommandBusState(toJsonValue(project));
 
     const renamed = structuredClone(room);
-    renamed.placements[0].id = 'renamed-anchor';
+    renamed.stages[0]!.slotClaims![0]!.placementId = 'renamed-anchor';
     const renameResult = executeCommand(state, {
       type: 'room.replaceData',
       payload: { roomId: 'foyer', data: renamed },
     });
     expect(renameResult.ok, JSON.stringify(renameResult.diagnostics, null, 2)).toBe(true);
     expect(renameResult.document).toMatchObject({
-      rooms: { foyer: { data: { cast: [{ placementId: 'renamed-anchor' }] } } },
+      rooms: {
+        foyer: {
+          data: {
+            stages: [
+              expect.objectContaining({
+                slotClaims: [expect.objectContaining({ placementId: 'renamed-anchor' })],
+              }),
+            ],
+          },
+        },
+      },
       interactions: {
         'use-lamp': {
           data: {
@@ -324,8 +321,7 @@ describe('room commands', () => {
 
     state = renameResult.state;
     const removed = structuredClone(renamed);
-    removed.placements = [];
-    removed.cast = [];
+    removed.stages[0]!.slotClaims = [];
     const removeResult = executeCommand(state, {
       type: 'room.replaceData',
       payload: { roomId: 'foyer', data: removed },

@@ -55,7 +55,11 @@ struct PendingRoomNavigationOperation {
     std::chrono::milliseconds duration{0};
     std::optional<std::string> color;
     bool skippable = true;
-    core::PresentationFlowCompletion completion;
+    std::optional<core::PresentationFlowCompletion> completion;
+    std::optional<core::MaterialId> material = std::nullopt;
+    std::optional<core::StageId> camera_stage = std::nullopt;
+    std::optional<core::MotionTrackId> camera_track = std::nullopt;
+    core::compiled::TransitionEasing easing = core::compiled::TransitionEasing::Linear;
 };
 
 struct PendingBackgroundOperation {
@@ -102,6 +106,32 @@ struct PendingMaterialParameterOperation {
     std::optional<core::PresentationFlowCompletion> completion;
 };
 
+struct PendingWorldCameraPoseOperation {
+    core::StageNodeOperationTarget target;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    core::PresentationEasing easing = core::PresentationEasing::Linear;
+    std::optional<core::PresentationFlowCompletion> completion;
+};
+
+struct PendingStageMotionOperation {
+    core::StageNodeOperationTarget target;
+    core::MotionTrack track;
+    core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
+    core::compiled::StageMotionPersistence persistence =
+        core::compiled::StageMotionPersistence::Transient;
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+    std::optional<core::PresentationFlowCompletion> completion;
+};
+
+// A cut has no finite visual operation. It still needs the same admission
+// transaction and source-state rollback as a finite presentation operation.
+struct PendingSpatialCutOperation {
+    std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
+};
+
 struct PendingAudioOperation {
     struct SceneSource {
         core::FlowFrameId invocation;
@@ -128,7 +158,9 @@ struct PendingAudioOperation {
 using PendingPresentationOperation =
     std::variant<PendingSceneTransitionGroupOperation, PendingRoomNavigationOperation,
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
-                 PendingMaterialParameterOperation, PendingMotionOperation>;
+                 PendingMaterialParameterOperation, PendingMotionOperation,
+                 PendingWorldCameraPoseOperation, PendingStageMotionOperation,
+                 PendingSpatialCutOperation>;
 
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.
@@ -153,6 +185,12 @@ public:
     [[nodiscard]] RuntimeWorld& world() noexcept { return m_world; }
     [[nodiscard]] const RuntimeWorld& world() const noexcept { return m_world; }
     [[nodiscard]] core::FlowExecutor& flow() noexcept { return m_flow; }
+    void bind_profile(RuntimeProfileProgression& profile) noexcept
+    {
+        m_primitives.bind_profile(profile);
+        m_gateway.bind_profile(profile);
+        m_profile = &profile;
+    }
     [[nodiscard]] runtime::RuntimeCommandGateway& gateway() noexcept { return m_gateway; }
     [[nodiscard]] const runtime::RuntimeCommandGateway& gateway() const noexcept
     {
@@ -171,7 +209,8 @@ public:
     [[nodiscard]] core::Result<std::string, RuntimeExecutionError>
     resolve(const core::TextSource& source, std::string_view runtime_locale);
     [[nodiscard]] core::Result<runtime::ScriptTextResult, RuntimeExecutionError>
-    resolve_causal_text(const core::TextSource& source, std::string_view runtime_locale);
+    resolve_causal_text(const core::TextSource& source, std::string_view runtime_locale,
+                        core::TextMarkup markup);
 
     [[nodiscard]] core::Result<core::WaitEvaluation, core::Diagnostics>
     begin(const core::WaitSpec& wait);
@@ -210,8 +249,16 @@ public:
         m_scene_event_audio_operation_checker = std::move(audio);
     }
     [[nodiscard]] core::Result<bool, core::Diagnostics> resume_scene_semantic_wait_if_ready();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    complete_stage_activity(const core::CompleteStageActivityInput& input);
+    [[nodiscard]] core::Result<void, core::Diagnostics> fail_stage_activity_entry();
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     consume_layout_signal_wait(const core::LayoutSignalInput& input);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    consume_composition_signal_wait(const core::MountedCompositionSignal& signal);
+    [[nodiscard]] static core::Result<bool, core::Diagnostics>
+    consume_composition_signal_wait(const core::CompiledProject& project, core::SessionState& state,
+                                    const core::MountedCompositionSignal& signal);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     choose_scene_option(const core::FlowFrameId& owner, const core::InputFlowBlockerHandle& handle,
                         const core::SceneChoiceOptionId& option);
@@ -222,11 +269,16 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> navigate(const core::RoomExitId& exit);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     interact(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings);
+    [[nodiscard]] core::Result<void, RuntimeExecutionError>
+    interact_scripted(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings);
+    [[nodiscard]] std::optional<core::compiled::Reachability>
+    exploration_reachability(const core::compiled::InteractionSubject& subject) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> start_transient(const core::SceneId& scene);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     start_transient(const core::DialogueId& dialogue);
     [[nodiscard]] core::Result<core::SceneView, core::Diagnostics> scene_view() const;
-    [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics> dialogue_view() const;
+    [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics>
+    dialogue_view(std::string_view runtime_locale = {}) const;
     [[nodiscard]] core::Result<core::RoomView, RuntimeExecutionError>
     room_view(std::string_view runtime_locale);
     [[nodiscard]] core::Result<core::InteractionView, RuntimeExecutionError>
@@ -280,6 +332,11 @@ public:
     runtime_ui_view(std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     refresh_room_presentation(std::string_view runtime_locale);
+    // Detached static tooling supplies a synthetic visit against a freshly
+    // created executor. Resolve through the same query and compose authority
+    // as gameplay, without committing a visit or advancing any Flow frame.
+    [[nodiscard]] core::Result<core::RoomPresentationResolution, core::Diagnostics>
+    resolve_room_snapshot(const core::RoomVisitContext& visit, std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     refresh_scene_stage_presentations(std::string_view runtime_locale);
     [[nodiscard]] const core::RoomPresentationResolution* room_presentation() const noexcept
@@ -329,8 +386,17 @@ public:
     {
         return m_pending_presentation_source_room ? &*m_pending_presentation_source_room : nullptr;
     }
-    void commit_pending_presentation() noexcept;
-    void rollback_pending_presentation() noexcept;
+    void commit_pending_presentation(bool retain_source = false) noexcept;
+    void rollback_pending_presentation(bool preserve_flow_stack = false) noexcept;
+    [[nodiscard]] bool room_precommit_active() const noexcept
+    {
+        return m_room_precommit_state.has_value();
+    }
+    void rollback_room_precommit() noexcept;
+    [[nodiscard]] std::uint64_t presentation_rollback_serial() const noexcept
+    {
+        return m_presentation_rollback_serial;
+    }
     [[nodiscard]] core::Result<void, core::Diagnostics>
     fail_pending_presentation(std::string code, std::string message);
 
@@ -349,16 +415,20 @@ private:
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_dialogue_unit(std::string_view runtime_locale);
     [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics>
-    dialogue_view(const core::DialogueFrame& frame) const;
+    dialogue_view(const core::DialogueFrame& frame, std::string_view runtime_locale) const;
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_room_unit(std::string_view runtime_locale);
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_interaction_unit(std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     interact_in_context(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings,
-                        std::optional<core::SceneFramePosition> scene_next_position);
+                        std::optional<core::SceneFramePosition> scene_next_position,
+                        bool scripted = false);
     [[nodiscard]] bool
-    interaction_subject_available(const core::compiled::InteractionSubject& subject) const;
+    interaction_subject_available(const core::compiled::InteractionSubject& subject,
+                                  const core::VerbId* verb = nullptr) const;
+    [[nodiscard]] bool
+    interaction_subject_exists(const core::compiled::InteractionSubject& subject) const;
     [[nodiscard]] bool gameplay_command_is_immediate(const core::GameplayCommand& command) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> apply_immediate_gameplay_command(
         const core::GameplayCommand& command, core::SessionState& state, RuntimeWorld& world,
@@ -390,6 +460,7 @@ private:
     RuntimeWorld m_world;
     core::FlowExecutor m_flow;
     core::SharedPrimitiveEvaluator m_primitives;
+    RuntimeProfileProgression* m_profile = nullptr;
     RuntimeCommandGateway m_gateway;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;
@@ -403,6 +474,9 @@ private:
     std::function<bool(const core::FlowFrameId&, const core::SceneId&, const core::SceneStepId&)>
         m_scene_event_audio_operation_checker;
     std::optional<core::RoomPresentationResolution> m_room_presentation;
+    std::optional<core::SessionState> m_room_precommit_state;
+    std::uint64_t m_presentation_rollback_serial = 0;
+    bool m_controller_room_precommit = false;
     std::vector<core::SceneStageRoomPresentation> m_scene_stage_presentations;
     core::Diagnostics m_room_lifecycle_diagnostics;
     core::Diagnostics m_room_presentation_diagnostics;

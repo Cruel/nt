@@ -237,11 +237,25 @@ void collect_structured_sources(const Json& value, const std::string& path,
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& child = value.at(i);
-            const auto key = child.is_object() && child.contains("id") &&
-                                     child.at("id").is_string() &&
-                                     !child.at("id").as<std::string>().empty()
-                                 ? "@" + escape(child.at("id").as<std::string>())
-                                 : std::to_string(i);
+            const auto key =
+                (path.ends_with("/data/stages") || path.ends_with("/configuration/stages")) &&
+                        child.is_object() && child.contains("inline") &&
+                        child.at("inline").is_object()
+                    ? "@" + escape(child.at("inline").contains("id") &&
+                                           child.at("inline").at("id").is_string()
+                                       ? child.at("inline").at("id").as<std::string>()
+                                       : "default")
+                : (path.ends_with("/data/stages") || path.ends_with("/configuration/stages")) &&
+                        child.is_object() && child.contains("slotId") &&
+                        child.at("slotId").is_string()
+                    ? "@" + escape(child.at("slotId").as<std::string>())
+                : path.ends_with("/slotClaims") && child.is_object() &&
+                        child.contains("placementId") && child.at("placementId").is_string()
+                    ? "@" + escape(child.at("placementId").as<std::string>())
+                : child.is_object() && child.contains("id") && child.at("id").is_string() &&
+                        !child.at("id").as<std::string>().empty()
+                    ? "@" + escape(child.at("id").as<std::string>())
+                    : std::to_string(i);
             collect_structured_sources(child, path + "/" + key, messages, named_references);
         }
     }
@@ -549,8 +563,9 @@ structured_sources(const std::filesystem::path& root,
         cache->reused = 0;
         cache->rechecked = 0;
     }
-    for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
-                               "verbs", "interactions", "maps", "variables", "archetypes"}) {
+    for (const auto* family :
+         {"characters", "rooms", "interactables", "dialogues", "scenes", "verbs", "interactions",
+          "maps", "variables", "archetypes", "stages", "compositions"}) {
         const auto normalized_path = std::string("records/") + family;
         std::set<std::string> ids;
         if (has_observed_project_sources()) {
@@ -1627,8 +1642,12 @@ validate_project_localization(const std::filesystem::path& project_root,
             effective.insert_or_assign("messages", physical_messages);
             effective.insert_or_assign("structuredMessageIds", physical_ids);
             result.effective_json = effective.to_string();
-            if (structured_cache && structured_cache->retained && observed_revisions)
+            if (structured_cache && structured_cache->retained && observed_revisions) {
+                if (structured_cache->retained.use_count() != 1)
+                    structured_cache->retained = std::make_shared<NativeLocalizationRetainedState>(
+                        *structured_cache->retained);
                 structured_cache->retained->effective_json = result.effective_json;
+            }
         }
     } catch (const std::exception& error) {
         add(result, "/localization", "localization.source.failure", error.what(),

@@ -28,28 +28,162 @@ checks for intervening edits. Renderer Project switches request candidate admiss
 closing the incumbent, and only discard incumbent tabs after success. Native diagnostic source
 locations survive main classification and can navigate to the source-file editor.
 
-The explicit Editor Validate action runs the standalone native CLI's downstream physical stages
-against a disposable copy with acknowledged native dirty revisions replayed and committed by a
-separate native worker. The original Project files remain untouched. Automatic per-edit native
-diagnostics continue to use fast semantic `validateWorking`, not full shader/font/portable-source
-validation. The source generation and Project identity are rechecked on completion. See
-`PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the readiness and performance distinction.
+Automatic editor validation and explicit Validate share the native semantic stage and a
+session-owned persistent downstream validation worker. Automatic downstream passes settle for
+250 ms and coalesce pending edits before constructing the full detached projection; explicit Validate skips that delay. No working Project
+copy or temporary Save is required. The source generation and Project identity are rechecked
+before publication. Pre-admission Project Candidate repair instead uses the saved CLI validation
+adapter in `native-saved-cli-validation.ts`. Candidate Repair does not create a working-validation
+session before admission. See `PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the validation boundary.
 Native staged shader `.sc` files share the same recovery and exact-revision Save transport as
 Lua/RML/RCSS; shader Material compiler evidence is invalidated when those bytes change.
+Editor Project sessions import the saved clean ledger read-only and never acquire its writer lease
+or run saved-cache maintenance, including on Save and shutdown. Public CLI validation and its
+resident daemon remain the saved-ledger publishers.
+Saved downstream projection evidence carries its own exact authored-source generation
+(`projectionSources`), independent of the semantic result and Compiled Project generations.
+Idle semantic maintenance cannot advance this proof. Only an exact generation match or a
+proved label-only change may retain those external inputs. Older ledgers without the proof
+rebuild those inputs while independently keyed font and shader evidence remains eligible for reuse.
+
+The native working-validation seam is the production validation route:
+`workingValidationProjection` on the authoring addon publishes an acknowledged,
+source-fenced projection with independently identified complete-Project, source-revision,
+overlay, and deletion domains. `noveltea __editor-native working-validation-worker` accepts
+those domains through protocol v1 (four-byte big-endian length plus UTF-8 JSON, 32 MiB request
+and 16 MiB response limits). Only an acknowledged projection can be the base of a delta;
+otherwise the caller must send a full projection. The base is the last worker acknowledgment,
+not the previous editor mutation; this also handles coalescing and worker restart. The worker
+never owns the saved validation
+writer lock. It imports independent shader/font evidence read-only and writes shader misses
+only under `.noveltea/cache/editor-working-shaders/`, including clean misses, Material-only edits,
+and invalid saved binaries. Compiler cache manifests and staged include trees stay in that
+working root too; verified saved binaries can only be read. The isolated cache has a working-only
+writer lock, startup staging cleanup and a 256 MiB reclamation threshold checked before a
+compile batch. `locateWorkingDiagnostics` resolves findings against the current source-aware
+working YAML, without inventing coordinates for missing sources. The detached validation
+process resolves its downstream findings against the projected overlay bytes or exact-revision
+physical sources using the same source router and indexed coordinate resolver. Only Stage 1
+findings and the final source-generation admission proof return to the serialized authoring
+owner; the potentially large downstream diagnostic batch does not. Stage 1 resolves dirty YAML
+origins inside its own source-generation fence, including rejected semantic projections; it does
+not need an admitted downstream projection. The validation child uses below-normal process
+priority where supported, and a superseded running downstream exchange is terminated before
+the latest projection is dispatched. Changed-revision Stage 1 semantic validation runs on a read-only native fork
+with independently armed source watches, outside the serialized authoring
+lane. The live owner captures the working revision and admitted sources;
+only that owner may adopt derived validation caches after rechecking both
+watcher proofs, source generations, and intervening commands. A concurrent
+edit can complete without waiting for semantic validation, and obsolete
+results are rejected. The detached operation is serialized with other
+semantic validations, but ordinary command responses may overtake it.
+If independent watcher authority is unavailable, the exact serialized
+validation path remains the correctness fallback. Projection capture still
+runs on the native owner, with cached dirty YAML and contributor assembly. An unchanged working revision can reuse the
+last admitted projection and Stage 1 findings after a fresh native exact-source and watcher
+proof; revoked admission falls back to fresh Stage 1 and projection capture. The downstream
+worker still validates its external dependencies. When the exact projection and downstream
+findings match a batch acknowledged by the main process, the worker returns its diagnostic
+identity instead of retransmitting the findings. Across changed projections, reuse additionally
+requires an unchanged nonzero watcher epoch and identical exact source evidence for every
+diagnostic routing and location query, including absent paths and working overlays. Main and renderer retain a single complete
+batch each; unknown identities cannot authorize reuse. Only progressive pending events cross
+the notification channel; complete results are delivered once by the invoke response. The main-process controller
+owns the subprocess and publishes pending and terminal validation status with session, working
+revision and renderer projection identity. The existing validation request awaits a terminal
+result; the renderer consumes progressive findings for the active projection. Physical drift is reconciled
+through the revisioned native owner, retaining dirty fields and staged text conflicts. A changed
+renderer revision supersedes the older pass; unchanged revisions retry once and fail closed on
+repeated drift. Native observations consumed by validation are retained for renderer reconciliation.
+Source conflicts carry a typed failure code across the Node-API and authoring worker boundaries.
+The detached worker reports an unproved source generation with a distinct protocol error code;
+only confirmation by the native source owner authorizes reconciliation and retry. Oversized
+requests, response frames and generated responses all publish
+`editor.native-validation.payload-too-large` and terminate the worker connection, so the next
+validation resynchronizes. A generated oversized response retains the triggering request ID.
+The Electron quit guard awaits the validation child's graceful shutdown or bounded termination;
+`node editor/scripts/certify-working-validation-quit.mjs` certifies this with an unresponsive child.
+
+Run `node editor/scripts/certify-native-unified-validation-parity.mjs` with a matching counter-enabled
+CLI, authoring addon and built authoring worker. This uses disposable Feature Lab and spatial
+Projects, an independently saved CLI oracle, and a real main-process controller. On Linux it
+requires `strace` to observe working-child attempts to open the saved writer lease. Physical
+runtime preparation verifies absent shader include candidates as negative dependencies, not as
+package source files.
 
 The host-only Node-API Project adapter lives in
 `tools/project_authoring/authoring_node_addon.cpp`. It owns the current
 `ProjectSession` on a dedicated Node worker thread and exposes only the native
 session handle plus `snapshot`, `inspect`, `observe`, `hint`, `coverageLost`,
 `patch`, `save`, `semanticGraph` (the opt-in #536 query), and `close`.
-Native handles never cross worker IPC and
-all calls are serialized by the worker event loop.
+Native handles never cross worker IPC. Mutable authoring calls are serialized
+by the worker event loop; independently admitted semantic-validation forks
+run on native async work and return through the owning event loop.
 
-For native mutation results, the addon serializes the operation-produced
-Project snapshot and only the record snapshots named by `affectedRecords`.
-Deleted/nonresident owners remain absent; the main working Project merges this
-delta and removes explicitly affected missing owners. The explicit `snapshot`
-operation still publishes every inspected record. A scoped Save has a distinct
+Native Project patches stage owner-local copy-on-write overlays over the
+resident record and pending-deletion maps. The manifest is cloned only for
+manifest edits; an inspected record is cloned only when its owner is touched.
+Layout copy provenance can read an untouched owner without cloning it.
+The batch compares the staged owners with their original working values and
+publishes the overlay only after every operation and applicable physical
+source check succeeds. Failure discards the overlay, leaving the resident
+owners and their revisions unchanged.
+
+The cached patch diagnostic baseline is pinned by working revision, native
+source revision-map generation, and the watcher coverage epoch. Exact map
+identity changes when physical admission or own-write acknowledgment changes
+the map; a quiet
+observation does not change it. Ordinary patch admission no longer copies or
+compares the entire physical revision map. The native watcher still fences
+every reuse, and a lost watcher or changed physical source fails closed.
+
+For already-admitted owners, consecutive valid edits changing only the
+normalized numeric position/rotation/scale vectors of direct Stage nodes or
+top-level Room/Map label and description strings can reuse the complete lazy
+editor diagnostic baseline. Native owner validation still
+runs, and the proof compares the normalized values rather than trusting patch
+paths; all other fields (including pivot and billboard), membership, conflict
+paths and saved revisions must match. The Project dirty-owner count is updated
+from the touched owners, including Undo back to a clean state. Invalid,
+structural, dependency-changing, or externally invalidated edits use the full
+diagnostic assembly. This is not a substitute for complete working validation,
+nor does it certify a semantic-graph generation.
+
+Ordinary native Patch results use the revision-bound `PatchAck` contract. The
+addon serializes only the owner snapshots named by `affectedRecords`, including
+the manifest only when `project` is affected. Explicit null owner snapshots and
+dirty-owner updates carry removal, disk revision and conflict evidence, including
+for previously unopened records. The acknowledgment includes diagnostic deltas
+and a handle-scoped aggregate diagnostic generation, comment impacts and asset
+moves. The first PatchAck (or a caller without the current generation) carries
+the exact ordered aggregate diagnostics. A matching known generation permits
+a null diagnostic payload, preserving the main process's resident array without
+serializing, parsing or transferring unchanged findings. Native equality covers
+severity, source provenance, locations, order and multiplicity; diagnostic deltas
+use exact multiset differences. A new worker handle resets the caller's cache.
+This proof describes the patch snapshot, not the independent complete Project
+validation result. Native ProjectSession certifies the graph proof
+against its resident semantic evidence and source authority; if authority is
+revoked, the proof has a null generation and is incomplete. The worker
+strictly validates the native DTO; main verifies the envelope and owner/revision
+invariants without repeating the deep parse. Main merges only affected owners,
+and a no-op preserves the working revision. Lifecycle results, including Save and
+reconciliation, retain the operation-produced Project snapshot and affected-record
+snapshots. The explicit `snapshot` operation still publishes every inspected record.
+
+The renderer's admitted Project is an immutable view of the acknowledged working
+document, sharing its content subtrees. Ordinary patches copy and freeze only
+the changed ancestor spine and incoming values, retain untouched record identity,
+and compare content at the canonical affected paths. The renderer's dirty-owner
+index consumes native PatchAck owner deltas and full native dirty-path evidence
+from Open, Save, Use Disk, and external reconciliation. Save-unit indicators use
+indexed logical paths within physical owners, so scoped changes in shared
+`project.yaml` or `editor.yaml` do not dirty unrelated tabs. Recovery attribution
+continues to identify dynamically owned Interactable Instances; the index is a
+presentation projection, never Save or validation authority. Non-native test
+fixtures without native evidence retain their baseline comparison.
+
+A scoped Save has a distinct
 persisted-source generation even when it follows the same logical edit; do not
 deduplicate its before/after snapshots by working revision alone. Neither an
 addon result nor a retained presentation snapshot establishes disk authority.
@@ -64,7 +198,50 @@ to stderr. The benchmark copies Feature Lab to a disposable root, performs
 real Room-name, structured Room-description and Project-title patch/Save
 cycles, verifies on-disk results and stale-CAS rejection, and reports 19 warm
 iterations per operation. Profiling is disabled by default; counters measure
-work and are never trusted for source revision or cache validity.
+work and are never trusted for source revision or cache validity. The benchmark
+also compares PatchAck bytes against the former response shape for the same state.
+
+To exercise diagnostic generation reuse independently of unrelated record count,
+run `node editor/scripts/benchmark-native-patch-diagnostics.mjs
+build/native-authoring-host/noveltea-authoring-node.node 0,500,5000`.
+The disposable fixture adds unresolved RML stylesheet warnings and compares
+known-generation replies with forced full replies, including a provenance-only
+change that moves warning source lines. Results are recorded in the
+[#676 / #669 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+
+For native Stage mutation scale measurements, run on an idle host:
+
+```sh
+NOVELTEA_AUTHORING_PROFILE=1 node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node feature-lab,500,5000 12
+NOVELTEA_AUTHORING_PROFILE=1 node editor/scripts/benchmark-native-stage-patches.mjs \
+  build/native-authoring-host/noveltea-authoring-node.node feature-lab,500,5000 12 room-label
+```
+
+The script creates disposable augmented Feature Lab copies with its original
+record count plus one Stage, 500 and 5,000 physical record YAML files, admits
+the benchmark Stage (or Room) plus up to 12 unrelated Stage owners,
+measures 50 warm patches after five warm-up operations, and verifies the final
+acknowledgment against a complete snapshot and the Undo-to-clean result.
+It also verifies each PatchAck's native graph generation against the known-generation
+query (unchanged for Stage transforms, delta for Room labels), and separately
+reports the graph-query p95. It reports addon hash, timings, serialized bytes and
+process CPU/RSS evidence. Ten fresh-session trials measure cold open, first
+graph query and first patch separately; they do not flush OS page caches.
+The opt-in graph-query trace separates native query time from N-API string
+conversion, including explicit cached full replies.
+With `NOVELTEA_AUTHORING_PROFILE=1`, the native counters demonstrate one
+touched-owner clone and no Project snapshot assemblies or unrelated editor
+record contribution checks per eligible warm patch. Full durable editor
+latency and real viewport acceptance use the [#676 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+
+An ignored working-source filesystem event is a hint, not an external edit.
+The exact import probe remains serialized with native commands. It withholds
+mutation-ready graph authority, but preserves the already admitted preview
+and speculative gesture intent while the same session and revisions remain
+current. An actual imported change, conflict warning, or failed probe
+invalidates those intents. A verified no-op restores the same authority
+without a graph request or losing the queued gesture.
 
 ## Revision-pinned semantic graph query (#536)
 
@@ -97,6 +274,74 @@ Feature Lab Project with real native records, dirty working revision changes and
 physical mutation denial; `native-authoring-worker.test.ts` verifies the actual addon
 and worker transport. The renderer's existing TypeScript graph is unchanged until the
 atomic #521 cutover.
+
+### Focused working preparation (#715)
+
+`prepareFocusedWorking(handle, expectedWorkingRevision, request)` detaches a
+native dependency closure for a Stage, Composition, Room, or Layout, including
+unsaved normalized records, exact physical source revisions, text and shader
+overlays, and localized Asset selections. Composition input resource references
+participate in the closure. The worker and main working adapter reject stale
+accepted replies; the standalone addon does not link the host compiler or engine.
+The snapshot's XXH3-128 `sourceRevision` identifies the detached admission
+evidence, not the SHA-256 focused document or Stage transform delta revision.
+The private host operation `__editor-native prepare-focused-working` consumes
+this detached evidence for interactive Stage, Composition and Layout documents.
+It uses the shared focused compiler/preparer and never calls the engine PNG
+worker. Interactive documents preserve a live or scrubbed Stage sample time,
+editor display geometry, and live Layout source, sample state and cursor
+settings; CLI rendering keeps its separate static context.
+
+The main-owned focused preparation service rechecks the working admission and
+Project capability before and after registering the staged resources. The
+existing loopback preview server takes ownership of the private resource tree,
+validates size and SHA-256 at registration and fetch, and revokes it on Project
+rotation, bounded generation eviction or explicit release. The widget's opaque
+`__focused-prepared` fetch paths do not participate in native resource identity
+or the Stage transform delta revision chain. The typed preload operation exposes
+the prepared document and fetch map, not the detached Project or private host
+paths. A virtual pseudo-locale is admitted only in the interactive context,
+using the source locale's physical Asset and font selection. The host's
+target-independent text/RML transformation preserves protected tokens and
+Unicode code-point boundary offsets; a native/TypeScript differential witness
+and an actual unsaved Layout test exercise this path.
+
+The focused coordinator uses native preparation for acknowledged native Stage,
+Composition, Layout and Room sessions. It retains the local routing identity and
+input revision while preserving the host's document/resource SHA-256 identities.
+Certified transform edits still take the incremental delta path before any full
+preparation. The host now has a separate interactive Room semantic projection
+for effective Archetype records, authored occurrences, Material applications,
+Hotspots, localized text, structured-condition Variables and ordered Layout
+mounts. It deliberately does not use the static Room executor to grant Lua
+query authority. Restricted Lua query state is assembled from scoped typed
+literal query evidence, explicit authored dependencies, room occurrences and
+Material property bindings. Structured condition state does not itself grant
+Lua access. Compose selection uses direct and literal bootstrap registrations;
+the selected handler's admitted source is prepared without running bootstrap.
+Literal imports of the selected Compose handler are bundled from the pinned
+source closure with per-module environments, cached exports and cycle checks.
+The focused bundle does not invoke gameplay bootstrap or lifecycle callbacks;
+hook registrations in the admitted source do not change the selected handler.
+Dynamic imports outside the admitted literal closure are rejected.
+Simple literal local identity aliases support indirect property queries, and
+declared, reachable RML templates and external scripts contribute query
+evidence. Typed query edges invalidate the preview when their consumed values
+change, without introducing gameplay-body traversal into the resource closure.
+The shared host prepares the Room's Stage mounts, Layouts, images, shaders,
+animations and video resources. Managed inline Lua messages use the native
+message projection for the selected locale. The duplicate renderer Stage,
+Composition, Room and Layout semantic builders are retired. Their tests now
+use native detached-document witnesses for normalized semantic fixtures and
+real ProjectSession witnesses for physical/working-source admission. The
+renderer adapter owns only routing, input validation and transport identity.
+Exact literal recognition is not a general Lua data-flow
+analysis; computed queries need explicit dependencies. The coordinator waits
+for native session acknowledgement rather than selecting a legacy builder
+during Project rotation. Explicit computed Lua dependencies contribute typed
+preview impact edges; a record query consumes its declared Variable value or
+property-bearing record fields, and an Interactable instance-property query
+observes the manifest instance registry.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.

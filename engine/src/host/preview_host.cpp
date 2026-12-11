@@ -315,14 +315,15 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
       m_audio_preview(m_dependencies.audio_backend, m_dependencies.assets),
       m_fallback_world_resources(m_dependencies.assets),
-      m_fallback_world(m_fallback_world_resources),
+      m_fallback_stage(m_fallback_world_resources),
       m_focused_presenter(std::make_unique<
                           FocusedPreviewPresenter>(FocusedPreviewPresenter::Dependencies{
           .assets = m_dependencies.assets,
           .world_resources = m_dependencies.world_resources != nullptr
                                  ? *m_dependencies.world_resources
                                  : m_fallback_world_resources,
-          .world = m_dependencies.world != nullptr ? *m_dependencies.world : m_fallback_world,
+          .stage = m_dependencies.stage != nullptr ? *m_dependencies.stage : m_fallback_stage,
+          .admit_stage = m_dependencies.admit_stage,
           .layouts = m_dependencies.layout_realizer,
           .scripts = m_dependencies.scripts,
           .prepare_environment = m_dependencies.prepare_focused_environment,
@@ -398,12 +399,28 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
               },
           .complete =
               [this](const core::editor::FocusedEditorDocumentRequest& request,
-                     std::string_view status, const core::Diagnostics& diagnostics,
-                     const core::RoomPresentationResolution* room_resolution) {
-                  complete_focused_request(request, status, diagnostics, room_resolution);
+                     std::string_view status, const core::Diagnostics& diagnostics) {
+                  complete_focused_request(request, status, diagnostics);
               },
           .report =
               [this](core::Diagnostics diagnostics) { report_diagnostics(std::move(diagnostics)); },
+          .admit_live_stage = m_dependencies.admit_live_stage,
+          .controller_debug_sink = m_dependencies.controller_debug_sink,
+          .controller_state_changed =
+              [this](std::uint64_t generation, auto mode, const auto& settlement) {
+                  auto text =
+                      settlement
+                          ? core::editor::encode_focused_controller_state_text(
+                                generation, mode, settlement->settlement, settlement->outcome,
+                                settlement->payload)
+                          : core::editor::encode_focused_controller_state_text(generation, mode);
+                  preview_bridge::emit_focused_controller_state(text.c_str());
+                  if (m_dependencies.controller_trace_sink)
+                      m_dependencies.controller_trace_sink(std::move(text));
+              },
+          .controller_audio = &m_dependencies.audio_backend,
+          .enable_controller_audio = m_dependencies.enable_controller_audio,
+          .controller_trace_sink = m_dependencies.controller_trace_sink,
       }))
 {
 }
@@ -489,6 +506,62 @@ PreviewRuntimeHandle PreviewHost::runtime_handle() const noexcept
 bool PreviewHost::accepts(PreviewRuntimeHandle handle) const noexcept
 {
     return m_dependencies.game_host.accepts(handle.session_generation, handle.backend_generation);
+}
+
+core::Result<PreviewPlayerReply, core::Diagnostics>
+PreviewHost::player_request(const core::editor::PreviewPlayerRequest& request)
+{
+    using Reply = core::Result<PreviewPlayerReply, core::Diagnostics>;
+    auto& host = m_dependencies.game_host;
+    const auto handle = runtime_handle();
+    if (request.session_generation != handle.session_generation.number() ||
+        request.backend_generation != handle.backend_generation.number())
+        return Reply::failure({preview_error("preview.runtime.stale_handle",
+                                             "Preview runtime generation has been replaced.")});
+    if (!host.ephemeral_preview() || !running_game_available())
+        return Reply::failure({preview_error("preview.profile_unavailable",
+                                             "No isolated preview runtime is loaded.")});
+
+    return std::visit(
+        [&](const auto& operation) -> Reply {
+            using Operation = std::decay_t<decltype(operation)>;
+            if constexpr (std::is_same_v<Operation, core::ProfileStateSeed>) {
+                auto diagnostics = host.seed_preview_profile(operation);
+                if (!diagnostics.empty())
+                    return Reply::failure(std::move(diagnostics));
+            } else if constexpr (std::is_same_v<Operation, core::editor::PreviewProfileReset>) {
+                // Reload at the atomic compiled-project boundary. This replaces
+                // the session and settings together, revoking the old handle.
+                if (!reload())
+                    return Reply::failure({preview_error("preview.profile_reset_failed",
+                                                         "Could not reset the isolated preview.")});
+            } else if constexpr (std::is_same_v<Operation,
+                                                core::editor::TypedPlaybackVoiceLocaleInput>) {
+                if (!m_dependencies.set_voice_locale)
+                    return Reply::failure({preview_error("preview.voice_locale_unavailable",
+                                                         "Preview voice locale is unavailable.")});
+                auto changed = m_dependencies.set_voice_locale(operation.locale);
+                if (!changed)
+                    return Reply::failure(std::move(changed).error());
+            } else {
+                if constexpr (std::is_same_v<Operation, core::editor::PreviewRollbackSetEnabled>) {
+                    auto diagnostics = host.set_preview_rollback_enabled(operation.enabled);
+                    if (!diagnostics.empty())
+                        return Reply::failure(std::move(diagnostics));
+                }
+                const auto& session = host.running_game()->session();
+                const auto& history = session.checkpoint_service().rollback_history();
+                return Reply::success({PreviewRollbackStatus{
+                    .enabled = session.rollback_capture_enabled(),
+                    .rollback_depth = session.rollback_depth(false),
+                    .rollforward_depth = session.rollback_depth(true),
+                    .retained_bytes = history.retained_bytes(),
+                    .memory_budget_bytes =
+                        session.compiled_project().settings().rollback.memory_budget_bytes}});
+            }
+            return Reply::success({});
+        },
+        request.operation);
 }
 
 bool PreviewHost::dispatch(PreviewRuntimeHandle handle, core::RuntimeInputMessage input)
@@ -1011,9 +1084,19 @@ bool PreviewHost::apply_editor_document(core::editor::TypedEditorPreviewDocument
 
 void PreviewHost::complete_focused_request(
     const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
-    const core::Diagnostics& diagnostics,
-    const core::RoomPresentationResolution* room_resolution) const
+    const core::Diagnostics& diagnostics)
 {
+    using State = core::editor::FocusedApplyState;
+    if (m_tracked_apply && m_tracked_apply->state == State::Pending &&
+        m_tracked_apply->request_id == request.request_id &&
+        m_tracked_apply->apply_sequence == request.apply_sequence) {
+        m_tracked_apply->state = status == "applied"      ? State::Applied
+                                 : status == "superseded" ? State::Superseded
+                                                          : State::Failed;
+        m_tracked_apply->diagnostics = diagnostics;
+        if (status == "applied")
+            m_tracked_apply->committed_revision = focused_content_owner().revision;
+    }
     nlohmann::json encoded = nlohmann::json::array();
     for (const auto& diagnostic : diagnostics) {
         const auto severity = diagnostic.severity == core::ErrorSeverity::Info      ? "info"
@@ -1028,51 +1111,60 @@ void PreviewHost::complete_focused_request(
     const auto kind =
         request.kind == core::editor::FocusedEditorDocumentKind::Layout   ? "layout-preview"
         : request.kind == core::editor::FocusedEditorDocumentKind::Shader ? "shader-preview"
-                                                                          : "room-preview";
+        : request.room_adapter                                            ? "room-preview"
+        : request.composition_adapter                                     ? "composition-preview"
+                                                                          : "stage-preview";
     const auto encoded_text = encoded.dump();
-    nlohmann::json room_resolution_summary;
-    if (room_resolution != nullptr) {
-        room_resolution_summary = nlohmann::json{
-            {"castEntryIds", nlohmann::json::array()},
-            {"interactableOccurrenceIds", nlohmann::json::array()},
-            {"propIds", nlohmann::json::array()},
-            {"environmentIds", nlohmann::json::array()},
-        };
-        for (const auto& actor : room_resolution->presentation.actors) {
-            if (!actor.enabled || !actor.visible)
-                continue;
-            if (const auto* cast = std::get_if<core::RoomCastPresentationId>(&actor.id))
-                room_resolution_summary["castEntryIds"].push_back(cast->entry.text());
-        }
-        for (const auto& interactable : room_resolution->presentation.interactables) {
-            if (!interactable.enabled || !interactable.visible)
-                continue;
-            if (const auto* occurrence =
-                    std::get_if<core::RoomInteractableEntryId>(&interactable.occurrence))
-                room_resolution_summary["interactableOccurrenceIds"].push_back(occurrence->text());
-        }
-        for (const auto& prop : room_resolution->presentation.props) {
-            if (prop.visible)
-                room_resolution_summary["propIds"].push_back(prop.prop.text());
-        }
-        for (const auto& environment : room_resolution->presentation.environments) {
-            if (environment.visible)
-                room_resolution_summary["environmentIds"].push_back(environment.environment.text());
-        }
-    }
-    const auto room_resolution_text =
-        room_resolution != nullptr ? room_resolution_summary.dump() : "";
     const auto status_text = std::string(status);
     preview_bridge::emit_focused_document_applied(
         request.request_id.c_str(), host_generation(), request.apply_sequence,
         request.project_instance_id.c_str(), request.resource_stage_generation, kind,
         request.record_id.c_str(), request.revision.c_str(), status_text.c_str(),
-        encoded_text.c_str(), room_resolution_text.c_str());
+        encoded_text.c_str());
 }
 
 bool PreviewHost::apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request)
 {
     return m_focused_presenter->apply(std::move(request));
+}
+
+bool PreviewHost::begin_tracked_focused_apply(core::editor::FocusedEditorDocumentRequest request)
+{
+    if (m_tracked_apply || request.request_id.empty())
+        return false;
+    m_tracked_apply.emplace();
+    m_tracked_apply->request_id = request.request_id;
+    m_tracked_apply->apply_sequence = request.apply_sequence;
+    const auto accepted = apply_focused_editor_document(std::move(request));
+    if (!accepted && m_tracked_apply->state == core::editor::FocusedApplyState::Pending) {
+        m_tracked_apply->state = core::editor::FocusedApplyState::Failed;
+        m_tracked_apply->diagnostics.push_back(
+            preview_error("editor_preview.apply_rejected", "Focused document was rejected."));
+    }
+    return true;
+}
+
+std::optional<core::editor::FocusedApplyResult>
+PreviewHost::poll_focused_apply(std::string_view request_id, std::uint64_t apply_sequence)
+{
+    if (!m_tracked_apply || m_tracked_apply->request_id != request_id ||
+        m_tracked_apply->apply_sequence != apply_sequence)
+        return std::nullopt;
+    if (m_tracked_apply->state == core::editor::FocusedApplyState::Pending)
+        return m_tracked_apply;
+    return std::exchange(m_tracked_apply, std::nullopt);
+}
+
+bool PreviewHost::apply_stage_transform_delta(
+    const core::editor::StageTransformDeltaRequest& request)
+{
+    return m_focused_presenter->apply_transform_delta(request);
+}
+
+bool PreviewHost::set_focused_preview_sample_time(
+    const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    return m_focused_presenter->set_sample_time(request);
 }
 
 void PreviewHost::update_focused_preview() { m_focused_presenter->update(); }

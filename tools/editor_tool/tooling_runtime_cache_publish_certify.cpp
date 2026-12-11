@@ -1,4 +1,5 @@
 #include "tooling_native_c.h"
+#include "tooling_native_project_asset.hpp"
 #include "native_authoring_resources.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
@@ -8,7 +9,9 @@
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_physical.hpp"
 #include "native_runtime_media.hpp"
+#include "source_authority.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/runtime/runtime_executor.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
@@ -60,6 +63,13 @@ Json invoke(std::uint64_t (*operation)(const std::uint8_t*, std::uint64_t, std::
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--source-revision") {
+            const auto path = std::filesystem::path(argv[2]);
+            require(std::filesystem::is_regular_file(path), "Expected a fixture source file.");
+            std::cout << Json(noveltea::authoring::exact_source_revision(read(path))).dump()
+                      << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--assemble-admitted-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
@@ -111,8 +121,11 @@ int main(int argc, char** argv)
         if (argc == 2 && std::string_view(argv[1]) == "--compile-admitted-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto compiled =
-                noveltea::cli::compile_native_compiled_project(Json::parse(input));
+            const auto admitted = Json::parse(input);
+            const auto compiled = admitted.contains("admittedProject")
+                ? noveltea::cli::compile_native_compiled_project(
+                      admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
+                : noveltea::cli::compile_native_compiled_project(admitted);
             std::cout << compiled.dump() << '\n';
             return 0;
         }
@@ -253,7 +266,8 @@ int main(int argc, char** argv)
             }
             try {
                 const auto wire =
-                    noveltea::cli::compile_native_compiled_project(source.at("project"));
+                    noveltea::cli::compile_native_compiled_project(
+                        source.at("project"), &source.at("sourceRevisions"));
                 const auto current = prepare();
                 if (!current.value("ok", false) ||
                     current.at("sourceGeneration") != source.at("sourceGeneration") ||
@@ -308,7 +322,8 @@ int main(int argc, char** argv)
             }
             try {
                 const auto compiled =
-                    noveltea::cli::compile_native_compiled_project(source.at("project"));
+                    noveltea::cli::compile_native_compiled_project(
+                        source.at("project"), &source.at("sourceRevisions"));
                 auto result = noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
                     source.at("profile"), source.at("materialEffectiveInputs"),
@@ -500,54 +515,47 @@ int main(int argc, char** argv)
                 std::filesystem::remove_all(path, ignored);
             }
         } cleanup{root};
-        write(root / "project.yaml", "schemaVersion: 1\n");
+        const auto small_source =
+            std::filesystem::is_directory(fixture.parent_path() / "spatial-reference-a")
+                ? (fixture.parent_path() / "spatial-reference-a")
+                : fixture;
+        std::filesystem::copy(small_source, root, std::filesystem::copy_options::recursive);
+        std::filesystem::remove_all(root / ".noveltea");
+        const auto baseline_project_yaml = read(root / "project.yaml");
+        const auto source = invoke(
+            noveltea_tooling_native_project_commands_json,
+            Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
+        require(source.value("ok", false),
+                "Small cache-publish fixture runtime-package-preparation failed.");
+        const auto compiled = noveltea::cli::compile_native_compiled_project(
+            source.at("project"), &source.at("sourceRevisions"));
+        auto prepared = noveltea::cli::prepare_native_runtime_artifact(
+            source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
+            source.at("materialEffectiveInputs"), root.string());
+        require(prepared.value("status", "") == "prepared",
+                "Small cache-publish fixture artifact preparation failed.");
+        prepared = noveltea::cli::prepare_native_runtime_physical(prepared.at("artifact"), source,
+                                                                 root.string());
+        require(prepared.value("status", "") == "prepared",
+                "Small cache-publish fixture physical preparation failed.");
         write(root / "records/scenes/example.yaml", "id: example\n");
         write(root / "records/tests/example.yaml", "id: example\n");
-        const auto cache = fixture / ".noveltea/cache/runtime";
-        if (!std::filesystem::is_regular_file(cache / "current")) {
-            std::cout << "SKIP: no Feature Lab compiled-runtime fixture.\n";
-            return 77;
-        }
-        const auto generation = read(cache / "current");
-        const auto name = generation.substr(0, generation.find_first_of("\r\n"));
-        const auto original = cache / "generations" / name;
-        Json artifact = Json::parse(read(original / "artifact.json"));
-        Json catalog = Json::parse(read(original / "tests.json"));
-        const auto rebase_path = [&](const std::string& original_path) {
-            const auto physical = std::filesystem::path(original_path);
-            const auto relative = std::filesystem::relative(physical, fixture);
-            require(!relative.empty() && !relative.is_absolute() &&
-                        !relative.string().starts_with(".."),
-                    "Fixture physical file must belong to fixture Project.");
-            const auto destination = root / relative;
-            if (std::filesystem::is_regular_file(physical)) {
-                std::filesystem::create_directories(destination.parent_path());
-                std::filesystem::copy_file(physical, destination,
-                                           std::filesystem::copy_options::overwrite_existing);
-            }
-            return destination.string();
-        };
-        const auto rebase_entries = [&](Json& entries) {
+        Json artifact = prepared.at("artifact");
+        artifact["schema"] = "noveltea.prepared-runtime-artifact";
+        if (!artifact.contains("sourceFingerprint") || !artifact["sourceFingerprint"].is_string())
+            artifact["sourceFingerprint"] =
+                "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+        Json catalog{{"schema", "noveltea.runtime-test-catalog"}, {"entries", Json::array()}};
+        auto& package_options = artifact["packageOptions"];
+        const auto pin_entries = [&](Json& entries) {
             for (auto& entry : entries) {
-                entry["source"] = rebase_path(entry.at("source").get<std::string>());
                 const auto bytes = read(entry.at("source").get<std::string>());
                 entry["expectedSha256"] = "sha256:" + noveltea::core::sha256_hex(std::as_bytes(
                                                           std::span(bytes.data(), bytes.size())));
             }
         };
-        rebase_entries(artifact["fileEntries"]);
-        auto& package_options = artifact["packageOptions"];
-        rebase_entries(package_options["fileEntries"]);
-        if (package_options.contains("shaderAssetRoot"))
-            package_options["shaderAssetRoot"] =
-                rebase_path(package_options["shaderAssetRoot"].get<std::string>());
-        if (package_options.contains("shaderAssetRoot")) {
-            const auto source_root = fixture / ".noveltea/build";
-            for (const auto& path : package_options.at("requiredShaderBinaryPaths"))
-                (void)rebase_path((source_root / path.get<std::string>()).string());
-        }
-        for (auto& entry : package_options.value("assetRoots", Json::array()))
-            entry["root"] = rebase_path(entry.at("root").get<std::string>());
+        pin_entries(artifact["fileEntries"]);
+        pin_entries(package_options["fileEntries"]);
         std::set<std::string> runtime_path_names{"project.yaml"};
         for (const auto& entry : artifact.at("fileEntries")) {
             const auto source = std::filesystem::path(entry.at("source").get<std::string>());
@@ -602,8 +610,113 @@ int main(int argc, char** argv)
                               {"scripts", Json::array()}}},
                             {"traits", Json::array()}};
         require(noveltea::cli::compiled_project_save_contract(empty_compiled) ==
-                    "sc1:6d78b64fe43492cdb2bbc17fe4782241",
+                    "sc2:6d78b64fe43492cdb2bbc17fe4782241",
                 "Native Save Contract must match independently computed canonical hash.");
+        auto drop_compiled = empty_compiled;
+        drop_compiled["resources"]["assets"] = Json::parse(R"json([
+            {"id":"coverage","kind":"image","path":"assets/coverage.png"},
+            {"id":"depth","kind":"image","path":"assets/depth.png"},
+            {"id":"unrelated","kind":"image","path":"assets/unrelated.png"}
+        ])json");
+        drop_compiled["stages"] = Json::parse(R"json([
+            {"id":"drop-stage","nodes":[{"id":"parent","children":[
+                {"id":"surface","dropSurface":{"kind":"canvas-region",
+                    "mask":{"kind":"asset","id":"coverage"},
+                    "depthMask":{"image":{"kind":"asset","id":"depth"}}}}
+            ]}]}
+        ])json");
+        Json revisions{{"assets/coverage.png", "xxh3-128:11111111111111111111111111111111"},
+                       {"assets/depth.png", "xxh3-128:22222222222222222222222222222222"},
+                       {"assets/unrelated.png", "xxh3-128:33333333333333333333333333333333"}};
+        const auto drop_contract =
+            noveltea::cli::compiled_project_save_contract(drop_compiled, &revisions);
+        auto changed_revisions = revisions;
+        changed_revisions["assets/coverage.png"] = "xxh3-128:44444444444444444444444444444444";
+        require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) !=
+                    drop_contract,
+                "Coverage-mask-only change must invalidate the Save Contract.");
+        changed_revisions = revisions;
+        changed_revisions["assets/depth.png"] = "xxh3-128:44444444444444444444444444444444";
+        require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) !=
+                    drop_contract,
+                "Depth-mask-only change must invalidate the Save Contract.");
+        changed_revisions = revisions;
+        changed_revisions["assets/unrelated.png"] = "xxh3-128:44444444444444444444444444444444";
+        require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) ==
+                    drop_contract,
+                "An unrelated image-only change must not invalidate the Drop Save Contract.");
+        // Actual physical raster evidence: 1x1 uncompressed RGBA TGA. The
+        // opaque black region has zero coverage, but is a valid depth image.
+        std::string raster(22, '\0');
+        raster[2] = 2;   // true-color
+        raster[12] = 1;  // width
+        raster[14] = 1;  // height
+        raster[16] = 32; // bits per pixel
+        raster[17] = 8;  // alpha bits
+        raster[21] = static_cast<char>(255);
+        const auto mask_path = "assets/certify-drop-mask.tga";
+        write(root / mask_path, raster);
+        auto mask_project = Json::parse(R"json({
+          "assets":{"mask":{"data":{"kind":"image","source":{"path":"assets/certify-drop-mask.tga"}}}},
+          "stages":{"stage":{"data":{"nodes":[{"id":"surface","dropSurface":{
+            "kind":"canvas-region","mask":{"$ref":{"collection":"assets","id":"mask"}}
+          }}]}}}
+        })json");
+        std::map<std::string, std::string> mask_revisions{
+            {mask_path, noveltea::authoring::exact_source_revision(raster)}};
+        DropMaskInspectionCache mask_cache;
+        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
+                    &mask_cache).size() == 1, "Opaque black coverage must fail static inspection.");
+        auto& drop_surface = mask_project["stages"]["stage"]["data"]["nodes"][0]["dropSurface"];
+        drop_surface["depthMask"] = {{"image", drop_surface.at("mask")}};
+        drop_surface.erase("mask");
+        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
+                    &mask_cache).empty(), "Uniform black depth must remain valid.");
+        drop_surface["mask"] = drop_surface.at("depthMask").at("image");
+        raster[18] = raster[19] = raster[20] = static_cast<char>(255);
+        write(root / mask_path, raster);
+        mask_revisions[mask_path] = noveltea::authoring::exact_source_revision(raster);
+        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
+                    &mask_cache).empty(), "Changed positive coverage must invalidate the mask proof.");
+        // Use the real compiler Save Contract and save decoder on the same
+        // compiled gameplay definition with two different admitted mask rasters.
+        auto mask_wire = compiled;
+        mask_wire["resources"]["assets"].push_back(Json{
+            {"id", "certify-drop-mask"}, {"kind", "image"}, {"path", mask_path},
+            {"aliases", Json::array()}, {"sampling", "nearest"}, {"width", 1}, {"height", 1}});
+        mask_wire["stages"].push_back(Json::parse(R"json({
+            "id":"certify-drop-stage","space":"canvas-2d","nodes":[
+              {"id":"surface","dropSurface":{"kind":"canvas-region",
+                "bounds":{"x":0,"y":0,"width":1,"height":1},
+                "mask":{"kind":"asset","id":"certify-drop-mask"}}}
+            ]})json"));
+        auto pinned = source.at("sourceRevisions");
+        pinned[mask_path] = mask_revisions.at(mask_path);
+        mask_wire["saveContract"] =
+            noveltea::cli::compiled_project_save_contract(mask_wire, &pinned);
+        const auto first_project = noveltea::core::decode_compiled_project(
+            mask_wire, "certify-drop-mask-before");
+        require(static_cast<bool>(first_project), "Drop mask wire must admit before byte change.");
+        const auto first_state = noveltea::core::SessionState::create(first_project.value());
+        require(static_cast<bool>(first_state), "Could not create mask Save Contract session.");
+        const auto first_save = noveltea::core::make_save_state(first_project.value(), first_state.value());
+        require(static_cast<bool>(first_save), "Could not capture mask Save Contract save.");
+        const auto old_save = noveltea::core::encode_save_state(first_project.value(), first_save.value());
+        require(static_cast<bool>(old_save), "Could not encode mask Save Contract save.");
+        raster[18] = raster[19] = raster[20] = static_cast<char>(128);
+        write(root / mask_path, raster);
+        pinned[mask_path] = noveltea::authoring::exact_source_revision(raster);
+        mask_wire["saveContract"] =
+            noveltea::cli::compiled_project_save_contract(mask_wire, &pinned);
+        const auto second_project = noveltea::core::decode_compiled_project(
+            mask_wire, "certify-drop-mask-after");
+        require(static_cast<bool>(second_project), "Drop mask wire must admit after byte change.");
+        require(first_project.value().save_contract() != second_project.value().save_contract(),
+                "Mask-only source change must produce a different compiler-owned Save Contract.");
+        require(!noveltea::core::decode_save_state(second_project.value(), old_save.value(),
+                                                  "certify-drop-old-save"),
+                "Save decoder must reject the previous mask-content contract.");
+        std::filesystem::remove(root / mask_path);
         const auto retained =
             noveltea::cli::compiled_project_save_contract(artifact.at("compiledProject"));
         auto changed_presentation = artifact.at("compiledProject");
@@ -660,7 +773,10 @@ int main(int argc, char** argv)
         // new metadata captured only after a source changed.
         const auto old_scene = read(root / "records/scenes/example.yaml");
         write(root / "records/scenes/example.yaml", "id: newer\n");
-        require(publish(request).at("reason") == "prepared-inputs-changed",
+        const auto changed_scene_res = publish(request);
+        if (changed_scene_res.value("reason", "") != "prepared-inputs-changed")
+            std::cerr << "Changed scene publish response: " << changed_scene_res.dump() << '\n';
+        require(changed_scene_res.at("reason") == "prepared-inputs-changed",
                 "Changed existing runtime source must reject stale artifact publication.");
         write(root / "records/scenes/example.yaml", old_scene);
         request["expectedRuntimeInputs"] = snapshot(request["runtimeInputPaths"]);
@@ -737,7 +853,7 @@ int main(int argc, char** argv)
         }
         if (std::filesystem::is_symlink(std::filesystem::symlink_status(pointer))) {
             require(publish(request).at("published") == false, "Symlink pointer must be refused.");
-            require(read(root / "project.yaml") == "schemaVersion: 1\n",
+            require(read(root / "project.yaml") == baseline_project_yaml,
                     "Pointer must not overwrite symlink target.");
         }
         std::cout << "Native runtime-cache publication, drift, and rejection PASSED\n";

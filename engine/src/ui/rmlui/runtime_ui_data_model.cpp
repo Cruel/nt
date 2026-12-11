@@ -140,31 +140,6 @@ std::string color_attr(const core::RichTextColor& color)
     return out.str();
 }
 
-std::string effect_name(core::TextEffect effect)
-{
-    switch (effect) {
-    case core::TextEffect::Fade:
-        return "fade";
-    case core::TextEffect::FadeAcross:
-        return "fade-across";
-    case core::TextEffect::Glow:
-        return "glow";
-    case core::TextEffect::Nod:
-        return "nod";
-    case core::TextEffect::Shake:
-        return "shake";
-    case core::TextEffect::Test:
-        return "test";
-    case core::TextEffect::Tremble:
-        return "tremble";
-    case core::TextEffect::Pop:
-        return "pop";
-    case core::TextEffect::None:
-        break;
-    }
-    return "none";
-}
-
 std::string run_class(const core::RichTextRun& run)
 {
     std::string classes = "nt-active-text__run";
@@ -180,9 +155,6 @@ std::string run_class(const core::RichTextRun& run)
         classes += " nt-active-text__run--diff";
     if (!run.style.object_id.empty())
         classes += " nt-active-text__run--object";
-    if (run.animation.type != core::TextEffect::None)
-        classes += " nt-active-text__run--effect nt-active-text__run--effect-" +
-                   effect_name(run.animation.type);
     return classes;
 }
 
@@ -191,73 +163,113 @@ std::string glyph_text_rml(std::string_view text)
     return text == " " ? "&#160;" : escape_rml(text);
 }
 
-std::string glyph_style_rml(const ActiveTextGlyph& glyph)
+core::RichTextColor static_color(const core::compiled::MaterialColorValue& color,
+                                 double intensity = 1.0)
+{
+    const auto channel = [](double value) {
+        return static_cast<std::uint8_t>(std::clamp(value, 0.0, 1.0) * 255.0 + 0.5);
+    };
+    return {channel(color.r), channel(color.g), channel(color.b), channel(color.a * intensity)};
+}
+
+std::string glyph_style_rml(const ActiveTextGlyph& glyph,
+                            const core::compiled::ResolvedTypography* named)
 {
     std::ostringstream style;
-    style << "color: #" << std::hex << std::setw(2) << std::setfill('0')
-          << static_cast<int>(glyph.style.color.r) << std::setw(2)
-          << static_cast<int>(glyph.style.color.g) << std::setw(2)
-          << static_cast<int>(glyph.style.color.b) << std::dec << ";";
-    if (glyph.style.font_size != 12)
-        style << "font-size: " << glyph.style.font_size << "px;";
+    if (glyph.style.explicit_color)
+        style << "color: " << color_attr(glyph.style.color) << ";";
     if ((glyph.style.font_style & core::FontBold) != 0)
         style << "font-weight: bold;";
     if ((glyph.style.font_style & core::FontItalic) != 0)
-        style << "color: #bfe3ff;";
-    if ((glyph.style.font_style & core::FontUnderlined) != 0)
+        style << "font-style: italic;";
+    if ((glyph.style.font_style & core::FontStrikeThrough) != 0)
+        style << "text-decoration: line-through;";
+    else if ((glyph.style.font_style & core::FontUnderlined) != 0)
         style << "text-decoration: underline;";
+    if (named) {
+        style << "line-height: " << named->line_height
+              << ";letter-spacing: " << named->letter_spacing << "px;";
+        std::vector<std::string> effects;
+        if (named->outline && named->outline->size > 0.0) {
+            std::ostringstream effect;
+            effect << "outline(" << named->outline->size << "px "
+                   << color_attr(static_color(named->outline->color)) << ")";
+            effects.push_back(effect.str());
+        }
+        if (named->shadow) {
+            std::ostringstream effect;
+            const auto& shadow = *named->shadow;
+            if (shadow.softness > 0.0)
+                effect << "glow(0px " << shadow.softness << "px ";
+            else
+                effect << "shadow(";
+            effect << shadow.offset.x << "px " << shadow.offset.y << "px "
+                   << color_attr(static_color(shadow.color)) << ")";
+            effects.push_back(effect.str());
+        }
+        if (named->glow && named->glow->radius > 0.0 && named->glow->intensity > 0.0) {
+            std::ostringstream effect;
+            effect << "glow(" << named->glow->radius << "px "
+                   << color_attr(static_color(named->glow->color, named->glow->intensity)) << ")";
+            effects.push_back(effect.str());
+        }
+        if (!effects.empty()) {
+            style << "font-effect: ";
+            for (std::size_t i = 0; i < effects.size(); ++i)
+                style << (i == 0 ? "" : ", ") << effects[i];
+            style << ";";
+        }
+    }
     return style.str();
 }
 
-std::string glyph_rml(const ActiveTextGlyph& glyph)
+std::string glyph_rml(const ActiveTextGlyph& glyph, const core::compiled::ResolvedTypography* named)
 {
     core::RichTextRun class_source;
     class_source.style = glyph.style;
-    class_source.animation = glyph.animation;
 
     std::ostringstream out;
     out << "<span class=\"nt-active-text__glyph " << run_class(class_source) << "\"";
-    out << " style=\"" << glyph_style_rml(glyph) << "\"";
+    out << " style=\"" << glyph_style_rml(glyph, named) << "\"";
     out << " data-run-index=\"" << glyph.run_index << "\"";
     out << " data-glyph-index=\"" << glyph.glyph_index << "\"";
-    if (!glyph.style.object_id.empty())
-        out << " data-object-id=\"" << escape_rml(glyph.style.object_id) << "\"";
-    if (!glyph.style.material_id.empty())
-        out << " data-material=\"" << escape_rml(glyph.style.material_id) << "\"";
-    if (!glyph.style.font_alias.empty())
-        out << " data-font=\"" << escape_rml(glyph.style.font_alias) << "\"";
-    if (glyph.style.font_size != 12)
-        out << " data-font-size=\"" << glyph.style.font_size << "\"";
-    if (glyph.offset.x != 0.0f)
-        out << " data-x-offset=\"" << std::fixed << std::setprecision(3) << glyph.offset.x << "\"";
-    if (glyph.offset.y != 0.0f)
-        out << " data-y-offset=\"" << std::fixed << std::setprecision(3) << glyph.offset.y << "\"";
-    if (glyph.scale != 1.0f)
-        out << " data-scale=\"" << std::fixed << std::setprecision(3) << glyph.scale << "\"";
     if (glyph.alpha != 1.0f)
         out << " data-alpha=\"" << std::fixed << std::setprecision(3) << glyph.alpha << "\"";
-    if (glyph.glow != 0.0f)
-        out << " data-glow=\"" << std::fixed << std::setprecision(3) << glyph.glow << "\"";
     if (glyph.style.diff)
         out << " data-diff=\"true\"";
-    if (glyph.animation.type != core::TextEffect::None) {
-        out << " data-effect=\"" << effect_name(glyph.animation.type) << "\"";
-        out << " data-effect-fallback=\"semantic\"";
-        if (glyph.animation.duration_ms > 0)
-            out << " data-effect-duration-ms=\"" << glyph.animation.duration_ms << "\"";
-        if (glyph.animation.delay_ms > 0)
-            out << " data-effect-delay-ms=\"" << glyph.animation.delay_ms << "\"";
-    }
-    out << " data-color=\"" << color_attr(glyph.style.color) << "\">" << glyph_text_rml(glyph.text)
-        << "</span>";
+    out << " data-color=\"" << color_attr(glyph.style.color) << "\">";
+    const bool both = (glyph.style.font_style & (core::FontUnderlined | core::FontStrikeThrough)) ==
+                      (core::FontUnderlined | core::FontStrikeThrough);
+    if (both)
+        out << "<span style=\"text-decoration: underline;\">";
+    out << glyph_text_rml(glyph.text);
+    if (both)
+        out << "</span>";
+    out << "</span>";
     return out.str();
 }
 
-std::string text_log_body_rml(const core::TextLogEntry& entry)
+std::string static_text_body_rml(core::TextMarkup markup, const std::string& text,
+                                 const assets::AssetManager* asset_manager)
 {
-    const auto document = core::parse_rich_text(entry.text);
+    if (markup != core::TextMarkup::ActiveText)
+        return paragraph_rml(text);
+    auto document = core::parse_rich_text(text);
+    for (auto& run : document.runs) {
+        if (asset_manager && !run.style.explicit_color)
+            if (const auto* style = asset_manager->font_config().named_style(run.style.style_id)) {
+                run.style.color = static_color(style->color);
+                run.style.explicit_color = true;
+            }
+        run.style.object_id.clear();
+        run.style.font_alias.clear();
+        run.style.material_id.clear();
+        run.style.material_attributes.clear();
+        run.style.material_overrides.clear();
+        run.style.explicit_size = false;
+    }
     if (document.runs.empty())
-        return paragraph_rml(entry.text);
+        return paragraph_rml(document.plain_text);
 
     const auto frame =
         build_active_text_frame(document, ActiveTextOptions{.reveal_progress = 1.0f});
@@ -284,13 +296,16 @@ std::string text_log_body_rml(const core::TextLogEntry& entry)
                 close_paragraph();
             else {
                 open_paragraph();
-                out << glyph_rml(glyph);
+                const auto* named =
+                    asset_manager ? asset_manager->font_config().named_style(run.style.style_id)
+                                  : nullptr;
+                out << glyph_rml(glyph, named);
             }
         }
     }
     close_paragraph();
     const auto rich = out.str();
-    return rich.empty() ? paragraph_rml(entry.text) : rich;
+    return rich.empty() ? paragraph_rml(document.plain_text) : rich;
 }
 
 template<class Id>
@@ -396,9 +411,12 @@ struct ChoiceProjection {
     std::string id;
     std::string label;
     bool enabled = false;
+    bool seen = false;
+    std::optional<core::SeenContentId> seen_identity;
     std::string get_id() { return id; }
     std::string get_label() { return label; }
     bool get_enabled() { return enabled; }
+    bool get_seen() { return seen; }
 };
 
 struct ActorProjection {
@@ -499,12 +517,107 @@ struct TextLogEntryProjection {
     std::string speaker_id;
     std::string text;
     std::string body_rml;
+    std::string occurrence_id;
+    bool jumpable = false;
     std::uint64_t get_sequence() { return sequence; }
     std::string get_kind() { return kind; }
     bool get_has_speaker() { return has_speaker; }
     std::string get_speaker_id() { return speaker_id; }
     std::string get_text() { return text; }
     std::string get_body_rml() { return body_rml; }
+    std::string get_occurrence_id() { return occurrence_id; }
+    bool get_jumpable() { return jumpable; }
+};
+
+// RmlUi data variables resolve the recursive PersistableValue at access time.
+// The registered root is always an object; child definitions carry their actual type.
+class DialogueMetaDefinition final : public Rml::VariableDefinition {
+public:
+    explicit DialogueMetaDefinition(Rml::DataVariableType type) : Rml::VariableDefinition(type) {}
+
+    bool Get(void* ptr, Rml::Variant& variant) override
+    {
+        return std::visit(
+            [&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, core::PersistableValue::Object> ||
+                              std::is_same_v<T, core::PersistableValue::Array>)
+                    return false;
+                else if constexpr (std::is_same_v<T, std::monostate>) {
+                    variant = Rml::Variant{};
+                    return true;
+                } else {
+                    variant = value;
+                    return true;
+                }
+            },
+            static_cast<core::PersistableValue*>(ptr)->value);
+    }
+
+    int Size(void* ptr) override
+    {
+        const auto& value = static_cast<core::PersistableValue*>(ptr)->value;
+        const auto* array = std::get_if<core::PersistableValue::Array>(&value);
+        return array ? static_cast<int>(array->size()) : 0;
+    }
+
+    Rml::DataVariable Child(void* ptr, const Rml::DataAddressEntry& address) override
+    {
+        auto& value = static_cast<core::PersistableValue*>(ptr)->value;
+        if (auto* object = std::get_if<core::PersistableValue::Object>(&value)) {
+            if (address.index >= 0)
+                return {};
+            auto found = std::ranges::find(*object, address.name,
+                                           &core::PersistableValue::Object::value_type::first);
+            return found == object->end() ? Rml::DataVariable{} : child_variable(found->second);
+        }
+        if (auto* array = std::get_if<core::PersistableValue::Array>(&value)) {
+            if (address.name == "size")
+                return Rml::MakeLiteralIntVariable(static_cast<int>(array->size()));
+            if (address.index >= 0 && static_cast<std::size_t>(address.index) < array->size())
+                return child_variable((*array)[static_cast<std::size_t>(address.index)]);
+        }
+        return {};
+    }
+
+private:
+    static Rml::DataVariable child_variable(core::PersistableValue& value)
+    {
+        static DialogueMetaDefinition scalar(Rml::DataVariableType::Scalar);
+        static DialogueMetaDefinition array(Rml::DataVariableType::Array);
+        static DialogueMetaDefinition object(Rml::DataVariableType::Struct);
+        if (std::holds_alternative<core::PersistableValue::Array>(value.value))
+            return {&array, &value};
+        if (std::holds_alternative<core::PersistableValue::Object>(value.value))
+            return {&object, &value};
+        return {&scalar, &value};
+    }
+};
+
+struct DialogueWindowEntryProjection {
+    bool available = false;
+    std::uint64_t sequence = 0;
+    std::string kind;
+    bool is_current = false;
+    std::uint64_t age = 0;
+    bool seen = false;
+    std::optional<core::SeenContentId> seen_identity;
+    std::string presentation_mode;
+    bool has_speaker = false;
+    std::string speaker_id;
+    std::string body_rml;
+    core::PersistableValue meta{core::PersistableValue::Object{}};
+    bool get_available() { return available; }
+    std::uint64_t get_sequence() { return sequence; }
+    std::string get_kind() { return kind; }
+    bool get_is_current() { return is_current; }
+    std::uint64_t get_age() { return age; }
+    bool get_seen() { return seen; }
+    std::string get_presentation_mode() { return presentation_mode; }
+    bool get_has_speaker() { return has_speaker; }
+    std::string get_speaker_id() { return speaker_id; }
+    std::string get_body_rml() { return body_rml; }
+    core::PersistableValue& get_meta() { return meta; }
 };
 
 struct DialogueStageSlotProjection {
@@ -563,11 +676,21 @@ struct DialogueMediaSlotProjection {
 
 struct DialogueProjection {
     bool available = false;
+    bool foreground = false;
+    bool line_available = false;
+    std::string presentation_mode = "adv";
+    std::vector<DialogueWindowEntryProjection> window_entries;
+    DialogueWindowEntryProjection previous_line;
     std::string id;
     std::vector<ChoiceProjection> choices;
     std::vector<DialogueStageSlotProjection> stage_slots;
     std::vector<DialogueMediaSlotProjection> media_slots;
     bool get_available() { return available; }
+    bool get_foreground() { return foreground; }
+    bool get_line_available() { return line_available; }
+    std::string get_presentation_mode() { return presentation_mode; }
+    std::vector<DialogueWindowEntryProjection>& get_window_entries() { return window_entries; }
+    DialogueWindowEntryProjection& get_previous_line() { return previous_line; }
     std::string get_id() { return id; }
     std::vector<ChoiceProjection>& get_choices() { return choices; }
     std::vector<DialogueStageSlotProjection>& get_stage_slots() { return stage_slots; }
@@ -662,17 +785,26 @@ struct CommandBuilderProjection {
 
 struct TextLogProjection {
     std::vector<TextLogEntryProjection> entries;
+    bool can_rollback = false;
+    bool can_rollforward = false;
     std::vector<TextLogEntryProjection>& get_entries() { return entries; }
+    bool get_can_rollback() { return can_rollback; }
+    bool get_can_rollforward() { return can_rollforward; }
 };
 
 struct GameplayProjection {
     bool available = false;
+    bool ui_hidden = false;
+    bool auto_advance_active = false;
+    bool skip_active = false;
+    bool current_line_seen = false;
     std::string mode;
     std::string title;
     std::string notification;
     bool can_continue = false;
     bool active_text_available = false;
     bool scene_text_available = false;
+    bool room_description_available = false;
     std::vector<ActorProjection> actors;
     SceneProjection scene;
     DialogueProjection dialogue;
@@ -682,12 +814,19 @@ struct GameplayProjection {
     CommandBuilderProjection command_builder;
     TextLogProjection text_log;
     bool get_available() { return available; }
+    bool get_ui_hidden() { return ui_hidden; }
+    bool get_auto_advance_active() { return auto_advance_active; }
+    bool get_skip_active() { return skip_active; }
+    bool get_current_line_seen() { return current_line_seen; }
+    bool get_can_rollback() { return text_log.can_rollback; }
+    bool get_can_rollforward() { return text_log.can_rollforward; }
     std::string get_mode() { return mode; }
     std::string get_title() { return title; }
     std::string get_notification() { return notification; }
     bool get_can_continue() { return can_continue; }
     bool get_active_text_available() { return active_text_available; }
     bool get_scene_text_available() { return scene_text_available; }
+    bool get_room_description_available() { return room_description_available; }
     std::vector<ActorProjection>& get_actors() { return actors; }
     SceneProjection& get_scene() { return scene; }
     DialogueProjection& get_dialogue() { return dialogue; }
@@ -720,11 +859,63 @@ struct ScaleProjection {
     double get_maximum() { return maximum; }
 };
 
+struct VolumeProjection {
+    double master = 1.0;
+    double music = 1.0;
+    double ambience = 1.0;
+    double voice = 1.0;
+    double sfx = 1.0;
+    double get_master() { return master; }
+    double get_music() { return music; }
+    double get_ambience() { return ambience; }
+    double get_voice() { return voice; }
+    double get_sfx() { return sfx; }
+};
+
+struct InputActionProjection {
+    std::string id;
+    std::string keyboard_first;
+    std::string keyboard_second;
+    std::string gamepad_first;
+    std::string gamepad_second;
+    std::string get_id() { return id; }
+    std::string get_keyboard_first() { return keyboard_first; }
+    std::string get_keyboard_second() { return keyboard_second; }
+    std::string get_gamepad_first() { return gamepad_first; }
+    std::string get_gamepad_second() { return gamepad_second; }
+};
+
 struct SettingsProjection {
     ScaleProjection ui_scale;
     ScaleProjection text_scale;
+    VolumeProjection volumes;
+    double text_reveal_speed = 1.0;
+    bool text_reveal_instant = false;
+    std::uint32_t auto_advance_delay_ms = 1500;
+    bool auto_wait_for_voice = true;
+    bool skip_unseen = false;
+    bool skip_after_choices = false;
+    bool touch_gestures_enabled = true;
+    std::string voice_locale;
+    std::vector<InputActionProjection> input_actions;
+    bool capturing_input = false;
+    std::string capture_action;
+    bool capture_gamepad = false;
     ScaleProjection& get_ui_scale() { return ui_scale; }
     ScaleProjection& get_text_scale() { return text_scale; }
+    VolumeProjection& get_volumes() { return volumes; }
+    double get_text_reveal_speed() { return text_reveal_speed; }
+    bool get_text_reveal_instant() { return text_reveal_instant; }
+    std::uint32_t get_auto_advance_delay_ms() { return auto_advance_delay_ms; }
+    bool get_auto_wait_for_voice() { return auto_wait_for_voice; }
+    bool get_skip_unseen() { return skip_unseen; }
+    bool get_skip_after_choices() { return skip_after_choices; }
+    bool get_touch_gestures_enabled() { return touch_gestures_enabled; }
+    std::string get_voice_locale() { return voice_locale; }
+    std::vector<InputActionProjection>& get_input_actions() { return input_actions; }
+    bool get_capturing_input() { return capturing_input; }
+    std::string get_capture_action() { return capture_action; }
+    bool get_capture_gamepad() { return capture_gamepad; }
 };
 
 struct CheckpointProjection {
@@ -836,6 +1027,15 @@ struct LicensesProjection {
     bool get_invalid_inventory() { return invalid_inventory; }
 };
 
+struct ProfileEntryProjection {
+    std::string id;
+    std::string label;
+    bool active = false;
+    std::string get_id() { return id; }
+    std::string get_label() { return label; }
+    bool get_active() { return active; }
+};
+
 struct ShellProjection {
     bool available = false;
     std::string screen = "none";
@@ -844,12 +1044,15 @@ struct ShellProjection {
     SettingsProjection settings;
     std::string active_locale;
     std::vector<LocaleOptionProjection> locales;
+    std::vector<LocaleOptionProjection> voice_locales;
     bool locale_change_pending = false;
     LocaleChangeResultProjection locale_change_result;
     CheckpointProjection checkpoint;
     std::vector<SaveSlotProjection> save_slots;
     ConfirmationProjection confirmation;
     LicensesProjection licenses;
+    bool profiles_allow_multiple = false;
+    std::vector<ProfileEntryProjection> profiles;
     bool get_available() { return available; }
     std::string get_screen() { return screen; }
     bool get_game_active() { return game_active; }
@@ -857,18 +1060,22 @@ struct ShellProjection {
     SettingsProjection& get_settings() { return settings; }
     std::string get_active_locale() { return active_locale; }
     std::vector<LocaleOptionProjection>& get_locales() { return locales; }
+    std::vector<LocaleOptionProjection>& get_voice_locales() { return voice_locales; }
     bool get_locale_change_pending() { return locale_change_pending; }
     LocaleChangeResultProjection& get_locale_change_result() { return locale_change_result; }
     CheckpointProjection& get_checkpoint() { return checkpoint; }
     std::vector<SaveSlotProjection>& get_save_slots() { return save_slots; }
     ConfirmationProjection& get_confirmation() { return confirmation; }
     LicensesProjection& get_licenses() { return licenses; }
+    bool get_profiles_allow_multiple() { return profiles_allow_multiple; }
+    std::vector<ProfileEntryProjection>& get_profiles() { return profiles; }
 };
 
 struct Projection {
     ProjectProjection project;
     GameplayProjection gameplay;
     ShellProjection shell;
+    core::PersistableValue profile{core::PersistableValue::Object{}};
 };
 
 template<class Struct, class Member>
@@ -897,6 +1104,7 @@ struct RuntimeUiDataModel::Impl {
     RuntimeUiActionGateway& gateway;
     RuntimeUiDataModel::PresentationParentResolver presentation_parent_resolver;
     Projection projection;
+    std::set<core::SeenContentId> seen_content;
     std::vector<HandleRecord> handles;
     const assets::AssetManager* license_assets = nullptr;
     RuntimeLicenseCatalog license_catalog;
@@ -943,9 +1151,9 @@ struct RuntimeUiDataModel::Impl {
         bool ok = true;
 #define NT_MEMBER(TYPE, NAME)                                                                      \
     std::pair { #NAME, &TYPE::get_##NAME }
-        ok &= register_struct<ChoiceProjection>(c, NT_MEMBER(ChoiceProjection, id),
-                                                NT_MEMBER(ChoiceProjection, label),
-                                                NT_MEMBER(ChoiceProjection, enabled));
+        ok &= register_struct<ChoiceProjection>(
+            c, NT_MEMBER(ChoiceProjection, id), NT_MEMBER(ChoiceProjection, label),
+            NT_MEMBER(ChoiceProjection, enabled), NT_MEMBER(ChoiceProjection, seen));
         ok &= register_struct<ActorProjection>(
             c, NT_MEMBER(ActorProjection, character_id), NT_MEMBER(ActorProjection, instance_id),
             NT_MEMBER(ActorProjection, pose_id), NT_MEMBER(ActorProjection, expression_id),
@@ -984,7 +1192,24 @@ struct RuntimeUiDataModel::Impl {
             c, NT_MEMBER(TextLogEntryProjection, sequence), NT_MEMBER(TextLogEntryProjection, kind),
             NT_MEMBER(TextLogEntryProjection, has_speaker),
             NT_MEMBER(TextLogEntryProjection, speaker_id), NT_MEMBER(TextLogEntryProjection, text),
-            NT_MEMBER(TextLogEntryProjection, body_rml));
+            NT_MEMBER(TextLogEntryProjection, body_rml),
+            NT_MEMBER(TextLogEntryProjection, occurrence_id),
+            NT_MEMBER(TextLogEntryProjection, jumpable));
+        ok &= c.RegisterCustomDataVariableDefinition<core::PersistableValue>(
+            Rml::MakeUnique<DialogueMetaDefinition>(Rml::DataVariableType::Struct));
+        ok &= register_struct<DialogueWindowEntryProjection>(
+            c, NT_MEMBER(DialogueWindowEntryProjection, available),
+            NT_MEMBER(DialogueWindowEntryProjection, sequence),
+            NT_MEMBER(DialogueWindowEntryProjection, kind),
+            NT_MEMBER(DialogueWindowEntryProjection, is_current),
+            NT_MEMBER(DialogueWindowEntryProjection, age),
+            NT_MEMBER(DialogueWindowEntryProjection, seen),
+            NT_MEMBER(DialogueWindowEntryProjection, presentation_mode),
+            NT_MEMBER(DialogueWindowEntryProjection, has_speaker),
+            NT_MEMBER(DialogueWindowEntryProjection, speaker_id),
+            NT_MEMBER(DialogueWindowEntryProjection, body_rml),
+            NT_MEMBER(DialogueWindowEntryProjection, meta));
+        ok &= c.RegisterArray<std::vector<DialogueWindowEntryProjection>>();
         ok &= register_struct<DialogueStageSlotProjection>(
             c, NT_MEMBER(DialogueStageSlotProjection, id),
             NT_MEMBER(DialogueStageSlotProjection, populated),
@@ -1056,18 +1281,30 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(CommandBuilderProjection, focused_slot),
             NT_MEMBER(CommandBuilderProjection, complete),
             NT_MEMBER(CommandBuilderProjection, watched));
-        ok &= register_struct<TextLogProjection>(c, NT_MEMBER(TextLogProjection, entries));
+        ok &= register_struct<TextLogProjection>(c, NT_MEMBER(TextLogProjection, entries),
+                                                 NT_MEMBER(TextLogProjection, can_rollback),
+                                                 NT_MEMBER(TextLogProjection, can_rollforward));
         ok &= register_struct<DialogueProjection>(
             c, NT_MEMBER(DialogueProjection, available), NT_MEMBER(DialogueProjection, id),
-            NT_MEMBER(DialogueProjection, choices), NT_MEMBER(DialogueProjection, stage_slots),
-            NT_MEMBER(DialogueProjection, media_slots));
+            NT_MEMBER(DialogueProjection, foreground),
+            NT_MEMBER(DialogueProjection, line_available),
+            NT_MEMBER(DialogueProjection, presentation_mode),
+            NT_MEMBER(DialogueProjection, window_entries),
+            NT_MEMBER(DialogueProjection, previous_line), NT_MEMBER(DialogueProjection, choices),
+            NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots));
         ok &= register_struct<SceneProjection>(c, NT_MEMBER(SceneProjection, choices));
         ok &= register_struct<GameplayProjection>(
-            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, mode),
+            c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, ui_hidden),
+            NT_MEMBER(GameplayProjection, auto_advance_active),
+            NT_MEMBER(GameplayProjection, skip_active),
+            NT_MEMBER(GameplayProjection, current_line_seen),
+            NT_MEMBER(GameplayProjection, can_rollback),
+            NT_MEMBER(GameplayProjection, can_rollforward), NT_MEMBER(GameplayProjection, mode),
             NT_MEMBER(GameplayProjection, title), NT_MEMBER(GameplayProjection, notification),
             NT_MEMBER(GameplayProjection, can_continue),
             NT_MEMBER(GameplayProjection, active_text_available),
             NT_MEMBER(GameplayProjection, scene_text_available),
+            NT_MEMBER(GameplayProjection, room_description_available),
             NT_MEMBER(GameplayProjection, actors), NT_MEMBER(GameplayProjection, scene),
             NT_MEMBER(GameplayProjection, dialogue), NT_MEMBER(GameplayProjection, room),
             NT_MEMBER(GameplayProjection, inventory), NT_MEMBER(GameplayProjection, interaction),
@@ -1080,8 +1317,32 @@ struct RuntimeUiDataModel::Impl {
             c, NT_MEMBER(ScaleProjection, enabled), NT_MEMBER(ScaleProjection, value),
             NT_MEMBER(ScaleProjection, minimum), NT_MEMBER(ScaleProjection, default_value),
             NT_MEMBER(ScaleProjection, maximum));
-        ok &= register_struct<SettingsProjection>(c, NT_MEMBER(SettingsProjection, ui_scale),
-                                                  NT_MEMBER(SettingsProjection, text_scale));
+        ok &= register_struct<VolumeProjection>(
+            c, NT_MEMBER(VolumeProjection, master), NT_MEMBER(VolumeProjection, music),
+            NT_MEMBER(VolumeProjection, ambience), NT_MEMBER(VolumeProjection, voice),
+            NT_MEMBER(VolumeProjection, sfx));
+        ok &= register_struct<InputActionProjection>(
+            c, NT_MEMBER(InputActionProjection, id),
+            NT_MEMBER(InputActionProjection, keyboard_first),
+            NT_MEMBER(InputActionProjection, keyboard_second),
+            NT_MEMBER(InputActionProjection, gamepad_first),
+            NT_MEMBER(InputActionProjection, gamepad_second));
+        ok &= c.RegisterArray<std::vector<InputActionProjection>>();
+        ok &= register_struct<SettingsProjection>(
+            c, NT_MEMBER(SettingsProjection, ui_scale), NT_MEMBER(SettingsProjection, text_scale),
+            NT_MEMBER(SettingsProjection, volumes),
+            NT_MEMBER(SettingsProjection, text_reveal_speed),
+            NT_MEMBER(SettingsProjection, text_reveal_instant),
+            NT_MEMBER(SettingsProjection, auto_advance_delay_ms),
+            NT_MEMBER(SettingsProjection, auto_wait_for_voice),
+            NT_MEMBER(SettingsProjection, skip_unseen),
+            NT_MEMBER(SettingsProjection, skip_after_choices),
+            NT_MEMBER(SettingsProjection, touch_gestures_enabled),
+            NT_MEMBER(SettingsProjection, voice_locale),
+            NT_MEMBER(SettingsProjection, input_actions),
+            NT_MEMBER(SettingsProjection, capturing_input),
+            NT_MEMBER(SettingsProjection, capture_action),
+            NT_MEMBER(SettingsProjection, capture_gamepad));
         ok &= register_struct<CheckpointProjection>(
             c, NT_MEMBER(CheckpointProjection, available), NT_MEMBER(CheckpointProjection, ready),
             NT_MEMBER(CheckpointProjection, retained),
@@ -1128,14 +1389,21 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(LicensesProjection, selected_text), NT_MEMBER(LicensesProjection, empty),
             NT_MEMBER(LicensesProjection, engine_missing),
             NT_MEMBER(LicensesProjection, invalid_inventory));
+        ok &= register_struct<ProfileEntryProjection>(c, NT_MEMBER(ProfileEntryProjection, id),
+                                                      NT_MEMBER(ProfileEntryProjection, label),
+                                                      NT_MEMBER(ProfileEntryProjection, active));
+        ok &= c.RegisterArray<std::vector<ProfileEntryProjection>>();
         ok &= register_struct<ShellProjection>(
             c, NT_MEMBER(ShellProjection, available), NT_MEMBER(ShellProjection, screen),
             NT_MEMBER(ShellProjection, game_active), NT_MEMBER(ShellProjection, status),
             NT_MEMBER(ShellProjection, settings), NT_MEMBER(ShellProjection, active_locale),
-            NT_MEMBER(ShellProjection, locales), NT_MEMBER(ShellProjection, locale_change_pending),
+            NT_MEMBER(ShellProjection, locales), NT_MEMBER(ShellProjection, voice_locales),
+            NT_MEMBER(ShellProjection, locale_change_pending),
             NT_MEMBER(ShellProjection, locale_change_result),
             NT_MEMBER(ShellProjection, checkpoint), NT_MEMBER(ShellProjection, save_slots),
-            NT_MEMBER(ShellProjection, confirmation), NT_MEMBER(ShellProjection, licenses));
+            NT_MEMBER(ShellProjection, confirmation), NT_MEMBER(ShellProjection, licenses),
+            NT_MEMBER(ShellProjection, profiles_allow_multiple),
+            NT_MEMBER(ShellProjection, profiles));
 #undef NT_MEMBER
         return ok;
     }
@@ -1154,6 +1422,10 @@ struct RuntimeUiDataModel::Impl {
         bool ok = true;
         ok &= c.BindEventCallback(
             "ui_continue", callback([this](const auto&) { return gateway.action_continue(); }));
+        ok &= c.BindEventCallback("ui_vn_control", callback([this](const auto& args) {
+                                      return gateway.action_vn_control(
+                                          event_arg<std::string>(args, 0));
+                                  }));
         ok &= c.BindEventCallback("ui_choose", callback([this](const auto& args) {
                                       return gateway.action_choose(event_arg<std::string>(args, 0),
                                                                    event_arg<std::string>(args, 1));
@@ -1305,6 +1577,21 @@ struct RuntimeUiDataModel::Impl {
             c.BindEventCallback("shell_save_slot", callback([this](const auto& args) {
                                     return gateway.action_save_slot(event_slot_number_arg(args, 0));
                                 }));
+        ok &= c.BindEventCallback(
+            "shell_rollback", callback([this](const auto&) { return gateway.action_rollback(); }));
+        ok &= c.BindEventCallback("shell_rollforward", callback([this](const auto&) {
+                                      return gateway.action_rollback(true);
+                                  }));
+        ok &= c.BindEventCallback("shell_text_log_jump", callback([this](const auto& args) {
+                                      return gateway.action_text_log_jump(
+                                          event_arg<std::string>(args, 0));
+                                  }));
+        ok &= c.BindEventCallback("shell_quicksave", callback([this](const auto&) {
+                                      return gateway.action_quicksave();
+                                  }));
+        ok &= c.BindEventCallback("shell_quickload", callback([this](const auto&) {
+                                      return gateway.action_quickload();
+                                  }));
         ok &=
             c.BindEventCallback("shell_load_slot", callback([this](const auto& args) {
                                     return gateway.action_load_slot(event_arg<std::string>(args, 0),
@@ -1325,10 +1612,154 @@ struct RuntimeUiDataModel::Impl {
                 return gateway.dispatch_shell_command(core::RuntimeShellCommand{
                     core::RequestRuntimeLocaleShellCommand{event_arg<std::string>(args, 0)}});
             }));
+        const auto preference = [this](core::RuntimePlayerPreferenceChange change) {
+            return gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                core::SetRuntimePlayerPreferenceShellCommand{std::move(change)}});
+        };
+        const auto binding_slot = [preference](const auto& args, core::InputBindingEditKind kind) {
+            std::string action;
+            bool gamepad;
+            int slot;
+            if (args.size() != 3 || !args[0].GetInto(action) || !args[1].GetInto(gamepad) ||
+                !args[2].GetInto(slot) || slot < 0 || slot > 1)
+                return false;
+            return preference(core::RuntimeInputBindingEdit{kind, std::move(action), gamepad,
+                                                            static_cast<std::uint32_t>(slot)});
+        };
+        ok &=
+            c.BindEventCallback("shell_capture_binding", callback([binding_slot](const auto& args) {
+                                    return binding_slot(args, core::InputBindingEditKind::Capture);
+                                }));
+        ok &= c.BindEventCallback("shell_clear_binding", callback([binding_slot](const auto& args) {
+                                      return binding_slot(args,
+                                                          core::InputBindingEditKind::ClearSlot);
+                                  }));
+        ok &= c.BindEventCallback(
+            "shell_reset_action", callback([preference](const auto& args) {
+                std::string action;
+                return args.size() == 1 && args[0].GetInto(action) &&
+                       preference(core::RuntimeInputBindingEdit{
+                           core::InputBindingEditKind::ResetAction, std::move(action)});
+            }));
+        ok &= c.BindEventCallback("shell_reset_bindings", callback([preference](const auto& args) {
+                                      return args.empty() &&
+                                             preference(core::RuntimeInputBindingEdit{
+                                                 core::InputBindingEditKind::ResetAll});
+                                  }));
+        ok &= c.BindEventCallback("shell_cancel_capture", callback([preference](const auto& args) {
+                                      return args.empty() &&
+                                             preference(core::RuntimeInputBindingEdit{
+                                                 core::InputBindingEditKind::CancelCapture});
+                                  }));
+        ok &= c.BindEventCallback(
+            "shell_set_volume", callback([preference](const auto& args) {
+                using Bus = core::RuntimeAudioVolumeBus;
+                if (args.size() != 2)
+                    return false;
+                const auto name = event_arg<std::string>(args, 0);
+                const std::array buses{std::pair{"master", Bus::Master},
+                                       std::pair{"music", Bus::Music},
+                                       std::pair{"ambience", Bus::Ambience},
+                                       std::pair{"voice", Bus::Voice}, std::pair{"sfx", Bus::Sfx}};
+                const auto bus = std::ranges::find_if(
+                    buses, [&](const auto& entry) { return name == entry.first; });
+                double volume;
+                if (bus == buses.end() || !args[1].GetInto(volume) || !std::isfinite(volume) ||
+                    volume < 0 || volume > 1)
+                    return false;
+                return preference(core::RuntimeAudioVolumeChange{bus->second, volume});
+            }));
+        ok &=
+            c.BindEventCallback("shell_set_reveal_speed", callback([preference](const auto& args) {
+                                    double speed;
+                                    if (args.size() != 1 || !args[0].GetInto(speed) ||
+                                        !std::isfinite(speed) || speed < 0.25 || speed > 4)
+                                        return false;
+                                    return preference(core::RuntimeTextRevealSpeedChange{speed});
+                                }));
+        ok &= c.BindEventCallback(
+            "shell_set_reveal_instant", callback([preference](const auto& args) {
+                return args.empty() &&
+                       preference(core::RuntimeTextRevealSpeedChange{core::InstantTextReveal{}});
+            }));
+        ok &= c.BindEventCallback("shell_set_auto_delay", callback([preference](const auto& args) {
+                                      double delay;
+                                      if (args.size() != 1 || !args[0].GetInto(delay) ||
+                                          !std::isfinite(delay) || delay < 0 || delay > 10000 ||
+                                          std::floor(delay) != delay)
+                                          return false;
+                                      return preference(core::RuntimeAutoAdvanceDelayChange{
+                                          static_cast<std::uint32_t>(delay)});
+                                  }));
+        ok &= c.BindEventCallback(
+            "shell_set_playback_flag", callback([preference](const auto& args) {
+                using Flag = core::RuntimePlaybackFlag;
+                if (args.size() != 2)
+                    return false;
+                const auto name = event_arg<std::string>(args, 0);
+                const std::array flags{
+                    std::pair{"auto_wait_for_voice", Flag::AutoWaitForVoice},
+                    std::pair{"skip_unseen", Flag::SkipUnseen},
+                    std::pair{"skip_after_choices", Flag::SkipAfterChoices},
+                    std::pair{"touch_gestures_enabled", Flag::TouchGesturesEnabled}};
+                const auto flag = std::ranges::find_if(
+                    flags, [&](const auto& entry) { return name == entry.first; });
+                bool enabled;
+                if (flag == flags.end() || !args[1].GetInto(enabled))
+                    return false;
+                return preference(core::RuntimePlaybackFlagChange{flag->second, enabled});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_set_voice_locale", callback([this, preference](const auto& args) {
+                std::string locale;
+                if (args.size() != 1 || !args[0].GetInto(locale) ||
+                    (!locale.empty() &&
+                     !std::ranges::any_of(projection.shell.voice_locales, [&](const auto& entry) {
+                         return entry.locale == locale;
+                     })))
+                    return false;
+                return preference(core::RuntimeVoiceLocaleChange{
+                    locale.empty() ? std::nullopt : std::optional<std::string>{std::move(locale)}});
+            }));
         ok &= c.BindEventCallback("shell_confirm", callback([this](const auto&) {
                                       return gateway.dispatch_shell_command(
                                           core::RuntimeShellCommand{core::ConfirmShellCommand{}});
                                   }));
+        ok &= c.BindEventCallback(
+            "shell_profile_create", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                const auto source = event_arg<std::string>(args, 2);
+                std::optional<core::PlayerProfileId> copy;
+                if (!source.empty()) {
+                    auto parsed = core::PlayerProfileId::create(source);
+                    if (!parsed)
+                        return false;
+                    copy = std::move(parsed).value();
+                }
+                return id &&
+                       gateway.dispatch_shell_command(
+                           core::RuntimeShellCommand{core::CreateProfileShellCommand{
+                               std::move(id).value(), event_arg<std::string>(args, 1), copy}});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_profile_switch", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                return id && gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                                 core::SwitchProfileShellCommand{std::move(id).value()}});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_profile_rename", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                return id && gateway.dispatch_shell_command(
+                                 core::RuntimeShellCommand{core::RenameProfileShellCommand{
+                                     std::move(id).value(), event_arg<std::string>(args, 1)}});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_profile_delete", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                return id && gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                                 core::DeleteProfileShellCommand{std::move(id).value()}});
+            }));
         ok &= c.BindEventCallback("shell_cancel", callback([this](const auto&) {
                                       return gateway.dispatch_shell_command(
                                           core::RuntimeShellCommand{core::CancelShellCommand{}});
@@ -1357,6 +1788,7 @@ bool RuntimeUiDataModel::attach_context(Rml::Context& context)
         !constructor.Bind("project", &m_impl->projection.project) ||
         !constructor.Bind("gameplay", &m_impl->projection.gameplay) ||
         !constructor.Bind("shell", &m_impl->projection.shell) ||
+        !constructor.Bind("profile", &m_impl->projection.profile) ||
         !m_impl->register_callbacks(constructor)) {
         context.RemoveDataModel("noveltea");
         return false;
@@ -1399,7 +1831,15 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
 {
     auto& out = m_impl->projection.gameplay;
     const auto& view = values.view;
+    const bool ui_hidden = out.ui_hidden;
+    const bool auto_active = out.auto_advance_active;
+    const bool skip_active = out.skip_active;
+    const bool line_seen = out.current_line_seen;
     out = {};
+    out.ui_hidden = ui_hidden;
+    out.auto_advance_active = auto_active;
+    out.skip_active = skip_active;
+    out.current_line_seen = line_seen;
     out.available = values.revision != 0;
     if (!out.available) {
         m_impl->dirty_all();
@@ -1416,18 +1856,82 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
         (view.dialogue && view.dialogue->line && !view.dialogue->line->text.empty()) ||
         (view.room && !view.room->description.empty());
     out.scene_text_available = view.scene && view.scene->text && !view.scene->text->text.empty();
+    out.room_description_available =
+        !view.scene && !view.dialogue && view.room && !view.room->description.empty();
 
     if (view.scene && view.scene->choice) {
-        for (const auto& option : view.scene->choice->options)
-            out.scene.choices.push_back({option.option.text(), option.label, option.enabled});
+        const auto& choice = *view.scene->choice;
+        for (std::size_t index = 0; index < choice.options.size(); ++index) {
+            const auto& option = choice.options[index];
+            std::optional<core::SeenContentId> seen_identity =
+                index < view.scene->choice_seen_identities.size()
+                    ? view.scene->choice_seen_identities[index]
+                    : std::optional<core::SeenContentId>{
+                          core::SeenSceneChoice{choice.scene, choice.step, option.option}};
+            const bool seen = seen_identity && m_impl->seen_content.contains(*seen_identity);
+            out.scene.choices.push_back({option.option.text(), option.label, option.enabled, seen,
+                                         std::move(seen_identity)});
+        }
     }
     if (view.dialogue && view.dialogue->choice) {
-        for (const auto& option : view.dialogue->choice->options)
-            out.dialogue.choices.push_back({option.edge.text(), option.label, option.enabled});
+        const auto& choice = *view.dialogue->choice;
+        for (std::size_t index = 0; index < choice.options.size(); ++index) {
+            const auto& option = choice.options[index];
+            std::optional<core::SeenContentId> seen_identity =
+                index < view.dialogue->choice_seen_identities.size()
+                    ? view.dialogue->choice_seen_identities[index]
+                    : std::optional<core::SeenContentId>{
+                          core::SeenDialogueChoice{choice.dialogue, option.edge}};
+            const bool seen = seen_identity && m_impl->seen_content.contains(*seen_identity);
+            out.dialogue.choices.push_back(
+                {option.edge.text(), option.label, option.enabled, seen, std::move(seen_identity)});
+        }
     }
     out.dialogue.available = view.dialogue.has_value();
+    out.dialogue.foreground = view.dialogue && !view.scene;
+    out.dialogue.line_available =
+        view.dialogue && view.dialogue->line && !view.dialogue->line->text.empty();
     if (view.dialogue) {
         out.dialogue.id = view.dialogue->dialogue.text();
+        out.dialogue.presentation_mode = view.dialogue->presentation_mode;
+        const auto newest = view.dialogue->window_entries.empty()
+                                ? 0
+                                : view.dialogue->window_entries.back().entry.sequence;
+        const auto project_entry = [&](const core::DialogueView::WindowEntry& value) {
+            const auto& entry = value.entry;
+            DialogueWindowEntryProjection projected;
+            projected.available = true;
+            projected.sequence = entry.sequence;
+            projected.kind = entry.kind == core::DialogueWindowEntryKind::Line ? "line" : "choice";
+            projected.is_current = value.is_current;
+            projected.age = newest >= entry.sequence ? newest - entry.sequence : 0;
+            if (entry.seen_tracking) {
+                if (entry.kind == core::DialogueWindowEntryKind::Line) {
+                    if (auto id = core::DialogueSegmentId::create(entry.item_id))
+                        projected.seen_identity = core::resolve_seen_content_id(
+                            core::SeenDialogueLine{entry.record_id, id.value()}, false,
+                            entry.seen_key);
+                } else if (auto id = core::DialogueEdgeId::create(entry.item_id)) {
+                    projected.seen_identity = core::resolve_seen_content_id(
+                        core::SeenDialogueChoice{entry.record_id, id.value()}, false,
+                        entry.seen_key);
+                }
+            }
+            projected.seen =
+                projected.seen_identity && m_impl->seen_content.contains(*projected.seen_identity);
+            projected.presentation_mode = entry.presentation_mode;
+            projected.has_speaker = entry.speaker.has_value();
+            projected.speaker_id = entry.speaker ? entry.speaker->text() : std::string{};
+            projected.meta = core::PersistableValue{entry.meta};
+            if (!value.is_current)
+                projected.body_rml =
+                    static_text_body_rml(entry.markup, value.text, m_impl->license_assets);
+            return projected;
+        };
+        for (const auto& entry : view.dialogue->window_entries)
+            out.dialogue.window_entries.push_back(project_entry(entry));
+        if (view.dialogue->previous_line)
+            out.dialogue.previous_line = project_entry(*view.dialogue->previous_line);
         for (const auto& slot : view.dialogue->stage_slots) {
             DialogueStageSlotProjection projected;
             projected.id = slot.slot.text();
@@ -1617,12 +2121,17 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
             projected.offers.push_back(offer.verb.text());
         out.command_builder.watched.push_back(std::move(projected));
     }
+    out.text_log.can_rollback = view.text_log.can_rollback;
+    out.text_log.can_rollforward = view.text_log.can_rollforward;
     for (std::size_t i = 0; i < view.text_log.entries.size(); ++i) {
         const auto& entry = view.text_log.entries[i];
-        out.text_log.entries.push_back({static_cast<std::uint64_t>(i), text_log_kind(entry.kind),
-                                        entry.speaker.has_value(),
-                                        entry.speaker ? entry.speaker->text() : std::string{},
-                                        entry.text, text_log_body_rml(entry)});
+        out.text_log.entries.push_back(
+            {static_cast<std::uint64_t>(i), text_log_kind(entry.kind), entry.speaker.has_value(),
+             entry.speaker ? entry.speaker->text() : std::string{}, entry.text,
+             static_text_body_rml(entry.markup, entry.text, m_impl->license_assets),
+             std::to_string(entry.occurrence_id),
+             std::ranges::find(view.text_log.jumpable_occurrences, entry.occurrence_id) !=
+                 view.text_log.jumpable_occurrences.end()});
     }
     m_impl->dirty_all();
 }
@@ -1631,6 +2140,94 @@ void RuntimeUiDataModel::clear_gameplay()
 {
     m_impl->projection.gameplay = {};
     m_impl->dirty_all();
+}
+
+void RuntimeUiDataModel::set_gameplay_ui_hidden(bool hidden)
+{
+    if (m_impl->projection.gameplay.ui_hidden == hidden)
+        return;
+    m_impl->projection.gameplay.ui_hidden = hidden;
+    for (auto& record : m_impl->handles)
+        record.handle.DirtyVariable("gameplay");
+}
+
+void RuntimeUiDataModel::set_vn_playback_state(bool auto_active, bool skip_active, bool seen)
+{
+    auto& gameplay = m_impl->projection.gameplay;
+    if (gameplay.auto_advance_active == auto_active && gameplay.skip_active == skip_active &&
+        gameplay.current_line_seen == seen)
+        return;
+    gameplay.auto_advance_active = auto_active;
+    gameplay.skip_active = skip_active;
+    gameplay.current_line_seen = seen;
+    for (auto& record : m_impl->handles)
+        record.handle.DirtyVariable("gameplay");
+}
+
+void RuntimeUiDataModel::set_profile(const std::optional<RuntimeUiProfileValues>& values)
+{
+    using Value = core::PersistableValue;
+    m_impl->seen_content = values ? values->seen_content : std::set<core::SeenContentId>{};
+    auto& dialogue = m_impl->projection.gameplay.dialogue;
+    const auto update_seen = [&](DialogueWindowEntryProjection& entry) {
+        entry.seen = entry.seen_identity && m_impl->seen_content.contains(*entry.seen_identity);
+    };
+    for (auto& entry : dialogue.window_entries)
+        update_seen(entry);
+    update_seen(dialogue.previous_line);
+    const auto update_choice_seen = [&](std::vector<ChoiceProjection>& choices) {
+        for (auto& choice : choices)
+            choice.seen =
+                choice.seen_identity && m_impl->seen_content.contains(*choice.seen_identity);
+    };
+    update_choice_seen(dialogue.choices);
+    update_choice_seen(m_impl->projection.gameplay.scene.choices);
+    Value::Object properties;
+    Value::Object unlocked;
+    Value::Array unlocks;
+    const auto kind_name = [](core::UnlockKind kind) -> std::string {
+        switch (kind) {
+        case core::UnlockKind::Cg:
+            return "cg";
+        case core::UnlockKind::Music:
+            return "music";
+        case core::UnlockKind::Ending:
+            return "ending";
+        case core::UnlockKind::Achievement:
+            return "achievement";
+        case core::UnlockKind::Custom:
+            return "custom";
+        }
+        return {};
+    };
+    if (values) {
+        for (const auto& [id, value] : values->properties)
+            properties.emplace_back(id.text(), value);
+        for (const auto& entry : values->unlocks) {
+            unlocked.emplace_back(entry.id.text(), Value{entry.unlocked});
+            unlocks.emplace_back(Value::Object{
+                {"id", Value{entry.id.text()}},
+                {"kind", Value{kind_name(entry.kind)}},
+                {"title", Value{entry.title}},
+                {"description", Value{entry.description}},
+                {"has_asset", Value{entry.asset.has_value()}},
+                {"asset_id", Value{entry.asset ? entry.asset->text() : std::string{}}},
+                {"unlocked", Value{entry.unlocked}},
+            });
+        }
+    }
+    m_impl->projection.profile = Value{Value::Object{
+        {"available", Value{values.has_value()}},
+        {"properties", Value{std::move(properties)}},
+        {"unlocked", Value{std::move(unlocked)}},
+        {"unlocks", Value{std::move(unlocks)}},
+        {"seen_count", Value{static_cast<std::int64_t>(values ? values->seen_count : 0)}},
+        {"pending_durable_flush", Value{values && values->pending_durable_flush}},
+    }};
+    for (auto& record : m_impl->handles) {
+        record.handle.DirtyVariable("profile");
+        record.handle.DirtyVariable("gameplay");
+    }
 }
 
 void RuntimeUiDataModel::set_gameplay_notification(const std::string& typed_notification,
@@ -1662,6 +2259,10 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     }
     m_impl->licenses_open = opening_licenses;
     out.game_active = view.game_active;
+    out.profiles_allow_multiple = view.profiles_allow_multiple;
+    if (view.profiles_allow_multiple)
+        for (const auto& profile : view.profiles)
+            out.profiles.push_back({profile.id.text(), profile.label, profile.active});
     out.status = view.status;
     out.settings.ui_scale = {view.accessibility.ui_scale.enabled, view.settings.ui_scale(),
                              view.accessibility.ui_scale.minimum,
@@ -1671,6 +2272,46 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
                                view.accessibility.text_scale.minimum,
                                core::RuntimeUserSettings::default_text_scale,
                                view.accessibility.text_scale.maximum};
+    const auto& preferences = view.settings.preferences();
+    const auto& volumes = preferences.volumes;
+    out.settings.volumes = {volumes.master, volumes.music, volumes.ambience, volumes.voice,
+                            volumes.sfx};
+    if (const auto* speed = std::get_if<double>(&preferences.text_reveal_speed))
+        out.settings.text_reveal_speed = *speed;
+    else
+        out.settings.text_reveal_instant = true;
+    out.settings.auto_advance_delay_ms = preferences.auto_advance_delay_ms;
+    out.settings.auto_wait_for_voice = preferences.auto_wait_for_voice;
+    out.settings.skip_unseen = preferences.skip_unseen;
+    out.settings.skip_after_choices = preferences.skip_after_choices;
+    out.settings.touch_gestures_enabled = preferences.touch_gestures_enabled;
+    out.settings.voice_locale = preferences.voice_locale.value_or("");
+    const auto keyboard_name = [](const core::DesktopInputBinding& token) -> std::string {
+        if (const auto* key = std::get_if<core::StageControllerKey>(&token))
+            return std::string(core::stage_controller_key_name(*key));
+        return std::get<core::DesktopWheelBinding>(token) == core::DesktopWheelBinding::Up
+                   ? "wheel_up"
+                   : "wheel_down";
+    };
+    for (const auto& action : view.input_actions) {
+        const auto binding =
+            core::effective_input_binding(view.settings, view.input_actions, action.id);
+        const auto keyboard = [&](std::size_t slot) -> std::string {
+            return slot < binding.keyboard->size() ? keyboard_name((*binding.keyboard)[slot]) : "";
+        };
+        const auto gamepad = [&](std::size_t slot) -> std::string {
+            return slot < binding.gamepad->size()
+                       ? std::string(core::stage_controller_key_name((*binding.gamepad)[slot]))
+                       : "";
+        };
+        out.settings.input_actions.push_back(
+            {action.id, keyboard(0), keyboard(1), gamepad(0), gamepad(1)});
+    }
+    if (view.input_capture) {
+        out.settings.capturing_input = true;
+        out.settings.capture_action = view.input_capture->action;
+        out.settings.capture_gamepad = view.input_capture->gamepad;
+    }
     out.active_locale = view.locale.active_locale;
     out.locale_change_pending = view.locale_change_pending;
     if (view.locale_change_result) {
@@ -1697,6 +2338,14 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
                                .font_family = std::move(font_family),
                                .active = locale.locale == view.locale.active_locale});
     }
+    for (const auto& locale : view.available_voice_locales)
+        out.voice_locales.push_back({.locale = locale.locale,
+                                     .native_name = locale.native_name,
+                                     .display_name = locale.display_name,
+                                     .right_to_left = locale.right_to_left,
+                                     .direction = locale.right_to_left ? "rtl" : "ltr",
+                                     .font_family = {},
+                                     .active = preferences.voice_locale == locale.locale});
     if (view.checkpoint) {
         const auto& checkpoint = *view.checkpoint;
         auto& target = out.checkpoint;
@@ -1726,10 +2375,9 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     for (std::size_t i = 0; i < view.slots.size(); ++i) {
         const auto& slot = view.slots[i];
         SaveSlotProjection target;
-        target.kind = slot.slot.is_autosave() ? "autosave" : "manual";
+        target.kind = std::string(slot.slot.kind_name());
         target.number = slot.slot.number();
-        target.label =
-            slot.slot.is_autosave() ? "Autosave" : "Slot " + std::to_string(slot.slot.number());
+        target.label = slot.slot.display_label();
         target.occupied = slot.occupied;
         target.has_metadata = slot.metadata.has_value();
         target.detail = slot.occupied ? "Occupied" : "Empty";

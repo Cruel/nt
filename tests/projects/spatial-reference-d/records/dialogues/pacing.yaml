@@ -1,0 +1,25 @@
+id: pacing
+label: Pacing
+data:
+  displayName: Pacing
+  entryBlockId: opening
+  blocks:
+    - id: opening
+      type: sequence
+      label: Opening
+      segments:
+        - id: beats
+          type: line
+          text:
+            source:
+              kind: inline
+              text: "[b]Welcome[/b]. [fast]office é Å! [speed *2]Quick,[/speed] [speed 15]slow…[/speed] [pause 750ms lock]Locked. [wait]First stop.[page 600ms]Second page。[page][style=effects]Final page[/style]. [obj=notice]Notice[/obj].[nw]"
+            markup: active-text
+        - id: multilingual
+          type: line
+          text:
+            source:
+              kind: inline
+              text: "[font=ipag]日本語 中文[/font] English العربية 123 עברית. [u]Underline[/u] [s]strike[/s]."
+            markup: active-text
+  completion: {kind: room, id: hall}

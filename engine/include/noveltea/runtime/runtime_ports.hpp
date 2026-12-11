@@ -14,6 +14,7 @@
 
 #include <compare>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -21,14 +22,16 @@
 
 namespace noveltea::core {
 class CompiledProject;
-}
+struct StageProjectionTransaction;
+} // namespace noveltea::core
 
 namespace noveltea::runtime {
 
 class RuntimeWorld;
 
 enum class ProjectHookSemanticKind : std::uint8_t {
-    Room
+    Room,
+    Stage
 };
 
 enum class ProjectHookSelectorKind : std::uint8_t {
@@ -46,7 +49,8 @@ enum class ProjectHookKind : std::uint8_t {
     RoomAfterEnter,
     RoomBeforeLeave,
     RoomAfterLeave,
-    RoomCompose
+    RoomResolve,
+    StageResolve
 };
 
 enum class ProjectHookRegistrationSource : std::uint8_t {
@@ -102,6 +106,7 @@ struct ScriptInvocationRequest {
     RuntimeSourceContext source_context;
     ScriptInvocationResultKind result_kind = ScriptInvocationResultKind::None;
     std::optional<std::string> asset_path;
+    core::TextMarkup text_markup = core::TextMarkup::Plain;
     bool operator==(const ScriptInvocationRequest&) const = default;
 };
 
@@ -121,6 +126,7 @@ struct ProjectHookInvocationRequest {
     std::optional<core::RoomVisitContext> active_room_context;
     std::optional<core::RoomRejectionStage> rejection_stage;
     ScriptInvocationResultKind result_kind = ScriptInvocationResultKind::None;
+    std::optional<core::StageMountSlotId> stage_slot = std::nullopt;
     bool operator==(const ProjectHookInvocationRequest&) const = default;
 };
 
@@ -251,12 +257,14 @@ public:
     resolve_staged_room(const core::CompiledProject& project, const RuntimeWorld& world,
                         const core::SessionState& state, const core::RoomId& room,
                         core::RoomPresentationConditionEvaluator evaluate,
-                        core::RoomPresentationTextResolver resolve_text) const = 0;
+                        core::RoomPresentationTextResolver resolve_text,
+                        core::RoomCompositionCallback* composition = nullptr) const = 0;
     [[nodiscard]] virtual core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>
     project(const core::CompiledProject& project, const RuntimeWorld& world,
             const core::SessionState& state,
             const core::ResolvedRoomPresentation* room_presentation = nullptr,
-            const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr) const = 0;
+            const std::vector<core::SceneStageRoomPresentation>* scene_stages = nullptr,
+            core::StageProjectionTransaction* stages = nullptr) const = 0;
 };
 
 struct PresentationAcceptance {
@@ -267,17 +275,56 @@ struct PresentationAcceptance {
 class PresentationRuntimePort {
 public:
     virtual ~PresentationRuntimePort() = default;
+    [[nodiscard]] virtual core::DropMaskLookup drop_masks(const core::StageSnapshot&) const
+    {
+        return {};
+    }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) = 0;
+    // Skip can have no semantic presentation delta while an admitted DSP ramp is active.
+    virtual void snap_audio_filters() noexcept {}
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId)
+    {
+        return reconcile_snapshot(snapshot);
+    }
+    [[nodiscard]] virtual bool
+    operation_publication_pending(core::PresentationOperationId) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) = 0;
+    // All operations share one candidate publication and must be accepted before
+    // its admission is settled. Live ports override this as a group transaction.
+    [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
+    accept_group(std::span<const core::PresentationOperation> operations)
+    {
+        for (const auto& operation : operations) {
+            auto accepted = accept(operation);
+            if (!accepted || !accepted.value().accepted)
+                return accepted;
+        }
+        return core::Result<PresentationAcceptance, core::Diagnostics>::success({true});
+    }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) = 0;
     [[nodiscard]] virtual const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept = 0;
     [[nodiscard]] virtual bool
     presentation_operation_active(core::PresentationOperationId) const noexcept
+    {
+        return false;
+    }
+    // Marker deliveries are consumed exactly once by the runtime, even if
+    // their finite operation has already completed on the presentation side.
+    [[nodiscard]] virtual bool composition_signal_deliveries_pending() const noexcept
+    {
+        return false;
+    }
+    [[nodiscard]] virtual bool consume_composition_marker(const core::CompositionSignalInput&)
     {
         return false;
     }

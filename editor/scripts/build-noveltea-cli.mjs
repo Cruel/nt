@@ -32,7 +32,7 @@ const preset = windows
     : 'linux-authoring-release';
 const buildRoot = path.join(repositoryRoot, 'build', preset);
 const executableName = windows ? 'noveltea.exe' : 'noveltea';
-const runnerName = windows ? 'noveltea-ui-test-runner.exe' : 'noveltea-ui-test-runner';
+const runnerName = windows ? 'noveltea-engine-worker.exe' : 'noveltea-engine-worker';
 const outputDirectory = path.join(repositoryRoot, 'build', 'cli', platform);
 const outputPath = path.join(outputDirectory, executableName);
 const sourceDirectory = path.join(buildRoot, 'tools', 'editor_tool', 'native-cli');
@@ -96,6 +96,11 @@ run(
     cwd: editorRoot,
   },
 );
+// Fail on source inventory drift before investing in the native build.
+run(process.execPath, [
+  path.join(editorRoot, 'scripts/certify-native-cli-inventory.mjs'),
+  '--source-only',
+]);
 
 const prebuiltShadercRoot = process.env.NOVELTEA_PREBUILT_SHADERC_ROOT;
 if (prebuiltShadercRoot && process.platform !== 'linux')
@@ -149,12 +154,16 @@ if (prebuiltShadercRoot) {
   }
 }
 
-// One native executable, not a ScriptC launcher linked with a C++ FFI archive.
-run(cmake, ['--build', '--preset', preset, '--target', 'noveltea-native-cli']);
+// The private engine worker is linked separately from the headless CLI. On
+// all desktop hosts, stage the runtime shader closure with that exact newly built CLI.
+run(cmake, ['--build', '--preset', preset, '--target', 'noveltea-stage-engine-worker']);
 for (const filename of [executableName, runnerName]) {
   if (!existsSync(path.join(sourceDirectory, filename)))
     throw new Error(`Native CLI build did not produce ${filename}.`);
 }
+// This is a generated installation, not an incremental build directory.
+// Never distribute executables or provenance left behind by an older build.
+await rm(outputDirectory, { recursive: true, force: true });
 await mkdir(outputDirectory, { recursive: true });
 await cp(path.join(sourceDirectory, executableName), outputPath);
 await cp(path.join(sourceDirectory, runnerName), path.join(outputDirectory, runnerName));
@@ -166,7 +175,7 @@ await stagePrivateMediaTools(outputDirectory, { archivePath: process.env.NOVELTE
 
 // Certify from a relocated tree, with no Node modules, source files, or
 // dynamic island available. The packaged path is the same path users execute.
-const relocatedRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-relocation-'));
+const relocatedRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea native relocation '));
 try {
   for (const filename of [executableName, runnerName]) {
     await cp(path.join(outputDirectory, filename), path.join(relocatedRoot, filename));
@@ -177,6 +186,13 @@ try {
     });
   }
   const cli = path.join(relocatedRoot, executableName);
+  run(cmake, [
+    '-DNOVELTEA_VERIFY_ONLY=ON',
+    `-DNOVELTEA_SHADER_VARIANTS=${macos ? 'metal' : 'glsl-330'}`,
+    `-DNOVELTEA_SHADER_OUTPUT_ROOT=${path.join(relocatedRoot, 'assets', 'system')}`,
+    '-P',
+    path.join(repositoryRoot, 'cmake', 'CompileNovelTeaShaders.cmake'),
+  ]);
   run(cli, ['--json', '--version'], { cwd: os.tmpdir() });
   run(cli, ['--json', 'media-tool', 'check'], { cwd: os.tmpdir() });
   const project = path.join(relocatedRoot, 'smoke-project');
@@ -213,10 +229,10 @@ try {
 await writeFile(
   path.join(outputDirectory, 'native-production-build.json'),
   `${JSON.stringify({
-    contract: 'noveltea.native-cli-production-build.v2',
+    contract: 'noveltea.native-cli-production-build.v3',
     runtime: 'direct-cxx',
     executableSha256: sha256(await readFile(outputPath)),
-    uiTestRunnerSha256: sha256(await readFile(path.join(outputDirectory, runnerName))),
+    engineWorkerSha256: sha256(await readFile(path.join(outputDirectory, runnerName))),
   })}\n`,
 );
 console.log(`NovelTea native CLI: ${outputPath}`);

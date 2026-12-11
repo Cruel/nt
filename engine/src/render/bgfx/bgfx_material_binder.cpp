@@ -1,6 +1,7 @@
 #include "render/bgfx/bgfx_material_binder.hpp"
 
 #include "noveltea/render/material_contract.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 
 #include <SDL3/SDL_log.h>
 
@@ -200,6 +201,8 @@ std::array<float, 4> pack_shader_standard_input(ShaderInputSemantic semantic,
     switch (semantic) {
     case ShaderInputSemantic::EngineTime:
         return {inputs.time_seconds, 0.0f, 0.0f, 0.0f};
+    case ShaderInputSemantic::EngineTransitionProgress:
+        return {std::clamp(inputs.transition_progress, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f};
     case ShaderInputSemantic::EnginePaintDimensions: {
         Vec2 dimensions = inputs.paint_dimensions;
         if ((dimensions.x <= 0.0f || dimensions.y <= 0.0f) && quad_command != nullptr) {
@@ -283,21 +286,35 @@ bgfx::UniformHandle BgfxMaterialBinder::sampler_handle(std::string_view name)
 
 bgfx::TextureHandle
 BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureSampler sampler,
-                                       std::vector<ShaderProgramDiagnostic>* diagnostics)
+                                       std::vector<ShaderProgramDiagnostic>* diagnostics,
+                                       PreparedMaterialBindings* prepared,
+                                       const StageTextMaterialResources::Binding* retained)
 {
+    const bgfx::TextureHandle fallback =
+        prepared ? bgfx::TextureHandle{UINT16_MAX} : m_fallback_texture;
     if (!starts_with(source, "project:/") && !starts_with(source, "system:/")) {
         add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::MissingCompiledVariant, {},
                        "unsupported material texture source '" + std::string(source) + "'");
-        return m_fallback_texture;
+        return fallback;
     }
 
     const assets::TextureAssetRequest request{.path = std::string(source), .sampler = sampler};
-    const auto* lease = m_assets.leased_texture_on_owner(request, m_asset_lookup_scope);
+    const assets::AssetLease<assets::TextureAsset>* lease = nullptr;
+    if (retained) {
+        const auto identity = assets::make_texture_cache_key(request, {}).stable_identity;
+        const auto found = std::ranges::find_if(retained->textures, [&](const auto& candidate) {
+            return candidate.cache_key().stable_identity == identity;
+        });
+        if (found != retained->textures.end())
+            lease = &*found;
+    } else {
+        lease = m_assets.leased_texture_on_owner(request, m_asset_lookup_scope);
+    }
     if (lease == nullptr) {
         add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::MissingCompiledVariant, {},
                        "mandatory material texture lease is not resident for '" +
                            std::string(source) + "'");
-        return m_fallback_texture;
+        return fallback;
     }
     lease->mark_used_on_owner();
 
@@ -306,8 +323,10 @@ BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureS
         add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::MissingCompiledVariant, {},
                        "resident material texture lease contains an invalid handle for '" +
                            std::string(source) + "'");
-        return m_fallback_texture;
+        return fallback;
     }
+    if (prepared)
+        prepared->texture_leases.push_back(*lease);
     return handle;
 }
 
@@ -328,13 +347,94 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     const ShaderProgramResolution& resolution, bgfx::ProgramHandle program,
     const BgfxMaterialBindInputs& inputs, std::vector<ShaderProgramDiagnostic>* diagnostics)
 {
+    PreparedMaterialBindings transition_bindings;
+    const bool transition = inputs.role == ShaderRole::Transition;
+    auto* prepared = inputs.prepared;
+    if (transition && !prepared)
+        prepared = &transition_bindings;
+    if (transition) {
+        const auto reject = [&](std::string message) {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role), std::move(message));
+            return BgfxMaterialBindResult{};
+        };
+        std::array<bool, 256> used_stages{};
+        bool source = false;
+        bool target = false;
+        for (const auto& sampler : resolution.samplers) {
+            if (used_stages[sampler.stage])
+                return reject("duplicate transition sampler stage");
+            used_stages[sampler.stage] = true;
+            if (sampler.name == "s_source" && sampler.stage == 0 &&
+                sampler.binding == ShaderSamplerSemantic::EngineTransitionSource)
+                source = true;
+            else if (sampler.name == "s_target" && sampler.stage == 1 &&
+                     sampler.binding == ShaderSamplerSemantic::EngineTransitionTarget)
+                target = true;
+            else if (sampler.stage < 2 || sampler.binding || sampler.name == "s_source" ||
+                     sampler.name == "s_target")
+                return reject("invalid transition sampler '" + sampler.name + "'");
+        }
+        if (!source || !target)
+            return reject("transition requires s_source at stage 0 and s_target at stage 1");
+        if (inputs.surface_samplers.size() != 2 ||
+            std::ranges::count_if(inputs.surface_samplers,
+                                  [](const auto& sampler) { return sampler.name == "s_source"; }) !=
+                1 ||
+            std::ranges::count_if(inputs.surface_samplers,
+                                  [](const auto& sampler) { return sampler.name == "s_target"; }) !=
+                1 ||
+            !inputs.occurrence_texture_overrides.empty() ||
+            !inputs.occurrence_uniform_overrides.empty() ||
+            (inputs.quad_command && (!inputs.quad_command->material_texture_overrides.empty() ||
+                                     !inputs.quad_command->material_uniform_overrides.empty())))
+            return reject("transition bindings must come from the transition pass and Material");
+        const auto progress = std::ranges::find_if(resolution.uniforms, [](const auto& uniform) {
+            return uniform.name == "u_progress" && uniform.type == ShaderUniformType::Float &&
+                   uniform.binding == ShaderInputSemantic::EngineTransitionProgress;
+        });
+        if (progress == resolution.uniforms.end() ||
+            find_uniform_assignment(material, "u_progress"))
+            return reject("transition requires renderer-owned float u_progress");
+    }
+    const auto bind_uniform = [&](std::string_view name, const std::array<float, 4>& value) {
+        const auto handle = uniform_handle(name);
+        if (!bgfx::isValid(handle))
+            return false;
+        if (prepared)
+            prepared->uniforms.push_back({handle, value});
+        else
+            bgfx::setUniform(handle, value.data());
+        return true;
+    };
+    const auto bind_texture = [&](std::uint8_t stage, std::string_view name,
+                                  bgfx::TextureHandle texture, std::uint32_t flags) {
+        const auto handle = sampler_handle(name);
+        if (!bgfx::isValid(handle) || !bgfx::isValid(texture))
+            return false;
+        if (prepared)
+            prepared->samplers.push_back({stage, handle, texture, flags});
+        else
+            bgfx::setTexture(stage, handle, texture, flags);
+        return true;
+    };
+    if (inputs.role == ShaderRole::ActiveText) {
+        constexpr std::array<std::string_view, 4> names = {
+            "u_textStyleOutline", "u_textStyleShadow", "u_textStyleGlow", "u_textStyleParams"};
+        for (size_t i = 0; i < names.size(); ++i)
+            if (!bind_uniform(names[i], inputs.text_style_uniforms[i]))
+                return {};
+    }
     for (const auto& uniform : resolution.uniforms) {
         const MaterialUniformAssignment* assignment =
             find_uniform_assignment(material, uniform.name);
         if (uniform.binding) {
+            if (transition && assignment)
+                return {};
             const auto value = pack_shader_standard_input(*uniform.binding, inputs.standard_inputs,
                                                           inputs.quad_command);
-            bgfx::setUniform(uniform_handle(uniform.name), value.data());
+            if (!bind_uniform(uniform.name, value))
+                return {};
             continue;
         }
         const MaterialUniformOverride* occurrence_override = nullptr;
@@ -356,12 +456,44 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 ? &occurrence_override->value
                 : (assignment != nullptr ? &assignment->value : &uniform.default_value);
         const auto packed = pack_material_uniform(*value);
-        if (!packed.supported)
+        if (!packed.supported) {
+            if (prepared)
+                return {};
             continue;
-        bgfx::setUniform(uniform_handle(uniform.name), packed.value.data());
+        }
+        if (!bind_uniform(uniform.name, packed.value))
+            return {};
     }
 
     for (const auto& sampler : resolution.samplers) {
+        const auto surface = std::ranges::find_if(
+            inputs.surface_samplers, [&](const auto& entry) { return entry.name == sampler.name; });
+        if (surface != inputs.surface_samplers.end()) {
+            const auto* slot = find_contract_sampler(inputs.role, sampler.name);
+            const bool transition_surface = transition && slot &&
+                                            slot->source_ownership == "renderer" &&
+                                            (slot->semantic == "engine.transition_source" ||
+                                             slot->semantic == "engine.transition_target");
+            const auto* assignment = find_texture_assignment(material, sampler.name);
+            if (!bgfx::isValid(surface->texture) ||
+                (transition &&
+                 (!transition_surface ||
+                  (assignment && (!assignment->source.empty() ||
+                                  assignment->filtering != MaterialTextureSampler::ClampLinear ||
+                                  assignment->inherit_filter)))) ||
+                (slot && slot->source_ownership == "renderer" &&
+                 slot->semantic != engine_postprocess_source_semantic &&
+                 slot->semantic != engine_draw_texture_semantic && !transition_surface)) {
+                add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                               material_context(material_id, inputs.role),
+                               "invalid render surface binding for sampler '" + sampler.name + "'");
+                return {};
+            }
+            if (!bind_texture(slot ? slot->stage : sampler.stage, sampler.name, surface->texture,
+                              bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                return {};
+            continue;
+        }
         if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             slot != nullptr && slot->semantic == engine_draw_texture_semantic) {
             const auto* assignment = find_texture_assignment(material, sampler.name);
@@ -373,8 +505,9 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                "renderer-owned draw texture is unavailable");
                 return {};
             }
-            bgfx::setTexture(slot->stage, sampler_handle(sampler.name), draw.texture,
-                             bgfx_sampler_flags(draw.sampler));
+            if (!bind_texture(slot->stage, sampler.name, draw.texture,
+                              bgfx_sampler_flags(draw.sampler)))
+                return {};
             continue;
         }
         if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
@@ -385,9 +518,18 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                "renderer-owned postprocess source is unavailable");
                 return {};
             }
-            bgfx::setTexture(slot->stage, sampler_handle(sampler.name), inputs.postprocess_source,
-                             bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+            if (!bind_texture(slot->stage, sampler.name, inputs.postprocess_source,
+                              bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                return {};
             continue;
+        }
+        if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
+            slot != nullptr && inputs.role == ShaderRole::Transition &&
+            slot->source_ownership == "renderer") {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role),
+                           "missing transition render surface '" + sampler.name + "'");
+            return {};
         }
         if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             slot != nullptr && slot->source_ownership == "renderer" &&
@@ -405,9 +547,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                "hotspot image binding is not resident");
                 return {};
             }
-            bgfx::setTexture(
-                slot->stage, sampler_handle(sampler.name), inputs.hotspot_image,
-                bgfx_sampler_flags(clamp_with_source_filter(inputs.hotspot_image_sampler)));
+            if (!bind_texture(
+                    slot->stage, sampler.name, inputs.hotspot_image,
+                    bgfx_sampler_flags(clamp_with_source_filter(inputs.hotspot_image_sampler))))
+                return {};
             continue;
         }
         if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
@@ -426,8 +569,9 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                "hotspot mask binding is not resident");
                 return {};
             }
-            bgfx::setTexture(slot->stage, sampler_handle(sampler.name), inputs.hotspot_mask,
-                             bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+            if (!bind_texture(slot->stage, sampler.name, inputs.hotspot_mask,
+                              bgfx_sampler_flags(MaterialTextureSampler::ClampNearest)))
+                return {};
             continue;
         }
         if (const auto* slot = find_contract_sampler(inputs.role, sampler.name);
@@ -446,12 +590,18 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                "glyph atlas binding is unavailable");
                 return {};
             }
-            bgfx::setTexture(slot->stage, sampler_handle(sampler.name), inputs.glyph_atlas,
-                             bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+            if (!bind_texture(slot->stage, sampler.name, inputs.glyph_atlas,
+                              bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                return {};
             continue;
         }
 
         const MaterialTextureOverride* occurrence_texture_override = nullptr;
+        const auto explicit_override =
+            std::ranges::find_if(inputs.occurrence_texture_overrides,
+                                 [&](const auto& value) { return value.name == sampler.name; });
+        if (explicit_override != inputs.occurrence_texture_overrides.end())
+            occurrence_texture_override = &*explicit_override;
         if (inputs.quad_command != nullptr) {
             const auto found = std::find_if(
                 inputs.quad_command->material_texture_overrides.begin(),
@@ -465,29 +615,44 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::MissingCompiledVariant,
                            material_context(material_id, inputs.role),
                            "material sampler '" + sampler.name + "' has no texture source");
+            if (prepared)
+                return {};
             if (bgfx::isValid(m_fallback_texture)) {
-                bgfx::setTexture(sampler.stage, sampler_handle(sampler.name), m_fallback_texture,
-                                 bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+                if (!bind_texture(sampler.stage, sampler.name, m_fallback_texture,
+                                  bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                    return {};
             }
             continue;
         }
         const auto source = occurrence_texture_override != nullptr
                                 ? std::string_view{occurrence_texture_override->source}
                                 : std::string_view{assignment->source};
-        const MaterialTextureSampler filtering =
-            assignment != nullptr ? assignment->filtering : MaterialTextureSampler::ClampLinear;
-        const auto texture = texture_for_source(source, filtering, diagnostics);
+        const auto declared_sampler =
+            assignment ? assignment->filtering : MaterialTextureSampler::ClampLinear;
+        const auto resident_sampler =
+            occurrence_texture_override && occurrence_texture_override->sampler
+                ? *occurrence_texture_override->sampler
+                : declared_sampler;
+        const auto filtering = resolve_draw_texture_sampler(
+            declared_sampler, assignment && assignment->inherit_filter, resident_sampler);
+        const auto texture = texture_for_source(source, resident_sampler, diagnostics, prepared,
+                                                inputs.retained_text_binding);
         if (!bgfx::isValid(texture)) {
+            if (prepared)
+                return {};
             if (bgfx::isValid(m_fallback_texture)) {
-                bgfx::setTexture(sampler.stage, sampler_handle(sampler.name), m_fallback_texture,
-                                 bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+                if (!bind_texture(sampler.stage, sampler.name, m_fallback_texture,
+                                  bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                    return {};
             }
             continue;
         }
-        bgfx::setTexture(sampler.stage, sampler_handle(sampler.name), texture,
-                         bgfx_sampler_flags(filtering));
+        if (!bind_texture(sampler.stage, sampler.name, texture, bgfx_sampler_flags(filtering)))
+            return {};
     }
 
+    if (transition && !inputs.prepared)
+        transition_bindings.bind();
     return BgfxMaterialBindResult{.program = program, .ok = true};
 }
 
@@ -553,8 +718,53 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_material(
         return {};
     }
 
+    if (inputs.prepared) {
+        inputs.prepared->material_lease = *material_lease;
+        inputs.prepared->program_lease = *program_lease;
+    }
     return bind_resolved_material(material_id, *material, *resolved.program, program, inputs,
                                   diagnostics);
+}
+
+BgfxMaterialBindResult BgfxMaterialBinder::bind_stage_text_material(
+    const ShaderMaterialProject* project, const MaterialId& material_id,
+    const BgfxMaterialBindInputs& inputs, StageTextMaterialResources& resources,
+    std::vector<ShaderProgramDiagnostic>* diagnostics)
+{
+    if (!inputs.prepared || inputs.role != ShaderRole::ActiveText)
+        return {};
+    const auto key =
+        std::pair{material_id.string(),
+                  std::vector<MaterialTextureOverride>(inputs.occurrence_texture_overrides.begin(),
+                                                       inputs.occurrence_texture_overrides.end())};
+    if (const auto found = resources.bindings.find(key); found != resources.bindings.end()) {
+        const auto& binding = found->second;
+        binding.material.mark_used_on_owner();
+        binding.program.mark_used_on_owner();
+        const auto* material = binding.material->definition;
+        const bgfx::ProgramHandle program{binding.program->handle};
+        if (!material || !bgfx::isValid(program))
+            return {};
+        auto retained_inputs = inputs;
+        retained_inputs.retained_text_binding = &binding;
+        inputs.prepared->material_lease = binding.material;
+        inputs.prepared->program_lease = binding.program;
+        return bind_resolved_material(material_id, *material, binding.resolution, program,
+                                      retained_inputs, diagnostics);
+    }
+    if (!project)
+        return {};
+    const auto resolved =
+        resolve_material_shader_program(*project, material_id, m_programs.active_variant());
+    if (!resolved.program)
+        return {};
+    const auto bound = bind_material(*project, material_id, inputs, diagnostics);
+    if (bound.ok && inputs.prepared->material_lease && inputs.prepared->program_lease)
+        resources.bindings.emplace(key, StageTextMaterialResources::Binding{
+                                            *resolved.program, *inputs.prepared->material_lease,
+                                            *inputs.prepared->program_lease,
+                                            inputs.prepared->texture_leases});
+    return bound;
 }
 
 BgfxMaterialBindResult

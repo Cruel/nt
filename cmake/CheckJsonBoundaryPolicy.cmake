@@ -28,6 +28,7 @@ list(APPEND approved_header_paths
     "engine/src/core/compiled_project_wire.hpp"
     "engine/src/core/json_decoder.hpp"
     "engine/src/core/motion_policy_codec.hpp"
+    "engine/src/core/audio_filter_codec.hpp"
     "engine/src/core/save_state_codec/internal.hpp")
 # Exact host-only CLI protocol boundaries. Their JSON values terminate in
 # native_cli.cpp command transport or the external ComfyUI HTTP protocol;
@@ -43,7 +44,16 @@ list(APPEND approved_header_paths
     "tools/editor_tool/native_cli_narrative_report.hpp"
     "tools/editor_tool/native_cli_platform.hpp"
     "tools/editor_tool/native_cli_platform_stage.hpp"
+    # Private same-build render request/response IPC; host CLI only.
+    "tools/editor_tool/native_cli_render_protocol.hpp"
+    "tools/editor_tool/engine_worker_render.hpp"
     "tools/editor_tool/native_cli_test_catalog.hpp"
+    # Host CLI command result transport and exact validation-result reuse.
+    # These declarations are private to the host tooling targets; they do not
+    # introduce JSON into the shipped engine or gameplay model.
+    "tools/editor_tool/tooling_daemon_broker.hpp"
+    "tools/editor_tool/tooling_native.hpp"
+    "tools/editor_tool/tooling_validation_result_reuse.hpp"
     # validate --working decodes the editor's external publication manifest and
     # recovery checkpoint into a disposable CLI-only validation view. This is
     # a host-only JSON input boundary, never a player/runtime dependency.
@@ -57,6 +67,8 @@ set(approved_source_paths
     "apps/benchmark/benchmark_report.cpp"
     "apps/benchmark/benchmark_report_tests.cpp"
     "apps/editor_preview/editor_preview_app.cpp"
+    # The viewport edit bridge exchanges JSON with the editor's JS host.
+    "apps/editor_preview/viewport_edit_bridge.cpp"
     "engine/src/assets/resource_aliases.cpp"
     "engine/src/core/compiled_package_codec.cpp"
     "engine/src/core/data_asset_codec.cpp"
@@ -68,11 +80,14 @@ set(approved_source_paths
     "engine/src/core/compiled_project_codec/project_fields.cpp"
     "engine/src/core/compiled_project_codec/scene_decoder.cpp"
     "engine/src/core/compiled_project_codec/shared_values.cpp"
+    "engine/src/core/compiled_project_codec/spatial_decoder.cpp"
+    "engine/src/core/compiled_project_codec/typography_decoder.cpp"
     "engine/src/core/editor_asset_profiler_json.cpp"
     "engine/src/core/editor_protocol.cpp"
     "engine/src/core/editor_runtime_protocol.cpp"
     "engine/src/core/package_export.cpp"
     "engine/src/core/player_bootstrap.cpp"
+    "engine/src/core/player_profile_codec.cpp"
     "engine/src/core/rich_text_codec.cpp"
     "engine/src/core/runtime_user_settings_codec.cpp"
     "engine/src/core/save_state_codec.cpp"
@@ -86,6 +101,7 @@ set(approved_source_paths
     "engine/src/runtime_preview_controller.cpp"
     "tools/benchmark/main.cpp"
     "tools/editor_tool/native_cli.cpp"
+    "tools/editor_tool/native_cli_render.cpp"
     # Host-only external process, CLI command and HTTP JSON protocol adapters.
     "tools/editor_tool/native_cli_daemon.cpp"
     "tools/editor_tool/native_cli_agent.cpp"
@@ -112,7 +128,8 @@ set(approved_source_paths
     "tools/editor_tool/tooling_native.cpp"
     "tools/editor_tool/tooling_native_dispatch.cpp"
     "tools/editor_tool/tooling_runtime_cache.cpp"
-    "tools/editor_tool/tooling_ui_test_runner.cpp"
+    "tools/editor_tool/tooling_engine_worker.cpp"
+    "tools/editor_tool/engine_worker_render.cpp"
     "tools/project_authoring/contracts.cpp"
     "tools/project_authoring/yaml_codec.cpp"
     "tools/project_authoring/yaml_certify.cpp")

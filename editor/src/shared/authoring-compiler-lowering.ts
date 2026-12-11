@@ -1,6 +1,9 @@
 import { lowerDialogueAndInteractionPrograms } from './authoring-compiler-dialogue-interaction-lowering';
 import { lowerSceneAndRoomPrograms } from './authoring-compiler-scene-room-lowering';
-import { lowerSharedAuthoringProject } from './authoring-compiler-shared-lowering';
+import {
+  lowerSharedAuthoringProject,
+  lowerSpatialAuthoringProject,
+} from './authoring-compiler-shared-lowering';
 import { lowerManagedLuaLocalization } from './authoring-lua-localization-lowering';
 import { withPackageMessageIds } from './authoring-message-lowering';
 import { compileFlowPredictionIndex } from './flow-prediction-index-compiler';
@@ -270,7 +273,12 @@ function lowerAuthoringProject(project: AuthoringProject): LoweringResult {
             makeDiagnostic(diagnostic.code, 'error', diagnostic.path, diagnostic.message),
           ),
         );
-        if (remainingPrograms.draft) return { diagnostics, project: remainingPrograms.draft };
+        if (remainingPrograms.draft) {
+          // Spatial Text sources must share the post-managed-Lua Message ID
+          // table used by the emitted localization catalogs.
+          Object.assign(remainingPrograms.draft, lowerSpatialAuthoringProject(loweringProject));
+          return { diagnostics, project: remainingPrograms.draft };
+        }
       }
     }
     return { diagnostics };
@@ -322,6 +330,7 @@ export function preflightAdmittedAuthoringProject(
 /** Validated compiler output for consumers that finalize the value before serializing it. */
 export function compileAuthoringProjectValue(
   project: AuthoringProject,
+  sourceRevisions?: Readonly<Record<string, string>>,
 ): CompileValueResult<CompiledProjectWire> {
   const context: CompilerContext = { diagnostics: [], stages: [] };
 
@@ -381,7 +390,25 @@ export function compileAuthoringProjectValue(
   // Lowerers sort definition/resource tables by stable ID and preserve every
   // semantically ordered authored array. Assembly binds the complete value to the
   // compiler-produced persistent Save Contract before publication.
-  lowered.project.saveContract = computeCompiledProjectSaveContract(lowered.project);
+  try {
+    lowered.project.saveContract = computeCompiledProjectSaveContract(
+      lowered.project,
+      sourceRevisions,
+    );
+  } catch (error) {
+    context.diagnostics.push(
+      makeDiagnostic(
+        'COMPILER_DROP_MASK_SOURCE_UNPINNED',
+        'error',
+        '/resources/assets',
+        error instanceof Error ? error.message : String(error),
+        'compiled-project',
+      ),
+    );
+    addStage(context, 'assemble', 'failed');
+    addSkippedStages(context, ['validate-wire', 'serialize']);
+    return finish(context);
+  }
   addStage(context, 'assemble', 'completed');
   const validated = compiledProjectWireSchema.safeParse(lowered.project);
   if (!validated.success) {

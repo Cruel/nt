@@ -1,0 +1,1143 @@
+#pragma once
+
+#include "noveltea/core/save_state.hpp"
+#include "noveltea/core/composition_contract.hpp"
+#include "noveltea/core/input_region_mask.hpp"
+#include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/reactive_driver.hpp"
+#include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_node_key.hpp"
+
+#include <array>
+#include <functional>
+#include <map>
+#include <set>
+#include <span>
+
+namespace noveltea::core {
+
+using InputRegionId = StrongId<struct InputRegionIdTag>;
+using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
+using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
+
+enum class StageSpace {
+    Canvas2D,
+    World3D
+};
+
+enum class StageContinuity {
+    RoomLocal,
+    Continuous
+};
+
+struct AuthoredStageNodeId {
+    std::variant<StageId, CompositionId> record;
+    StageNodePath path;
+    auto operator<=>(const AuthoredStageNodeId&) const = default;
+};
+
+struct CanvasPlacement {
+    PresentationPlane plane = PresentationPlane::WorldContent;
+    std::int32_t painter_order = 0;
+    float zpos = 0;
+    bool zzoom = true;
+    bool operator==(const CanvasPlacement&) const = default;
+};
+
+// Timed Sprite samples are a feature contract, not a Character or Room
+// realization family. Legacy pose/gesture clips lower into these tracks.
+struct SpriteTrackFrame {
+    std::uint64_t duration_ms;
+    Rect bounds;
+    bool visible;
+    bool replace_source;
+    bool replace_material;
+    std::optional<compiled::Visual> source;
+    std::optional<compiled::MaterialApplication> material;
+    bool operator==(const SpriteTrackFrame&) const = default;
+};
+struct SpriteTrack {
+    std::string id;
+    LayoutClockDomain clock;
+    std::vector<SpriteTrackFrame> frames;
+    bool operator==(const SpriteTrack&) const = default;
+};
+struct SpriteAutomaticTrack {
+    std::string track;
+    std::uint64_t lead_in_ms;
+    bool operator==(const SpriteAutomaticTrack&) const = default;
+};
+
+struct Visual {
+    std::optional<compiled::Visual> source;
+    std::optional<compiled::MaterialApplication> material;
+    bool transparent = true;
+    std::optional<Color> color;
+    Rect bounds{0, 0, 1, 1};
+    Rect source_uv{0, 0, 1, 1};
+    // Evaluated applications carry the clock of each standard facet. Scroll
+    // is a Sprite feature, independent of the authoring record that produced it.
+    std::map<std::string, MaterialClockPolicy> material_clocks = {};
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    Vec2 scroll_per_second = {};
+    std::vector<SpriteTrack> tracks = {};
+    std::optional<SpriteAutomaticTrack> automatic_track = std::nullopt;
+    bool base_visible = true;
+    bool operator==(const Visual&) const = default;
+};
+
+struct CanvasRasterFit {
+    Rect bounds;
+    Rect source_uv;
+};
+
+// Shared by legacy Canvas lowering and the transitional 2D renderer.
+[[nodiscard]] CanvasRasterFit fit_canvas_raster(Size viewport, Size texture,
+                                                compiled::BackgroundFit fit) noexcept;
+[[nodiscard]] compiled::CameraView
+resolve_canvas_camera_view(const compiled::WorldPresentationSpace& space,
+                           compiled::CameraView view) noexcept;
+
+struct Mesh {
+    MeshPrimitive primitive;
+    std::optional<AssetId> texture = std::nullopt;
+    std::optional<compiled::MaterialApplication> material = std::nullopt;
+    bool transparent = false;
+    Vec3 size{1, 1, 1};
+    bool operator==(const Mesh&) const = default;
+};
+
+struct Camera {
+    CameraProjection projection;
+    // A Canvas lens may constrain its view to a world rectangle. A missing
+    // constraint means overscan, including for explicitly authored Stages.
+    std::optional<compiled::WorldPresentationRect> canvas_containment = std::nullopt;
+    bool operator==(const Camera&) const = default;
+};
+
+struct InputRegion {
+    InputRegionId id;
+    std::variant<Rect, InputBox> shape;
+    std::optional<AssetId> alpha_mask = std::nullopt;
+    float alpha_threshold = 0.5f;
+    // Animated and video-backed Regions sample their owning Visual, not a fixed image.
+    bool sample_visual_alpha = false;
+    bool admits_input = true;
+    std::int32_t input_order = 0;
+    // Optional source-image UV remapping (legacy cropped raster hotspots).
+    Rect source_uv{0, 0, 1, 1};
+    bool include_max_x = true;
+    bool include_max_y = true;
+    std::optional<compiled::ResolvedHotspotTarget> target = std::nullopt;
+    std::optional<CompositionSignalEmission> signal = std::nullopt;
+    // Retain the authored "bounds" linkage for disposable editor samples.
+    // An explicitly authored rect remains independent, even if it has the
+    // same initial coordinates.
+    bool canvas_bounds_linked = false;
+    // Passive editor-only Room hotspot identity, including inert drafts.
+    std::optional<HotspotId> room_authoring_hotspot = std::nullopt;
+    // Optional simple polygon in normalized coordinates within the Rect.
+    // Empty means the entire rectangle, preserving existing V1 lowering.
+    std::vector<Vec2> polygon = {};
+    float hit_tolerance_px = 0;
+    // V1 Room/Interactable Hotspots rank input_order only within their owner.
+    bool legacy_owner_order = false;
+    InputMaskMode mask_mode = InputMaskMode::Alpha;
+    std::optional<std::uint8_t> mask_index = std::nullopt;
+    compiled::HotspotHighlight highlight = compiled::NoHotspotHighlight{};
+    // Realized crop in the authored polygon's normalized envelope. Keeping
+    // the original vertices avoids joining disconnected concave components.
+    Rect polygon_uv{0, 0, 1, 1};
+    std::optional<compiled::CursorTarget> cursor = std::nullopt;
+    [[nodiscard]] bool has_highlight() const noexcept
+    {
+        return !std::holds_alternative<compiled::NoHotspotHighlight>(highlight);
+    }
+    [[nodiscard]] std::optional<InputRegionMaskDependency> highlight_mask() const
+    {
+        if (!alpha_mask || sample_visual_alpha || !has_highlight())
+            return std::nullopt;
+        return InputRegionMaskDependency{
+            *alpha_mask,
+            {mask_mode, mask_mode == InputMaskMode::Indexed ? .5f : alpha_threshold, mask_index}};
+    }
+    [[nodiscard]] bool uses_explicit_mask_coverage() const noexcept
+    {
+        return mask_mode != InputMaskMode::Alpha;
+    }
+    bool operator==(const InputRegion&) const = default;
+};
+
+inline constexpr float max_input_region_hit_tolerance_px = 64;
+inline constexpr std::size_t max_input_region_polygon_vertices = 128;
+
+// Triangulate the exact analytic coverage, clipping to the realized crop.
+// Each triangle is in visible-envelope UV coordinates; no tolerance or
+// raster resampling is applied. nullopt denotes invalid geometry.
+[[nodiscard]] std::optional<std::vector<std::array<Vec2, 3>>>
+input_region_highlight_triangles(const InputRegion& region);
+
+// Lower a reusable normalized Interactable region into the owning raster's
+// local coordinates. Semantic eligibility is resolved per live Instance.
+[[nodiscard]] InputRegion
+lower_interactable_input_region(const compiled::InteractableInputRegion& region, Rect owner_bounds,
+                                bool admits_input, StageSpace space = StageSpace::Canvas2D);
+
+struct LayoutSurface {
+    LayoutId layout;
+    RenderSurfaceId surface;
+    std::optional<compiled::MaterialApplication> material;
+    bool operator==(const LayoutSurface&) const = default;
+};
+
+enum class StageTextAlignment {
+    Start,
+    Center,
+    End
+};
+enum class StageTextWrap {
+    None,
+    Word,
+    Character
+};
+
+struct StageText {
+    TextContent content;
+    std::optional<TextStyleId> style = std::nullopt;
+    Rect bounds{0, 0, 1, 1};
+    StageTextAlignment alignment = StageTextAlignment::Start;
+    StageTextWrap wrap = StageTextWrap::Word;
+    double reveal = 1.0;
+    double reveal_feather_glyphs = 1.0;
+    double pixels_per_meter = 100.0;
+    // Presentation-local override for a transient literal. Not authored or serialized.
+    std::optional<MaterialId> transient_material = std::nullopt;
+    bool operator==(const StageText&) const = default;
+};
+
+struct DropRegion {
+    // Local XY envelope; polygon vertices and masks use normalized top-left UVs.
+    Rect bounds{0, 0, 1, 1};
+    std::vector<Vec2> polygon;
+    std::optional<AssetId> mask;
+    bool operator==(const DropRegion&) const = default;
+};
+
+struct DropDepthMask {
+    AssetId image;
+    float min_scale = 1;
+    float max_scale = 1;
+    std::optional<std::array<std::int32_t, 2>> painter_order = std::nullopt;
+    std::optional<std::array<float, 2>> zpos = std::nullopt;
+    bool operator==(const DropDepthMask&) const = default;
+};
+
+struct CanvasDropRegion {
+    DropRegion region;
+    std::optional<DropDepthMask> depth;
+    bool operator==(const CanvasDropRegion&) const = default;
+};
+
+struct WorldDropPlane {
+    DropRegion region;
+    bool operator==(const WorldDropPlane&) const = default;
+};
+
+struct DropSlot {
+    StageNodeAddress anchor;
+    float radius = 0;
+    bool operator==(const DropSlot&) const = default;
+};
+
+struct WorldDropSlots {
+    std::vector<DropSlot> slots;
+    bool operator==(const WorldDropSlots&) const = default;
+};
+
+struct DropSurface {
+    std::variant<CanvasDropRegion, WorldDropPlane, WorldDropSlots> geometry;
+    bool operator==(const DropSurface&) const = default;
+};
+
+inline constexpr std::uint32_t max_stage_transient_nodes = 2048;
+
+enum class StageControllerEscapeBehavior {
+    ShellPause,
+    CancelActivity,
+    ControllerInput
+};
+
+struct StageActivityContract {
+    std::map<std::string, CompositionInputType> inputs = {};
+    std::map<std::string, std::optional<CompositionInputType>> outcomes;
+    bool allow_cancel = false;
+    bool operator==(const StageActivityContract&) const = default;
+};
+
+struct StageControllerDependencies {
+    std::set<AssetId> assets;
+    std::set<MaterialId> materials;
+    std::set<AnimationId> animations;
+    std::set<TextStyleId> text_styles;
+    std::set<CompositionId> compositions;
+    std::set<AssetId> audio;
+    std::set<StageId> stages;
+    bool operator==(const StageControllerDependencies&) const = default;
+};
+
+struct StageControllerAttachment {
+    ScriptId script;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    std::optional<std::uint32_t> fixed_step_ms = std::nullopt;
+    StageControllerEscapeBehavior escape_behavior = StageControllerEscapeBehavior::ShellPause;
+    std::uint32_t max_transient_nodes = 512;
+    std::optional<StageActivityContract> activity_contract = std::nullopt;
+    StageControllerDependencies dependencies = {};
+    // Certified compiler evidence; assets here are specifically Image Assets.
+    StageControllerDependencies inferred_dependencies = {};
+    bool requires_spatial_3d = false;
+    bool operator==(const StageControllerAttachment&) const = default;
+};
+
+using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
+                                     DropSurface, StageControllerAttachment>;
+
+struct DropSurfaceClaim {
+    StageMountSlotId mount;
+    StageNodeAddress node;
+    bool operator==(const DropSurfaceClaim&) const = default;
+};
+
+// Borrowed CPU texels. Region masks use coverage, depth masks use luminance.
+struct DropMaskView {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::span<const std::uint8_t> texels;
+};
+using DropMaskLookup = std::function<std::optional<DropMaskView>(const AssetId&, bool luminance)>;
+using DropAnchorLookup = std::function<std::optional<Mat4>(const StageNodeAddress&)>;
+
+struct SampledDropPlacement {
+    Vec3 position;
+    Quaternion rotation;
+    float scale = 1;
+    std::int32_t painter_order = 0;
+    float zpos = 0;
+    std::optional<Vec3> normal;
+    std::uint64_t random_state = 0;
+};
+
+inline constexpr std::size_t max_drop_attempts = 64;
+
+[[nodiscard]] bool valid_drop_surface(const DropSurface& surface,
+                                      std::optional<StageSpace> space = std::nullopt);
+// The supplied RNG state is never mutated. The caller commits the returned state
+// only together with the successful world move.
+[[nodiscard]] Result<SampledDropPlacement, Diagnostics>
+sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
+                    const CanvasPlacement& canvas, std::uint64_t random_state,
+                    const DropMaskLookup& masks, const DropAnchorLookup& anchors,
+                    std::optional<DropTarget> target = std::nullopt);
+
+// The caller resolving the live instance's condition and target availability
+// may admit input. Validation and dependency traversal use inert regions.
+[[nodiscard]] Mesh lower_interactable_mesh(const compiled::InteractableMesh& mesh);
+[[nodiscard]] InputRegion lower_world_interactable_input_region(
+    const compiled::InteractableInputRegion& region, const compiled::InteractableMesh& mesh,
+    const std::optional<InteractableInstanceId>& instance = std::nullopt, bool eligible = false);
+
+// A highlight must have exactly one aligned raster owner. Share this lookup
+// between validation, dependency traversal and realization.
+[[nodiscard]] std::optional<std::size_t>
+input_region_highlight_owner(const InputRegion& region,
+                             std::span<const StageAttachment> attachments);
+[[nodiscard]] std::optional<compiled::Visual>
+input_region_highlight_source(const StageAttachment& attachment);
+
+struct CanvasGridMesh {
+    std::uint16_t columns = 1;
+    std::uint16_t rows = 1;
+    bool operator==(const CanvasGridMesh&) const = default;
+};
+
+struct StageNodeMotionBinding {
+    std::optional<MotionTrackId> track;
+    bool enabled = true;
+    double playback_rate = 1;
+    bool operator==(const StageNodeMotionBinding&) const = default;
+};
+
+// Focused Room authoring provenance. These IDs identify fields in the Room
+// record, never the synthetic Stage node name or an external Stage record.
+using RoomAuthoringTarget =
+    std::variant<RoomPlacementId, RoomAnchorId, RoomInteractableEntryId, RoomPropId,
+                 RoomCastEntryId, RoomEnvironmentId, RoomOverlayId, HotspotId>;
+
+struct StageNode {
+    StageNodeId id;
+    Transform transform{};
+    CanvasPlacement canvas{};
+    std::vector<StageAttachment> attachments{};
+    std::optional<CompositionId> composition = std::nullopt;
+    std::vector<StageNode> children{};
+    bool visible = true;
+    std::optional<Rect> canvas_bounds = std::nullopt;
+    bool flatten = false;
+    std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
+    std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
+    std::optional<MotionTrack> ambient_motion = std::nullopt;
+    CompositionInputs inputs = {};
+    CompositionBindings bindings = {};
+    std::optional<StageNodeMotionBinding> motion = std::nullopt;
+    std::vector<ReactiveDriver> reactive_drivers = {};
+    // Projection-only authoring hint for Room placements carrying a Layout.
+    // It is never an attachment or a gameplay draw.
+    bool authoring_layout_placeholder = false;
+    std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
+    std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
+    bool anchor = false;
+    struct CanvasLayout {
+        LayoutId layout;
+        bool screen = false;
+        Condition condition;
+        std::int32_t order = 0;
+    };
+    std::optional<CanvasLayout> canvas_layout = std::nullopt;
+};
+
+struct ViewportOutput {
+    // Normalized rectangle relative to the fitted game viewport.
+    Rect bounds{0, 0, 1, 1};
+    bool admits_input = true;
+    bool visible = true;
+    // Derived only for Session overlay mounts, not authored output data.
+    bool miss_pass_through = false;
+    bool operator==(const ViewportOutput&) const = default;
+};
+
+struct StageOutput {
+    StageNodeAddress camera;
+    std::variant<ViewportOutput, RenderSurfaceId> target;
+    bool operator==(const StageOutput&) const = default;
+};
+
+struct StageCastEntry {
+    StageCastEntryId id;
+    StageNodePath node;
+    CharacterId character;
+    Condition condition;
+    bool visible = true;
+    std::optional<CharacterPresentationProfileId> profile_id = std::nullopt;
+    std::optional<CharacterPoseId> pose_id = std::nullopt;
+    std::optional<CharacterExpressionId> expression_id = std::nullopt;
+    std::optional<CharacterAppearanceId> appearance_id = std::nullopt;
+    std::optional<CharacterIdleId> idle_id = std::nullopt;
+};
+
+struct Stage {
+    StageId id;
+    StageSpace space;
+    std::vector<StageNode> nodes;
+    std::vector<StageOutput> outputs;
+    std::vector<MotionTrack> motion_tracks = {};
+    StageContinuity continuity = StageContinuity::RoomLocal;
+    std::vector<StageCastEntry> cast = {};
+};
+
+[[nodiscard]] inline bool valid_dynamic_stage_target(const Stage& stage)
+{
+    return !stage.id.text().starts_with("room:") && !stage.id.text().starts_with("archetype:");
+}
+
+// The primary must belong to the Stage itself, never an instantiated Composition.
+[[nodiscard]] const StageControllerAttachment* find_stage_activity_controller(const Stage& stage);
+
+struct Composition {
+    CompositionId id;
+    std::vector<StageNode> nodes;
+    std::vector<MotionTrack> motion_tracks = {};
+    CompositionContract contract = {};
+};
+
+struct StageMount {
+    StageMountKey key;
+    StageId stage;
+    std::optional<RoomVisitInstanceId> reset = std::nullopt;
+};
+
+struct RoomCompositionSignalBinding {
+    StageNodeAddress instance;
+    std::string signal;
+    std::variant<FeatureId, RoomExitId> target;
+    bool operator==(const RoomCompositionSignalBinding&) const = default;
+};
+
+struct RoomStageSlotOccupant {
+    RoomInteractableEntryId id;
+    InteractableInstanceId interactable;
+    Condition condition;
+    bool visible = true;
+    bool operator==(const RoomStageSlotOccupant&) const = default;
+};
+
+struct RoomStageSlotClaim {
+    StageNodePath node;
+    // Additive bridge to the current Room placement contract; the Stage node
+    // itself supplies the spatial anchor, not the Room's legacy rectangle.
+    RoomPlacementId placement;
+    std::optional<std::string> group = std::nullopt;
+    std::optional<TextContent> label = std::nullopt;
+    std::vector<RoomStageSlotOccupant> occupants = {};
+    bool operator==(const RoomStageSlotClaim&) const = default;
+};
+
+struct RoomStageRegionBinding {
+    StageNodeAddress node;
+    InputRegionId region;
+    compiled::RoomHotspotTarget target;
+    bool operator==(const RoomStageRegionBinding&) const = default;
+};
+
+struct RoomStageMount {
+    StageMountSlotId slot;
+    StageId stage;
+    std::vector<RoomCompositionSignalBinding> signal_bindings = {};
+    // An absent camera represents inherit, not an override of the authored output.
+    std::optional<StageNodeId> camera = std::nullopt;
+    std::vector<RoomStageSlotClaim> slot_claims = {};
+    std::vector<RoomStageRegionBinding> region_bindings = {};
+};
+
+// Derived provenance from the owning Composition contract, not serialized
+// runtime state. Editor tooling uses this to avoid editing through a binding
+// or exposing arbitrary private nodes of a mounted Composition.
+struct CompositionTransformBinding {
+    std::string input;
+    CompositionInputKind kind;
+    bool viewport_handle = false;
+    bool operator==(const CompositionTransformBinding&) const = default;
+};
+
+struct MountedStageNode {
+    StageNodeKey key;
+    AuthoredStageNodeId authored;
+    StageOccurrenceId occurrence;
+    std::optional<StageOccurrenceId> parent;
+    Transform authored_transform;
+    CanvasPlacement canvas;
+    std::vector<StageAttachment> attachments;
+    bool visible = true;
+    std::optional<Rect> canvas_bounds = std::nullopt;
+    bool flatten = false;
+    std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
+    std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
+    std::optional<MotionTrack> ambient_motion = std::nullopt;
+    std::optional<CompositionId> composition = std::nullopt;
+    CompositionInputs composition_inputs = {};
+    std::optional<StageNodeMotionBinding> motion = std::nullopt;
+    std::vector<ReactiveDriver> reactive_drivers = {};
+    bool authoring_layout_placeholder = false;
+    std::map<std::string, CompositionTransformBinding> transform_bindings = {};
+    std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
+    std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
+    bool operator==(const MountedStageNode&) const = default;
+    // Projection-only compensation when a Room resolve changes the inherited Camera's base.
+    Vec3 inherited_camera_offset{};
+    // Presentation-local occurrence: its synthetic address is never a durable target.
+    bool transient = false;
+};
+
+struct MountedStage {
+    StageMountKey key;
+    StageId stage;
+    StageSpace space;
+    std::vector<MountedStageNode> nodes;
+    std::vector<StageOutput> outputs;
+    std::vector<MotionTrack> motion_tracks = {};
+    std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
+    std::optional<RoomVisitInstanceId> reset = std::nullopt;
+    bool operator==(const MountedStage&) const = default;
+};
+
+struct EvaluatedStageNode {
+    StageOccurrenceId occurrence;
+    EvaluatedTransform transform;
+};
+
+struct SpatialHitResult {
+    StageOccurrenceId node;
+    InputRegionId region;
+    Vec3 local_position;
+    Vec3 world_position;
+    std::optional<float> ray_distance; // Present for 3D, absent for canvas.
+    std::optional<Vec2> uv;
+    std::optional<Vec3> surface_normal;
+    bool operator==(const SpatialHitResult&) const = default;
+};
+
+struct StageOutputSnapshot {
+    StageMountKey stage;
+    StageOccurrenceId camera;
+    std::variant<ViewportOutput, RenderSurfaceId> target;
+    bool operator==(const StageOutputSnapshot&) const = default;
+};
+
+// Authoring scopes can address a concrete mounted application through a
+// gameplay owner, Interactable instance, or definition. Resolve these once
+// during lowering; the transition backend never traverses Room families.
+struct StageMaterialSelector {
+    PresentationOwner owner;
+    MaterialParameterTarget occurrence;
+    bool operator==(const StageMaterialSelector&) const = default;
+};
+
+// Gameplay identities attached at the Room lowering boundary. These carry
+// no render state: visibility, transforms, materials and motion live on the
+// mounted node and its attachments.
+struct StageCharacterBinding {
+    ActorPresentationKey actor;
+    CharacterId character;
+    CharacterPresentationProfileId profile;
+    std::optional<compiled::RoomPlacementRef> placement = std::nullopt;
+    bool operator==(const StageCharacterBinding&) const = default;
+};
+struct StageInteractableBinding {
+    InteractableInstanceId interactable;
+    std::optional<compiled::RoomPlacementRef> placement;
+    std::optional<ResolvedRoomInteractableOccurrenceId> occurrence;
+    bool enabled = true;
+    bool operator==(const StageInteractableBinding&) const = default;
+};
+struct StagePropBinding {
+    bool operator==(const StagePropBinding&) const = default;
+};
+using StageSemanticBinding = std::variant<StageCharacterBinding, StageInteractableBinding,
+                                          StagePropBinding, PresentationEnvironmentInstanceId>;
+
+struct StageSnapshot {
+    struct Activity {
+        StageMountKey mount;
+        PresentationSessionId session;
+        FlowFrameId owner;
+        StageActivityFlowBlockerHandle handle;
+        CompositionInputs inputs;
+        bool operator==(const Activity&) const = default;
+    };
+    // Both vectors are in stacking order, bottom to top.
+    std::vector<MountedStage> stages;
+    std::vector<StageOutputSnapshot> outputs;
+    // Only overrides belonging to currently mounted nodes. The authoritative
+    // state remains in SessionState, including dormant Room-owned values.
+    StageDesiredState desired = {};
+    StageMotionState desired_motion = {};
+    std::map<MotionTrackId, MotionTrack> motion_tracks = {};
+    // Semantic authoring instructions resolve to mounted addresses at the
+    // Room lowering boundary. These aliases are never persisted.
+    std::map<StageNodeKey, StageNodeKey> operation_aliases = {};
+    std::map<StageNodeKey, std::vector<StageMaterialSelector>> material_selectors = {};
+    std::map<StageNodeKey, StageSemanticBinding> semantic_bindings = {};
+    std::optional<Activity> activity = {};
+    bool operator==(const StageSnapshot&) const = default;
+};
+
+[[nodiscard]] bool stage_has_visible_viewport(const MountedStage& stage);
+struct RetainedRoomCamera {
+    StageMountKey stage;
+    StageOccurrenceId source_camera;
+    StageOccurrenceId target_camera;
+};
+[[nodiscard]] Result<RetainedRoomCamera, Diagnostics>
+resolve_retained_room_camera(const StageSnapshot& source, const StageSnapshot& target,
+                             const std::optional<StageId>& selected);
+[[nodiscard]] Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track);
+[[nodiscard]] bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node);
+// Conservative logical frustum intersection, without host viewport, raster
+// animation, reactive drivers, or occlusion. Invalid camera geometry fails closed.
+[[nodiscard]] Result<bool, Diagnostics>
+canonical_interactable_visible(const StageSnapshot& snapshot,
+                               const InteractableInstanceId& instance, Size reference);
+[[nodiscard]] const MountedStageNode* mounted_stage_node(const StageSnapshot& stages,
+                                                         const StageNodeKey& key);
+
+// Ephemeral occurrence protects the durable instance address against remounts.
+// Payload values are the effective values at emission, never authoring references.
+struct MountedCompositionSignal {
+    StageNodeKey instance;
+    StageOccurrenceId occurrence;
+    CompositionId composition;
+    std::string signal;
+    CompositionInputs payload;
+    bool operator==(const MountedCompositionSignal&) const = default;
+};
+
+[[nodiscard]] std::optional<MountedCompositionSignal>
+resolve_mounted_composition_signal(const StageSnapshot& snapshot, const StageNodeKey& source,
+                                   const CompositionSignalEmission& emission, bool source_is_mount);
+[[nodiscard]] std::optional<MountedCompositionSignal>
+resolve_stage_region_signal(const StageSnapshot& snapshot, const SpatialHitResult& hit);
+class StageControllerResourceView;
+[[nodiscard]] Result<void, Diagnostics>
+validate_mounted_composition_signal(const StageControllerResourceView& resources,
+                                    const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal);
+[[nodiscard]] Result<void, Diagnostics>
+validate_mounted_composition_signal(const CompiledProject& project, const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal);
+[[nodiscard]] bool matches_composition_signal(const MountedCompositionSignal& signal,
+                                              const PresentationOwner& owner,
+                                              const compiled::CompositionSignalSelector& selector,
+                                              std::string_view name);
+[[nodiscard]] std::optional<compiled::ResolvedHotspotTarget>
+room_composition_signal_target(const CompiledProject& project,
+                               const MountedCompositionSignal& signal,
+                               const CurrentRoomPresentationOwner& current,
+                               const compiled::RoomDefinition* configuration = nullptr);
+
+struct StageSemanticCounts {
+    std::size_t characters = 0;
+    std::size_t interactables = 0;
+    std::size_t props = 0;
+    std::size_t environments = 0;
+};
+[[nodiscard]] StageSemanticCounts stage_semantic_counts(const StageSnapshot* stages);
+
+struct MaterialParameterOperationTarget;
+[[nodiscard]] std::vector<StageNodeKey>
+stage_material_operation_nodes(const StageSnapshot& stages,
+                               const MaterialParameterOperationTarget& target);
+
+// One evaluated Canvas output. Sprite corners are in the target's logical
+// coordinates and retain arbitrary planar affine transforms (including shear).
+// Input uses the same world and view matrices, not reconstructed rectangles.
+struct CanvasSpriteDraw {
+    StageOccurrenceId node;
+    std::size_t attachment_index;
+    Visual visual;
+    std::array<Vec2, 4> corners;
+    CanvasPlacement canvas;
+    Mat4 projected = identity_matrix;
+    // Text participates in the same ordered geometry stream as Visuals. The
+    // neutral Visual carries authored bounds plus prepared effect padding,
+    // never a raster source. Keep culled draws available for editor framing.
+    std::optional<StageText> text = std::nullopt;
+    bool text_culled = false;
+};
+
+struct CanvasInputTarget {
+    StageOccurrenceId node;
+    InputRegion region;
+    Mat4 world;
+    Mat4 view;
+};
+
+struct CanvasStageOutputFrame {
+    StageMountKey stage;
+    StageOccurrenceId camera;
+    Rect viewport;
+    bool admits_input;
+    std::vector<CanvasSpriteDraw> sprites;
+    // Front to back, with region input priority within a single node.
+    std::vector<CanvasInputTarget> regions;
+    float camera_zoom = 1;
+    std::vector<EvaluatedStageNode> evaluated_nodes = {};
+    // Evaluated view, including an optional workspace camera, for tooling.
+    Canvas2D projection = {};
+    Mat4 camera_world = identity_matrix;
+};
+
+struct StageViewOverride {
+    CameraProjection projection;
+    Mat4 world;
+};
+using StageViewOverrides = std::map<StageOccurrenceId, StageViewOverride>;
+
+using CanvasAlphaSampler =
+    std::function<std::optional<float>(StageOccurrenceId, const InputRegion&, Vec2)>;
+
+// Resolved controller writes are disposable, occurrence-local logical samples.
+// Reactive Drivers consume the resulting pose only after logical picking.
+struct StageControllerSample {
+    TransformOverride transform = {};
+    std::optional<bool> visible = std::nullopt;
+    std::map<InputRegionId, bool> region_admission = {};
+    std::optional<double> opacity = std::nullopt;
+    std::optional<double> text_reveal = std::nullopt;
+    std::optional<std::string> text_content = std::nullopt;
+    std::optional<float> camera_zoom = std::nullopt;
+    std::optional<float> camera_fov = std::nullopt;
+    std::map<std::string, compiled::MaterialParameterValue> material_parameters = {};
+    bool operator==(const StageControllerSample&) const = default;
+};
+
+struct StageEvaluationSamples {
+    std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
+    std::map<StageOccurrenceId, TransformOverride> finite = {};
+    std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
+    std::map<StageOccurrenceId, TransformOverride> disposable = {};
+    std::map<StageOccurrenceId, bool> visibility = {};
+    // Prepared logical-pixel envelope, independent of reveal and GPU effects.
+    std::map<StageOccurrenceId, float> text_effect_padding = {};
+    std::map<StageOccurrenceId, StageControllerSample> controllers = {};
+};
+
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageEvaluationSamples& samples);
+
+[[nodiscard]] Result<bool, Diagnostics>
+canonical_interactable_visible(const StageSnapshot& snapshot,
+                               const InteractableInstanceId& instance, Size reference,
+                               const StageEvaluationSamples& logical_samples);
+
+// The target viewport is in logical pixels; a ViewportOutput maps its normalized
+// rectangle into it. A surface output uses the supplied surface extent directly.
+[[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics> evaluate_canvas_output(
+    const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
+    const StageDesiredState& desired, const StageEvaluationSamples& samples,
+    const StageViewOverride* workspace_view = nullptr, bool workspace_viewport = false);
+
+[[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const std::map<StageOccurrenceId, TransformOverride>& finite = {},
+                       const std::map<StageOccurrenceId, TransformOverride>& disposable = {},
+                       const StageViewOverride* workspace_view = nullptr);
+
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_canvas_output(const CanvasStageOutputFrame& output, Vec2 pointer,
+                   const CanvasAlphaSampler& alpha = {});
+
+using WorldPrimitive = std::variant<Rect, InputBox>;
+
+// The renderer and ray picker consume the same evaluated geometry and camera.
+struct WorldDraw {
+    StageOccurrenceId node;
+    std::size_t attachment_index;
+    std::variant<Visual, Mesh, StageText> attachment;
+    Mat4 world;
+    WorldPrimitive shape;
+    bool transparent;
+    std::optional<LayoutSurface> layout_surface = std::nullopt;
+    bool text_culled = false;
+};
+
+struct WorldInputTarget {
+    StageOccurrenceId node;
+    InputRegion region;
+    Mat4 world;
+    std::optional<Rect> panel_bounds = std::nullopt;
+};
+
+struct WorldStageOutputFrame {
+    StageMountKey stage;
+    StageOccurrenceId camera;
+    Rect viewport;
+    bool admits_input;
+    CameraProjection projection;
+    Mat4 camera_world;
+    CameraMatrices matrices;
+    std::vector<WorldDraw> draws;
+    std::vector<WorldInputTarget> regions;
+    std::vector<EvaluatedStageNode> evaluated_nodes = {};
+};
+
+[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageEvaluationSamples& samples,
+                      const StageViewOverride* workspace_view = nullptr);
+
+[[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const std::map<StageOccurrenceId, TransformOverride>& finite = {},
+                      const std::map<StageOccurrenceId, TransformOverride>& disposable = {},
+                      const StageViewOverride* workspace_view = nullptr);
+
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
+                  const CanvasAlphaSampler& alpha = {});
+
+// Headless, controller-neutral evidence. Exhausted candidate budgets are not
+// evidence of impossibility.
+enum class SpatialClickabilityVerdict {
+    Verified,
+    ProvenUnreachable,
+    Inconclusive
+};
+
+struct SpatialClickability {
+    SpatialClickabilityVerdict verdict = SpatialClickabilityVerdict::Inconclusive;
+    std::optional<Vec2> witness;
+    bool provisional = false;
+};
+
+using SpatialClickabilityFrame = std::variant<CanvasStageOutputFrame, WorldStageOutputFrame>;
+
+[[nodiscard]] bool stage_output_miss_passes(const StageSnapshot& snapshot,
+                                            const StageMountKey& stage);
+
+struct StageStackInputOutput {
+    const StageMountKey& stage;
+    Rect viewport;
+    bool admits_input;
+};
+
+struct StageStackHit {
+    std::size_t output_index;
+    SpatialHitResult hit;
+};
+
+// Both the live renderer and neutral evaluation arbitrate the same admitting
+// output stack. Only the source of individual output geometry/raster data differs.
+[[nodiscard]] std::optional<StageStackHit>
+pick_admitting_stage_stack(const StageSnapshot* snapshot, std::size_t output_count, Vec2 pointer,
+                           const std::function<StageStackInputOutput(std::size_t)>& describe,
+                           const std::function<std::optional<SpatialHitResult>(std::size_t)>& pick);
+
+[[nodiscard]] SpatialClickability evaluate_spatial_clickability(
+    const StageSnapshot& snapshot, std::span<const SpatialClickabilityFrame> frames,
+    const compiled::ResolvedHotspotTarget& target, bool controller_dependent = false,
+    std::size_t candidate_budget = 256);
+
+[[nodiscard]] Result<SpatialClickability, Diagnostics>
+canonical_spatial_clickability(const StageSnapshot& snapshot,
+                               const compiled::ResolvedHotspotTarget& target, Size reference,
+                               const StageEvaluationSamples& samples = {});
+
+struct StageDrawItem {
+    CanvasPlacement canvas;
+    float camera_depth = 0; // Positive depth in front of the 3D Camera.
+    bool transparent = false;
+    Billboard billboard = Billboard::None;
+};
+
+// Canvas draws by plane then integer painter order. 3D submits opaque depth-tested
+// draws first, then transparent/billboard draws far to near (stable authored-order ties).
+[[nodiscard]] Result<std::vector<std::size_t>, Diagnostics>
+stage_draw_order(StageSpace space, std::span<const StageDrawItem> items);
+
+// The selection is by output, not by whether any node in that output is hit.
+[[nodiscard]] std::optional<std::size_t> pick_stage_output(const StageSnapshot& snapshot,
+                                                           Vec2 normalized_pointer,
+                                                           LayoutInputMode screen_ui,
+                                                           bool screen_consumed);
+
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_input_region(StageOccurrenceId node, const InputRegion& region, const SpatialRay& ray,
+                  const Mat4& world, std::optional<float> sampled_alpha = std::nullopt);
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_canvas_region(StageOccurrenceId node, const InputRegion& region, Vec2 stage_point,
+                   const Mat4& world, std::optional<float> sampled_alpha = std::nullopt);
+
+struct SpatialPickCandidate {
+    std::optional<SpatialHitResult> hit;
+    float distance;
+    bool opaque_occluder = false;
+    std::int32_t input_order = 0;
+};
+
+// Visible hits sort by input priority, then depth and stable authored order.
+// Opaque geometry may have no input region.
+[[nodiscard]] std::optional<SpatialHitResult>
+pick_world_hit(const std::vector<SpatialPickCandidate>& candidates);
+
+struct RoomSpatialConfiguration {
+    std::vector<RoomStageMount> mounts;
+    std::vector<DropSurfaceClaim> drop_surfaces;
+};
+
+struct SpatialDefinitions {
+    std::map<StageId, Stage> stages;
+    std::map<CompositionId, Composition> compositions;
+    // Missing Room entry means legacy lowering. A present empty list is
+    // explicitly empty and must not synthesize a legacy Canvas.
+    std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
+    std::map<MotionTrackId, MotionTrack> motion_tracks = {};
+    std::map<RoomId, std::vector<DropSurfaceClaim>> room_drop_surfaces = {};
+    std::map<ArchetypeId, RoomSpatialConfiguration> room_archetypes = {};
+    std::vector<compiled::StageMountDeclaration> session_stages = {};
+};
+
+[[nodiscard]] inline bool valid_dynamic_stage_target(const SpatialDefinitions& spatial,
+                                                     const StageId& id)
+{
+    const auto stage = spatial.stages.find(id);
+    return stage != spatial.stages.end() && valid_dynamic_stage_target(stage->second);
+}
+
+[[nodiscard]] const std::vector<RoomStageMount>*
+room_configuration_mounts(const SpatialDefinitions& spatial, const RoomId& room,
+                          const compiled::RoomDefinition* configuration);
+[[nodiscard]] const RoomStageMount*
+find_configured_continuous_mount(const SpatialDefinitions& spatial,
+                                 const std::vector<RoomStageMount>* mounts, const StageId& stage);
+[[nodiscard]] const StageNode* find_mounted_stage_node(const SpatialDefinitions& spatial,
+                                                       const RoomStageMount& mount,
+                                                       const StageNodeAddress& address);
+[[nodiscard]] const std::vector<DropSurfaceClaim>*
+room_configuration_drop_surfaces(const SpatialDefinitions& spatial, const RoomId& room,
+                                 const compiled::RoomDefinition* configuration);
+[[nodiscard]] StageMountKey normalize_configured_room_mount(const SpatialDefinitions& spatial,
+                                                            const PresentationOwner& owner,
+                                                            const RoomStageMount& mount);
+
+// Internal lowering boundary. The public Room decoder does not accept inline Stages yet.
+[[nodiscard]] Result<StageMount, Diagnostics>
+lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentationOwner& owner,
+                        const StageMountSlotId& local, Stage stage);
+
+// Resolve a focused identity against the lowered catalogue, not an authored record alias.
+[[nodiscard]] const Stage* resolve_focused_stage_identity(const SpatialDefinitions& spatial,
+                                                          std::string_view identity);
+
+[[nodiscard]] const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
+                                                               const RoomId& room,
+                                                               const StageId& stage);
+[[nodiscard]] const StageNode* find_stage_slot(const Stage& stage, const StageNodePath& path);
+[[nodiscard]] StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
+                                                       const PresentationOwner& owner,
+                                                       const StageMountSlotId& slot);
+[[nodiscard]] bool valid_continuous_stage_node(const SpatialDefinitions& spatial,
+                                               const StageNodeKey& key);
+
+// Runtime overrides address public Stage mounts, not private Composition descendants.
+[[nodiscard]] const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
+                                                             const RoomId& room,
+                                                             const StageMountSlotId& slot,
+                                                             const StageNodeAddress& address);
+[[nodiscard]] const StageNode* find_composition_mount(const SpatialDefinitions& spatial,
+                                                      const RoomId& room,
+                                                      const StageMountSlotId& slot,
+                                                      const StageNodeAddress& address);
+[[nodiscard]] const StageNode* find_room_stage_node(const SpatialDefinitions& spatial,
+                                                    const RoomId& room,
+                                                    const StageMountSlotId& slot,
+                                                    const StageNodeAddress& address);
+[[nodiscard]] Result<void, Diagnostics>
+validate_composition_mount_inputs(const CompiledProject& project, const RoomId& room,
+                                  const StageMountSlotId& slot, const StageNodeAddress& address,
+                                  const CompositionInputs& overrides);
+
+inline constexpr std::size_t max_expanded_stage_nodes = 65536;
+
+struct StageTransientSubtree {
+    std::vector<MountedStageNode> nodes;
+    std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks;
+};
+
+// Expand and validate against the parent's actual mounted hierarchy before returning any
+// nodes. The caller owns admission, aggregate accounting and publication.
+[[nodiscard]] Result<StageTransientSubtree, Diagnostics>
+prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const MountedStage& stage,
+                                StageOccurrenceId parent, StageNode root, std::size_t node_limit);
+
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std::nullopt);
+[[nodiscard]] Result<void, Diagnostics>
+validate_stage_definition(const SpatialDefinitions& definitions, const Stage& stage);
+[[nodiscard]] Result<void, Diagnostics> validate_composition_definition(
+    const SpatialDefinitions& definitions, const Composition& composition,
+    const CompositionAssetKinds* assets = nullptr, const CompositionInputs& overrides = {});
+using EffectiveStageNodeVisitor = std::function<void(const StageNode&, const CompositionInputs&)>;
+[[nodiscard]] Result<void, Diagnostics>
+visit_effective_stage_nodes(const SpatialDefinitions& definitions, const Stage& stage,
+                            const EffectiveStageNodeVisitor& visitor,
+                            const CompositionAssetKinds* assets = nullptr);
+
+class StageOccurrences {
+public:
+    StageOccurrences() = default;
+    StageOccurrences(const StageOccurrences&) = delete;
+    StageOccurrences& operator=(const StageOccurrences&) = delete;
+    StageOccurrences(StageOccurrences&&) noexcept = default;
+    StageOccurrences& operator=(StageOccurrences&&) noexcept = default;
+
+    // Replaces the complete set of mounted Stages atomically. Retained authored occurrences
+    // keep their handle; a removed occurrence can never regain its old handle.
+    [[nodiscard]] Result<void, Diagnostics>
+    recompose(const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
+              const std::map<StageMountKey, Stage>& resolved = {});
+    // A candidate retains occurrence lineage without modifying the committed registry.
+    [[nodiscard]] Result<StageOccurrences, Diagnostics>
+    prepare(const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
+            const std::map<StageMountKey, Stage>& resolved = {}) const;
+    [[nodiscard]] Result<StageOccurrences, Diagnostics>
+    prepare_with_composition_inputs(const SpatialDefinitions& definitions,
+                                    const std::vector<StageMount>& mounts,
+                                    const std::map<StageMountKey, Stage>& resolved,
+                                    const CompositionDesiredInputs& desired) const;
+    [[nodiscard]] Result<void, Diagnostics>
+    inherit_camera_position(const StageOccurrences& previous, const StageNodeKey& camera,
+                            const StageDesiredState& desired);
+    // Borrowed nodes are invalidated by successful recomposition; retain IDs instead.
+    [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
+    [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
+    [[nodiscard]] const StageSnapshot& snapshot() const { return m_snapshot; }
+    void bind_activity(StageSnapshot::Activity activity);
+    // Preserve mounted occurrence identity while preparing an atomic authored
+    // transform edit. Composition-expanded nodes are never writable here.
+    [[nodiscard]] Result<StageOccurrences, Diagnostics> prepare_direct_transforms(
+        const StageId& stage,
+        const std::vector<std::pair<StageNodeAddress, Transform>>& edits) const;
+    // Returns stale durable keys for active owners; unmounted owners remain dormant.
+    // Validates the complete evaluated candidate before changing its snapshot.
+    [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
+    bind_desired(const StageDesiredState& desired);
+    [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
+    bind_desired_motion(const StageMotionState& desired_motion);
+    void bind_operation_aliases(std::map<StageNodeKey, StageNodeKey> aliases)
+    {
+        m_snapshot.operation_aliases = std::move(aliases);
+    }
+    void
+    bind_material_selectors(std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors)
+    {
+        m_snapshot.material_selectors = std::move(selectors);
+    }
+    void bind_semantic_bindings(std::map<StageNodeKey, StageSemanticBinding> bindings)
+    {
+        m_snapshot.semantic_bindings = std::move(bindings);
+    }
+    [[nodiscard]] bool bind_region_target(const StageNodeKey& key, const InputRegionId& region,
+                                          std::optional<compiled::ResolvedHotspotTarget> target,
+                                          bool admits_input);
+
+private:
+    StageSnapshot m_snapshot;
+    std::map<StageNodeKey, StageOccurrenceId> m_keys;
+    std::map<StageOccurrenceId, std::pair<std::size_t, std::size_t>> m_indices;
+};
+
+struct StageProjectionTransaction {
+    const StageOccurrences& previous;
+    std::optional<StageOccurrences> candidate = std::nullopt;
+    std::vector<StageNodeKey> missing_desired = {};
+    std::vector<StageNodeKey> missing_desired_motion = {};
+};
+
+[[nodiscard]] Result<SavedStageDesiredState, Diagnostics>
+save_stage_desired_state(const StageDesiredState& desired, const SessionState& session,
+                         const SavedFrameMap& frames);
+
+struct RestoredStageDesiredState {
+    StageDesiredState desired;
+    Diagnostics diagnostics;
+};
+
+[[nodiscard]] RestoredStageDesiredState
+restore_stage_desired_state(const SavedStageDesiredState& saved, const StageOccurrences& mounted,
+                            const SessionState& session, const RestoredFrameMap& frames);
+
+using StageTransformSamples = std::map<StageOccurrenceId, TransformOverride>;
+using StageBoundsSamples = std::map<StageOccurrenceId, Rect>;
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageTransformSamples& finite_operations,
+               const StageTransformSamples& disposable);
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
+    const MountedStage& stage, const StageDesiredState& desired,
+    const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable);
+
+} // namespace noveltea::core

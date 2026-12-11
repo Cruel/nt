@@ -1,0 +1,10 @@
+id: texture-style
+label: Texture style
+data:
+  base: {kind: preset, preset: active-text}
+  displayName: Texture style
+  shader:
+    fragment: {kind: project, path: shaders/texture-style.fs.sc}
+  parameters: {}
+  textures:
+    s_pattern: {source: {$ref: {collection: assets, id: red}}, address: clamp, filter: nearest}

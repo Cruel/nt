@@ -6,21 +6,23 @@ traits: []
 localProperties: []
 data:
   displayName: Annex A
-  background:
-    color: "#202a33"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#202a33"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
   description:
     source:
       kind: inline
       text: The annex door originally points here.
     markup: plain
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
   exits:
     - id: return-workshop
       label: Return to workshop

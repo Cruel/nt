@@ -13,6 +13,55 @@ const closure = ['build/linux-debug', 'build/prebuilt-shader-assets',
   'build/prebuilt-shaderc-toolchain', 'editor/dist-electron'];
 const planPath = 'build/linux-debug/ci-native-shards.json';
 
+test('local tiers execute only selected registrations, preserve duplicates and reject missing dependencies', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'nt-local-tiers-'));
+  try {
+    const component = path.join(root, 'noveltea_domain_tests');
+    symlinkSync('/bin/true', component);
+    const metadata = path.join(root, 'CTestTestfile.cmake');
+    const tests = [
+      `add_test("component" "${component}")`,
+      `add_test("component" "${component}")`,
+      'add_test("native_cli_repair_project" "/bin/true")',
+      'add_test("native_cli_public_contract" "/bin/true")',
+      'add_test("native_cli_incremental_validation_coverage" "/bin/true")',
+      'add_test("native_cli_incremental_validation_certification" "/bin/false")',
+      'add_test("native_cli_feature_lab_cold" "/bin/false")',
+    ].join('\n') + '\n';
+    writeFileSync(metadata, tests);
+    const run = (...args) => spawnSync('python3',
+      [sharder, '--build', root, 'local', ...args], { encoding: 'utf8' });
+    const quick = run('quick', '--parallel', '2');
+    assert.equal(quick.status, 0, quick.stdout + quick.stderr);
+    assert.match(quick.stdout, /Selected 2 for quick/);
+    assert.match(quick.stdout, /0 tests failed out of 2/);
+    const junit = path.join(root, 'local.xml');
+    const regression = run('regression', '--parallel', '2', '--junit', junit);
+    assert.equal(regression.status, 0, regression.stdout + regression.stderr);
+    assert.match(regression.stdout, /Selected 5 for regression/);
+    assert.doesNotMatch(regression.stdout, /Start\s+\d+: native_cli_feature_lab_cold/);
+    assert.doesNotMatch(regression.stdout, /Start\s+\d+: native_cli_incremental_validation_certification/);
+    const nativeReport = readFileSync(path.join(root, 'local-native.xml'), 'utf8');
+    const cliReport = readFileSync(path.join(root, 'local-cli.xml'), 'utf8');
+    assert.match(nativeReport, /name="native_cli_repair_project"/,
+      'Stateless CLI suites must run in the parallel native pool');
+    assert.doesNotMatch(cliReport, /name="native_cli_repair_project"/);
+    assert.match(cliReport, /name="native_cli_public_contract"/,
+      'Daemon/broker CLI suites must remain in the serial cli pool');
+    assert.match(cliReport, /name="native_cli_incremental_validation_coverage"/);
+    assert.match(run('all', '--list-only').stdout, /Selected 7 for all/);
+    assert.notEqual(run('all').status, 0, 'Exhaustive opt-in must execute failures');
+    writeFileSync(metadata, tests +
+      'set_tests_properties("component" PROPERTIES DEPENDS "native_cli_public_contract")\n');
+    assert.notEqual(run('quick', '--list-only').status, 0,
+      'A lower tier cannot silently omit a CTest dependency');
+    assert.notEqual(run('regression', '--list-only').status, 0,
+      'A native-pool test cannot depend on a serial-CLI-pool test across execution groups');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function fixture(root) {
   const execute = (command, args, overrides = {}, cwd = root) =>
     spawnSync(command, args, { encoding: 'utf8', cwd, env: { ...env, ...overrides } });
@@ -71,8 +120,8 @@ add_subdirectory(two)
   run('cmake', ['--build', 'build/linux-debug']);
   const build = path.join(root, closure[0]);
   const cli = path.join(build, 'tools/editor_tool/native-cli');
-  copyFileSync(path.join(cli, 'noveltea'), path.join(build, 'tools/editor_tool/noveltea-ui-test-runner'));
-  copyFileSync(path.join(cli, 'noveltea'), path.join(cli, 'noveltea-ui-test-runner'));
+  copyFileSync(path.join(cli, 'noveltea'), path.join(build, 'tools/editor_tool/noveltea-engine-worker'));
+  copyFileSync(path.join(cli, 'noveltea'), path.join(cli, 'noveltea-engine-worker'));
   mkdirSync(path.join(cli, 'assets/system'), { recursive: true });
   mkdirSync(path.join(build, 'runtime-assets/system'), { recursive: true });
   return { execute, run };
@@ -132,8 +181,8 @@ test('exact Debug test artifact carries a dependency-safe and complete runnable 
     writeFileSync(archive, bytes);
     run('bash', [transport, 'restore', artifact], { GITHUB_RUN_ATTEMPT: '3' });
     assert.deepEqual(readFileSync(binary), original);
-    assert.deepEqual(readFileSync(path.join(build, 'tools/editor_tool/noveltea-ui-test-runner')), original);
-    assert.deepEqual(readFileSync(path.join(path.dirname(binary), 'noveltea-ui-test-runner')), original);
+    assert.deepEqual(readFileSync(path.join(build, 'tools/editor_tool/noveltea-engine-worker')), original);
+    assert.deepEqual(readFileSync(path.join(path.dirname(binary), 'noveltea-engine-worker')), original);
     assert.equal(readlinkSync(path.join(path.dirname(binary), 'alias')), 'noveltea');
     assert.ok(!existsSync(path.join(build, 'libmodel.a')));
     assert.ok(!existsSync(path.join(build, 'CMakeFiles/model.dir/model.cpp.o')));
@@ -185,12 +234,12 @@ test('Feature Lab receives exact runtime bytes without the full CTest closure', 
     assert.notEqual(execute('bash', [transport, 'restore', artifact]).status, 0, 'No profile substitution');
     run('bash', [transport, 'restore', artifact, 'feature-lab']);
     assert.deepEqual(readFileSync(path.join(cli, 'noveltea')), bytes);
-    assert.deepEqual(readFileSync(path.join(cli, 'noveltea-ui-test-runner')), bytes);
+    assert.deepEqual(readFileSync(path.join(cli, 'noveltea-engine-worker')), bytes);
     assert.ok(existsSync(path.join(root, closure[0], 'runtime-assets/system')));
     assert.ok(!existsSync(path.join(root, planPath)));
     assert.ok(!existsSync(path.join(root, closure[3])));
     run(path.join(cli, 'noveltea'), []);
-    run(path.join(cli, 'noveltea-ui-test-runner'), []);
+    run(path.join(cli, 'noveltea-engine-worker'), []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

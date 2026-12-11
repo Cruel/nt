@@ -1,0 +1,3 @@
+id: door-open
+label: Door open
+data: {type: boolean, value: true}

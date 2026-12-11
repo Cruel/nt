@@ -11,6 +11,7 @@ import { DEFAULT_PROJECT_AUDIO_SETTINGS, projectAudioSettingsSchema } from './au
 import type { AuthoringProject, ProjectEntrypoint } from './authoring-project';
 import {
   layoutRecordRefSchema,
+  layoutStateShapeSchema,
   systemLayoutRoleValues,
   systemLayoutSettingsSchema,
 } from './authoring-layouts';
@@ -34,7 +35,6 @@ const assetRecordRefSchema = z
   })
   .strict();
 
-const fontAssetRefSchema = assetRecordRefSchema.nullable();
 const imageAssetRefSchema = assetRecordRefSchema.nullable();
 
 export { systemCursorNames, type SystemCursorName } from './authoring-cursor-vocabulary';
@@ -73,13 +73,6 @@ export const DEFAULT_PROJECT_CURSOR_SETTINGS = {
   },
   named: [],
 } satisfies z.input<typeof projectCursorSettingsSchema>;
-
-export const projectTextSettingsSchema = z
-  .object({
-    defaultFont: fontAssetRefSchema.default(null),
-    fontStack: z.array(assetRecordRefSchema),
-  })
-  .strict();
 
 export const projectTitleScreenSettingsSchema = z
   .object({
@@ -273,8 +266,26 @@ export function effectiveProjectAccessibilityScale(
   return Math.min(policy.maximum, Math.max(policy.minimum, requestedValue));
 }
 
+export const rollbackSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    maxSteps: z.number().int().positive().max(1000).optional(),
+    memoryBudgetBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(256 * 1024 * 1024)
+      .optional(),
+    allowAcrossChoices: z.boolean().optional(),
+    allowAcrossRoomTransitions: z.boolean().optional(),
+    allowAcrossStageActivities: z.boolean().optional(),
+  })
+  .strict();
+
 export const typedProjectSettingsSchema = z
   .object({
+    dialogueLineMetaShape: layoutStateShapeSchema.optional(),
+    rollback: rollbackSettingsSchema.optional(),
     distributionNotices: z
       .array(
         z
@@ -318,7 +329,6 @@ export const typedProjectSettingsSchema = z
       })
       .strict()
       .default({ defaultVerbMenuLayout: null }),
-    text: projectTextSettingsSchema.default({ defaultFont: null, fontStack: [] }),
     titleScreen: projectTitleScreenSettingsSchema.default({
       titleImage: null,
       showProjectTitle: true,
@@ -345,7 +355,6 @@ export const typedProjectSettingsSchema = z
   .strict();
 
 export type AssetRecordRef = z.infer<typeof assetRecordRefSchema>;
-export type ProjectTextSettings = z.infer<typeof projectTextSettingsSchema>;
 export type ProjectTitleScreenSettings = z.infer<typeof projectTitleScreenSettingsSchema>;
 export type ProjectAppSettings = z.infer<typeof projectAppSettingsSchema>;
 export type TypedProjectSettings = z.infer<typeof typedProjectSettingsSchema> & {
@@ -428,7 +437,6 @@ function objectValue(value: unknown): Record<string, unknown> {
 export function projectSettingsForEditing(project: AuthoringProject): TypedProjectSettings {
   const raw = objectValue(project.settings);
   const rawUi = objectValue(raw.ui);
-  const rawText = objectValue(raw.text);
   const rawInventory = objectValue(raw.inventory);
   const rawTitleScreen = objectValue(raw.titleScreen);
   const rawApp = objectValue(raw.app);
@@ -467,15 +475,6 @@ export function projectSettingsForEditing(project: AuthoringProject): TypedProje
       defaultLayout: Object.prototype.hasOwnProperty.call(rawInventory, 'defaultLayout')
         ? rawInventory.defaultLayout
         : null,
-    },
-    text: {
-      ...rawText,
-      defaultFont: Object.prototype.hasOwnProperty.call(rawText, 'defaultFont')
-        ? rawText.defaultFont
-        : null,
-      fontStack: Object.prototype.hasOwnProperty.call(rawText, 'fontStack')
-        ? rawText.fontStack
-        : [],
     },
     titleScreen: {
       titleImage: null,
@@ -831,6 +830,18 @@ export function validateTypedProjectSettings(
   const settings = parsed.success
     ? projectSettingsFromProject(project)
     : projectSettingsForEditing(project);
+  if (
+    settings.dialogueLineMetaShape &&
+    (settings.dialogueLineMetaShape.type !== 'object' || settings.dialogueLineMetaShape.nullable)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'dialogue.meta.shape',
+        '/settings/dialogueLineMetaShape',
+        'Dialogue Line Meta Shape must be a non-nullable object shape.',
+      ),
+    );
+  }
   validateDisplayAndAccessibilitySettings(settings, diagnostics);
   validateCursorSettings(project, settings, diagnostics);
   const transitionDiagnostics: Array<{
@@ -843,6 +854,7 @@ export function validateTypedProjectSettings(
     settings.presentation.roomNavigationTransition,
     '/settings/presentation/roomNavigationTransition',
     transitionDiagnostics,
+    project,
   );
   diagnostics.push(
     ...classifyProjectValidationDiagnostics(transitionDiagnostics, {
@@ -873,16 +885,6 @@ export function validateTypedProjectSettings(
         `Missing default Inventory Layout '${settings.inventory.defaultLayout.$ref.id}'.`,
       ),
     );
-  validateAssetRef(
-    project,
-    settings.text.defaultFont,
-    '/settings/text/defaultFont',
-    'font',
-    diagnostics,
-  );
-  settings.text.fontStack.forEach((ref, index) =>
-    validateAssetRef(project, ref, `/settings/text/fontStack/${index}`, 'font', diagnostics),
-  );
   validateAssetRef(
     project,
     settings.titleScreen.titleImage,

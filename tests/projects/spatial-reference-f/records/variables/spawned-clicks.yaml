@@ -1,0 +1,3 @@
+id: spawned-clicks
+label: Spawned region clicks
+data: {type: integer, value: 0}

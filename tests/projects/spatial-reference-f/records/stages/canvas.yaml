@@ -1,0 +1,48 @@
+id: canvas
+label: Room canvas
+data:
+  space: canvas-2d
+  continuity: continuous
+  nodes:
+    - id: camera
+      camera:
+        projection: canvas-2d
+        referenceSize: [1920, 1080]
+        containment: {x: 0, "y": 0, width: 1920, height: 1080}
+    - id: background
+      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+      visualColor: "#263548"
+    - id: behind-compass
+      bounds: {x: 1440, "y": 0, width: 480, height: 270}
+      visualColor: "#467b59"
+      inputRegions:
+        - {id: hit, shape: bounds}
+    - id: start-activity
+      bounds: {x: 160, "y": 350, width: 400, height: 160}
+      visualColor: "#a66d46"
+      inputRegions:
+        - {id: hit, shape: bounds}
+    - id: edge
+      inputRegions:
+        - id: hit
+          shape: rect
+          rect: {x: 1922, "y": 500, width: 20, height: 50}
+          hitTolerance: 5
+    - id: outside
+      inputRegions:
+        - id: hit
+          shape: rect
+          rect: {x: 1926, "y": 650, width: 20, height: 50}
+          hitTolerance: 5
+    - id: unknown
+      controller:
+        script: {$ref: {collection: scripts, id: unknown}}
+      visible: false
+      inputRegions:
+        - {id: hit, shape: rect, rect: {x: 700, "y": 350, width: 100, height: 100}}
+    - id: background-controller
+      controller:
+        script: {$ref: {collection: scripts, id: background}}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

@@ -588,9 +588,9 @@ nlohmann::json encode_text_log(const CompiledProject& project, const TextLogEntr
     std::string text = entry.text;
     if (entry.localized_message) {
         const MessageRealizer realizer(project.localization());
-        if (const auto realized = realizer.realize({entry.localized_message->message_id,
-                                                    project.localization().source_locale,
-                                                    entry.localized_message->arguments});
+        if (const auto realized = realizer.realize(
+                {entry.localized_message->message_id, project.localization().source_locale,
+                 entry.localized_message->arguments, entry.markup});
             realized)
             text = realized->text;
     }

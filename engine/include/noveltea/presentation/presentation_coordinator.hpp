@@ -25,13 +25,7 @@ struct ActiveTextPresentationOperation {
 };
 
 using CoordinatedPresentationOperation =
-    std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
-                 BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
-                 CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
-                 CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
-                 CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
-                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
-                 AudioOperation, ActiveTextPresentationOperation>;
+    std::variant<FinitePresentationOperation, AudioOperation, ActiveTextPresentationOperation>;
 
 struct CoordinatedOperationDelivery {
     PresentationOperationMetadata metadata;
@@ -59,7 +53,10 @@ struct BackendOperationRunning {
     auto operator<=>(const BackendOperationRunning&) const = default;
 };
 struct BackendOperationCompleted {
-    auto operator<=>(const BackendOperationCompleted&) const = default;
+    // A deterministic fallback can settle the requested target without
+    // faulting the gameplay barrier. Report its reason independently.
+    std::optional<Diagnostic> advisory = std::nullopt;
+    bool operator==(const BackendOperationCompleted&) const = default;
 };
 struct BackendOperationFailed {
     PresentationFailureDomain domain;
@@ -112,6 +109,9 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     reconcile_snapshot(const RuntimePresentationSnapshot& snapshot);
     [[nodiscard]] Result<void, Diagnostics> deliver_pending();
+    [[nodiscard]] std::optional<CoordinatedOperationDelivery>
+    pending_finite_delivery(PresentationOperationId operation) const;
+    void mark_delivered(PresentationOperationId operation);
     void reset_backends(PresentationCancellationReason reason);
     void clear_session();
 

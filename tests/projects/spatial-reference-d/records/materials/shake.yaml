@@ -1,0 +1,6 @@
+id: shake
+label: shake
+data:
+  base: {kind: preset, preset: shake}
+  parameters: {}
+  textures: {}

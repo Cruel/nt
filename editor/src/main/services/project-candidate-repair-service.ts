@@ -5,12 +5,13 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import type { ToolDiagnostic } from '../../shared/editor-tooling';
 import { candidateManifestSyntaxDiagnostics } from '../../shared/project-candidate-syntax';
+import { authoringTypographySchema } from '../../shared/project-schema/authoring-typography';
 export { candidateManifestSyntaxDiagnostics } from '../../shared/project-candidate-syntax';
 import type {
   CandidateRepairSource,
   CandidateRepairStatus,
 } from '../../shared/project-candidate-repair';
-import { runNativeValidation } from './native-working-stage-validation';
+import { runNativeValidation } from './native-saved-cli-validation';
 
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
@@ -62,7 +63,7 @@ const signatures: Record<string, string> = {
   interactions: 'rules',
   layouts: 'source',
   materials: 'base',
-  rooms: 'presentationSpace',
+  rooms: 'stages',
   scenes: 'events',
   scripts: 'source',
   tests: 'steps',
@@ -111,6 +112,7 @@ async function candidateRecognition(
     ['i18n/project.yaml', 'i18n'],
     ['editor.yaml', 'editor'],
     ['traits.yaml', 'traits'],
+    ['typography.yaml', 'typography'],
   ] as const) {
     // Match native inspect_repair_candidate: symlinked context directories
     // cannot establish evidence for the selected Project root.
@@ -141,6 +143,12 @@ async function candidateRecognition(
           Array.isArray(trait.ownerKinds) &&
           Array.isArray(trait.properties),
       )
+    )
+      evidence++;
+    if (
+      kind === 'typography' &&
+      Object.keys(value).length > 0 &&
+      authoringTypographySchema.safeParse(value).success
     )
       evidence++;
     if (evidence >= 2) return 'strong';
@@ -215,7 +223,7 @@ const trackedDirectories = new Set([
   'support',
   'supporting',
 ]);
-const trackedRootFiles = new Set(['project.yaml', 'editor.yaml', 'traits.yaml']);
+const trackedRootFiles = new Set(['project.yaml', 'editor.yaml', 'traits.yaml', 'typography.yaml']);
 
 function trackedCandidatePath(relative: string): boolean {
   const parts = relative.replaceAll('\\', '/').split('/');

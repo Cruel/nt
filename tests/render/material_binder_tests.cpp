@@ -91,6 +91,25 @@ TEST_CASE("material binder maps sampler policy to bgfx flags")
     CHECK(bgfx_sampler_flags(MaterialTextureSampler::RepeatLinear) == 0);
 }
 
+TEST_CASE("Transition role uses replacement output and clamps progress")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    REQUIRE(material_pipeline_state(ShaderRole::Transition));
+    CHECK(*material_pipeline_state(ShaderRole::Transition) ==
+          (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A));
+    ShaderStandardInputs inputs;
+    inputs.transition_progress = 0.35f;
+    CHECK(pack_shader_standard_input(ShaderInputSemantic::EngineTransitionProgress, inputs)[0] ==
+          0.35f);
+    inputs.transition_progress = 1.5f;
+    CHECK(pack_shader_standard_input(ShaderInputSemantic::EngineTransitionProgress, inputs)[0] ==
+          1.0f);
+    inputs.transition_progress = -0.1f;
+    CHECK(pack_shader_standard_input(ShaderInputSemantic::EngineTransitionProgress, inputs)[0] ==
+          0.0f);
+}
+
 TEST_CASE("renderer system shader registry names both hotspot overlay programs")
 {
     using noveltea::bgfx_backend::system_shader_name;

@@ -90,6 +90,7 @@ try {
     ['projectTitle', 'project', '/project/name', 'project.yaml'],
   ]) {
     const patchTimes = [],
+      patchBytes = [],
       saveTimes = [],
       combinedTimes = [],
       staleTimes = [],
@@ -98,22 +99,50 @@ try {
       const value = `Addon publication ${label} ${i}`;
       const beforeDisk = await readFile(path.join(project, yaml), 'utf8');
       const start = performance.now();
-      const patched = accepted(
-        'patch',
-        binding.patch(
-          handle,
-          revision,
-          JSON.stringify([{ operation: 'replace', path: pointer, value }]),
-        ),
+      const patchText = binding.patch(
+        handle,
+        revision,
+        JSON.stringify([{ operation: 'replace', path: pointer, value }]),
       );
+      const patched = accepted('patch', patchText);
       const afterPatch = performance.now();
-      assert.equal(patched.snapshot.workingRevision, revision + 1);
-      revision = patched.snapshot.workingRevision;
+      patchBytes.push(Buffer.byteLength(patchText));
+      assert.equal(patched.baseWorkingRevision, revision);
+      assert.equal(patched.workingRevision, revision + 1);
+      revision = patched.workingRevision;
       assert.deepEqual(patched.affectedRecords, [target]);
-      assert.deepEqual(
-        Object.keys(patched.snapshot.recordSnapshots),
-        target === 'project' ? [] : [target],
-      );
+      assert.deepEqual(Object.keys(patched.affectedSnapshots), [target]);
+      assert.deepEqual(Object.keys(patched.dirtyOwnerUpdates), [target]);
+      assert.equal(patched.dirtyOwnerUpdates[target].dirty, true);
+      assert.equal('snapshot' in patched, false);
+      if (i === 22) {
+        const full = JSON.parse(binding.snapshot(handle));
+        const { recordSnapshots, inventory: _inventory, ...manifest } = full;
+        const expected = target === 'project' ? manifest : recordSnapshots[target];
+        assert.deepEqual(patched.affectedSnapshots[target], expected);
+        assert.deepEqual(patched.projectDiagnostics, manifest.diagnostics);
+        // Compare with the prior result shape using the exact same native
+        // state. Only the affected record would have been sent with it.
+        const legacy = {
+          accepted: true,
+          error: '',
+          affectedRecords: patched.affectedRecords,
+          snapshot: {
+            ...manifest,
+            recordSnapshots: target === 'project' ? {} : { [target]: expected },
+          },
+          diagnosticsAdded: patched.diagnosticsAdded,
+          diagnosticsRemoved: patched.diagnosticsRemoved,
+        };
+        output[label + 'Payload'] = {
+          previousShapeBytes: Buffer.byteLength(JSON.stringify(legacy)),
+          patchAckBytes: Buffer.byteLength(patchText),
+        };
+        if (target !== 'project')
+          assert.ok(
+            output[label + 'Payload'].patchAckBytes < output[label + 'Payload'].previousShapeBytes,
+          );
+      }
       assert.equal(await readFile(path.join(project, yaml), 'utf8'), beforeDisk);
 
       if (validateWorking) {
@@ -131,7 +160,7 @@ try {
         'scoped Save',
         binding.saveOwners(
           handle,
-          patched.snapshot.workingRevision,
+          patched.workingRevision,
           JSON.stringify([target]),
           false,
           'keep',
@@ -142,7 +171,7 @@ try {
         ),
       );
       const afterSave = performance.now();
-      assert.equal(saved.snapshot.workingRevision, patched.snapshot.workingRevision + 1);
+      assert.equal(saved.snapshot.workingRevision, patched.workingRevision + 1);
       revision = saved.snapshot.workingRevision;
       assert.equal(saved.snapshot.dirty, false);
       assert.match(await readFile(path.join(project, yaml), 'utf8'), new RegExp(value));
@@ -157,19 +186,19 @@ try {
       );
       staleTimes.push(performance.now() - staleAt);
       assert.equal(rejected.accepted, false);
-      assert.equal(rejected.snapshot.workingRevision, revision);
+      assert.equal(rejected.workingRevision, revision);
       assert.deepEqual(rejected.affectedRecords, []);
 
       if (i === 22) {
         // Full snapshot is a distinct explicit query. Its Project fields must
         // agree with both the saved result and the stale-CAS failure result.
         const full = JSON.parse(binding.snapshot(handle));
-        for (const [key, value] of Object.entries(rejected.snapshot)) {
-          if (key !== 'recordSnapshots') {
-            assert.deepEqual(full[key], value, `cold/failed ${label}/${key}`);
-            assert.deepEqual(saved.snapshot[key], value, `saved/failed ${label}/${key}`);
-          }
-        }
+        assert.deepEqual(rejected.affectedSnapshots, {});
+        assert.equal(rejected.workingRevision, full.workingRevision);
+        assert.equal(rejected.projectDirty, full.dirty);
+        assert.equal(rejected.projectValid, full.valid);
+        assert.deepEqual(rejected.projectDiagnostics, full.diagnostics);
+        assert.deepEqual(rejected.projectDiagnostics, saved.snapshot.diagnostics);
         if (target !== 'project') {
           assert.deepEqual(
             full.recordSnapshots[target],
@@ -188,6 +217,7 @@ try {
       save: summary(saveTimes),
       rejectedCAS: summary(staleTimes),
       combined: summary(combinedTimes),
+      maxPatchAckBytes: Math.max(...patchBytes),
     };
     if (validateWorking) output[label].validateWorking = summary(validationTimes);
   }
@@ -203,40 +233,35 @@ try {
       ]),
     ),
   );
-  assert.equal(invalid.snapshot.valid, false);
-  assert.ok(invalid.snapshot.diagnostics.length);
+  assert.equal(invalid.projectValid, false);
+  assert.ok(invalid.projectDiagnostics.length);
   const coldInvalid = JSON.parse(binding.snapshot(handle));
-  assert.deepEqual(invalid.snapshot.diagnostics, coldInvalid.diagnostics);
-  assert.deepEqual(invalid.snapshot.recordSnapshots[owner], coldInvalid.recordSnapshots[owner]);
+  assert.deepEqual(invalid.projectDiagnostics, coldInvalid.diagnostics);
+  assert.deepEqual(invalid.affectedSnapshots[owner], coldInvalid.recordSnapshots[owner]);
   const failedSave = JSON.parse(
-    binding.saveOwners(
-      handle,
-      invalid.snapshot.workingRevision,
-      JSON.stringify([owner]),
-      false,
-      'keep',
-    ),
+    binding.saveOwners(handle, invalid.workingRevision, JSON.stringify([owner]), false, 'keep'),
   );
   assert.equal(failedSave.accepted, false);
-  for (const [key, value] of Object.entries(invalid.snapshot))
-    if (key !== 'recordSnapshots') assert.deepEqual(failedSave.snapshot[key], value);
+  for (const [key, value] of Object.entries(coldInvalid))
+    if (key !== 'recordSnapshots' && key !== 'inventory')
+      assert.deepEqual(failedSave.snapshot[key], value);
   const repaired = accepted(
     'repair working Message',
     binding.patch(
       handle,
-      invalid.snapshot.workingRevision,
+      invalid.workingRevision,
       JSON.stringify([
         { operation: 'replace', path: `/${owner}/data/description`, value: description },
       ]),
     ),
   );
-  assert.equal(repaired.snapshot.valid, true);
+  assert.equal(repaired.projectValid, true);
   const coldRepaired = JSON.parse(binding.snapshot(handle));
-  assert.deepEqual(repaired.snapshot.diagnostics, coldRepaired.diagnostics);
-  assert.deepEqual(repaired.snapshot.recordSnapshots[owner], coldRepaired.recordSnapshots[owner]);
+  assert.deepEqual(repaired.projectDiagnostics, coldRepaired.diagnostics);
+  assert.deepEqual(repaired.affectedSnapshots[owner], coldRepaired.recordSnapshots[owner]);
   output.invalidRepair = 'passed';
-  const validation = JSON.parse(binding.validateWorking(handle, repaired.snapshot.workingRevision));
-  assert.equal(validation.workingRevision, repaired.snapshot.workingRevision);
+  const validation = JSON.parse(binding.validateWorking(handle, repaired.workingRevision));
+  assert.equal(validation.workingRevision, repaired.workingRevision);
   assert.equal(validation.valid, true, JSON.stringify(validation.diagnostics));
   assert.equal('projectSnapshotAssemblies' in (validation.work ?? {}), false);
   assert.equal('addonResultJsonConversions' in (validation.work ?? {}), false);
@@ -244,7 +269,7 @@ try {
   const savedRoom = path.join(project, `records/${owner}.yaml`);
   const patchOnlyTimes = [];
   const unchangedDisk = await readFile(savedRoom, 'utf8');
-  let patchOnlyRevision = repaired.snapshot.workingRevision;
+  let patchOnlyRevision = repaired.workingRevision;
   for (let i = 0; i < 20; i++) {
     const started = performance.now();
     const updated = accepted(
@@ -262,7 +287,10 @@ try {
       ),
     );
     patchOnlyTimes.push(performance.now() - started);
-    patchOnlyRevision = updated.snapshot.workingRevision;
+    assert.equal(updated.baseWorkingRevision, patchOnlyRevision);
+    assert.equal(updated.workingRevision, patchOnlyRevision + 1);
+    assert.deepEqual(Object.keys(updated.affectedSnapshots), [owner]);
+    patchOnlyRevision = updated.workingRevision;
     assert.equal(await readFile(savedRoom, 'utf8'), unchangedDisk);
   }
   output.inMemoryRoomPatchOnly = summary(patchOnlyTimes);
@@ -280,8 +308,9 @@ try {
       ]),
     ),
   );
-  assert.equal(unchanged.snapshot.workingRevision, patchOnlyRevision);
+  assert.equal(unchanged.workingRevision, patchOnlyRevision);
   assert.deepEqual(unchanged.affectedRecords, []);
+  assert.deepEqual(unchanged.affectedSnapshots, {});
   output.unchangedPatch = 'passed';
   const committedPatchOnly = accepted(
     'Save after 20 in-memory-only patches',
@@ -304,16 +333,16 @@ try {
       ]),
     ),
   );
-  assert.equal(changedType.snapshot.valid, false);
+  assert.equal(changedType.projectValid, false);
   assert.deepEqual(
-    changedType.snapshot.diagnostics,
+    changedType.projectDiagnostics,
     JSON.parse(binding.snapshot(handle)).diagnostics,
   );
   const repairedType = accepted(
     'restore Room property type',
     binding.patch(
       handle,
-      changedType.snapshot.workingRevision,
+      changedType.workingRevision,
       JSON.stringify([
         {
           operation: 'replace',
@@ -323,9 +352,9 @@ try {
       ]),
     ),
   );
-  assert.equal(repairedType.snapshot.valid, true);
+  assert.equal(repairedType.projectValid, true);
   assert.deepEqual(
-    repairedType.snapshot.diagnostics,
+    repairedType.projectDiagnostics,
     JSON.parse(binding.snapshot(handle)).diagnostics,
   );
   output.typedDependencyRepair = 'passed';
@@ -334,7 +363,7 @@ try {
     'local edit before overlapping physical change',
     binding.patch(
       handle,
-      repairedType.snapshot.workingRevision,
+      repairedType.workingRevision,
       JSON.stringify([
         {
           operation: 'replace',
@@ -351,13 +380,7 @@ try {
   assert.match(physical, /External conflicting Room name/);
   await writeFile(savedRoom, physical);
   const conflict = JSON.parse(
-    binding.saveOwners(
-      handle,
-      local.snapshot.workingRevision,
-      JSON.stringify([owner]),
-      false,
-      'keep',
-    ),
+    binding.saveOwners(handle, local.workingRevision, JSON.stringify([owner]), false, 'keep'),
   );
   assert.equal(conflict.accepted, false);
   assert.equal(await readFile(savedRoom, 'utf8'), physical);

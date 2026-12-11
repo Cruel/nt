@@ -783,8 +783,20 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 {
     const auto roles = noveltea::material_role_contracts();
     const auto presets = noveltea::material_preset_contracts();
-    REQUIRE(roles.size() == 5);
-    REQUIRE(presets.size() == 6);
+    REQUIRE(roles.size() == 6);
+    REQUIRE(presets.size() == 20);
+
+    const auto* transition_role = noveltea::material_role_contract("transition");
+    REQUIRE(transition_role != nullptr);
+    REQUIRE(transition_role->samplers.size() == 3);
+    CHECK(transition_role->samplers[0].name == "s_source");
+    CHECK(transition_role->samplers[0].stage == 0);
+    CHECK(transition_role->samplers[0].source_ownership == "renderer");
+    CHECK(transition_role->samplers[1].name == "s_target");
+    CHECK(transition_role->samplers[1].stage == 1);
+    CHECK(transition_role->samplers[1].source_ownership == "renderer");
+    CHECK(transition_role->samplers[2].stage == 2);
+    CHECK(transition_role->samplers[2].source_ownership == "author");
 
     const auto* engine_role = noveltea::material_role_contract("engine-2d");
     REQUIRE(engine_role != nullptr);
@@ -796,11 +808,18 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 
     const auto* active_text_role = noveltea::material_role_contract("active-text");
     REQUIRE(active_text_role != nullptr);
+    REQUIRE(active_text_role->attributes.size() == 5);
+    CHECK(active_text_role->attributes[0].physical_type == "vec3");
+    CHECK(active_text_role->attributes[3].name == "a_texcoord1");
+    CHECK(active_text_role->attributes[4].name == "a_texcoord2");
+    REQUIRE(active_text_role->varyings.size() == 4);
+    REQUIRE(active_text_role->renderer_uniforms.size() == 4);
     REQUIRE(active_text_role->samplers.size() == 1);
     CHECK(active_text_role->samplers[0].name == "s_textAtlas");
     CHECK(active_text_role->samplers[0].semantic == "engine.glyph_atlas");
     CHECK(active_text_role->samplers[0].stage == 0);
     CHECK(active_text_role->samplers[0].source_ownership == "renderer");
+    CHECK(active_text_role->samplers[0].observation == "r8-hybrid-coverage-sdf");
     REQUIRE(active_text_role->samplers[0].address_policy.count == 1);
     CHECK(active_text_role->samplers[0].address_policy.values[0] == "clamp");
     REQUIRE(active_text_role->samplers[0].filter_policy.count == 1);
@@ -913,8 +932,8 @@ TEST_CASE("ActiveText Material occurrence overrides resolve and canonicalize typ
 {
     auto project = active_text_override_project();
     auto document = noveltea::core::parse_rich_text(
-        "[mat id=text/effect u_vec3=1,2,3 u_bool=true u_float=1.5 u_int=-4 "
-        "u_color=#ff008080 u_vec4=4,3,2,1 u_vec2=9,8]typed[/mat]");
+        "[fx=text/effect u_vec3=1,2,3 u_bool=true u_float=1.5 u_int=-4 "
+        "u_color=#ff008080 u_vec4=4,3,2,1 u_vec2=9,8]typed[/fx]");
     REQUIRE(document.diagnostics.empty());
 
     const auto diagnostics = noveltea::resolve_active_text_material_occurrences(project, document);
@@ -950,14 +969,14 @@ TEST_CASE("ActiveText Material occurrence resolver rejects non-authorable inputs
 
     SECTION("unknown parameter")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=text/effect u_missing=1]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=text/effect u_missing=1]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::UndeclaredUniform));
     }
     SECTION("renderer semantic uniform")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=text/effect u_time=1]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=text/effect u_time=1]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::RendererOwnedOverride));
@@ -965,21 +984,21 @@ TEST_CASE("ActiveText Material occurrence resolver rejects non-authorable inputs
     SECTION("sampler")
     {
         auto document =
-            noveltea::core::parse_rich_text("[mat id=text/effect s_textAtlas=anything]x[/mat]");
+            noveltea::core::parse_rich_text("[fx=text/effect s_textAtlas=anything]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::InvalidMaterialOverride));
     }
     SECTION("malformed typed value")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=text/effect u_bool=1]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=text/effect u_bool=1]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::InvalidMaterialOverride));
     }
     SECTION("wrong role")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=world/wrong]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=world/wrong]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole));

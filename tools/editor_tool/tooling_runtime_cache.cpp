@@ -340,6 +340,17 @@ std::optional<Json> canonical_discovery_scopes(const Json& scopes)
 bool discovery_matches(const std::filesystem::path& root, const Json& scopes,
                        const std::set<std::string>& input_paths)
 {
+    // Optional fixed root: creation must invalidate a manifest that proved
+    // the previous absence even if every directory discovery scope is unchanged.
+    std::error_code typography_error;
+    const auto typography =
+        std::filesystem::symlink_status(root / "typography.yaml", typography_error);
+    const bool typography_present = std::filesystem::exists(typography);
+    if (typography_error && typography_error != std::errc::no_such_file_or_directory)
+        return false;
+    if (typography_present != input_paths.contains("typography.yaml") ||
+        (typography_present && !std::filesystem::is_regular_file(typography)))
+        return false;
     if (!scopes.is_array())
         return false;
     for (const auto& scope : scopes) {

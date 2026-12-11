@@ -249,6 +249,51 @@ function getIndex(stage: string) {
 
 describe('resolved player-template license generation', () => {
   it.skipIf(process.platform === 'win32')(
+    'attests a FreeType release pinned to a peeled Git commit',
+    () => {
+      const fixture = androidFixture();
+      const source = path.join(fixture.build, '_deps/freetype-src');
+      execFileSync('git', ['init', '-q', source]);
+      execFileSync('git', ['-C', source, 'add', '.']);
+      execFileSync('git', [
+        '-C',
+        source,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.test',
+        'commit',
+        '-qm',
+        'FreeType release fixture',
+      ]);
+      const revision = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+      }).trim();
+      const recipe = `FetchContent_Declare(\n  freetype\n  # Pinned FreeType ${rules.fetched.freetype.version} (peeled annotated tag)\n  GIT_TAG ${revision}\n)\n`;
+      write(fixture.root, 'repository/cmake/freetype.cmake', recipe);
+      write(
+        fixture.build,
+        '_deps/freetype-subbuild/freetype-populate-prefix/src/freetype-populate-stamp/freetype-populate-gitinfo.txt',
+        `method=git\nsource_dir=${source}\n`,
+      );
+      const accepted = generate(fixture.root, true);
+      expect(accepted.result.status, accepted.result.stderr).toBe(0);
+      write(
+        fixture.root,
+        'repository/cmake/freetype.cmake',
+        recipe.replace(/# Pinned[^\n]+/, '# Unversioned commit'),
+      );
+      expect(generate(fixture.root, true).result.stderr).toContain('Stale license version pin');
+      write(
+        fixture.root,
+        'repository/cmake/freetype.cmake',
+        recipe.replace(revision, '0'.repeat(40)),
+      );
+      expect(generate(fixture.root, true).result.stderr).toContain('not its FetchContent pin');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'resolves deterministic Android ABI/flavor notices for the fetched and packaged dependency closure',
     () => {
       const fixture = androidFixture();
@@ -533,6 +578,79 @@ process.exit(result.status ?? 1);
     writeFileSync(archive, originalArchive);
     write(fixture.build, '_deps/bgfx.cmake-src/bimg/LICENSE', 'MIT License\nModified notice\n');
     expect(generate(fixture.root).result.stderr).toContain('modified license bytes');
+  });
+
+  it('attests the same pinned source through direct and cached archive resolution', () => {
+    const fixture = webFixture();
+    const version = rules.fetched['bgfx.cmake']!.version!;
+    const prefix = path.join(
+      fixture.build,
+      '_deps/bgfx.cmake-subbuild/bgfx.cmake-populate-prefix/src',
+    );
+    const metadata = path.join(prefix, 'bgfx.cmake-populate-stamp/bgfx.cmake-populate-urlinfo.txt');
+    const original = readFileSync(metadata, 'utf8');
+    const archive = path.join(prefix, `bgfx.cmake-${version}.tar.gz`);
+    const bytes = readFileSync(archive);
+    const checksum = hash(bytes);
+    const recipe =
+      `set(NOVELTEA_BGFX_VERSION "${version}")\n` +
+      `set(NOVELTEA_BGFX_ARCHIVE_SHA256 "${checksum}")\n` +
+      'noveltea_cached_source(source-archive\n' +
+      '  "https://fixture.invalid/bgfx.cmake-${NOVELTEA_BGFX_VERSION}.tar.gz"\n' +
+      '  "${NOVELTEA_BGFX_ARCHIVE_SHA256}" _noveltea_bgfx_archive)\n' +
+      'FetchContent_Declare(\n  bgfx.cmake\n  URL "${_noveltea_bgfx_archive}"\n' +
+      '  URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}\n)\n';
+    write(fixture.root, 'repository/cmake/bgfx.cmake.cmake', recipe);
+    const direct = generate(fixture.root);
+    expect(direct.result.status, direct.result.stderr).toBe(0);
+    const directIndex = getIndex(direct.stage);
+
+    const cache = path.join(fixture.root, 'cache');
+    const cached = path.join(cache, 'dependencies/source-archive', 'a'.repeat(64), 'source.tar.gz');
+    write(cache, path.relative(cache, cached), bytes);
+    writeFileSync(metadata, original.replace(/^url\(s\)=.+$/m, `url(s)=${cached}`));
+    const cacheFile = path.join(fixture.build, 'CMakeCache.txt');
+    writeFileSync(
+      cacheFile,
+      readFileSync(cacheFile, 'utf8') + `NOVELTEA_BUILD_CACHE_ROOT:PATH=${cache}\n`,
+    );
+    const resolved = generate(fixture.root);
+    expect(resolved.result.status, resolved.result.stderr).toBe(0);
+    expect(getIndex(resolved.stage)).toEqual(directIndex);
+
+    writeFileSync(cached, 'corrupt cached archive');
+    expect(generate(fixture.root).result.stderr).toContain('archive checksum mismatch');
+    writeFileSync(cached, bytes);
+    write(
+      fixture.root,
+      'repository/cmake/bgfx.cmake.cmake',
+      recipe.replace(
+        '"${NOVELTEA_BGFX_ARCHIVE_SHA256}" _noveltea_bgfx_archive',
+        `"${'0'.repeat(64)}" _noveltea_bgfx_archive`,
+      ),
+    );
+    expect(generate(fixture.root).result.stderr).toContain('Cached source declaration disagrees');
+  });
+
+  it('retains explicit version annotations for immutable commit archive URLs', () => {
+    const fixture = webFixture();
+    const version = rules.fetched['bgfx.cmake']!.version!;
+    const prefix = path.join(
+      fixture.build,
+      '_deps/bgfx.cmake-subbuild/bgfx.cmake-populate-prefix/src',
+    );
+    const name = `bgfx.cmake-${version}.tar.gz`;
+    const commitArchive = `${'a'.repeat(40)}.tar.gz`;
+    const declaration = path.join(fixture.root, 'repository/cmake/bgfx.cmake.cmake');
+    const metadata = path.join(prefix, 'bgfx.cmake-populate-stamp/bgfx.cmake-populate-urlinfo.txt');
+    const recipe = readFileSync(declaration, 'utf8').replaceAll(name, commitArchive);
+    writeFileSync(metadata, readFileSync(metadata, 'utf8').replaceAll(name, commitArchive));
+    write(prefix, commitArchive, readFileSync(path.join(prefix, name)));
+    writeFileSync(declaration, recipe);
+    expect(generate(fixture.root).result.stderr).toContain('Stale license version pin');
+    writeFileSync(declaration, recipe.replace('  URL ', `  # Pinned bgfx ${version}\n  URL `));
+    const result = generate(fixture.root).result;
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it('rejects a Git source moved away from its pin or carrying modified notice bytes', () => {

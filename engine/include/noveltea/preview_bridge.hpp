@@ -15,12 +15,12 @@ void emit_object_clicked(const char* object_id, NormalizedPosition object_positi
                          NormalizedPosition pointer_position);
 void emit_diagnostic(const char* severity, const char* category, const char* path,
                      const char* message, const char* source_url = "");
+void emit_focused_controller_state(const char* state_json);
 void emit_fps(float fps, float frame_time_ms, int fps_cap);
 void emit_focused_document_applied(const char* request_id, std::uint64_t host_generation,
                                    std::uint64_t apply_sequence, const char* project_instance_id,
                                    std::uint64_t resource_stage_generation, const char* kind,
                                    const char* record_id, const char* revision,
-                                   const char* disposition, const char* diagnostics_json,
-                                   const char* room_resolution_json);
+                                   const char* disposition, const char* diagnostics_json);
 
 } // namespace noveltea::preview_bridge

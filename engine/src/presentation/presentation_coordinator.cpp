@@ -1,9 +1,11 @@
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <type_traits>
 
 namespace noveltea::core {
@@ -74,13 +76,16 @@ normalize(const RoomNavigationTransitionOperation& operation)
     auto valid = validate_finite_common(operation.common.id, operation.common.duration,
                                         operation.common.clock, operation.common.revisions);
     if (!valid || operation.kind == compiled::TransitionKind::Cut ||
-        operation.kind > compiled::TransitionKind::Dissolve ||
-        (operation.kind == compiled::TransitionKind::Dissolve && operation.color))
+        operation.kind > compiled::TransitionKind::CameraTrack ||
+        (operation.kind != compiled::TransitionKind::Fade && operation.color) ||
+        ((operation.kind == compiled::TransitionKind::Material) !=
+         operation.material.has_value()) ||
+        (operation.camera_stage && !compiled::is_room_camera_transition(operation.kind)) ||
+        ((operation.kind == compiled::TransitionKind::CameraTrack) !=
+         operation.camera_track.has_value()))
         return Result<PresentationOperationMetadata, Diagnostics>::failure(
-            valid ? Diagnostics{diagnostic(
-                        "presentation.invalid_room_navigation_operation",
-                        "Finite Room-navigation operations support Fade or Dissolve, and Dissolve "
-                        "does not accept a color")}
+            valid ? Diagnostics{diagnostic("presentation.invalid_room_navigation_operation",
+                                           "Invalid finite Room-navigation transition fields")}
                   : valid.error());
     return Result<PresentationOperationMetadata, Diagnostics>::success(
         {.operation = operation.common.id,
@@ -144,6 +149,46 @@ Result<PresentationOperationMetadata, Diagnostics> normalize(const CameraPanOper
             operation.source_view.zoom == operation.target_view.zoom &&
             operation.source_view.rotation_degrees == operation.target_view.rotation_degrees,
         "Pan requires valid Camera Views and may only change center");
+}
+
+Result<PresentationOperationMetadata, Diagnostics>
+normalize(const WorldCameraPoseOperation& operation)
+{
+    return normalize_camera_common(operation.common, operation.completion,
+                                   operation.target.mount.has_value() &&
+                                       valid_stage_node_address(operation.target.address),
+                                   "World Camera pose requires an exact mounted Stage Node");
+}
+
+Result<PresentationOperationMetadata, Diagnostics> normalize(const StageMotionOperation& operation)
+{
+    auto valid = validate_finite_common(operation.common.id, operation.common.duration,
+                                        operation.common.clock, operation.common.revisions,
+                                        operation.common.easing, true);
+    if (!valid)
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(valid.error());
+    if (!valid_stage_node_address(operation.target.address) ||
+        operation.track.loop != MotionTrackLoop::Once ||
+        operation.common.easing != PresentationEasing::Linear) {
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(
+            {diagnostic("presentation.invalid_stage_motion_operation",
+                        "Finite stage-motion requires a valid target address, once-mode Motion "
+                        "Track, and linear timeline sampling")});
+    }
+    auto checked = validate_motion_track(operation.track);
+    if (!checked)
+        return Result<PresentationOperationMetadata, Diagnostics>::failure(
+            std::move(checked).error());
+    // Any finite stage-motion that is awaited or declares at least one gameplay-routable marker
+    // holds CheckpointClass::CausalBarrier for its entire lifetime.
+    const bool causal =
+        operation.completion.has_value() || motion_track_has_routable_markers(operation.track);
+    return Result<PresentationOperationMetadata, Diagnostics>::success(
+        {.operation = operation.common.id,
+         .sequence = PresentationOperationSequence::from_number(1),
+         .owner = PresentationOperationOwner::GameplayRuntime,
+         .checkpoint_class = causal ? CheckpointClass::CausalBarrier : CheckpointClass::Disposable,
+         .completion = completion_target(operation.completion)});
 }
 
 Result<PresentationOperationMetadata, Diagnostics> normalize(const CameraZoomOperation& operation)
@@ -349,60 +394,80 @@ normalize(const MaterialParameterTransitionOperation& operation)
 std::optional<FinitePresentationOperationTarget>
 finite_target(const CoordinatedPresentationOperation& operation)
 {
-    return std::visit(
-        [](const auto& value) -> std::optional<FinitePresentationOperationTarget> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation> ||
-                          std::is_same_v<T, RoomNavigationTransitionOperation> ||
-                          std::is_same_v<T, BackgroundPresentationOperation> ||
-                          std::is_same_v<T, CameraPanOperation> ||
-                          std::is_same_v<T, CameraZoomOperation> ||
-                          std::is_same_v<T, CameraRotationOperation> ||
-                          std::is_same_v<T, CameraFocusOperation> ||
-                          std::is_same_v<T, CameraShakeOperation> ||
-                          std::is_same_v<T, CameraPunchOperation> ||
-                          std::is_same_v<T, CameraFlashOperation> ||
-                          std::is_same_v<T, ActorPresentationOperation> ||
-                          std::is_same_v<T, CharacterGestureOperation> ||
-                          std::is_same_v<T, PlayMotionOperation> ||
-                          std::is_same_v<T, TransitionMotionOperation> ||
-                          std::is_same_v<T, LayoutFinitePresentationOperation> ||
-                          std::is_same_v<T, MaterialParameterTransitionOperation>)
-                return operation_target(FinitePresentationOperation{value});
-            else
-                return std::nullopt;
-        },
-        operation);
+    if (const auto* finite = std::get_if<FinitePresentationOperation>(&operation))
+        return operation_target(*finite);
+    return std::nullopt;
 }
 
 std::optional<bool> finite_skippable(const CoordinatedPresentationOperation& operation)
 {
-    return std::visit(
-        [](const auto& value) -> std::optional<bool> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, SceneTransitionGroupOperation> ||
-                          std::is_same_v<T, RoomNavigationTransitionOperation> ||
-                          std::is_same_v<T, BackgroundPresentationOperation> ||
-                          std::is_same_v<T, CameraPanOperation> ||
-                          std::is_same_v<T, CameraZoomOperation> ||
-                          std::is_same_v<T, CameraRotationOperation> ||
-                          std::is_same_v<T, CameraFocusOperation> ||
-                          std::is_same_v<T, CameraShakeOperation> ||
-                          std::is_same_v<T, CameraPunchOperation> ||
-                          std::is_same_v<T, CameraFlashOperation> ||
-                          std::is_same_v<T, ActorPresentationOperation> ||
-                          std::is_same_v<T, CharacterGestureOperation> ||
-                          std::is_same_v<T, PlayMotionOperation> ||
-                          std::is_same_v<T, TransitionMotionOperation> ||
-                          std::is_same_v<T, LayoutFinitePresentationOperation> ||
-                          std::is_same_v<T, MaterialParameterTransitionOperation>)
-                return operation_skippable(FinitePresentationOperation{value});
-            else if constexpr (std::is_same_v<T, AudioOperation>)
-                return value.skip_behavior == compiled::AudioSkipBehavior::Stop;
-            else
-                return std::nullopt;
-        },
-        operation);
+    if (const auto* finite = std::get_if<FinitePresentationOperation>(&operation))
+        return operation_skippable(*finite);
+    if (const auto* audio = std::get_if<AudioOperation>(&operation))
+        return audio->skip_behavior == compiled::AudioSkipBehavior::Stop;
+    return std::nullopt;
+}
+
+bool staged_motion(const CoordinatedPresentationOperation& operation)
+{
+    const auto* finite = std::get_if<FinitePresentationOperation>(&operation);
+    return finite && operation_staged_motion(*finite);
+}
+
+// Legacy semantic requests name an address relative to the foreground Stage.
+// Bind that address at the exact target revision, before computing replacement
+// or delivering the operation. In particular, two Scene invocations may have
+// identical authored paths but must never replace each other's operations.
+Result<void, Diagnostics> qualify_stage_target(FinitePresentationOperation& operation,
+                                               const RuntimePresentationSnapshot& snapshot)
+{
+    auto* effect = std::get_if<StageNodeFiniteEffect>(&operation.effect);
+    if (!effect || !snapshot.stages || snapshot.revision != operation.common.revisions.target)
+        return Result<void, Diagnostics>::success();
+    const auto& stages = *snapshot.stages;
+    if (effect->target.mount) {
+        const auto alias = stages.operation_aliases.find(
+            StageNodeKey{*effect->target.mount, effect->target.address});
+        if (alias != stages.operation_aliases.end()) {
+            effect->target.mount = alias->second.mount;
+            effect->target.address = alias->second.address;
+        }
+        return Result<void, Diagnostics>::success();
+    }
+    std::set<StageMountKey> visible;
+    for (const auto& output : stages.outputs)
+        if (const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+            viewport && viewport->visible)
+            visible.insert(output.stage);
+
+    std::optional<StageNodeKey> resolved;
+    for (const auto& stage : stages.stages) {
+        if (!visible.contains(stage.key))
+            continue;
+        StageNodeKey key{stage.key, effect->target.address};
+        if (const auto alias = stages.operation_aliases.find(key);
+            alias != stages.operation_aliases.end())
+            key = alias->second;
+        if (std::ranges::none_of(stage.nodes, [&](const auto& node) { return node.key == key; }))
+            continue;
+        if (resolved && *resolved != key)
+            return Result<void, Diagnostics>::failure(
+                {diagnostic("presentation.ambiguous_stage_operation_target",
+                            "A relative finite operation names more than one visible Stage Node")});
+        resolved = std::move(key);
+    }
+    if (resolved) {
+        effect->target.mount = resolved->mount;
+        effect->target.address = std::move(resolved->address);
+    } else if (visible.size() == 1) {
+        // A disappearing node may exist only at the retained source revision.
+        effect->target.mount = *visible.begin();
+    } else if (!visible.empty()) {
+        return Result<void, Diagnostics>::failure(
+            {diagnostic("presentation.ambiguous_stage_operation_target",
+                        "A relative finite operation cannot choose a unique visible Stage mount")});
+    }
+    return Result<void, Diagnostics>::success();
 }
 
 std::optional<AudioOperationTarget> audio_target(const CoordinatedPresentationOperation& operation)
@@ -510,7 +575,14 @@ PresentationCoordinator::accept(const PresentationOperation& operation)
             if (!metadata)
                 return Result<PresentationOperationLifecycle, Diagnostics>::failure(
                     metadata.error());
-            return accept_normalized(value, std::move(*metadata.value_if()));
+            auto finite = lower_finite_operation(AuthoredPresentationOperation{value});
+            if (m_snapshot) {
+                auto qualified = qualify_stage_target(finite, *m_snapshot);
+                if (!qualified)
+                    return Result<PresentationOperationLifecycle, Diagnostics>::failure(
+                        std::move(qualified).error());
+            }
+            return accept_normalized(std::move(finite), std::move(*metadata.value_if()));
         },
         operation);
 }
@@ -541,10 +613,11 @@ PresentationCoordinator::accept_normalized(CoordinatedPresentationOperation oper
         return Result<PresentationOperationLifecycle, Diagnostics>::failure({diagnostic(
             "presentation.duplicate_operation", "Operation identity was already accepted")});
     std::vector<std::size_t> replacements;
-    // Named motion replacement commits only after mandatory preparation and backend startup.
-    const bool staged_motion = std::holds_alternative<PlayMotionOperation>(operation) ||
-                               std::holds_alternative<TransitionMotionOperation>(operation);
-    if (const auto target = finite_target(operation); target && !staged_motion) {
+    // Live finite operations replace only after all backend preparation
+    // succeeds. Without a realizer, ordinary logical operations are admitted
+    // synchronously; named motions retain their explicit startup barrier.
+    const bool defer_replacement = m_operation_backend || staged_motion(operation);
+    if (const auto target = finite_target(operation); target && !defer_replacement) {
         for (std::size_t index = 0; index < m_records.size(); ++index) {
             const auto current_target = finite_target(m_records[index].operation);
             if (!terminal(m_records[index].lifecycle.state) && current_target &&
@@ -614,8 +687,8 @@ PresentationCoordinator::acknowledge(const BackendOperationAcknowledgement& ackn
             !record->running_reacknowledgement_allowed)
             return Result<void, Diagnostics>::failure({diagnostic(
                 "presentation.duplicate_acknowledgement", "Operation is already running")});
-        if (std::holds_alternative<PlayMotionOperation>(record->operation) ||
-            std::holds_alternative<TransitionMotionOperation>(record->operation)) {
+        if (finite_target(record->operation) &&
+            (m_operation_backend || staged_motion(record->operation))) {
             const auto target = finite_target(record->operation);
             for (auto& previous : m_records) {
                 if (previous.lifecycle.metadata.sequence.number() >=
@@ -771,18 +844,38 @@ PresentationCoordinator::reconcile_snapshot(const RuntimePresentationSnapshot& s
         return Result<void, Diagnostics>::failure(
             {diagnostic("presentation.snapshot_revision_conflict",
                         "A snapshot revision cannot identify two different desired-state values")});
+    const auto previous_activity = m_checkpoint_status.reconstructible_activity;
+    const auto previous_checkpoint_revision = m_checkpoint_status.revision;
     auto activity_updated = update_reconstructible_activity(snapshot);
     if (!activity_updated)
         return activity_updated;
-    m_snapshot = snapshot;
-    if (m_reconciled_revision && *m_reconciled_revision == snapshot.revision)
-        return Result<void, Diagnostics>::success();
-    if (!m_snapshot_backend)
-        return Result<void, Diagnostics>::success();
-    auto reconciled = m_snapshot_backend->reconcile(snapshot);
-    if (reconciled)
+    if (m_snapshot_backend && m_reconciled_revision != snapshot.revision) {
+        auto reconciled = m_snapshot_backend->reconcile(snapshot);
+        if (!reconciled) {
+            m_checkpoint_status.reconstructible_activity = previous_activity;
+            m_checkpoint_status.revision = previous_checkpoint_revision;
+            return reconciled;
+        }
         m_reconciled_revision = snapshot.revision;
-    return reconciled;
+    }
+    m_snapshot = snapshot;
+    return Result<void, Diagnostics>::success();
+}
+
+std::optional<CoordinatedOperationDelivery>
+PresentationCoordinator::pending_finite_delivery(PresentationOperationId operation) const
+{
+    const auto* record = find(operation);
+    if (!record || record->delivered || terminal(record->lifecycle.state) ||
+        !std::holds_alternative<FinitePresentationOperation>(record->operation))
+        return std::nullopt;
+    return CoordinatedOperationDelivery{record->lifecycle.metadata, record->operation};
+}
+
+void PresentationCoordinator::mark_delivered(PresentationOperationId operation)
+{
+    if (auto* record = find(operation))
+        record->delivered = true;
 }
 
 Result<void, Diagnostics> PresentationCoordinator::deliver_pending()
@@ -860,13 +953,39 @@ Result<void, Diagnostics> PresentationCoordinator::update_reconstructible_activi
                                                  .actor_idles = {},
                                                  .environment_loops = {},
                                                  .desired_audio = {}};
-    for (const auto& actor : snapshot.actors) {
-        if (actor.enabled && actor.visible && actor.idle)
-            activity.actor_idles.push_back(actor.key);
-    }
-    for (const auto& environment : snapshot.environments) {
-        if (environment.visible)
-            activity.environment_loops.push_back(environment.instance);
+    if (snapshot.stages) {
+        for (const auto& stage : snapshot.stages->stages) {
+            if (!stage_has_visible_viewport(stage))
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto binding = snapshot.stages->semantic_bindings.find(node.key);
+                if (binding == snapshot.stages->semantic_bindings.end() ||
+                    !stage_node_visible(stage, node))
+                    continue;
+                if (const auto* actor = std::get_if<StageCharacterBinding>(&binding->second)) {
+                    const auto has_active_motion = [&](const MountedStageNode& target) {
+                        const auto desired = snapshot.stages->desired_motion.find(target.key);
+                        if (desired != snapshot.stages->desired_motion.end()) {
+                            const auto* bound = std::get_if<BoundStageNodeMotion>(&desired->second);
+                            return bound != nullptr && bound->enabled;
+                        }
+                        return target.ambient_motion.has_value();
+                    };
+                    // Character idle lowers to an ambient Motion Track on its Sprite layers.
+                    const bool oscillates =
+                        has_active_motion(node) ||
+                        std::ranges::any_of(stage.nodes, [&](const auto& layer) {
+                            return layer.parent == node.occurrence &&
+                                   stage_node_visible(stage, layer) && has_active_motion(layer);
+                        });
+                    if (oscillates)
+                        activity.actor_idles.push_back(actor->actor);
+                } else if (const auto* environment =
+                               std::get_if<PresentationEnvironmentInstanceId>(&binding->second)) {
+                    activity.environment_loops.push_back(*environment);
+                }
+            }
+        }
     }
     for (const auto& audio : snapshot.desired_audio)
         activity.desired_audio.push_back(audio.instance);

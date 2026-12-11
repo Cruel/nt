@@ -6,122 +6,79 @@ traits: []
 localProperties: []
 data:
   displayName: Materials · Engine2D Draw Contract
-  background:
-    color: "#101827"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#101827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: sample-a
+            transform: {position: [652.8, 162, 0]}
+            bounds: {x: 0, "y": 0, width: 268.8, height: 194.4}
+            painterOrder: 0
+            visual: {kind: image, image: ui-pattern}
+            materialApplication:
+              material: lab-clamp-nearest
+              parameters: {}
+              textures: {}
+          - id: sample-b
+            transform: {position: [998.4, 162, 0]}
+            bounds: {x: 0, "y": 0, width: 268.8, height: 194.4}
+            painterOrder: 1
+            visual: {kind: image, image: ui-pattern}
+            materialApplication:
+              material: lab-repeat-linear
+              parameters: {}
+              textures: {}
+          - id: sample-c
+            transform: {position: [1344, 162, 0]}
+            bounds: {x: 0, "y": 0, width: 268.8, height: 194.4}
+            painterOrder: 2
+            visual: {kind: image, image: ui-pattern}
+            materialApplication:
+              material: lab-repeat-inherit
+              parameters: {}
+              textures:
+                s_pattern:
+                  source: pilot-button-sprite
+          - id: material-definition-placement
+            transform: {position: [537.6, 410.4, 0]}
+            bounds: {x: 0, "y": 0, width: 307.2, height: 259.2}
+            painterOrder: 10
+          - id: material-instance-placement
+            transform: {position: [1075.2, 410.4, 0]}
+            bounds: {x: 0, "y": 0, width: 307.2, height: 259.2}
+            painterOrder: 20
+          - id: material-ordering-placement
+            transform: {position: [691.2, 410.4, 0]}
+            bounds: {x: 0, "y": 0, width: 614.4, height: 259.2}
+            painterOrder: 15
+            visual: {kind: image, image: pilot-button-sprite}
+      slotClaims:
+        - node: [material-definition-placement]
+          placementId: material-definition-placement
+          occupants:
+            - id: material-definition-sample
+              interactable: {$ref: {registry: interactableInstances, id: material-definition-sample}}
+              condition: {kind: always}
+        - node: [material-instance-placement]
+          placementId: material-instance-placement
+          occupants:
+            - id: material-instance-sample
+              interactable: {$ref: {registry: interactableInstances, id: material-instance-sample}}
+              condition: {kind: always}
   description:
     source:
       kind: inline
       text: Both sprites use one Engine2D Material that samples the renderer-owned draw texture. Left inherits the Definition strength; right specializes it at the Instance.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  props:
-    - id: clamp-nearest
-      placementId: sample-a
-      asset: ui-pattern
-      materialApplication:
-        material: lab-clamp-nearest
-        parameters: {}
-        textures: {}
-    - id: repeat-linear
-      placementId: sample-b
-      asset: ui-pattern
-      materialApplication:
-        material: lab-repeat-linear
-        parameters: {}
-        textures: {}
-      order: 1
-    - id: repeat-inherit
-      placementId: sample-c
-      asset: ui-pattern
-      materialApplication:
-        material: lab-repeat-inherit
-        parameters: {}
-        textures:
-          s_pattern:
-            source: pilot-button-sprite
-      order: 2
-    - id: material-ordering-prop
-      placementId: material-ordering-placement
-      asset: pilot-button-sprite
-      order: 15
-  interactables:
-    - id: material-definition-sample
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: material-definition-sample
-      placementId: material-definition-placement
-      order: 10
-    - id: material-instance-sample
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: material-instance-sample
-      placementId: material-instance-placement
-      order: 20
   lifecycle:
     afterEnter:
       - id: inspect
         kind: call-scene
         scene: materials-engine2d
-  placements:
-    - id: sample-a
-      bounds:
-        x: 0.34
-        "y": 0.15
-        width: 0.14
-        height: 0.18
-      presentation:
-        label: null
-        layout: null
-    - id: sample-b
-      bounds:
-        x: 0.52
-        "y": 0.15
-        width: 0.14
-        height: 0.18
-      presentation:
-        label: null
-        layout: null
-    - id: sample-c
-      bounds:
-        x: 0.7
-        "y": 0.15
-        width: 0.14
-        height: 0.18
-      presentation:
-        label: null
-        layout: null
-    - id: material-definition-placement
-      bounds:
-        x: 0.28
-        "y": 0.38
-        width: 0.16
-        height: 0.24
-      presentation:
-        label: null
-        layout: null
-    - id: material-instance-placement
-      bounds:
-        x: 0.56
-        "y": 0.38
-        width: 0.16
-        height: 0.24
-      presentation:
-        label: null
-        layout: null
-    - id: material-ordering-placement
-      bounds:
-        x: 0.36
-        "y": 0.38
-        width: 0.32
-        height: 0.24
-      presentation:
-        label: null
-        layout: null

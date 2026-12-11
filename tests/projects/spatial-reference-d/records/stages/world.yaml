@@ -1,0 +1,39 @@
+id: world
+label: World text
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: plane
+      transform: {position: [-2, 1, 0], rotationDeg: [0, 20, 0]}
+      text:
+        style: heading
+        pixelsPerMeter: 100
+        bounds: {x: 0, "y": 0, width: 240, height: 100}
+        content: {markup: plain, source: {kind: inline, text: "Planar"}}
+    - id: y-axis
+      transform: {position: [-2, -0.4, 0], billboard: y-axis}
+      text:
+        style: heading
+        pixelsPerMeter: 100
+        bounds: {x: 0, "y": 0, width: 240, height: 100}
+        content: {markup: plain, source: {kind: inline, text: "Y-axis"}}
+    - id: full
+      transform: {position: [0.5, -0.4, 0], billboard: full}
+      text:
+        style: heading
+        pixelsPerMeter: 100
+        bounds: {x: 0, "y": 0, width: 240, height: 100}
+        content: {markup: plain, source: {kind: inline, text: "Full"}}
+    - id: rear
+      transform: {position: [-0.8, 0.65, -1.5], billboard: full}
+      text:
+        style: heading
+        pixelsPerMeter: 100
+        bounds: {x: 0, "y": 0, width: 160, height: 100}
+        content: {markup: plain, source: {kind: inline, text: "HIDE"}}
+    - id: occluder
+      transform: {position: [0, 0.65, 0]}
+      mesh: {primitive: box, size: [2, 1.2, 1], texture: red}

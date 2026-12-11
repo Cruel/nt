@@ -58,20 +58,13 @@ function normalizeWhitespace(value: string): string {
 }
 
 function activeTextObjectId(token: string): string | null {
-  const match = /^\[(?:o|object)(?:\s+id)?=([^\]]+)\]$/iu.exec(token);
+  const match = /^\[obj=([^\]]+)\]$/u.exec(token);
   return match?.[1]?.trim() || null;
 }
 
 function normalizeLinguisticText(value: string): string {
   const objectIds: string[] = [];
-  const expandedShorthand = value.replace(
-    /\[\[([^\]|]*)\|([^\]]+)\]\]/gu,
-    (_token, label: string, objectId: string) => {
-      objectIds.push(objectId.trim());
-      return label;
-    },
-  );
-  const parsed = parseDialogueCueMarkup(expandedShorthand);
+  const parsed = parseDialogueCueMarkup(value);
   for (const cue of parsed.cues) {
     if (cue.kind !== 'active-text') continue;
     const objectId = activeTextObjectId(cue.token);

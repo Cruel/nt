@@ -1,0 +1,13 @@
+id: landing
+label: Inherited camera
+data:
+  displayName: Landing
+  description: {source: {kind: inline, text: "Keep the previously selected continuous camera."}}
+  stages:
+    - {slotId: world, stage: mansion-floor, camera: inherit}
+    - {slotId: overlay, stage: mansion-overlay}
+  reachability:
+    - {match: {room: dining}, mode: visual-only}
+  exits:
+    - {id: kitchen, label: Kitchen, direction: west, target: kitchen}
+    - {id: dining, label: Dining, direction: east, target: dining}

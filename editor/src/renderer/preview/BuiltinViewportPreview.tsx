@@ -1,0 +1,211 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useWorldViewportStyle } from './use-world-viewport-style';
+import { EnginePreviewHost } from '@/components/engine-preview-host';
+import { useEnginePreview } from '@/hooks/use-engine-preview';
+import { usePreferencesStore } from '@/stores/preferences-store';
+import type { PreviewToEditorMessage } from '../../shared/preview-protocol';
+import {
+  BuiltinViewportScene,
+  type BuiltinViewportState,
+  type BuiltinViewportSpace,
+  type BuiltinViewportTool,
+} from './builtin-viewport-scene';
+import { StageViewportInputSurface } from './StageViewportInputSurface';
+import { dispatchStageViewportEvent } from './stage-viewport-events';
+
+const worldTools: BuiltinViewportTool[] = ['select', 'move', 'rotate', 'scale'];
+const canvasTools: BuiltinViewportTool[] = [...worldTools, 'pivot'];
+const noop = () => {};
+
+/** Mount only while the owning category is open. Visibility suspends the
+ * retained host; unmounting releases the iframe and its native context. */
+export function BuiltinViewportPreview({
+  space = 'world-3d',
+  visible = true,
+  showHitRegions = false,
+  fadeHitRegions = false,
+}: {
+  space?: BuiltinViewportSpace;
+  visible?: boolean;
+  showHitRegions?: boolean;
+  fadeHitRegions?: boolean;
+}) {
+  const { t } = useTranslation('settings');
+  const tools = space === 'canvas-2d' ? canvasTools : worldTools;
+  const sceneRef = useRef<BuiltinViewportScene | null>(null);
+  const [state, setState] = useState<BuiltinViewportState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [readyGeneration, setReadyGeneration] = useState<string | null>(null);
+  const [documentVisible, setDocumentVisible] = useState(!document.hidden);
+  const active = visible && documentVisible;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const showFpsCounter = usePreferencesStore((s) => s.showPreviewFpsCounter);
+  const fpsCap = usePreferencesStore((s) => s.previewFpsCap);
+  const rmluiRasterSnap = usePreferencesStore((s) => s.previewRmlUiRasterSnap);
+  const onMessage = useCallback((message: PreviewToEditorMessage) => {
+    if (message.type === 'ready') {
+      setReadyGeneration(`${message.hostGeneration}:${message.transportGeneration}`);
+    } else if (
+      message.type === 'stage-viewport-drag' ||
+      message.type === 'stage-viewport-selection' ||
+      message.type === 'stage-viewport-hover' ||
+      message.type === 'stage-viewport-shortcut'
+    ) {
+      const scene = sceneRef.current;
+      if (!scene || message.routeId !== scene.routeId) return false;
+      const handled = scene.handle(message);
+      return dispatchStageViewportEvent(scene.routeId, message) || handled;
+    }
+  }, []);
+  const controller = useEnginePreview({
+    source: { kind: 'builtin', scene: 'viewport-demo' },
+    embedded: true,
+    timeoutMs: 15000,
+    onReady: noop,
+    onMessage,
+    onError: setError,
+  });
+  const { loadSession } = controller;
+  const sendStyle = useMemo(
+    () => (readyGeneration && state?.ready ? controller.setStageViewportStyle : null),
+    [controller, readyGeneration, state?.ready],
+  );
+  useWorldViewportStyle(sendStyle, showHitRegions, setError, readyGeneration, fadeHitRegions);
+  useEffect(() => {
+    let disposed = false;
+    void loadSession().catch((e) => {
+      if (!disposed) setError(e instanceof Error ? e.message : String(e));
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [loadSession]);
+  useEffect(() => {
+    const changed = () => setDocumentVisible(!document.hidden);
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
+  useEffect(() => {
+    if (!readyGeneration) return;
+    setError(null);
+    const scene = new BuiltinViewportScene(controller, setState, space);
+    sceneRef.current = scene;
+    setState(scene.snapshot());
+    void scene.setVisible(activeRef.current);
+    void scene.reset();
+    return () => {
+      scene.dispose();
+      if (sceneRef.current === scene) sceneRef.current = null;
+    };
+  }, [controller, readyGeneration, space]);
+  useEffect(() => {
+    void sceneRef.current?.setVisible(active);
+  }, [active]);
+  useEffect(() => {
+    if (!readyGeneration) return;
+    let disposed = false;
+    void controller.setEngineSettings({ showFpsCounter, fpsCap, rmluiRasterSnap }).catch((e) => {
+      if (!disposed) setError(e instanceof Error ? e.message : String(e));
+    });
+    return () => {
+      disposed = true;
+    };
+  }, [controller, readyGeneration, showFpsCounter, fpsCap, rmluiRasterSnap]);
+  const onShortcut = (tool: string) => {
+    if (tool === 'orientation') sceneRef.current?.toggleOrientation();
+    else if (tools.includes(tool as BuiltinViewportTool))
+      sceneRef.current?.setTool(tool as BuiltinViewportTool);
+  };
+  const failure = error ?? state?.error;
+  return (
+    <div data-builtin-viewport data-viewport-space={space} className="flex min-h-0 flex-col gap-1">
+      <div className="flex flex-wrap gap-1 text-xs">
+        {tools.map((tool) => (
+          <button
+            type="button"
+            key={tool}
+            aria-pressed={state?.tool === tool}
+            disabled={!state?.ready}
+            onClick={() => sceneRef.current?.setTool(tool)}
+            className="rounded px-2 py-1 capitalize aria-pressed:bg-accent"
+          >
+            {t(`viewport.tools.${tool}`)}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={!state?.ready}
+          onClick={() => sceneRef.current?.toggleOrientation()}
+          className="rounded px-2 py-1 capitalize"
+        >
+          {t(`viewport.tools.${state?.orientation ?? 'world'}`)}
+        </button>
+        {space === 'world-3d' && (
+          <button
+            type="button"
+            disabled={!state?.ready}
+            onClick={() =>
+              void sceneRef.current?.reset(
+                state?.projection === 'perspective-3d' ? 'orthographic-3d' : 'perspective-3d',
+              )
+            }
+            className="rounded px-2 py-1"
+          >
+            {t(
+              state?.projection === 'orthographic-3d'
+                ? 'viewport.tools.orthographic'
+                : 'viewport.tools.perspective',
+            )}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!sceneRef.current}
+          onClick={() => {
+            setError(null);
+            void sceneRef.current?.reset();
+          }}
+          className="rounded px-2 py-1"
+        >
+          {t('viewport.resetScene')}
+        </button>
+      </div>
+      <div
+        className="relative aspect-video min-h-0 overflow-hidden bg-zinc-950"
+        data-builtin-viewport-ready={state?.ready && !failure ? 'true' : 'false'}
+        data-builtin-viewport-revision={state?.revision ?? undefined}
+      >
+        <EnginePreviewHost
+          {...controller}
+          embedded
+          connectionState={failure ? 'error' : state?.ready ? 'ready' : 'loading'}
+          onActivateContainingGroup={noop}
+          onConnecting={noop}
+          onError={setError}
+          showConnectionOverlay={false}
+          className="absolute inset-0"
+          iframeClassName="h-full w-full border-0"
+        />
+        {state?.ready && sceneRef.current && !failure && (
+          <StageViewportInputSurface
+            controller={controller}
+            routeId={sceneRef.current.routeId}
+            onToolShortcut={onShortcut}
+            visible={active}
+            activate={noop}
+          />
+        )}
+        {(!state?.ready || failure || !active) && (
+          <div
+            role={failure ? 'alert' : 'status'}
+            className="absolute inset-0 z-20 grid place-items-center bg-background text-xs text-muted-foreground"
+          >
+            {failure ?? (active ? t('viewport.loading') : '')}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

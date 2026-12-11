@@ -1,28 +1,58 @@
 #pragma once
 
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/audio_filter_parameters.hpp"
+#include "noveltea/core/composition_value.hpp"
 
 #include "noveltea/core/execution_primitives.hpp"
 #include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/input_actions.hpp"
 #include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/text_content.hpp"
 #include "noveltea/core/wait.hpp"
+#include "noveltea/math/geometry.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <array>
+#include <memory>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <variant>
 #include <vector>
 
 namespace noveltea::core {
+using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
+struct SpatialDefinitions;
+struct RoomSpatialConfiguration;
+class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class StageDuringModalActivity : std::uint8_t {
+    Hide,
+    Visible
+};
+enum class InputMaskMode : std::uint8_t {
+    Alpha,
+    AlphaOrLuminance,
+    Indexed
+};
+enum class MeshPrimitive {
+    Box,
+    Plane
+};
+struct InputBox {
+    Vec3 minimum;
+    Vec3 maximum;
+    bool operator==(const InputBox&) const = default;
+};
 } // namespace noveltea::core
 
 namespace noveltea::core::compiled {
@@ -73,6 +103,16 @@ struct NormalizedRect {
     double width;
     double height;
     bool operator==(const NormalizedRect&) const = default;
+};
+
+struct StageMountDeclaration {
+    StageMountSlotId slot;
+    StageId stage;
+    std::int32_t order = 0;
+    std::optional<NormalizedRect> bounds;
+    bool visible = true;
+    bool admits_input = true;
+    StageDuringModalActivity during_modal_activity = StageDuringModalActivity::Hide;
 };
 
 struct ProjectIdentity {
@@ -172,7 +212,7 @@ struct LocaleDefinition {
     std::string native_name;
     std::string display_name;
     bool right_to_left = false;
-    std::vector<AssetId> font_stack;
+    std::vector<FontFamilyId> font_stack;
     std::vector<std::string> plural_categories{"other"};
     std::vector<PluralRule> plural_rules;
     LocaleNumberFormat number_format;
@@ -183,6 +223,19 @@ struct Localization {
     std::string default_locale;
     std::vector<LocaleDefinition> locales;
     std::vector<LocalizationCatalog> catalogs;
+    // Additional voice-only locales. They have no Message catalog or font policy.
+    std::vector<std::string> audio_locales;
+
+    [[nodiscard]] bool supports_voice_locale(std::string_view locale) const noexcept
+    {
+        for (const auto& audio_locale : audio_locales)
+            if (audio_locale == locale)
+                return true;
+        for (const auto& entry : locales)
+            if (entry.supported && entry.locale == locale)
+                return true;
+        return false;
+    }
 };
 
 struct InventoryDefinition {
@@ -285,6 +338,7 @@ enum class MaterialRole : std::uint8_t {
     RmlUiFilter,
     Postprocess,
     HotspotOverlay,
+    Transition,
 };
 enum class MaterialParameterType : std::uint8_t {
     Float,
@@ -324,6 +378,7 @@ struct MaterialInterfaceResource {
     MaterialId id;
     MaterialRole role = MaterialRole::Engine2D;
     std::vector<MaterialParameterDeclaration> parameters;
+    std::vector<AssetId> texture_assets{};
     bool operator==(const MaterialInterfaceResource&) const = default;
 };
 
@@ -366,6 +421,63 @@ struct MaterialApplication {
     std::vector<MaterialApplicationParameterOverride> parameters;
     std::vector<MaterialApplicationTextureOverride> textures;
     bool operator==(const MaterialApplication&) const = default;
+};
+
+struct FontFamilyDefinition {
+    AssetId regular;
+    std::optional<AssetId> bold;
+    std::optional<AssetId> italic;
+    std::optional<AssetId> bold_italic;
+    bool synthetic_styles = true;
+};
+
+struct TextOutline {
+    MaterialColorValue color;
+    double size = 0;
+};
+struct TextShadow {
+    MaterialColorValue color;
+    Vector2 offset{};
+    double softness = 0;
+};
+struct TextGlow {
+    MaterialColorValue color;
+    double radius = 0;
+    double intensity = 1;
+};
+
+struct TextStyleFields {
+    std::optional<FontFamilyId> font_family;
+    std::optional<double> size;
+    std::optional<MaterialColorValue> color;
+    std::optional<double> line_height;
+    std::optional<double> letter_spacing;
+    std::map<std::string, std::uint32_t> open_type_features;
+    std::optional<TextOutline> outline;
+    std::optional<TextShadow> shadow;
+    std::optional<TextGlow> glow;
+    std::optional<MaterialApplication> material;
+};
+
+struct TextLocaleOverride {
+    std::optional<FontFamilyId> font_family;
+    std::optional<double> size_scale;
+    std::optional<double> line_height;
+    std::optional<double> letter_spacing;
+};
+
+struct TextStyleDefinition {
+    std::optional<TextStyleId> extends;
+    TextStyleFields fields;
+    std::map<std::string, TextLocaleOverride> locale_overrides;
+};
+
+struct Typography {
+    std::optional<FontFamilyId> default_font_family;
+    std::optional<TextStyleId> default_style;
+    std::vector<FontFamilyId> fallback_font_stack;
+    std::map<FontFamilyId, FontFamilyDefinition> font_families;
+    std::map<TextStyleId, TextStyleDefinition> styles;
 };
 
 struct AspectRatio {
@@ -554,15 +666,12 @@ enum class SystemLayoutRole : std::uint8_t {
     CommandBuilder,
     SceneText,
     SceneChoice,
+    Dialogue,
     Licenses
 };
 struct SystemLayout {
     SystemLayoutRole role;
     std::optional<LayoutId> layout;
-};
-struct TextSettings {
-    std::optional<AssetId> default_font;
-    std::vector<AssetId> font_stack;
 };
 struct TitleScreenSettings {
     bool show_author;
@@ -645,25 +754,54 @@ struct CursorSettings {
 enum class TransitionKind : std::uint8_t {
     Fade,
     Cut,
-    Dissolve
+    Dissolve,
+    Material,
+    CameraBlend,
+    CameraTrack
 };
+enum class TransitionEasing : std::uint8_t {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut
+};
+[[nodiscard]] constexpr bool is_room_camera_transition(TransitionKind kind) noexcept
+{
+    return kind == TransitionKind::CameraBlend || kind == TransitionKind::CameraTrack;
+}
 struct RoomNavigationTransition {
     TransitionKind kind;
     std::uint64_t duration_ms;
     std::optional<std::string> color;
     bool skippable;
+    bool reset_continuous = false;
+    std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
+    TransitionEasing easing = TransitionEasing::Linear;
+};
+struct RollbackSettings {
+    static constexpr std::uint32_t max_steps_cap = 1000;
+    static constexpr std::uint32_t memory_budget_cap = 256u * 1024u * 1024u;
+    bool enabled = true;
+    std::uint32_t max_steps = 100;
+    std::uint32_t memory_budget_bytes = 32u * 1024u * 1024u;
+    bool allow_across_choices = true;
+    bool allow_across_room_transitions = true;
+    bool allow_across_stage_activities = true;
 };
 struct RuntimeSettings {
     DisplaySettings display;
     AccessibilitySettings accessibility;
     std::vector<SystemLayout> system_layouts;
-    TextSettings text;
     TitleScreenSettings title_screen;
     RoomNavigationTransition room_navigation_transition{TransitionKind::Cut, 0, std::nullopt, true};
     AudioMixSettings audio;
     InventorySettings inventory;
     InteractionPresentationSettings interaction;
     CursorSettings cursors;
+    std::optional<LayoutStateShape> dialogue_line_meta_shape = std::nullopt;
+    RollbackSettings rollback = {};
 };
 
 enum class BackgroundFit : std::uint8_t {
@@ -879,6 +1017,42 @@ struct FeatureInteractionSubject {
 using InteractionSubject = std::variant<CharacterInteractionSubject, InteractableInteractionSubject,
                                         FeatureInteractionSubject>;
 
+struct FullReachability {
+    bool operator==(const FullReachability&) const = default;
+};
+struct VisualOnlyReachability {
+    bool operator==(const VisualOnlyReachability&) const = default;
+};
+struct DistantVerbReachability {
+    std::vector<VerbId> verbs;
+    bool operator==(const DistantVerbReachability&) const = default;
+};
+struct ApproachExitReachability {
+    RoomExitId exit;
+    bool operator==(const ApproachExitReachability&) const = default;
+};
+using Reachability = std::variant<FullReachability, VisualOnlyReachability, DistantVerbReachability,
+                                  ApproachExitReachability>;
+struct SlotGroupReachabilityMatch {
+    std::string group;
+    bool operator==(const SlotGroupReachabilityMatch&) const = default;
+};
+using ReachabilityMatch = std::variant<InteractionSubject, SlotGroupReachabilityMatch, RoomId>;
+struct ReachabilityRule {
+    ReachabilityMatch match;
+    Reachability policy;
+    bool operator==(const ReachabilityRule&) const = default;
+};
+
+// Only projected/otherwise eligible subjects reach this resolver. First matching rule
+// within a specificity tier wins, independent of the ordering of other tiers.
+[[nodiscard]] Reachability resolve_reachability(const std::vector<ReachabilityRule>& rules,
+                                                const InteractionSubject& subject,
+                                                const RoomId& current_room,
+                                                const std::optional<RoomId>& presence_room,
+                                                const std::vector<std::string>& slot_groups = {});
+[[nodiscard]] bool reachability_allows(const Reachability& policy, const VerbId& verb);
+
 struct RoomExitRef {
     RoomId room;
     RoomExitId exit_id;
@@ -969,6 +1143,9 @@ struct RectHotspotShape {
 
 [[nodiscard]] std::vector<NormalizedRect>
 hotspot_motion_coverage_regions(const RectHotspotShape& shape);
+[[nodiscard]] std::optional<NormalizedRect>
+sample_hotspot_shape(const RectHotspotShape& shape, const std::optional<AnimationMotionId>& motion,
+                     long double time_ms);
 struct RoomHotspot {
     HotspotId id;
     std::string label;
@@ -988,18 +1165,18 @@ struct InteractableHotspotBehavior {
     InteractableHotspotTarget target;
     std::optional<CursorTarget> cursor;
 };
-struct InteractableCustomHotspot : InteractableHotspotBehavior {
-    RectHotspotShape shape;
+// A normalized raster envelope (Canvas Visual or World Plane) or a
+// World-local InputBox. Polygon vertices are normalized within that envelope.
+struct InteractableInputRegion : InteractableHotspotBehavior {
+    std::variant<RectHotspotShape, InputBox> shape;
+    std::vector<Vector2> polygon = {};
+    std::optional<AssetId> alpha_mask = std::nullopt;
+    float alpha_threshold = .5f;
+    bool sample_visual_alpha = false;
+    float hit_tolerance_px = 0;
+    InputMaskMode mask_mode = InputMaskMode::Alpha;
+    std::optional<std::uint8_t> mask_index = std::nullopt;
 };
-struct NoInteractableHotspots {};
-struct VisualAlphaHotspots {
-    InteractableHotspotBehavior hotspot;
-};
-struct CustomInteractableHotspots {
-    std::vector<InteractableCustomHotspot> hotspots;
-};
-using InteractableHotspots =
-    std::variant<NoInteractableHotspots, VisualAlphaHotspots, CustomInteractableHotspots>;
 struct RoomPlacementPresentation {
     std::optional<TextContent> label;
     std::optional<LayoutId> layout;
@@ -1139,7 +1316,7 @@ enum class RoomScriptHookKind : std::uint8_t {
     AfterEnter,
     BeforeLeave,
     AfterLeave,
-    Compose
+    Resolve
 };
 struct ScriptHookHandlerReference {
     ScriptId module;
@@ -1161,7 +1338,6 @@ struct RoomDefinition {
     std::vector<RoomOverlay> overlays;
     std::vector<RoomCastEntry> cast;
     std::vector<RoomInteractableEntry> interactables;
-    std::optional<RoomPlacementId> fallback_interactable_placement;
     std::vector<RoomProp> props;
     std::vector<RoomEnvironment> environments;
     std::vector<RoomScriptHookMapping> script_hooks;
@@ -1169,16 +1345,29 @@ struct RoomDefinition {
     std::vector<RoomExit> exits;
     std::vector<FeatureDefinition> features;
     std::vector<RoomHotspot> hotspots;
+    std::vector<ReachabilityRule> reachability = {};
+    // Immutable admitted Stage claims travel with configuration provenance,
+    // not the live Room identity. Runtime clones share definitions only.
+    std::shared_ptr<const RoomSpatialConfiguration> spatial_configuration = {};
 };
 
 using InteractableLocation = std::variant<InventoryLocation, UnplacedLocation, RoomLocation>;
+// Placement and transform belong to the mounted Stage occurrence.
+struct InteractableMesh {
+    MeshPrimitive primitive;
+    Vec3 size{1, 1, 1};
+    std::optional<AssetId> texture = std::nullopt;
+    bool transparent = false;
+    bool operator==(const InteractableMesh&) const = default;
+};
 struct InteractablePresentation {
     std::optional<MaterialId> material;
     std::vector<MaterialApplicationParameterOverride> material_parameters;
     std::vector<MaterialApplicationTextureOverride> material_textures;
     std::optional<Visual> visual;
-    InteractableHotspots hotspots;
     std::optional<CursorTarget> cursor;
+    std::vector<InteractableInputRegion> input_regions = {};
+    std::optional<InteractableMesh> mesh = std::nullopt;
 };
 struct InteractableDefinition {
     PropertyBearingDefinition<InteractableDefinitionId> identity;
@@ -1423,6 +1612,8 @@ struct ShowTextInstruction {
     std::optional<CharacterId> speaker;
     TextContent text;
     InputInstructionWait wait;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 enum class AudioAction : std::uint8_t {
     Play,
@@ -1477,6 +1668,36 @@ struct AudioCueInstruction {
     AudioSkipBehavior skip_behavior = AudioSkipBehavior::Suppress;
     std::optional<std::string> instance_id;
     std::optional<std::string> replacement_group;
+};
+enum class AudioFilterOwnerSelector : std::uint8_t {
+    Declaring,
+    Scene,
+    Dialogue,
+    CurrentRoom,
+    Session,
+    Room
+};
+struct AudioFilterBusSelector {
+    AudioPurpose purpose;
+};
+struct AudioFilterInstanceSelector {
+    DesiredAudioInstanceId instance_id;
+    AudioFilterOwnerSelector owner = AudioFilterOwnerSelector::Declaring;
+    std::optional<RoomId> room;
+};
+using AudioFilterTargetSelector = std::variant<AudioFilterBusSelector, AudioFilterInstanceSelector>;
+struct AudioFilterMutation {
+    AudioFilterTargetSelector target;
+    // No kind means remove all; no parameters means remove.
+    std::optional<AudioFilterKind> kind;
+    std::optional<AudioFilterParameters> params;
+    std::uint32_t fade_ms = 0;
+};
+struct AudioFilterInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    AudioFilterMutation filter;
 };
 struct GameplayEffectBatchSceneInstruction {
     SceneStepId id;
@@ -1604,6 +1825,20 @@ struct WaitLayoutSignalInstruction {
     LayoutSignalId signal;
     bool skippable;
 };
+struct CompositionSignalInstanceTarget {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const CompositionSignalInstanceTarget&) const = default;
+};
+using CompositionSignalSelector = std::variant<CompositionSignalInstanceTarget, CompositionId>;
+struct WaitCompositionSignalInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    CompositionSignalSelector target;
+    std::string signal;
+    bool skippable;
+};
 struct SceneBranch {
     SceneBranchId id;
     Condition condition;
@@ -1621,6 +1856,8 @@ struct SceneChoiceOption {
     std::vector<GameplayCommand> effects;
     TextContent label;
     SceneStepId target_instruction_id;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 struct ChoiceSceneInstruction {
     SceneStepId id;
@@ -1722,6 +1959,48 @@ struct PostprocessEffectInstruction {
     std::vector<MaterialApplicationParameterOverride> material_parameters;
     std::vector<MaterialApplicationTextureOverride> material_textures;
 };
+enum class StageMotionMode : std::uint8_t {
+    Ambient,
+    Once,
+};
+enum class StageMotionAmbientAction : std::uint8_t {
+    Set,
+    Disable,
+    Clear,
+};
+enum class StageMotionPersistence : std::uint8_t {
+    Commit,
+    Transient,
+};
+struct StageMotionInstructionTarget {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const StageMotionInstructionTarget&) const = default;
+};
+struct StageMotionInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    StageMotionMode mode = StageMotionMode::Ambient;
+    StageMotionAmbientAction action = StageMotionAmbientAction::Clear;
+    std::optional<MotionTrackRef> track = std::nullopt;
+    bool enabled = true;
+    double playback_rate = 1.0;
+    StageMotionPersistence persistence = StageMotionPersistence::Transient;
+    PresentationInstructionWait wait;
+    bool skippable = true;
+    LayoutClockDomain clock;
+};
+struct SetCompositionInputsInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+    CompositionInputs set;
+    std::vector<std::string> clear;
+    bool reset_all = false;
+};
 struct TransitionGroupSetBackgroundMutation {
     TransitionGroupChildId id;
     BackgroundPresentation background;
@@ -1763,6 +2042,40 @@ struct TransitionGroupInstruction {
     bool skippable;
     std::vector<TransitionGroupMutation> children;
 };
+struct MountStageInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner;
+    StageMountDeclaration mount;
+};
+struct UnmountStageInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner;
+    StageMountSlotId slot;
+};
+struct StageActivityGlobalInput {
+    PropertyId property;
+};
+struct StageActivitySceneInput {
+    SceneInputId input;
+};
+using StageActivityInputSource =
+    std::variant<CompositionValue, StageActivityGlobalInput, StageActivitySceneInput>;
+struct StageActivityOutcomeBranch {
+    SceneStepId target;
+    std::optional<PropertyId> payload_property;
+};
+struct RunStageActivityInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    StageId stage;
+    std::optional<NormalizedRect> bounds;
+    std::map<std::string, StageActivityInputSource> inputs;
+    std::map<std::string, StageActivityOutcomeBranch> outcomes;
+    std::optional<SceneStepId> on_cancel;
+    std::optional<SceneStepId> on_fault;
+};
 using SceneInstruction =
     std::variant<SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
                  StartDetachedSceneInstruction, CallDialogueSceneInstruction,
@@ -1773,7 +2086,10 @@ using SceneInstruction =
                  WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
                  WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
-                 PostprocessEffectInstruction, TransitionGroupInstruction>;
+                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
+                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
+                 MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
+                 AudioFilterInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;
@@ -1783,6 +2099,7 @@ struct SceneEventMetadata {
     SceneStepId id;
     SceneEventTimeline timeline;
     std::vector<SceneStepId> completion_dependencies;
+    bool block_rollback = false;
 };
 struct SceneProgram {
     std::vector<SceneInstruction> instructions;
@@ -1980,9 +2297,26 @@ struct DialogueCameraCue {
     DialogueCuePosition position;
     DialogueCameraEmphasis emphasis;
 };
+struct DialogueAudioFilterCue {
+    DialogueCueId id;
+    DialogueCuePosition position;
+    AudioFilterMutation filter;
+};
 using DialogueSemanticCue =
     std::variant<DialogueSpeakerExpressionCue, DialogueStageCue, DialogueMediaCue,
-                 DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue>;
+                 DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue,
+                 DialogueAudioFilterCue>;
+enum class DialogueWindowPolicy : std::uint8_t {
+    Replace,
+    Append,
+};
+
+struct DialogueWindowPresentation {
+    std::optional<std::string> presentation_mode = std::nullopt;
+    std::optional<DialogueWindowPolicy> window_policy = std::nullopt;
+    PersistableValue::Object meta = {};
+};
+
 struct DialogueLineSegment {
     DialogueSegmentId id;
     bool autosave_safe_point;
@@ -1993,6 +2327,11 @@ struct DialogueLineSegment {
     std::optional<CharacterId> speaker;
     TextContent text;
     std::vector<DialogueSemanticCue> cues;
+    DialogueWindowPresentation window = {};
+    bool clear_window = false;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
+    bool block_rollback = false;
 };
 struct DialogueRunLuaSegment {
     DialogueSegmentId id;
@@ -2016,15 +2355,22 @@ struct DialogueHandoffSegment {
     std::optional<Condition> condition;
     std::optional<RuntimeValue> payload;
 };
-using DialogueSegment = std::variant<DialogueLineSegment, DialogueRunLuaSegment,
-                                     DialogueCallSceneSegment, DialogueHandoffSegment>;
+struct DialogueClearWindowSegment {
+    DialogueSegmentId id;
+    std::optional<Condition> condition;
+};
+using DialogueSegment =
+    std::variant<DialogueLineSegment, DialogueRunLuaSegment, DialogueCallSceneSegment,
+                 DialogueHandoffSegment, DialogueClearWindowSegment>;
 struct DialogueSequenceBlock {
     DialogueBlockId id;
     std::optional<CharacterId> default_speaker;
     std::vector<DialogueSegment> segments;
+    DialogueWindowPresentation window = {};
 };
 struct DialogueChoiceBlock {
     DialogueBlockId id;
+    DialogueWindowPresentation window = {};
 };
 struct DialogueRedirectBlock {
     DialogueBlockId id;
@@ -2046,6 +2392,8 @@ struct DialogueChoiceEdge {
     TextContent label;
     bool logged;
     DialogueBlockId to_block_id;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 using DialogueEdge = std::variant<DialogueNextEdge, DialogueChoiceEdge>;
 struct DialogueProgram {
@@ -2072,6 +2420,10 @@ struct DialogueDefinition {
     DialogueProgram program;
     DialogueSettings settings;
     FlowTarget completion;
+    std::optional<LayoutId> layout = std::nullopt;
+    DialogueWindowPresentation window = {};
+    bool include_choices_in_window = false;
+    std::size_t max_window_entries = 100;
 };
 
 struct MapPolygon {
@@ -2401,6 +2753,10 @@ struct CompiledProjectInput {
     std::vector<SceneDefinition> scenes;
     std::vector<DialogueDefinition> dialogues;
     std::vector<MapDefinition> maps;
+    std::shared_ptr<const SpatialDefinitions> spatial = {};
+    Typography typography = {};
+    ProfileDeclarations profile_declarations = {};
+    ProjectInputActions input_actions = {};
 };
 
 } // namespace noveltea::core::compiled
@@ -2427,6 +2783,19 @@ public:
     [[nodiscard]] const compiled::Localization& localization() const noexcept
     {
         return m_localization;
+    }
+    [[nodiscard]] const compiled::Typography& typography() const noexcept { return m_typography; }
+    [[nodiscard]] const ProfileDeclarations& profile_declarations() const noexcept
+    {
+        return m_profile_declarations;
+    }
+    [[nodiscard]] const InputActionCatalog& input_actions() const noexcept
+    {
+        return m_input_actions;
+    }
+    [[nodiscard]] bool is_active_text_message(MessageId id) const noexcept
+    {
+        return m_active_text_messages.contains(id);
     }
     [[nodiscard]] const compiled::LocalizationCatalog*
     find_localization_catalog(std::string_view locale) const noexcept;
@@ -2514,6 +2883,12 @@ public:
     {
         return m_maps;
     }
+    [[nodiscard]] const std::set<std::string>& required_features() const noexcept;
+    [[nodiscard]] const SpatialDefinitions* spatial() const noexcept { return m_spatial.get(); }
+    [[nodiscard]] const FeatureContractGraph* feature_contract() const noexcept
+    {
+        return m_feature_contract.get();
+    }
 
     [[nodiscard]] const PropertyDefinition* find_property(const PropertyId& id) const noexcept;
     [[nodiscard]] const PropertyDefinition* find_property(const PropertyOwnerRef& owner,
@@ -2528,6 +2903,13 @@ public:
     find_animation(const AnimationId& id) const noexcept;
     [[nodiscard]] const compiled::AssetResource*
     resolve_asset(const AssetId& id, std::string_view locale) const noexcept;
+    // A null result means no authored realization, not an explicit Source realization.
+    [[nodiscard]] const compiled::AssetResource*
+    find_asset_realization(const AssetId& id, std::string_view locale) const noexcept;
+    [[nodiscard]] const compiled::AssetResource*
+    resolve_audio_asset(const AssetId& id, compiled::AudioPurpose purpose,
+                        std::string_view text_locale,
+                        std::optional<std::string_view> voice_locale = std::nullopt) const noexcept;
     [[nodiscard]] const compiled::LayoutResource* find_layout(const LayoutId& id) const noexcept;
     [[nodiscard]] const compiled::MaterialInterfaceResource*
     find_material_interface(const MaterialId& id) const noexcept;
@@ -2554,7 +2936,8 @@ public:
     [[nodiscard]] const compiled::MapDefinition* find_map(const MapId& id) const noexcept;
 
 private:
-    explicit CompiledProject(compiled::CompiledProjectInput input);
+    explicit CompiledProject(compiled::CompiledProjectInput input,
+                             std::shared_ptr<const FeatureContractGraph> features);
 
     compiled::ProjectIdentity m_identity;
     compiled::RuntimeSettings m_settings;
@@ -2582,6 +2965,12 @@ private:
     std::vector<compiled::SceneDefinition> m_scenes;
     std::vector<compiled::DialogueDefinition> m_dialogues;
     std::vector<compiled::MapDefinition> m_maps;
+    std::shared_ptr<const SpatialDefinitions> m_spatial;
+    std::shared_ptr<const FeatureContractGraph> m_feature_contract;
+    compiled::Typography m_typography;
+    ProfileDeclarations m_profile_declarations;
+    InputActionCatalog m_input_actions;
+    std::set<MessageId> m_active_text_messages;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index
     NOVELTEA_COMPILED_INDEX(PropertyId, property);

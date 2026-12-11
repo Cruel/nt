@@ -1,4 +1,5 @@
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -11,8 +12,6 @@ void add_preflight_error(Diagnostics& diagnostics, std::string code, std::string
 {
     diagnostics.push_back(Diagnostic{.code = std::move(code), .message = std::move(message)});
 }
-
-using SavedFrameMap = std::unordered_map<std::uint64_t, SavedFlowFrameId>;
 
 std::optional<SavedFlowFrameId> saved_owner(const SavedFrameMap& frame_ids,
                                             const FlowFrameId& owner) noexcept
@@ -44,8 +43,14 @@ SavedFlowFrame save_frame(const SavedFrameMap& frame_ids, const FlowFrame& frame
                                        std::move(handoff), preserved};
             } else if constexpr (std::is_same_v<T, DialogueFrame>)
                 return SavedDialogueFrame{
-                    snapshot_id,       value.dialogue,    value.position,       value.stage_slots,
-                    value.media_slots, value.destination, value.command_results};
+                    snapshot_id,
+                    value.dialogue,
+                    value.position,
+                    value.stage_slots,
+                    value.media_slots,
+                    value.destination,
+                    value.command_results,
+                    DialogueWindow{value.window.next_sequence, value.window.entries, std::nullopt}};
             else if constexpr (std::is_same_v<T, InteractionFrame>)
                 return SavedInteractionFrame{snapshot_id,       value.invocation,
                                              value.program,     value.position,
@@ -84,10 +89,16 @@ save_blocker(const SavedFrameMap& frame_ids, const std::optional<FlowBlocker>& b
         return Result<std::optional<SavedFlowBlocker>, Diagnostics>::failure(
             Diagnostics{Diagnostic{.code = "save.audio_blocker_active",
                                    .message = "An active audio operation is not serializable"}});
+    if (std::holds_alternative<StageActivityFlowBlocker>(*blocker))
+        return Result<std::optional<SavedFlowBlocker>, Diagnostics>::failure(
+            Diagnostics{Diagnostic{.code = "save.stage_activity_active",
+                                   .message = "An active Stage Activity is not serializable"}});
     return Result<std::optional<SavedFlowBlocker>, Diagnostics>::failure(
         Diagnostics{Diagnostic{.code = "save.opaque_script_suspension",
                                .message = "Opaque Lua coroutine suspension is not serializable"}});
 }
+
+} // namespace
 
 Result<std::optional<SavedPresentationOwner>, Diagnostics>
 save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_ids,
@@ -128,6 +139,14 @@ save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_
             } else if constexpr (std::is_same_v<T, RoomPresentationOwner>) {
                 return Result<std::optional<SavedPresentationOwner>, Diagnostics>::success(
                     SavedPresentationOwner{SavedRoomPresentationOwner{value.room}});
+            } else if constexpr (std::is_same_v<T, ContinuousStagePresentationOwner>) {
+                if (!session.presentation_owner_is_active(value))
+                    return Result<std::optional<SavedPresentationOwner>, Diagnostics>::failure(
+                        Diagnostics{Diagnostic{
+                            .code = "save.invalid_presentation_owner",
+                            .message = "Continuous Stage presentation owner is not mounted"}});
+                return Result<std::optional<SavedPresentationOwner>, Diagnostics>::success(
+                    SavedPresentationOwner{SavedContinuousStagePresentationOwner{value.stage}});
             } else if constexpr (std::is_same_v<T, SessionPresentationOwner>) {
                 if (value.session != session.presentation_session_id())
                     return Result<std::optional<SavedPresentationOwner>, Diagnostics>::failure(
@@ -143,6 +162,58 @@ save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_
         },
         owner);
 }
+
+Result<PresentationOwner, Diagnostics>
+restore_presentation_owner(const SavedPresentationOwner& owner, const RestoredFrameMap& frame_ids,
+                           const SessionState& state)
+{
+    const auto invalid_owner = [](std::string message) {
+        return Diagnostics{Diagnostic{.code = "save_restore.invalid_presentation_owner",
+                                      .message = std::move(message)}};
+    };
+    return std::visit(
+        [&frame_ids, &state,
+         &invalid_owner](const auto& value) -> Result<PresentationOwner, Diagnostics> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, SavedScenePresentationOwner>) {
+                const auto invocation = frame_ids.find(value.invocation.value);
+                if (invocation == frame_ids.end())
+                    return Result<PresentationOwner, Diagnostics>::failure(
+                        invalid_owner("Saved Scene presentation owner could not be remapped."));
+                return Result<PresentationOwner, Diagnostics>::success(
+                    ScenePresentationOwner{invocation->second, value.scene});
+            } else if constexpr (std::is_same_v<T, SavedDialoguePresentationOwner>) {
+                const auto invocation = frame_ids.find(value.invocation.value);
+                if (invocation == frame_ids.end())
+                    return Result<PresentationOwner, Diagnostics>::failure(
+                        invalid_owner("Saved Dialogue presentation owner could not be remapped."));
+                return Result<PresentationOwner, Diagnostics>::success(
+                    DialoguePresentationOwner{invocation->second, value.dialogue});
+            } else if constexpr (std::is_same_v<T, SavedCurrentRoomPresentationOwner>) {
+                const auto current = state.current_room_presentation_owner();
+                if (!current || current->room != value.room)
+                    return Result<PresentationOwner, Diagnostics>::failure(
+                        invalid_owner("Saved current-Room presentation owner cannot bind to the "
+                                      "restored visit."));
+                return Result<PresentationOwner, Diagnostics>::success(*current);
+            } else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>) {
+                return Result<PresentationOwner, Diagnostics>::success(
+                    RoomPresentationOwner{value.room});
+            } else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>) {
+                const ContinuousStagePresentationOwner restored{value.stage};
+                if (!state.presentation_owner_is_active(restored))
+                    return Result<PresentationOwner, Diagnostics>::failure(invalid_owner(
+                        "Saved continuous Stage is not mounted in the restored Room."));
+                return Result<PresentationOwner, Diagnostics>::success(restored);
+            } else {
+                return Result<PresentationOwner, Diagnostics>::success(
+                    state.session_presentation_owner());
+            }
+        },
+        owner);
+}
+
+namespace {
 
 Result<SavedActorPresentationKey, Diagnostics> save_actor_key(const SavedFrameMap& frame_ids,
                                                               const ActorPresentationKey& key)
@@ -166,7 +237,7 @@ Result<SavedActorPresentationKey, Diagnostics> save_actor_key(const SavedFrameMa
 }
 
 Result<SavedMaterialOccurrence, Diagnostics>
-save_material_occurrence(const SavedFrameMap& frame_ids, const MaterialOccurrence& occurrence)
+save_material_occurrence(const MaterialParameterTarget& occurrence)
 {
     return std::visit(
         [&](const auto& value) -> Result<SavedMaterialOccurrence, Diagnostics> {
@@ -177,24 +248,11 @@ save_material_occurrence(const SavedFrameMap& frame_ids, const MaterialOccurrenc
             else if constexpr (std::is_same_v<T, InteractableDefinitionMaterialOccurrence>)
                 return Result<SavedMaterialOccurrence, Diagnostics>::success(
                     SavedInteractableDefinitionMaterialOccurrence{value.definition});
-            else if constexpr (std::is_same_v<T, BackgroundMaterialOccurrence>)
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedBackgroundMaterialOccurrence{});
-            else if constexpr (std::is_same_v<T, ActorMaterialOccurrence>) {
-                auto key = save_actor_key(frame_ids, value.key);
-                if (!key)
-                    return Result<SavedMaterialOccurrence, Diagnostics>::failure(key.error());
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedActorMaterialOccurrence{std::move(*key.value_if()), value.layer});
-            } else if constexpr (std::is_same_v<T, InteractableMaterialOccurrence>)
+            else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>)
+                return Result<SavedMaterialOccurrence, Diagnostics>::success(value);
+            else if constexpr (std::is_same_v<T, InteractableMaterialOccurrence>)
                 return Result<SavedMaterialOccurrence, Diagnostics>::success(
                     SavedInteractableMaterialOccurrence{value.interactable});
-            else if constexpr (std::is_same_v<T, PropMaterialOccurrence>)
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedPropMaterialOccurrence{value.instance});
-            else if constexpr (std::is_same_v<T, EnvironmentMaterialOccurrence>)
-                return Result<SavedMaterialOccurrence, Diagnostics>::success(
-                    SavedEnvironmentMaterialOccurrence{value.instance});
             else if constexpr (std::is_same_v<T, LayoutMaterialOccurrence>)
                 return Result<SavedMaterialOccurrence, Diagnostics>::success(
                     SavedLayoutMaterialOccurrence{value.key, value.material});
@@ -285,9 +343,11 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                                 "Detached Lua coroutine suspension is not serializable");
         if (detached.context.blocker &&
             (std::holds_alternative<PresentationFlowBlocker>(*detached.context.blocker) ||
-             std::holds_alternative<AudioFlowBlocker>(*detached.context.blocker)))
+             std::holds_alternative<AudioFlowBlocker>(*detached.context.blocker) ||
+             std::holds_alternative<StageActivityFlowBlocker>(*detached.context.blocker)))
             add_preflight_error(diagnostics, "save.detached_causal_operation_active",
-                                "Detached causal presentation/audio work is not reconstructible");
+                                "Detached causal presentation, audio or activity work is not "
+                                "reconstructible");
     }
     if (!diagnostics.empty())
         return Result<SaveState, Diagnostics>::failure(std::move(diagnostics));
@@ -323,18 +383,19 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .text_log = session.m_text_log,
         .logical_timers = {},
         .pending_timer_completions = {},
-        .background_overrides = {},
-        .camera_views = {},
-        .actors = {},
-        .presentation_props = {},
-        .presentation_environments = {},
+        .stage_desired = {},
+        .stage_features = {},
+        .stage_motion = {},
+        .stage_composition_inputs = {},
         .motion_selections = {},
         .material_selections = {},
         .material_parameters = {},
         .postprocess_effects = {},
+        .desired_mounted_stages = {},
         .mounted_layouts = {},
         .layout_state_slots = {},
         .desired_audio = {},
+        .desired_audio_filters = {},
         .presented_text = session.m_presented_text,
         .active_choice = session.m_active_choice,
         .mode = session.m_mode,
@@ -389,22 +450,55 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         save.flow_stack.push_back(
             save_frame(frame_ids, frame, *saved_owner(frame_ids, flow_frame_id(frame))));
 
-    for (const auto& background : session.m_background_overrides) {
+    auto stage_desired = save_stage_desired_state(session.m_stage_desired, session, frame_ids);
+    if (!stage_desired)
+        return Result<SaveState, Diagnostics>::failure(std::move(stage_desired).error());
+    save.stage_desired = std::move(stage_desired).value();
+    for (const auto& [key, motion] : session.m_stage_motion) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.stage_motion.emplace(std::move(saved_key), motion).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {Diagnostic{.code = "spatial.duplicate_saved_key",
+                                .message = "Duplicate saved Stage Node motion key"}});
+        }
+    }
+
+    for (const auto& [key, inputs] : session.m_stage_composition_inputs) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.stage_composition_inputs.emplace(std::move(saved_key), inputs).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {Diagnostic{.code = "spatial.duplicate_saved_key",
+                                .message = "Duplicate saved Composition inputs key"}});
+        }
+    }
+
+    auto add_stage_feature = [&](SavedStageFeature feature) {
+        auto key = saved_stage_feature_key(feature);
+        save.stage_features.emplace(std::move(key), std::move(feature));
+    };
+    for (const auto& background : session.background_overrides()) {
         auto owner = save_presentation_owner(session, frame_ids, background.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.background_overrides.push_back(
-                SavedBackgroundOverride{**owner.value_if(), background.background});
+            add_stage_feature(SavedBackgroundOverride{**owner.value_if(), background.background});
     }
-    for (const auto& camera : session.m_camera_views) {
+    for (const auto& camera : session.camera_views()) {
         auto owner = save_presentation_owner(session, frame_ids, camera.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.camera_views.push_back(SavedCameraView{**owner.value_if(), camera.view});
+            add_stage_feature(SavedCameraView{**owner.value_if(), camera.view});
     }
-    for (const auto& actor : session.m_actors) {
+    for (const auto& actor : session.actors()) {
         auto owner = save_presentation_owner(session, frame_ids, actor.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
@@ -413,26 +507,26 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         auto key = save_actor_key(frame_ids, actor.key);
         if (!key)
             return Result<SaveState, Diagnostics>::failure(key.error());
-        save.actors.push_back(SavedActorPresentation{
+        add_stage_feature(SavedActorPresentation{
             *key.value_if(), **owner.value_if(), actor.character, actor.profile, actor.pose,
             actor.expression, actor.appearance, actor.idle, actor.placement, actor.visible,
             actor.presentation_complete});
     }
-    for (const auto& prop : session.m_presentation_props) {
+    for (const auto& prop : session.presentation_props()) {
         auto owner = save_presentation_owner(session, frame_ids, prop.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.presentation_props.push_back(SavedPresentationProp{
-                prop.instance, **owner.value_if(), prop.asset, prop.material, prop.placement,
-                prop.bounds, prop.plane, prop.order, prop.visible});
+            add_stage_feature(SavedPresentationProp{prop.instance, **owner.value_if(), prop.asset,
+                                                    prop.material, prop.placement, prop.bounds,
+                                                    prop.plane, prop.order, prop.visible});
     }
-    for (const auto& environment : session.m_presentation_environments) {
+    for (const auto& environment : session.presentation_environments()) {
         auto owner = save_presentation_owner(session, frame_ids, environment.owner);
         if (!owner)
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (*owner.value_if())
-            save.presentation_environments.push_back(SavedPresentationEnvironment{
+            add_stage_feature(SavedPresentationEnvironment{
                 environment.instance, **owner.value_if(), environment.stop_key, environment.asset,
                 environment.material, environment.bounds, environment.plane, environment.order,
                 environment.clock, environment.scroll_per_second, environment.opacity,
@@ -460,7 +554,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
             return Result<SaveState, Diagnostics>::failure(owner.error());
         if (!*owner.value_if())
             continue;
-        auto occurrence = save_material_occurrence(frame_ids, parameter.occurrence);
+        auto occurrence = save_material_occurrence(parameter.occurrence);
         if (!occurrence)
             return Result<SaveState, Diagnostics>::failure(occurrence.error());
         save.material_parameters.push_back(SavedMaterialParameter{
@@ -476,6 +570,15 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                 effect.instance, **owner.value_if(), effect.material, effect.scope, effect.order,
                 effect.clock, effect.material_parameters, effect.material_textures,
                 effect.visible});
+    }
+    for (const auto& mount : session.m_desired_mounted_stages) {
+        auto owner = save_presentation_owner(session, frame_ids, mount.key.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if())
+            save.desired_mounted_stages.push_back(
+                {**owner.value_if(), mount.key.slot, mount.stage, mount.order, mount.bounds,
+                 mount.visible, mount.admits_input, mount.during_modal_activity});
     }
     for (const auto& layout : session.m_mounted_layouts) {
         if (is_authored_room_layout_default(project, layout))
@@ -541,6 +644,39 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                 audio.gain, audio.pan, audio.pan_source, audio.fade_in, audio.fade_out,
                 audio.replacement_key});
     }
+    for (const auto& filter : session.m_desired_audio_filters) {
+        auto owner = save_presentation_owner(session, frame_ids, filter.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (!*owner.value_if())
+            return Result<SaveState, Diagnostics>::failure(
+                {{.code = "save.invalid_audio_filter_owner",
+                  .message = "Audio Filter owner cannot be persisted"}});
+        std::optional<SavedAudioFilterTarget> target;
+        if (const auto* bus = std::get_if<AudioFilterBusTarget>(&filter.target)) {
+            target = *bus;
+        } else if (const auto* instance = std::get_if<AudioFilterInstanceTarget>(&filter.target)) {
+            auto instance_owner =
+                save_presentation_owner(session, frame_ids, instance->instance_owner);
+            if (!instance_owner)
+                return Result<SaveState, Diagnostics>::failure(instance_owner.error());
+            if (!*instance_owner.value_if())
+                return Result<SaveState, Diagnostics>::failure(
+                    {{.code = "save.invalid_audio_filter_owner",
+                      .message = "Audio Filter target owner cannot be persisted"}});
+            target =
+                SavedAudioFilterInstanceTarget{**instance_owner.value_if(), instance->instance_id};
+        }
+        if (!target)
+            return Result<SaveState, Diagnostics>::failure(
+                {{.code = "save.invalid_audio_filter_target",
+                  .message = "Audio Filter target is invalid"}});
+        save.desired_audio_filters.push_back(
+            {**owner.value_if(), std::move(*target), filter.kind, filter.params});
+    }
+    std::ranges::sort(save.desired_audio_filters, [](const auto& a, const auto& b) {
+        return std::tie(a.owner, a.target, a.kind) < std::tie(b.owner, b.target, b.kind);
+    });
 
     auto foreground_blocker = save_blocker(frame_ids, session.m_blocker);
     if (!foreground_blocker)

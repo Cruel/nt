@@ -1,9 +1,15 @@
 #include "compiled_project_validation.hpp"
 
 #include "noveltea/core/data_asset.hpp"
+#include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/rich_text.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/typography.hpp"
+#include "noveltea/render/material.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string_view>
 #include <type_traits>
@@ -74,16 +80,173 @@ public:
 #undef INDEX
     }
 
-    Diagnostics run()
+    Diagnostics run(std::set<MessageId>* active_text_messages)
     {
         validate_localization();
+        validate_profiles();
+        auto actions = build_input_action_catalog(m_input.input_actions);
+        if (!actions)
+            append_diagnostics(m_diagnostics, std::move(actions).error());
+        validate_typography();
         validate_traits();
         validate_root_and_resources();
         validate_definitions();
+        validate_spatial_references();
+        if (active_text_messages)
+            active_text_messages->insert(m_validated_active_text_messages.begin(),
+                                         m_validated_active_text_messages.end());
         return std::move(m_diagnostics);
     }
 
 private:
+    void validate_profiles()
+    {
+        for (const auto& [id, unlock] : m_input.profile_declarations.unlocks) {
+            const auto path = "/unlocks/" + id.text();
+            for (const auto& [name, message] :
+                 {std::pair{"title", unlock.title}, std::pair{"description", unlock.description}}) {
+                if (message && !m_message_ids.contains(message->id))
+                    error("compiled_project.unresolved_message",
+                          "Unlock Message is absent from the source locale catalog.",
+                          path + "/" + name);
+            }
+            if (unlock.asset && !m_assets.contains(*unlock.asset))
+                error("compiled_project.unresolved_asset", "Unlock Asset does not exist.",
+                      path + "/asset");
+        }
+        for (const auto& [id, property] : m_input.profile_declarations.properties) {
+            if (!layout_state_shape_valid(property.shape) ||
+                !persistable_value_matches(property.shape, property.default_value))
+                error("player_profile.invalid_property",
+                      "Profile Property requires a valid State Shape and matching default.",
+                      "/profileProperties/" + id.text());
+        }
+    }
+
+    void validate_typography()
+    {
+        const auto& typography = m_input.typography;
+        const auto family = [&](const FontFamilyId& id, const std::string& path) {
+            if (id.text() != "sys" && !typography.font_families.contains(id))
+                error("typography.unknown_family", "Unknown Font Family: " + id.text(), path);
+        };
+        const auto face = [&](const AssetId& id, const std::string& path) {
+            require(m_assets, id, "font asset", path);
+            if (const auto* value = asset(id); value && value->kind != AssetKind::Font)
+                error("typography.invalid_face", "Font Family faces must reference font Assets.",
+                      path);
+        };
+        if (typography.default_font_family)
+            family(*typography.default_font_family, "/typography/defaultFontFamily");
+        for (std::size_t i = 0; i < typography.fallback_font_stack.size(); ++i)
+            family(typography.fallback_font_stack[i],
+                   "/typography/fallbackFontStack/" + std::to_string(i));
+        for (std::size_t index = 0; index < m_input.localization.locales.size(); ++index) {
+            const auto& stack = m_input.localization.locales[index].font_stack;
+            for (std::size_t i = 0; i < stack.size(); ++i)
+                family(stack[i], "/localization/locales/" + std::to_string(index) + "/fontStack/" +
+                                     std::to_string(i));
+        }
+        for (const auto& [id, definition] : typography.font_families) {
+            const auto path = "/typography/fontFamilies/" + id.text();
+            if (id.text() == "sys")
+                error("typography.reserved_family", "The sys Font Family is engine-owned.", path);
+            face(definition.regular, path + "/regular");
+            if (definition.bold)
+                face(*definition.bold, path + "/bold");
+            if (definition.italic)
+                face(*definition.italic, path + "/italic");
+            if (definition.bold_italic)
+                face(*definition.bold_italic, path + "/boldItalic");
+        }
+        if (typography.default_style && !typography.styles.contains(*typography.default_style))
+            error("typography.unknown_style", "Unknown default Text Style.",
+                  "/typography/defaultStyle");
+        for (const auto& [id, style] : typography.styles) {
+            const auto path = "/typography/styles/" + id.text();
+            if (style.fields.font_family)
+                family(*style.fields.font_family, path + "/fontFamily");
+            for (const auto& [locale, overrides] : style.locale_overrides) {
+                const auto locale_path = path + "/localeOverrides/" + locale;
+                if (std::ranges::none_of(m_input.localization.locales,
+                                         [&](const auto& entry) { return entry.locale == locale; }))
+                    error("typography.unknown_locale", "Unknown locale: " + locale, locale_path);
+                if (overrides.font_family)
+                    family(*overrides.font_family, locale_path + "/fontFamily");
+                if (overrides.size_scale &&
+                    (!std::isfinite(*overrides.size_scale) || *overrides.size_scale <= 0))
+                    error("typography.invalid_size_scale",
+                          "Size scale must be positive and finite.", locale_path + "/sizeScale");
+                if (overrides.line_height &&
+                    (!std::isfinite(*overrides.line_height) || *overrides.line_height <= 0))
+                    error("typography.invalid_line_height",
+                          "Line height must be positive and finite.", locale_path + "/lineHeight");
+                if (overrides.letter_spacing && !std::isfinite(*overrides.letter_spacing))
+                    error("typography.invalid_spacing", "Letter spacing must be finite.",
+                          locale_path + "/letterSpacing");
+            }
+            for (const auto& [tag, value] : style.fields.open_type_features) {
+                (void)value;
+                if (tag.size() != 4 ||
+                    std::ranges::any_of(tag, [](char ch) { return ch < 0x20 || ch > 0x7e; }))
+                    error("typography.invalid_feature", "OpenType tags must have four ASCII bytes.",
+                          path + "/openTypeFeatures");
+            }
+            if (style.fields.material) {
+                const auto& application = *style.fields.material;
+                const auto* material = material_interface(application.material);
+                if (!material || material->role != MaterialRole::ActiveText)
+                    error("typography.invalid_material",
+                          "Text Style requires an active-text Material.", path + "/material");
+                std::set<std::string> names;
+                for (const auto& parameter : application.parameters) {
+                    const auto parameter_path = path + "/material/parameters/" + parameter.name;
+                    if (!names.insert(parameter.name).second)
+                        error("typography.duplicate_parameter", "Duplicate Text Style parameter.",
+                              parameter_path);
+                    if (material) {
+                        const auto declaration =
+                            std::ranges::find(material->parameters, parameter.name,
+                                              &MaterialParameterDeclaration::name);
+                        if (declaration == material->parameters.end() ||
+                            declaration->renderer_binding || declaration->type != parameter.type)
+                            error("typography.invalid_parameter",
+                                  "Text Style parameter must match a non-renderer-bound uniform.",
+                                  parameter_path);
+                    }
+                    if (const auto* literal =
+                            std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
+                        !literal || !material_value_matches(parameter.type, literal->value))
+                        error("typography.invalid_parameter_value",
+                              "Text Style parameters require matching literal values.",
+                              parameter_path);
+                }
+                for (const auto& texture : application.textures) {
+                    const auto texture_path = path + "/material/textures/" + texture.name;
+                    require(m_assets, texture.source, "asset", texture_path);
+                    const auto* source = asset(texture.source);
+                    if (texture.name == "s_textAtlas" ||
+                        (source && source->kind != AssetKind::Image))
+                        error("typography.invalid_texture",
+                              "Text Style texture must use an image Asset and not the text atlas.",
+                              texture_path);
+                }
+            }
+            // Resolve every style even when no current Message selects it.
+            const auto report = [&](const Result<ResolvedTypography, Diagnostics>& result) {
+                if (!result)
+                    for (const auto& diagnostic : result.error())
+                        error(diagnostic.code, diagnostic.message, path);
+            };
+            if (m_input.localization.locales.empty()) {
+                report(resolve_typography(typography, m_input.localization, {}, id));
+            } else {
+                for (const auto& locale : m_input.localization.locales)
+                    report(resolve_typography(typography, m_input.localization, locale.locale, id));
+            }
+        }
+    }
+
     enum class CommandResultKind : std::uint8_t {
         Room,
         Character,
@@ -120,6 +283,29 @@ private:
                                            .message = std::move(message),
                                            .severity = ErrorSeverity::Error,
                                            .json_pointer = std::move(path)});
+    }
+
+    void validate_audio_filter(const AudioFilterMutation& filter, const std::string& path)
+    {
+        bool valid = filter.fade_ms <= max_audio_filter_fade_ms &&
+                     (!filter.kind || *filter.kind <= AudioFilterKind::Reverb) &&
+                     (!filter.params ||
+                      (filter.kind && valid_audio_filter_parameters(*filter.kind, *filter.params)));
+        if (const auto* bus = std::get_if<AudioFilterBusSelector>(&filter.target)) {
+            valid =
+                valid &&
+                (bus->purpose == AudioPurpose::Music || bus->purpose == AudioPurpose::Ambience ||
+                 bus->purpose == AudioPurpose::Voice || bus->purpose == AudioPurpose::SoundEffect);
+        } else {
+            const auto& instance = std::get<AudioFilterInstanceSelector>(filter.target);
+            valid =
+                valid && instance.owner <= AudioFilterOwnerSelector::Room &&
+                (instance.room.has_value() == (instance.owner == AudioFilterOwnerSelector::Room));
+            if (instance.room)
+                require(m_rooms, *instance.room, "room", path + "/target/instanceRoom");
+        }
+        if (!valid)
+            error("compiled_project.invalid_audio_filter", "Invalid Audio Filter mutation.", path);
     }
 
     static std::string item(std::string_view collection, std::size_t index)
@@ -343,6 +529,19 @@ private:
         return found == m_assets.end() ? nullptr : &m_input.assets[found->second];
     }
 
+    void validate_indexed_mask_sampling(const AssetResource& mask, const std::string& path)
+    {
+        if (mask.sampling != ImageSampling::Nearest)
+            error("spatial.indexed_mask_requires_nearest",
+                  "Indexed Input Region mask requires Nearest Image sampling.", path);
+        for (const auto& localized : mask.localized)
+            if (localized.asset)
+                if (const auto* variant = asset(*localized.asset);
+                    variant && variant->sampling != ImageSampling::Nearest)
+                    error("spatial.indexed_mask_requires_nearest",
+                          "Localized indexed mask requires Nearest sampling.", path);
+    }
+
     const AnimationResource* animation(const AnimationId& id) const
     {
         const auto found = m_animations.find(id);
@@ -431,7 +630,51 @@ private:
         }
     }
 
-    void validate_text(const TextContent& text, const std::string& path)
+    void validate_active_text(std::string_view value, const std::string& path,
+                              bool static_text = false)
+    {
+        RichTextParseOptions options;
+        options.static_text = static_text;
+        options.validate_reference = [&](std::string_view tag, std::string_view id,
+                                         const std::vector<RichTextMaterialAttribute>& attributes)
+            -> std::optional<std::string> {
+            if (tag == "style") {
+                const auto typed = TextStyleId::create(std::string(id));
+                if (!typed || !m_input.typography.styles.contains(typed.value()))
+                    return "Unknown Text Style: " + std::string(id);
+            } else if (tag == "font") {
+                const auto typed = FontFamilyId::create(std::string(id));
+                if (id != "sys" &&
+                    (!typed || !m_input.typography.font_families.contains(typed.value())))
+                    return "Unknown Font Family: " + std::string(id);
+            } else if (tag == "obj") {
+                const auto typed = InteractableInstanceId::create(std::string(id));
+                if (!typed || !m_interactable_instances.contains(typed.value()))
+                    return "Unknown Interactable Instance: " + std::string(id);
+            } else if (tag == "fx") {
+                const auto typed = MaterialId::create(std::string(id));
+                const auto* material = typed ? material_interface(typed.value()) : nullptr;
+                if (!material || material->role != MaterialRole::ActiveText)
+                    return "Unknown or incompatible ActiveText Material: " + std::string(id);
+                for (const auto& attribute : attributes) {
+                    const auto parameter =
+                        std::find_if(material->parameters.begin(), material->parameters.end(),
+                                     [&](const auto& item) { return item.name == attribute.name; });
+                    if (parameter == material->parameters.end() || parameter->renderer_binding ||
+                        !noveltea::valid_active_text_material_parameter(
+                            static_cast<noveltea::ShaderUniformType>(parameter->type),
+                            attribute.value))
+                        return "Invalid ActiveText Material parameter: " + attribute.name;
+                }
+            }
+            return std::nullopt;
+        };
+        const auto document = parse_rich_text(value, options);
+        for (const auto& diagnostic : document.diagnostics)
+            error(diagnostic.code, diagnostic.message, path + diagnostic.json_pointer);
+    }
+
+    void validate_text(const TextContent& text, const std::string& path, bool static_text = false)
     {
         const auto* message = std::get_if<MessageRef>(&text.source);
         if (message && !m_message_ids.contains(message->id))
@@ -439,6 +682,35 @@ private:
                   "Message ID '" + std::to_string(message->id) +
                       "' is absent from the source locale catalog.",
                   path + "/source/id");
+        if (text.markup != TextMarkup::ActiveText)
+            return;
+        if (const auto* literal = std::get_if<InlineText>(&text.source))
+            validate_active_text(literal->value, path + "/source/value", static_text);
+        if (!message)
+            return;
+        const bool first = m_validated_active_text_messages.insert(message->id).second;
+        if (static_text ? !m_validated_static_text_messages.insert(message->id).second : !first)
+            return;
+        for (std::size_t i = 0; i < m_input.localization.catalogs.size(); ++i) {
+            const auto& catalog = m_input.localization.catalogs[i];
+            for (std::size_t j = 0; j < catalog.entries.size(); ++j) {
+                const auto& entry = catalog.entries[j];
+                if (entry.message_id != message->id)
+                    continue;
+                const auto entry_path =
+                    "/localization/catalogs/" + std::to_string(i) + "/entries/" + std::to_string(j);
+                validate_active_text(entry.value, entry_path + "/value", static_text);
+                if (entry.pattern)
+                    for (std::size_t k = 0; k < entry.pattern->nodes.size(); ++k) {
+                        const auto& node = entry.pattern->nodes[k];
+                        if (node.kind == MessagePatternNodeKind::Text)
+                            validate_active_text(node.text,
+                                                 entry_path + "/pattern/nodes/" +
+                                                     std::to_string(k) + "/text",
+                                                 static_text);
+                    }
+            }
+        }
     }
 
     void validate_condition(const Condition& condition, const std::string& path,
@@ -626,6 +898,32 @@ private:
                     else
                         validate_condition(value.condition.front(), path + "/condition",
                                            interaction_slots, command_results);
+                } else if constexpr (std::is_same_v<T, ProfileUnlockedCondition>) {
+                    if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
+                        error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
+                              path + "/unlockId");
+                } else if constexpr (std::is_same_v<T, ProfilePropertyComparison>) {
+                    const auto& properties = m_input.profile_declarations.properties;
+                    const auto declaration = properties.find(value.property_id);
+                    if (declaration == properties.end()) {
+                        error("compiled_project.unknown_profile_property",
+                              "Unknown Profile Property.", path + "/propertyId");
+                    } else {
+                        const auto& shape = declaration->second.shape;
+                        if (!persistable_value_matches(shape, value.value))
+                            error("compiled_project.profile_property_type_mismatch",
+                                  "Comparison value does not match the Profile Property shape.",
+                                  path + "/value");
+                        const bool ordered = value.operation != ValueComparisonOperator::Equal &&
+                                             value.operation != ValueComparisonOperator::NotEqual;
+                        if (ordered && ((shape.type != LayoutStateShapeType::Integer &&
+                                         shape.type != LayoutStateShapeType::Number &&
+                                         shape.type != LayoutStateShapeType::String) ||
+                                        std::holds_alternative<std::monostate>(value.value.value)))
+                            error("compiled_project.invalid_profile_property_operator",
+                                  "Ordered comparison requires a non-null number or string.",
+                                  path + "/operator");
+                    }
                 } else if constexpr (std::is_same_v<T, GlobalPropertyComparison>) {
                     std::visit(
                         [&](const auto& comparison) {
@@ -815,25 +1113,15 @@ private:
         const auto* owner = interactable(reference.interactable);
         if (!owner)
             return nullptr;
-        return std::visit(
-            [&](const auto& definition) -> const InteractableHotspotBehavior* {
-                using T = std::decay_t<decltype(definition)>;
-                if constexpr (std::is_same_v<T, VisualAlphaHotspots>)
-                    return definition.hotspot.id == reference.hotspot_id ? &definition.hotspot
-                                                                         : nullptr;
-                else if constexpr (std::is_same_v<T, CustomInteractableHotspots>) {
-                    const auto found = std::ranges::find_if(
-                        definition.hotspots, [&](const InteractableCustomHotspot& value) {
-                            return value.id == reference.hotspot_id;
-                        });
-                    return found == definition.hotspots.end() ? nullptr : &*found;
-                } else
-                    return nullptr;
-            },
-            owner->presentation.hotspots);
+        const auto region =
+            std::ranges::find_if(owner->presentation.input_regions, [&](const auto& value) {
+                return value.id == reference.hotspot_id;
+            });
+        return region == owner->presentation.input_regions.end() ? nullptr : &*region;
     }
 
-    void validate_interaction_subject(const InteractionSubject& subject, const std::string& path)
+    void validate_interaction_subject(const InteractionSubject& subject, const std::string& path,
+                                      std::string_view feature_field = "/featureId")
     {
         std::visit(
             [&](const auto& value) {
@@ -853,7 +1141,7 @@ private:
                                     error("compiled_project.unresolved_nested_reference",
                                           "Feature reference does not identify a Feature in its "
                                           "owning Room.",
-                                          path + "/featureId");
+                                          path + std::string(feature_field));
                             } else {
                                 require(m_interactable_instances, reference.interactable,
                                         "interactable instance", path + "/interactable");
@@ -861,12 +1149,317 @@ private:
                                     error("compiled_project.unresolved_nested_reference",
                                           "Feature reference does not identify a Feature in its "
                                           "owning Interactable.",
-                                          path + "/featureId");
+                                          path + std::string(feature_field));
                             }
                         },
                         value.feature);
             },
             subject);
+    }
+
+    void validate_spatial_references()
+    {
+        if (!m_input.spatial)
+            return;
+        const auto image = [&](const AssetId& id, const std::string& path) {
+            require(m_assets, id, "asset", path);
+            if (const auto* source = asset(id); source && source->kind != AssetKind::Image)
+                error("compiled_project.invalid_asset_kind",
+                      "Spatial texture or mask must reference an image Asset.", path);
+        };
+        const auto material = [&](const std::optional<MaterialApplication>& application,
+                                  const std::string& path) {
+            if (!application)
+                return;
+            require(m_material_interfaces, application->material, "material interface",
+                    path + "/material");
+            for (std::size_t i = 0; i < application->textures.size(); ++i)
+                image(application->textures[i].source, item(path + "/textures", i) + "/source");
+        };
+        const auto nodes = [&](const auto& self, const std::vector<StageNode>& values,
+                               const std::string& path, std::size_t depth) -> void {
+            if (depth >= max_stage_node_depth)
+                return; // The graph validates expansion and nesting limits.
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const auto& node = values[i];
+                const auto location = item(path, i);
+                for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
+                    const auto& driver = node.reactive_drivers[j];
+                    if (driver.property != ReactiveProperty::MaterialParameter)
+                        continue;
+                    std::size_t matches = 0;
+                    const auto check = [&](const std::optional<MaterialApplication>& application) {
+                        if (!application)
+                            return;
+                        const auto* interface = material_interface(application->material);
+                        if (!interface)
+                            return;
+                        const auto declaration =
+                            std::ranges::find(interface->parameters, driver.parameter,
+                                              &MaterialParameterDeclaration::name);
+                        if (declaration == interface->parameters.end() ||
+                            declaration->type != MaterialParameterType::Float ||
+                            declaration->renderer_binding)
+                            return;
+                        const auto binding =
+                            std::ranges::find(application->parameters, driver.parameter,
+                                              &MaterialApplicationParameterOverride::name);
+                        if (binding != application->parameters.end() &&
+                            binding->type == MaterialParameterType::Float &&
+                            std::holds_alternative<MaterialApplicationLiteralSource>(
+                                binding->source))
+                            ++matches;
+                    };
+                    check(node.flatten_material);
+                    for (const auto& attachment : node.attachments)
+                        std::visit(
+                            [&](const auto& feature) {
+                                if constexpr (requires { feature.material; })
+                                    check(feature.material);
+                            },
+                            attachment);
+                    if (matches != 1)
+                        error("spatial.invalid_reactive_material_parameter",
+                              "Reactive Driver requires one explicitly bound, non-renderer-owned "
+                              "float Material Parameter on its Stage Node.",
+                              item(location + "/reactiveDrivers", j) + "/parameter");
+                }
+                material(node.flatten_material, location + "/flattenMaterialApplication");
+                for (const auto& attachment : node.attachments) {
+                    if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                        if (visual->source)
+                            validate_visual(*visual->source, location + "/visual");
+                        material(visual->material, location + "/materialApplication");
+                    } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+                        if (mesh->texture)
+                            image(*mesh->texture, location + "/mesh/texture");
+                        material(mesh->material, location + "/mesh/materialApplication");
+                    } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+                        if (region->cursor && region->cursor->kind == CursorTargetKind::Named &&
+                            std::ranges::none_of(m_input.settings.cursors.named,
+                                                 [&](const auto& cursor) {
+                                                     return cursor.id == region->cursor->named_id;
+                                                 }))
+                            error("compiled_project.unresolved_nested_reference",
+                                  "Input Region references an unknown named cursor.",
+                                  location + "/inputRegion/cursor");
+                        validate_hotspot_common(Condition{}, region->highlight,
+                                                location + "/inputRegion");
+                        if (const auto* highlight =
+                                std::get_if<MaterialHotspotHighlight>(&region->highlight))
+                            for (const auto& parameter : highlight->material_parameters)
+                                if (std::holds_alternative<MaterialApplicationPropertySource>(
+                                        parameter.source))
+                                    error("spatial.unresolved_region_highlight_property",
+                                          "Stage Input Region highlight requires a literal or "
+                                          "standard facet.",
+                                          location + "/inputRegion/highlight");
+                        if (region->alpha_mask)
+                            image(*region->alpha_mask, location + "/inputRegion/alphaMask");
+                        if (region->mask_mode == InputMaskMode::Indexed && region->alpha_mask) {
+                            const auto* mask = asset(*region->alpha_mask);
+                            if (mask)
+                                validate_indexed_mask_sampling(*mask,
+                                                               location + "/inputRegion/alphaMask");
+                        }
+                        if (!region->target)
+                            continue;
+                        const auto target_path = location + "/inputRegion/target";
+                        if (const auto* subject = std::get_if<InteractionSubject>(&*region->target))
+                            validate_interaction_subject(*subject, target_path, "/feature");
+                        else {
+                            const auto& target = std::get<RoomExitRef>(*region->target);
+                            if (!room(target.room))
+                                require(m_rooms, target.room, "room", target_path + "/room");
+                            else if (!exit(target))
+                                error("compiled_project.unresolved_nested_reference",
+                                      "Input Region target does not identify an exit in its owning "
+                                      "Room.",
+                                      target_path + "/exit");
+                        }
+                    } else if (const auto* drop = std::get_if<DropSurface>(&attachment)) {
+                        std::visit(
+                            [&](const auto& geometry) {
+                                using G = std::decay_t<decltype(geometry)>;
+                                if constexpr (std::is_same_v<G, CanvasDropRegion> ||
+                                              std::is_same_v<G, WorldDropPlane>)
+                                    if (geometry.region.mask)
+                                        image(*geometry.region.mask,
+                                              location + "/dropSurface/mask");
+                                if constexpr (std::is_same_v<G, CanvasDropRegion>)
+                                    if (geometry.depth)
+                                        image(geometry.depth->image,
+                                              location + "/dropSurface/depthMask/image");
+                            },
+                            drop->geometry);
+                    } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+                        if (text->style && !m_input.typography.styles.contains(*text->style))
+                            error("typography.unknown_style", "Unknown Stage Text Style.",
+                                  location + "/text/style");
+                        validate_text(text->content, location + "/text/content", true);
+                    } else if (const auto* surface = std::get_if<LayoutSurface>(&attachment)) {
+                        require(m_layouts, surface->layout, "layout",
+                                location + "/layoutSurface/layout");
+                        material(surface->material,
+                                 location + "/layoutSurface/materialApplication");
+                    } else if (const auto* controller =
+                                   std::get_if<StageControllerAttachment>(&attachment)) {
+                        const auto base = location + "/controller";
+                        require(m_scripts, controller->script, "script", base + "/script");
+                        for (const auto* deps :
+                             {&controller->dependencies, &controller->inferred_dependencies}) {
+                            const bool inferred = deps == &controller->inferred_dependencies;
+                            const auto path =
+                                base + (inferred ? "/inferredDependencies" : "/dependencies");
+                            for (const auto& id : deps->assets) {
+                                if (inferred)
+                                    image(id, path + "/assets");
+                                else
+                                    require(m_assets, id, "asset", path + "/assets");
+                            }
+                            for (const auto& id : deps->audio) {
+                                require(m_assets, id, "asset", path + "/audio");
+                                if (const auto* source = asset(id);
+                                    source && source->kind != AssetKind::Audio)
+                                    error("compiled_project.invalid_asset_kind",
+                                          "Controller audio dependency must be an Audio Asset.",
+                                          path + "/audio");
+                            }
+                            for (const auto& id : deps->animations)
+                                require(m_animations, id, "animation", path + "/animations");
+                            for (const auto& id : deps->materials)
+                                require(m_material_interfaces, id, "material interface",
+                                        path + "/materials");
+                            for (const auto& id : deps->text_styles)
+                                if (!m_input.typography.styles.contains(id))
+                                    error("typography.unknown_style",
+                                          "Unknown Controller Text Style.", path + "/textStyles");
+                        }
+                        if (controller->activity_contract)
+                            for (const auto& [name, type] : controller->activity_contract->inputs)
+                                for (const auto& id : type.allowed_styles)
+                                    if (!m_input.typography.styles.contains(id))
+                                        error("typography.unknown_style",
+                                              "Unknown activity input Text Style.",
+                                              composition_pointer_child(
+                                                  base + "/activityContract/inputs", name));
+                    }
+                }
+                self(self, node.children, location + "/children", depth + 1);
+            }
+        };
+        std::size_t index = 0;
+        for (const auto& entry : m_input.spatial->stages) {
+            const auto path = item("/stages", index++);
+            nodes(nodes, entry.second.nodes, path + "/nodes", 0);
+            std::set<StageCastEntryId> ids;
+            std::set<std::pair<StageNodePath, CharacterId>> slots;
+            for (std::size_t i = 0; i < entry.second.cast.size(); ++i) {
+                const auto& cast = entry.second.cast[i];
+                const auto cast_path = item(path + "/cast", i);
+                if (!ids.insert(cast.id).second || !slots.emplace(cast.node, cast.character).second)
+                    error("compiled_project.duplicate_stage_cast",
+                          "Stage cast ID and Character/slot pairs must be unique.", cast_path);
+                if (!find_stage_slot(entry.second, cast.node))
+                    error("compiled_project.invalid_stage_cast_slot",
+                          "Stage cast requires a public Stage Node slot.", cast_path + "/node");
+                require(m_characters, cast.character, "character", cast_path + "/character");
+                validate_condition(cast.condition, cast_path + "/condition");
+                const auto character = m_characters.find(cast.character);
+                if (character == m_characters.end())
+                    continue;
+                const auto& definition = m_input.characters[character->second];
+                const auto profile = std::ranges::find(
+                    definition.profiles, cast.profile_id.value_or(definition.defaults.profile_id),
+                    &CharacterPresentationProfile::id);
+                if (profile == definition.profiles.end())
+                    error("compiled_project.unresolved_nested_reference",
+                          "Stage cast profile is absent from its Character.",
+                          cast_path + "/profileId");
+                if (cast.pose_id && profile != definition.profiles.end() &&
+                    std::ranges::none_of(
+                        profile->poses, [&](const auto& pose) { return pose.id == *cast.pose_id; }))
+                    error("compiled_project.unresolved_nested_reference",
+                          "Stage cast pose is absent from its selected profile.",
+                          cast_path + "/poseId");
+                if (cast.expression_id &&
+                    std::ranges::none_of(definition.expressions, [&](const auto& expression) {
+                        return expression.id == *cast.expression_id;
+                    }))
+                    error("compiled_project.unresolved_nested_reference",
+                          "Stage cast expression is absent from its Character.",
+                          cast_path + "/expressionId");
+                if (cast.appearance_id &&
+                    std::ranges::none_of(definition.appearances, [&](const auto& appearance) {
+                        return appearance.id == *cast.appearance_id;
+                    }))
+                    error("compiled_project.unresolved_nested_reference",
+                          "Stage cast appearance is absent from its Character.",
+                          cast_path + "/appearanceId");
+                if (cast.idle_id && std::ranges::none_of(definition.idles, [&](const auto& idle) {
+                        return idle.id == *cast.idle_id;
+                    }))
+                    error("compiled_project.unresolved_nested_reference",
+                          "Stage cast idle is absent from its Character.", cast_path + "/idleId");
+            }
+        }
+        index = 0;
+        for (const auto& entry : m_input.spatial->compositions)
+            nodes(nodes, entry.second.nodes, item("/compositions", index++) + "/nodes", 0);
+        const auto validate_bindings = [&](const compiled::RoomDefinition& room,
+                                           const std::vector<RoomStageMount>& mounts,
+                                           const std::string& base) {
+            for (std::size_t i = 0; i < mounts.size(); ++i) {
+                const auto& mount = mounts[i];
+                std::set<std::pair<StageNodeAddress, InputRegionId>> seen;
+                for (std::size_t j = 0; j < mount.region_bindings.size(); ++j) {
+                    const auto& binding = mount.region_bindings[j];
+                    const auto path = item(item(base, i) + "/regionBindings", j);
+                    const auto* node =
+                        find_mounted_stage_node(*m_input.spatial, mount, binding.node);
+                    if (!seen.emplace(binding.node, binding.region).second || !node ||
+                        !std::ranges::any_of(node->attachments, [&](const auto& attachment) {
+                            const auto* region = std::get_if<InputRegion>(&attachment);
+                            return region && region->id == binding.region && !region->signal &&
+                                   !region->target;
+                        }))
+                        error("spatial.invalid_region_binding",
+                              "Binding requires one unique neutral mounted Input Region.", path);
+                    std::visit(
+                        [&](const auto& target) {
+                            using T = std::decay_t<decltype(target)>;
+                            if constexpr (std::is_same_v<T, HotspotOwnerFeatureTarget>) {
+                                if (std::ranges::none_of(room.features, [&](const auto& value) {
+                                        return value.identity.id == target.feature_id;
+                                    }))
+                                    error("spatial.invalid_region_target",
+                                          "Room Feature target is missing.", path + "/target");
+                            } else if constexpr (std::is_same_v<T, HotspotSubjectTarget>) {
+                                validate_interaction_subject(target.subject,
+                                                             path + "/target/subject");
+                            } else if constexpr (std::is_same_v<T, RoomExitHotspotTarget>) {
+                                if (std::ranges::none_of(room.exits, [&](const auto& value) {
+                                        return value.id == target.exit_id;
+                                    }))
+                                    error("spatial.invalid_region_target",
+                                          "Room Exit target is missing.", path + "/target");
+                            }
+                        },
+                        binding.target);
+                }
+            }
+        };
+        for (const auto& room : m_input.rooms)
+            if (const auto mounts = m_input.spatial->room_mounts.find(room.identity.id);
+                mounts != m_input.spatial->room_mounts.end())
+                validate_bindings(room, mounts->second,
+                                  "/roomStageMounts/" + room.identity.id.text());
+        for (const auto& archetype : m_input.archetypes)
+            if (const auto* room = std::get_if<compiled::RoomDefinition>(&archetype.configuration))
+                if (const auto stack = m_input.spatial->room_archetypes.find(archetype.id);
+                    stack != m_input.spatial->room_archetypes.end())
+                    validate_bindings(*room, stack->second.mounts,
+                                      "/roomArchetypeStageMounts/" + archetype.id.text());
     }
 
     void validate_subject_selector(const SubjectSelector& selector, const std::string& path)
@@ -1005,6 +1598,10 @@ private:
 
     void validate_transition(const RoomNavigationTransition& transition, const std::string& path)
     {
+        if (transition.kind > TransitionKind::CameraTrack ||
+            transition.easing > TransitionEasing::EaseInOut)
+            error("compiled_project.invalid_navigation_transition",
+                  "Unknown Room navigation kind or easing.", path);
         if (transition.kind == TransitionKind::Cut && transition.duration_ms != 0)
             error("compiled_project.invalid_navigation_transition",
                   "Cut transitions require zero duration.", path + "/durationMs");
@@ -1014,6 +1611,50 @@ private:
         if (transition.kind != TransitionKind::Fade && transition.color)
             error("compiled_project.invalid_navigation_transition",
                   "Only Fade transitions may specify a color.", path + "/color");
+        if ((transition.kind == TransitionKind::Material) != transition.material.has_value())
+            error("compiled_project.invalid_navigation_transition",
+                  "Only Material transitions require a Material reference.", path + "/material");
+        const bool camera = is_room_camera_transition(transition.kind);
+        if ((transition.camera_stage && !camera) || (camera && transition.reset_continuous) ||
+            ((transition.kind == TransitionKind::CameraTrack) !=
+             transition.camera_track.has_value()))
+            error("compiled_project.invalid_navigation_transition",
+                  "Invalid retained Camera navigation fields.", path);
+        if (transition.camera_stage) {
+            const auto* spatial = m_input.spatial.get();
+            if (!spatial || !spatial->stages.contains(*transition.camera_stage) ||
+                spatial->stages.find(*transition.camera_stage)->second.continuity !=
+                    StageContinuity::Continuous)
+                error("room_navigation.camera_stage_not_retained",
+                      "Camera navigation must name a continuous Stage.", path + "/stage");
+        }
+        if (transition.camera_track) {
+            const auto* spatial = m_input.spatial.get();
+            if (!spatial || !spatial->motion_tracks.contains(*transition.camera_track))
+                error("room_navigation.camera_track_missing", "Missing Camera Motion Track.",
+                      path + "/track");
+            else {
+                const auto& track = spatial->motion_tracks.find(*transition.camera_track)->second;
+                auto checked = validate_room_camera_track(track);
+                if (!checked)
+                    for (const auto& diagnostic : checked.error())
+                        error(diagnostic.code, diagnostic.message, path + "/track");
+            }
+        }
+        if (transition.material) {
+            const auto* material = material_interface(*transition.material);
+            if (!material || material->role != MaterialRole::Transition)
+                error("compiled_project.transition_material_role_mismatch",
+                      "Room navigation requires a Transition Material.", path + "/material");
+            else
+                for (const auto& id : material->texture_assets) {
+                    require(m_assets, id, "asset", path + "/material");
+                    if (const auto* source = asset(id); source && source->kind != AssetKind::Image)
+                        error("compiled_project.invalid_asset_kind",
+                              "Transition Material textures require Image Assets.",
+                              path + "/material");
+                }
+        }
     }
 
     void
@@ -1318,7 +1959,25 @@ private:
                         if constexpr (std::is_same_v<T, SetGlobalPropertyCommand>)
                             validate_effect(Effect{SetGlobalProperty{value.property, value.value}},
                                             command_path);
-                        else if constexpr (std::is_same_v<T, UnsetGlobalPropertyCommand>) {
+                        else if constexpr (std::is_same_v<T, UnlockProfileEntryCommand>) {
+                            if (!m_input.profile_declarations.unlocks.contains(value.unlock_id))
+                                error("compiled_project.unknown_unlock", "Unknown Profile Unlock.",
+                                      command_path + "/unlockId");
+                        } else if constexpr (std::is_same_v<T, SetProfilePropertyCommand> ||
+                                             std::is_same_v<T, ClearProfilePropertyCommand>) {
+                            const auto& properties = m_input.profile_declarations.properties;
+                            const auto declaration = properties.find(value.property_id);
+                            if (declaration == properties.end())
+                                error("compiled_project.unknown_profile_property",
+                                      "Unknown Profile Property.", command_path + "/propertyId");
+                            else if constexpr (std::is_same_v<T, SetProfilePropertyCommand>) {
+                                if (!persistable_value_matches(declaration->second.shape,
+                                                               value.value))
+                                    error("compiled_project.profile_property_type_mismatch",
+                                          "Assignment does not match the Profile Property shape.",
+                                          command_path + "/value");
+                            }
+                        } else if constexpr (std::is_same_v<T, UnsetGlobalPropertyCommand>) {
                             const auto* declaration = property(value.property);
                             if (!declaration)
                                 require(m_properties, value.property, "property",
@@ -1369,6 +2028,14 @@ private:
                         else if constexpr (std::is_same_v<T, MoveInstanceCommand>) {
                             validate_location_subject(value.subject, command_path + "/subject");
                             validate_location_operand(value.location, command_path + "/location");
+                            if (value.room_presentation == RoomPresentationPolicy::Drop &&
+                                (std::holds_alternative<CharacterId>(value.subject) ||
+                                 std::holds_alternative<InventoryLocationOperand>(value.location) ||
+                                 std::holds_alternative<compiled::UnplacedLocation>(
+                                     value.location)))
+                                error("compiled_project.command_operand_type_mismatch",
+                                      "Drop requires an Interactable and a Room Location.",
+                                      command_path + "/roomPresentation");
                             if (std::holds_alternative<CharacterId>(value.subject) &&
                                 std::holds_alternative<InventoryLocationOperand>(value.location))
                                 error("compiled_project.command_operand_type_mismatch",
@@ -1982,6 +2649,14 @@ private:
 
     void validate_root_and_resources()
     {
+        const auto& rollback = m_input.settings.rollback;
+        if (rollback.max_steps == 0 || rollback.max_steps > RollbackSettings::max_steps_cap)
+            error("compiled.rollback_limit", "Rollback step limit is outside the engine range.",
+                  "/settings/rollback/maxSteps");
+        if (rollback.memory_budget_bytes == 0 ||
+            rollback.memory_budget_bytes > RollbackSettings::memory_budget_cap)
+            error("compiled.rollback_limit", "Rollback byte budget is outside the engine range.",
+                  "/settings/rollback/memoryBudgetBytes");
         validate_inventories(m_input.inventories, "/inventories");
         validate_transition(m_input.settings.room_navigation_transition,
                             "/settings/roomNavigationTransition");
@@ -2026,28 +2701,6 @@ private:
                       "a System Layout Role must not declare custom inputs, signals, or State "
                       "Shapes.",
                       path);
-        }
-        const auto validate_font_asset = [&](const AssetId& id, const std::string& path) {
-            require(m_assets, id, "asset", path);
-            const auto asset =
-                std::find_if(m_input.assets.begin(), m_input.assets.end(),
-                             [&](const AssetResource& value) { return value.id == id; });
-            if (asset != m_input.assets.end() && asset->kind != AssetKind::Font)
-                error("compiled_project.invalid_font_stack",
-                      "Font stack entries must reference font Assets.", path);
-        };
-        if (m_input.settings.text.default_font)
-            validate_font_asset(*m_input.settings.text.default_font, "/settings/text/defaultFont");
-        for (std::size_t index = 0; index < m_input.settings.text.font_stack.size(); ++index)
-            validate_font_asset(m_input.settings.text.font_stack[index],
-                                "/settings/text/fontStack/" + std::to_string(index));
-        for (std::size_t locale_index = 0; locale_index < m_input.localization.locales.size();
-             ++locale_index) {
-            const auto& stack = m_input.localization.locales[locale_index].font_stack;
-            for (std::size_t font_index = 0; font_index < stack.size(); ++font_index)
-                validate_font_asset(stack[font_index],
-                                    "/localization/locales/" + std::to_string(locale_index) +
-                                        "/fontStack/" + std::to_string(font_index));
         }
         if (m_input.settings.title_screen.title_image)
             require(m_assets, *m_input.settings.title_screen.title_image, "asset",
@@ -2818,12 +3471,6 @@ private:
                 register_presentation_order(PresentationPlane::WorldContent, entry.order,
                                             entry_path + "/order");
             }
-            if (value.fallback_interactable_placement &&
-                !placement(
-                    RoomPlacementRef{value.identity.id, *value.fallback_interactable_placement}))
-                error("compiled_project.unresolved_nested_reference",
-                      "Room fallback Interactable placement references a missing placement.",
-                      path + "/fallbackInteractablePlacementId");
             std::unordered_set<RoomPropId> prop_ids;
             for (std::size_t prop_index = 0; prop_index < value.props.size(); ++prop_index) {
                 const auto& prop = value.props[prop_index];
@@ -2881,9 +3528,127 @@ private:
                 require(m_rooms, linked_exit.target, "room", exit_path + "/target");
                 validate_condition(linked_exit.condition, exit_path + "/condition");
                 validate_text(linked_exit.label, exit_path + "/label");
-                if (linked_exit.transition)
+                if (linked_exit.transition) {
                     validate_transition(*linked_exit.transition, exit_path + "/transition");
+                    if (is_room_camera_transition(linked_exit.transition->kind)) {
+                        const auto* spatial = m_input.spatial.get();
+                        if (!spatial || !spatial->room_mounts.contains(value.identity.id) ||
+                            !spatial->room_mounts.contains(linked_exit.target)) {
+                            error("room_navigation.camera_stage_not_retained",
+                                  "Exit Camera transition requires a continuous Stage mounted by "
+                                  "both Rooms.",
+                                  exit_path + "/transition/stage");
+                        } else {
+                            std::vector<const Stage*> retained;
+                            for (const auto& mount :
+                                 spatial->room_mounts.find(value.identity.id)->second) {
+                                const auto& selected = linked_exit.transition->camera_stage;
+                                if (selected && *selected != mount.stage)
+                                    continue;
+                                if (find_continuous_room_mount(*spatial, value.identity.id,
+                                                               mount.stage) &&
+                                    find_continuous_room_mount(*spatial, linked_exit.target,
+                                                               mount.stage))
+                                    retained.push_back(&spatial->stages.find(mount.stage)->second);
+                            }
+                            if (retained.size() != 1)
+                                error(retained.empty() ? "room_navigation.camera_stage_not_retained"
+                                                       : "room_navigation.camera_stage_ambiguous",
+                                      "Exit Camera transition must resolve exactly one retained "
+                                      "continuous Stage.",
+                                      exit_path + "/transition/stage");
+                            else {
+                                const auto* stage = retained.front();
+                                const auto primary =
+                                    std::ranges::find_if(stage->outputs, [](const auto& o) {
+                                        return std::holds_alternative<ViewportOutput>(o.target);
+                                    });
+                                const auto projection =
+                                    [&](const RoomId& room) -> std::optional<std::size_t> {
+                                    const auto* mount =
+                                        find_continuous_room_mount(*spatial, room, stage->id);
+                                    if (primary == stage->outputs.end())
+                                        return std::nullopt;
+                                    // An inherited Camera can depend on an earlier visit. Its
+                                    // compatibility is resolved at runtime.
+                                    if (!mount || !mount->camera)
+                                        return std::nullopt;
+                                    const auto find = [&](const auto& self,
+                                                          const std::vector<StageNode>& nodes)
+                                        -> std::optional<std::size_t> {
+                                        for (const auto& node : nodes) {
+                                            if (node.id == *mount->camera)
+                                                for (const auto& attachment : node.attachments)
+                                                    if (const auto* camera =
+                                                            std::get_if<Camera>(&attachment))
+                                                        return camera->projection.index();
+                                            if (auto result = self(self, node.children))
+                                                return result;
+                                        }
+                                        return std::nullopt;
+                                    };
+                                    return find(find, stage->nodes);
+                                };
+                                const auto from = projection(value.identity.id);
+                                const auto to = projection(linked_exit.target);
+                                if (from && to && *from != *to)
+                                    error("room_navigation.camera_projection_incompatible",
+                                          "Exit Camera transition has incompatible authored "
+                                          "projections.",
+                                          exit_path + "/transition");
+                            }
+                        }
+                    }
+                }
                 validate_gameplay_commands(linked_exit.on_rejected, exit_path + "/onRejected");
+            }
+            std::vector<ReachabilityMatch> reachability_matches;
+            for (std::size_t i = 0; i < value.reachability.size(); ++i) {
+                const auto& rule = value.reachability[i];
+                const auto rule_path = item(path + "/reachability", i);
+                if (std::ranges::find(reachability_matches, rule.match) !=
+                    reachability_matches.end())
+                    error("compiled_project.duplicate_reachability_match",
+                          "Each Reachability match may be declared only once.",
+                          rule_path + "/match");
+                reachability_matches.push_back(rule.match);
+                if (const auto* subject = std::get_if<InteractionSubject>(&rule.match))
+                    validate_interaction_subject(*subject, rule_path + "/match/subject");
+                else if (const auto* sibling = std::get_if<RoomId>(&rule.match)) {
+                    require(m_rooms, *sibling, "room", rule_path + "/match/room");
+                    bool shared = false;
+                    if (m_input.spatial && *sibling != value.identity.id) {
+                        const auto mounts = m_input.spatial->room_mounts.find(value.identity.id);
+                        if (mounts != m_input.spatial->room_mounts.end())
+                            shared = std::ranges::any_of(mounts->second, [&](const auto& mount) {
+                                return find_continuous_room_mount(*m_input.spatial, *sibling,
+                                                                  mount.stage) != nullptr;
+                            });
+                    }
+                    if (!shared)
+                        error("compiled_project.invalid_reachability_room",
+                              "Reachability Room match requires a sibling on a shared continuous "
+                              "Stage.",
+                              rule_path + "/match/room");
+                }
+                if (const auto* distant = std::get_if<DistantVerbReachability>(&rule.policy)) {
+                    std::set<VerbId> verbs;
+                    for (const auto& verb : distant->verbs) {
+                        require(m_verbs, verb, "verb", rule_path + "/verbs");
+                        if (!verbs.insert(verb).second)
+                            error("compiled_project.duplicate_reachability_verb",
+                                  "Distant Verb allowlist must contain unique Verbs.",
+                                  rule_path + "/verbs");
+                    }
+                    if (verbs.empty())
+                        error("compiled_project.empty_reachability_verbs",
+                              "Distant Verb allowlist must not be empty.", rule_path + "/verbs");
+                } else if (const auto* approach =
+                               std::get_if<ApproachExitReachability>(&rule.policy);
+                           approach && !exit_ids.contains(approach->exit))
+                    error("compiled_project.invalid_reachability_exit",
+                          "Approach Exit must belong to the Room declaring Reachability.",
+                          rule_path + "/approachExit");
             }
             if (!value.hotspots.empty()) {
                 if (!value.background.asset)
@@ -2996,113 +3761,163 @@ private:
             }
             validate_features(value, path);
             validate_inventories(value.inventories, path + "/inventories");
-            if (value.presentation.visual)
-                validate_visual(*value.presentation.visual, path + "/presentation/visual");
-            if (value.presentation.material) {
-                const auto* material = material_interface(*value.presentation.material);
-                if (!material) {
-                    require(m_material_interfaces, *value.presentation.material,
-                            "material interface", path + "/presentation/material");
-                } else if (material->role != MaterialRole::Engine2D) {
-                    error("compiled_project.interactable_material_role_mismatch",
-                          "Interactable presentation requires an engine-2d Material.",
-                          path + "/presentation/material");
-                }
-                for (std::size_t parameter_index = 0;
-                     parameter_index < value.presentation.material_parameters.size();
-                     ++parameter_index) {
-                    const auto& parameter = value.presentation.material_parameters[parameter_index];
-                    const auto parameter_path = path + "/presentation/materialParameters/" +
-                                                std::to_string(parameter_index);
-                    if (const auto* literal =
-                            std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
-                        literal != nullptr &&
-                        !material_value_matches(parameter.type, literal->value))
-                        error("compiled_project.material_application_literal_type_mismatch",
-                              "Material Application literal value does not match its stored type.",
-                              parameter_path + "/source/value");
-                }
-                for (std::size_t texture_index = 0;
-                     texture_index < value.presentation.material_textures.size(); ++texture_index) {
-                    const auto& texture = value.presentation.material_textures[texture_index];
-                    const auto texture_path = path + "/presentation/materialTextures/" +
-                                              std::to_string(texture_index) + "/source";
-                    require(m_assets, texture.source, "asset", texture_path);
-                    const auto* source = asset(texture.source);
-                    if (source && source->kind != AssetKind::Image)
-                        error("compiled_project.invalid_asset_kind",
-                              "Material Application texture source must use an image Asset.",
-                              texture_path);
-                }
-            } else if (!value.presentation.material_parameters.empty() ||
-                       !value.presentation.material_textures.empty()) {
-                error("compiled_project.material_application_without_material",
-                      "Interactable Material Application overrides require a selected Material.",
-                      path + "/presentation");
-            }
-            const bool requires_visual = std::visit(
-                [](const auto& definition) {
-                    using T = std::decay_t<decltype(definition)>;
-                    if constexpr (std::is_same_v<T, VisualAlphaHotspots>)
-                        return true;
-                    else if constexpr (std::is_same_v<T, CustomInteractableHotspots>)
-                        return !definition.hotspots.empty();
-                    else
-                        return false;
-                },
-                value.presentation.hotspots);
-            if (requires_visual && !value.presentation.visual)
-                error("compiled_project.hotspot_source_image_required",
-                      "Interactable hotspots require a Visual.", path + "/presentation/visual");
-            std::unordered_set<HotspotId> hotspot_ids;
-            std::visit(
-                [&](const auto& definition) {
-                    using T = std::decay_t<decltype(definition)>;
-                    const auto validate_target = [&](const auto& hotspot,
-                                                     const std::string& hotspot_path) {
-                        std::visit(
-                            [&](const auto& target) {
-                                using H = std::decay_t<decltype(target)>;
-                                if constexpr (std::is_same_v<H, HotspotOwnerFeatureTarget>) {
-                                    const auto feature = std::ranges::find_if(
-                                        value.features, [&](const FeatureDefinition& candidate) {
-                                            return candidate.identity.id == target.feature_id;
-                                        });
-                                    if (feature == value.features.end())
-                                        error("compiled_project.unresolved_nested_reference",
-                                              "Interactable hotspot references a Feature outside "
-                                              "its owning Interactable.",
-                                              hotspot_path + "/target/featureId");
-                                } else if constexpr (std::is_same_v<H, HotspotSubjectTarget>)
-                                    validate_interaction_subject(target.subject,
-                                                                 hotspot_path + "/target/subject");
-                            },
-                            hotspot.target);
-                    };
-                    if constexpr (std::is_same_v<T, VisualAlphaHotspots>) {
-                        const auto& hotspot = definition.hotspot;
-                        const auto hotspot_path = path + "/presentation/hotspots/hotspot";
-                        validate_hotspot_common(hotspot.condition, hotspot.highlight, hotspot_path);
-                        validate_target(hotspot, hotspot_path);
-                    } else if constexpr (std::is_same_v<T, CustomInteractableHotspots>) {
-                        for (std::size_t hotspot_index = 0;
-                             hotspot_index < definition.hotspots.size(); ++hotspot_index) {
-                            const auto& hotspot = definition.hotspots[hotspot_index];
-                            const auto hotspot_path = path + "/presentation/hotspots/hotspots/" +
-                                                      std::to_string(hotspot_index);
-                            if (!hotspot_ids.insert(hotspot.id).second)
-                                error("compiled_project.duplicate_nested_id",
-                                      "Duplicate Interactable hotspot ID.", hotspot_path + "/id");
-                            validate_hotspot_common(hotspot.condition, hotspot.highlight,
-                                                    hotspot_path);
-                            validate_target(hotspot, hotspot_path);
-                            validate_hotspot_motion_tracks(hotspot.shape, value.presentation.visual,
-                                                           hotspot_path + "/shape");
-                        }
-                    }
-                },
-                value.presentation.hotspots);
+            validate_interactable_presentation(value, path);
         }
+        for (std::size_t index = 0; index < m_input.archetypes.size(); ++index)
+            if (const auto* definition =
+                    std::get_if<InteractableDefinition>(&m_input.archetypes[index].configuration);
+                definition &&
+                (definition->presentation.mesh || !definition->presentation.input_regions.empty()))
+                validate_interactable_presentation(*definition,
+                                                   item("/archetypes", index) + "/configuration");
+    }
+
+    void validate_interactable_presentation(const InteractableDefinition& value,
+                                            const std::string& path)
+    {
+        if (value.presentation.visual)
+            validate_visual(*value.presentation.visual, path + "/presentation/visual");
+        const auto& mesh = value.presentation.mesh;
+        if (mesh) {
+            if (value.presentation.visual || value.presentation.material)
+                error("spatial.cross_space_interactable",
+                      "World3D mesh presentation cannot coexist with a Canvas Visual or Material.",
+                      path + "/presentation/mesh");
+            if (mesh->texture) {
+                require(m_assets, *mesh->texture, "asset", path + "/presentation/mesh/texture");
+                if (const auto* image = asset(*mesh->texture);
+                    image && image->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind", "Mesh texture requires an Image.",
+                          path + "/presentation/mesh/texture");
+            }
+            StageNode node{.id = StageNodeId::create("interactable-mesh-validation").value()};
+            node.attachments.emplace_back(lower_interactable_mesh(*mesh));
+            if (auto checked = validate_stage_node(node, StageSpace::World3D); !checked)
+                for (const auto& issue : checked.error())
+                    error(issue.code, issue.message, path + "/presentation/mesh");
+        }
+        if (value.presentation.material) {
+            const auto* material = material_interface(*value.presentation.material);
+            if (!material) {
+                require(m_material_interfaces, *value.presentation.material, "material interface",
+                        path + "/presentation/material");
+            } else if (material->role != MaterialRole::Engine2D) {
+                error("compiled_project.interactable_material_role_mismatch",
+                      "Interactable presentation requires an engine-2d Material.",
+                      path + "/presentation/material");
+            }
+            for (std::size_t parameter_index = 0;
+                 parameter_index < value.presentation.material_parameters.size();
+                 ++parameter_index) {
+                const auto& parameter = value.presentation.material_parameters[parameter_index];
+                const auto parameter_path =
+                    path + "/presentation/materialParameters/" + std::to_string(parameter_index);
+                if (const auto* literal =
+                        std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
+                    literal != nullptr && !material_value_matches(parameter.type, literal->value))
+                    error("compiled_project.material_application_literal_type_mismatch",
+                          "Material Application literal value does not match its stored type.",
+                          parameter_path + "/source/value");
+            }
+            for (std::size_t texture_index = 0;
+                 texture_index < value.presentation.material_textures.size(); ++texture_index) {
+                const auto& texture = value.presentation.material_textures[texture_index];
+                const auto texture_path = path + "/presentation/materialTextures/" +
+                                          std::to_string(texture_index) + "/source";
+                require(m_assets, texture.source, "asset", texture_path);
+                const auto* source = asset(texture.source);
+                if (source && source->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind",
+                          "Material Application texture source must use an image Asset.",
+                          texture_path);
+            }
+        } else if (!value.presentation.material_parameters.empty() ||
+                   !value.presentation.material_textures.empty()) {
+            error("compiled_project.material_application_without_material",
+                  "Interactable Material Application overrides require a selected Material.",
+                  path + "/presentation");
+        }
+        if (!mesh && !value.presentation.input_regions.empty() && !value.presentation.visual)
+            error("compiled_project.hotspot_source_image_required",
+                  "Interactable Input Regions require a Visual.", path + "/presentation/visual");
+        const auto validate_target = [&](const auto& hotspot, const std::string& hotspot_path) {
+            std::visit(
+                [&](const auto& target) {
+                    using H = std::decay_t<decltype(target)>;
+                    if constexpr (std::is_same_v<H, HotspotOwnerFeatureTarget>) {
+                        const auto feature = std::ranges::find_if(
+                            value.features, [&](const FeatureDefinition& candidate) {
+                                return candidate.identity.id == target.feature_id;
+                            });
+                        if (feature == value.features.end())
+                            error("compiled_project.unresolved_nested_reference",
+                                  "Interactable hotspot references a Feature outside "
+                                  "its owning Interactable.",
+                                  hotspot_path + "/target/featureId");
+                    } else if constexpr (std::is_same_v<H, HotspotSubjectTarget>)
+                        validate_interaction_subject(target.subject,
+                                                     hotspot_path + "/target/subject");
+                },
+                hotspot.target);
+        };
+        const auto& regions = value.presentation.input_regions;
+        if (regions.empty())
+            return;
+        if (regions.size() > 128)
+            error("spatial.too_many_input_regions", "At most 128 Input Regions are supported.",
+                  path + "/presentation/inputRegions");
+        StageNode node{.id = StageNodeId::create("interactable-region-validation").value()};
+        if (mesh)
+            node.attachments.emplace_back(lower_interactable_mesh(*mesh));
+        else
+            node.attachments.emplace_back(core::Visual{.source = value.presentation.visual,
+                                                       .material = std::nullopt,
+                                                       .color = std::nullopt,
+                                                       .bounds = {0, 0, 1, 1}});
+        for (std::size_t i = 0; i < regions.size(); ++i) {
+            const auto& region = regions[i];
+            const auto p = path + "/presentation/inputRegions/" + std::to_string(i);
+            validate_hotspot_common(region.condition, region.highlight, p);
+            validate_target(region, p);
+            const auto* rect = std::get_if<RectHotspotShape>(&region.shape);
+            if (rect) {
+                validate_hotspot_motion_tracks(*rect, value.presentation.visual, p + "/shape");
+                if (mesh && (mesh->primitive != MeshPrimitive::Plane ||
+                             ((region.alpha_mask || region.sample_visual_alpha) && !mesh->texture)))
+                    error("spatial.cross_space_interactable",
+                          "UV regions require a plane, and masked regions require a "
+                          "textured plane.",
+                          p + "/shape");
+            } else if (!mesh)
+                error("spatial.cross_space_interactable",
+                      "InputBox requires a World3D mesh presentation.", p + "/shape");
+            if (region.alpha_mask && region.sample_visual_alpha)
+                error("spatial.invalid_input_region",
+                      "Explicit and visual-alpha masks are exclusive.", p);
+            if (region.alpha_mask) {
+                require(m_assets, *region.alpha_mask, "asset", p + "/alphaMask");
+                const auto* mask = asset(*region.alpha_mask);
+                if (mask && mask->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind",
+                          "Input Region mask requires an Image.", p + "/alphaMask");
+                if (mask && region.mask_mode == InputMaskMode::Indexed)
+                    validate_indexed_mask_sampling(*mask, p + "/alphaMask");
+            }
+            if (const auto* highlight = std::get_if<MaterialHotspotHighlight>(&region.highlight))
+                for (const auto& parameter : highlight->material_parameters)
+                    if (std::holds_alternative<MaterialApplicationPropertySource>(parameter.source))
+                        error("spatial.unresolved_region_highlight_property",
+                              "Input Region highlight requires a literal or standard "
+                              "facet.",
+                              p + "/highlight");
+            node.attachments.emplace_back(
+                mesh ? lower_world_interactable_input_region(region, *mesh)
+                     : lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+        }
+        auto checked = validate_stage_node(node, mesh ? StageSpace::World3D : StageSpace::Canvas2D);
+        if (!checked)
+            for (const auto& issue : checked.error())
+                error(issue.code, issue.message, path + "/presentation/inputRegions");
     }
 
     void validate_interactable_instances()
@@ -3869,7 +4684,9 @@ private:
                                           std::is_same_v<T, WaitInputInstruction> ||
                                           std::is_same_v<T, WaitOperationInstruction> ||
                                           std::is_same_v<T, WaitAudioInstruction> ||
-                                          std::is_same_v<T, WaitLayoutSignalInstruction>)
+                                          std::is_same_v<T, RunStageActivityInstruction> ||
+                                          std::is_same_v<T, WaitLayoutSignalInstruction> ||
+                                          std::is_same_v<T, WaitCompositionSignalInstruction>)
                                 return false;
                             else if constexpr (std::is_same_v<T, ShowTextInstruction>)
                                 return !std::holds_alternative<InputWait>(value.wait);
@@ -3882,6 +4699,7 @@ private:
                                                std::is_same_v<T, ActorCueInstruction> ||
                                                std::is_same_v<T, SetLayoutInstruction> ||
                                                std::is_same_v<T, MaterialParameterInstruction> ||
+                                               std::is_same_v<T, StageMotionInstruction> ||
                                                std::is_same_v<T, TransitionGroupInstruction>)
                                 return std::holds_alternative<ImmediateWait>(value.wait);
                             else if constexpr (std::is_same_v<T, AudioCueInstruction>)
@@ -4062,6 +4880,8 @@ private:
                                 require(m_characters, *instruction.speaker, "character",
                                         instruction_path + "/speaker");
                             validate_text(instruction.text, instruction_path + "/text");
+                        } else if constexpr (std::is_same_v<T, AudioFilterInstruction>) {
+                            validate_audio_filter(instruction.filter, instruction_path);
                         } else if constexpr (std::is_same_v<T, AudioCueInstruction>) {
                             const bool playing = instruction.action == AudioAction::Play ||
                                                  instruction.action == AudioAction::FadeIn;
@@ -4220,17 +5040,23 @@ private:
                                 const bool compatible = std::visit(
                                     [&](const auto& typed) {
                                         using Target = std::decay_t<decltype(typed)>;
-                                        if constexpr (std::is_same_v<T, WaitOperationInstruction>)
-                                            return std::is_same_v<Target,
-                                                                  SetBackgroundInstruction> ||
-                                                   std::is_same_v<Target, ActorCueInstruction> ||
-                                                   std::is_same_v<Target, SetLayoutInstruction> ||
-                                                   std::is_same_v<Target,
-                                                                  MaterialParameterInstruction> ||
-                                                   std::is_same_v<Target,
-                                                                  TransitionGroupInstruction>;
-                                        else if constexpr (std::is_same_v<Target,
-                                                                          AudioCueInstruction>)
+                                        if constexpr (std::is_same_v<T, WaitOperationInstruction>) {
+                                            if constexpr (std::is_same_v<Target,
+                                                                         StageMotionInstruction>)
+                                                return typed.mode == StageMotionMode::Once;
+                                            else
+                                                return std::is_same_v<Target,
+                                                                      SetBackgroundInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      ActorCueInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      SetLayoutInstruction> ||
+                                                       std::is_same_v<
+                                                           Target, MaterialParameterInstruction> ||
+                                                       std::is_same_v<Target,
+                                                                      TransitionGroupInstruction>;
+                                        } else if constexpr (std::is_same_v<Target,
+                                                                            AudioCueInstruction>)
                                             return typed.lifetime == AudioLifetime::OneShot;
                                         else
                                             return false;
@@ -4336,6 +5162,158 @@ private:
                             }
                             if (instruction.prompt)
                                 validate_text(*instruction.prompt, instruction_path + "/prompt");
+                        } else if constexpr (std::is_same_v<T, RunStageActivityInstruction>) {
+                            const auto* spatial = m_input.spatial.get();
+                            const Stage* stage = nullptr;
+                            if (spatial) {
+                                const auto found = spatial->stages.find(instruction.stage);
+                                if (found != spatial->stages.end())
+                                    stage = &found->second;
+                            }
+                            const auto* primary =
+                                stage ? find_stage_activity_controller(*stage) : nullptr;
+                            if (!stage || !valid_dynamic_stage_target(*stage) || !primary ||
+                                stage->outputs.empty() ||
+                                !std::ranges::all_of(stage->outputs, [](const auto& output) {
+                                    return std::holds_alternative<ViewportOutput>(output.target);
+                                })) {
+                                error("stage.invalid_activity_target",
+                                      "Activity requires a standalone viewport Stage with exactly "
+                                      "one primary controller.",
+                                      instruction_path + "/stage");
+                                return;
+                            }
+                            const auto& contract = *primary->activity_contract;
+                            const auto property_type = [](const PropertyDefinition& definition)
+                                -> std::optional<CompositionInputType> {
+                                using K = CompositionInputKind;
+                                return std::visit(
+                                    [](const auto& type) -> std::optional<CompositionInputType> {
+                                        using P = std::decay_t<decltype(type)>;
+                                        if constexpr (std::is_same_v<P, BooleanPropertyType>)
+                                            return CompositionInputType{K::Boolean};
+                                        else if constexpr (std::is_same_v<P, IntegerPropertyType>)
+                                            return CompositionInputType{K::Integer};
+                                        else if constexpr (std::is_same_v<P, NumberPropertyType>)
+                                            return CompositionInputType{K::Number};
+                                        else if constexpr (std::is_same_v<P, StringPropertyType>)
+                                            return CompositionInputType{K::String};
+                                        else if constexpr (std::is_same_v<P, EnumPropertyType>)
+                                            return CompositionInputType{K::Enum, type.values};
+                                        else
+                                            return std::nullopt;
+                                    },
+                                    definition.value_type());
+                            };
+                            CompositionAssetKinds asset_kinds;
+                            for (const auto& asset : m_input.assets)
+                                asset_kinds.emplace(asset.id, asset.kind);
+                            const auto check_target = [&](const SceneStepId& target,
+                                                          const std::string& field) {
+                                if (!steps.contains(target))
+                                    error("compiled_project.unresolved_nested_reference",
+                                          "Activity branch target is missing.",
+                                          instruction_path + field);
+                            };
+                            if (contract.inputs.size() != instruction.inputs.size())
+                                error("stage.activity_input_mismatch",
+                                      "Activity inputs must match its contract.",
+                                      instruction_path + "/inputs");
+                            for (const auto& [name, source] : instruction.inputs) {
+                                const auto declaration = contract.inputs.find(name);
+                                const auto path = instruction_path + "/inputs/" + name;
+                                if (declaration == contract.inputs.end()) {
+                                    error("stage.activity_input_mismatch",
+                                          "Unknown Activity input.", path);
+                                    continue;
+                                }
+                                if (const auto* literal = std::get_if<CompositionValue>(&source)) {
+                                    if (!validate_composition_value(declaration->second, *literal,
+                                                                    path, &asset_kinds))
+                                        error("stage.activity_input_mismatch",
+                                              "Activity input has the wrong type.", path);
+                                } else if (const auto* global =
+                                               std::get_if<StageActivityGlobalInput>(&source)) {
+                                    const auto* definition = property(global->property);
+                                    const auto source_type =
+                                        definition ? property_type(*definition) : std::nullopt;
+                                    if (!definition || !definition->is_global() || !source_type ||
+                                        !composition_type_assignable(*source_type,
+                                                                     declaration->second))
+                                        error(
+                                            "stage.activity_input_mismatch",
+                                            "Activity input requires a compatible Global Property.",
+                                            path);
+                                } else {
+                                    const auto& input = std::get<StageActivitySceneInput>(source);
+                                    const auto found = std::ranges::find(scene.inputs, input.input,
+                                                                         &SceneInputDefinition::id);
+                                    const auto source_type =
+                                        [&]() -> std::optional<CompositionInputType> {
+                                        if (found == scene.inputs.end())
+                                            return std::nullopt;
+                                        using K = CompositionInputKind;
+                                        switch (found->type) {
+                                        case SceneInputType::Boolean:
+                                            return CompositionInputType{K::Boolean};
+                                        case SceneInputType::Integer:
+                                            return CompositionInputType{K::Integer};
+                                        case SceneInputType::Number:
+                                            return CompositionInputType{K::Number};
+                                        case SceneInputType::String:
+                                            return CompositionInputType{K::String};
+                                        }
+                                        return std::nullopt;
+                                    }();
+                                    if (!source_type || !composition_type_assignable(
+                                                            *source_type, declaration->second))
+                                        error("stage.activity_input_mismatch",
+                                              "Unknown or incompatible Scene input.", path);
+                                }
+                            }
+                            if (contract.outcomes.size() != instruction.outcomes.size())
+                                error("stage.activity_outcome_mismatch",
+                                      "Every declared Activity outcome needs a branch.",
+                                      instruction_path + "/outcomes");
+                            for (const auto& [name, branch] : instruction.outcomes) {
+                                const auto path = "/outcomes/" + name;
+                                check_target(branch.target, path + "/targetInstructionId");
+                                const auto outcome = contract.outcomes.find(name);
+                                if (outcome == contract.outcomes.end()) {
+                                    error("stage.activity_outcome_mismatch",
+                                          "Unknown Activity outcome.", instruction_path + path);
+                                    continue;
+                                }
+                                if (branch.payload_property) {
+                                    const auto* definition = property(*branch.payload_property);
+                                    const auto target_type =
+                                        definition ? property_type(*definition) : std::nullopt;
+                                    if (!outcome->second || !definition ||
+                                        !definition->is_global() || !target_type ||
+                                        !composition_type_assignable(*outcome->second,
+                                                                     *target_type))
+                                        error("stage.activity_payload_binding",
+                                              "Payload binding requires a compatible declared "
+                                              "payload and "
+                                              "Global Property.",
+                                              instruction_path + path + "/payloadProperty");
+                                }
+                            }
+                            if (contract.allow_cancel != instruction.on_cancel.has_value())
+                                error("stage.activity_cancel_branch",
+                                      "Cancellable Activity requires an onCancel branch; other "
+                                      "Activities cannot declare one.",
+                                      instruction_path + "/onCancel");
+                            if (instruction.on_cancel)
+                                check_target(*instruction.on_cancel, "/onCancel");
+                            if (instruction.on_fault)
+                                check_target(*instruction.on_fault, "/onFault");
+                        } else if constexpr (std::is_same_v<T, MountStageInstruction>) {
+                            const auto* spatial = m_input.spatial.get();
+                            if (!spatial ||
+                                !valid_dynamic_stage_target(*spatial, instruction.mount.stage))
+                                error("spatial.missing_stage", "Unknown Scene mount Stage.",
+                                      instruction_path + "/stage");
                         } else if constexpr (std::is_same_v<T, SetLayoutInstruction>) {
                             if (instruction.layout)
                                 require(m_layouts, *instruction.layout, "layout",
@@ -4391,6 +5369,25 @@ private:
                                 error("compiled_project.material_parameter_not_interpolable",
                                       "Boolean and integer Material Parameters cannot be tweened.",
                                       instruction_path + "/transition");
+                        } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
+                            if (instruction.track &&
+                                instruction.track->kind == MotionTrackRefKind::Record) {
+                                const auto* spatial = m_input.spatial.get();
+                                const auto found_track =
+                                    spatial
+                                        ? spatial->motion_tracks.find(instruction.track->id)
+                                        : std::map<MotionTrackId, MotionTrack>::const_iterator{};
+                                if (!spatial || found_track == spatial->motion_tracks.end())
+                                    error("compiled_project.unresolved_motion_track",
+                                          "Stage motion instruction references a missing "
+                                          "standalone Motion Track.",
+                                          instruction_path + "/track");
+                                else if (instruction.mode == StageMotionMode::Once &&
+                                         found_track->second.loop != MotionTrackLoop::Once)
+                                    error("compiled_project.invalid_stage_motion_loop",
+                                          "Finite stage-motion requires a once-mode Motion Track.",
+                                          instruction_path + "/track");
+                            }
                         } else if constexpr (std::is_same_v<T, PostprocessEffectInstruction>) {
                             if (instruction.action == PostprocessEffectAction::Upsert &&
                                 instruction.material) {
@@ -4647,10 +5644,43 @@ private:
 
     void validate_dialogues()
     {
+        const auto& shape = m_input.settings.dialogue_line_meta_shape;
+        if (shape && (shape->type != LayoutStateShapeType::Object || shape->nullable ||
+                      !layout_state_shape_valid(*shape)))
+            error("compiled_project.invalid_dialogue_meta_shape",
+                  "Dialogue Line Meta Shape must be a valid non-nullable object shape.",
+                  "/settings/dialogueLineMetaShape");
         for (std::size_t dialogue_index = 0; dialogue_index < m_input.dialogues.size();
              ++dialogue_index) {
             const auto& value = m_input.dialogues[dialogue_index];
             const auto path = item("/definitions/dialogues", dialogue_index);
+            if (value.layout) {
+                require(m_layouts, *value.layout, "layout", path + "/layout");
+                const auto layout =
+                    std::ranges::find_if(m_input.layouts, [&](const auto& candidate) {
+                        return candidate.id == *value.layout;
+                    });
+                if (layout != m_input.layouts.end() &&
+                    (!layout->contract.inputs.empty() || !layout->contract.signals.empty() ||
+                     layout->contract.state))
+                    error("compiled_project.dialogue_layout_custom_contract",
+                          "Dialogue Layout overrides use the fixed Dialogue Layout contract.",
+                          path + "/layout");
+            }
+            if (value.max_window_entries == 0 || value.max_window_entries > 100000)
+                error("compiled_project.invalid_dialogue_window_limit",
+                      "Dialogue Window limit must be between 1 and 100000.",
+                      path + "/maxWindowEntries");
+            const auto validate_meta = [&](const DialogueWindowPresentation& block,
+                                           const DialogueWindowPresentation& line,
+                                           const std::string& meta_path) {
+                const auto merged = resolve_dialogue_window_presentation(value.window, block, line);
+                if (shape && !persistable_value_matches(*shape, PersistableValue{merged.meta}))
+                    error(
+                        "compiled_project.invalid_dialogue_meta",
+                        "Inherited Dialogue Window metadata does not match dialogueLineMetaShape.",
+                        meta_path);
+            };
             const auto validate_character_presentation =
                 [&](const CharacterId& character_id,
                     const CharacterPresentationProfileId& profile_id,
@@ -4820,6 +5850,8 @@ private:
                                                                segment_path + "/condition");
                                         using S = std::decay_t<decltype(typed)>;
                                         if constexpr (std::is_same_v<S, DialogueLineSegment>) {
+                                            validate_meta(block.window, typed.window,
+                                                          segment_path + "/meta");
                                             if (typed.speaker)
                                                 require(m_characters, *typed.speaker, "character",
                                                         segment_path + "/speaker");
@@ -4947,6 +5979,11 @@ private:
                                                                         cue_path + "/causality");
                                                             }
                                                         } else if constexpr (
+                                                            std::is_same_v<
+                                                                C, DialogueAudioFilterCue>) {
+                                                            validate_audio_filter(cue.filter,
+                                                                                  cue_path);
+                                                        } else if constexpr (
                                                             std::is_same_v<C, DialogueCameraCue>) {
                                                             std::visit(
                                                                 [&](const auto& emphasis) {
@@ -5020,6 +6057,9 @@ private:
                                         }
                                     },
                                     block.segments[segment]);
+                        } else if constexpr (std::is_same_v<T, DialogueChoiceBlock>) {
+                            if (value.include_choices_in_window)
+                                validate_meta(block.window, {}, block_path + "/meta");
                         } else if constexpr (std::is_same_v<T, DialogueRedirectBlock>) {
                             if (!blocks.contains(block.target_block_id))
                                 error("compiled_project.unresolved_nested_reference",
@@ -5227,6 +6267,8 @@ private:
     const CompiledProjectInput& m_input;
     Diagnostics m_diagnostics;
     std::unordered_set<MessageId> m_message_ids;
+    std::unordered_set<MessageId> m_validated_active_text_messages;
+    std::unordered_set<MessageId> m_validated_static_text_messages;
 #define MAP(member, id_type) std::unordered_map<id_type, std::size_t> m_##member
     MAP(properties, PropertyId);
     MAP(traits, TraitId);
@@ -5276,6 +6318,10 @@ std::vector<std::string> message_selector_contract(const LocalizationEntry& entr
     return result;
 }
 
-Diagnostics validate_semantics(const CompiledProjectInput& input) { return Validator(input).run(); }
+Diagnostics validate_semantics(const CompiledProjectInput& input,
+                               std::set<MessageId>* active_text_messages)
+{
+    return Validator(input).run(active_text_messages);
+}
 
 } // namespace noveltea::core::compiled::detail

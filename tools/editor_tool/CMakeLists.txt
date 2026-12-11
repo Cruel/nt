@@ -48,6 +48,15 @@ add_library(noveltea_tooling_native STATIC
     tooling_daemon_broker.cpp
     tooling_daemon_broker.hpp
     tooling_native_project_validation.cpp
+    tooling_native_project_downstream_validation.cpp
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project_save_contract.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_flow_prediction.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_resources.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_messages.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_shared.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_programs.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_dialogue_interaction.cpp"
     tooling_native_project_shader_validation.cpp
     tooling_native_project_shader_validation.hpp
     tooling_native_project_commands.cpp
@@ -96,6 +105,13 @@ foreach(_source IN LISTS _NOVELTEA_TOOLING_RUNTIME_SOURCES)
                 "-include${CMAKE_SOURCE_DIR}/engine/include/noveltea/core/compiler_policy.hpp")
     endif()
 endforeach()
+if(MSVC)
+    # Tooling native and the protocol exceed the standard COFF section limit in MSVC builds.
+    set_property(SOURCE
+        tooling_native.cpp
+        "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
+        APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
 set_target_properties(noveltea_tooling_native PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(noveltea_tooling_native PUBLIC
     noveltea_content
@@ -127,6 +143,8 @@ elseif(APPLE)
     target_link_libraries(noveltea_tooling_native PRIVATE "-framework CoreServices")
 endif()
 target_include_directories(noveltea_tooling_native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring"
+    "${CMAKE_BINARY_DIR}/tools/project_authoring"
     "${NOVELTEA_EMBEDDED_SHADERC_INCLUDE_DIR}"
     "${CMAKE_SOURCE_DIR}/engine/src")
 if(TARGET bgfx::bimg)
@@ -154,26 +172,54 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 noveltea_apply_policy_warnings(noveltea_tooling_native)
 
-add_executable(noveltea-ui-test-runner tooling_ui_test_runner.cpp)
-target_include_directories(noveltea-ui-test-runner PRIVATE
-    "${CMAKE_SOURCE_DIR}/engine/src")
-target_link_libraries(noveltea-ui-test-runner PRIVATE
+include("${CMAKE_SOURCE_DIR}/cmake/NovelTeaShaderManifest.cmake")
+set(_worker_programs "")
+list(LENGTH NOVELTEA_SHADER_PROGRAMS _worker_program_fields)
+math(EXPR _worker_program_last "${_worker_program_fields} - 1")
+foreach(_index RANGE 0 ${_worker_program_last} 3)
+    list(GET NOVELTEA_SHADER_PROGRAMS ${_index} _program)
+    string(APPEND _worker_programs "\"${_program}\",\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/engine_worker_shader_programs.inc"
+    CONTENT "${_worker_programs}")
+add_executable(noveltea-engine-worker tooling_engine_worker.cpp engine_worker_render.cpp)
+target_include_directories(noveltea-engine-worker PRIVATE
+    "${CMAKE_SOURCE_DIR}/engine/src" "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_engine
     RmlUi::Core
     nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_link_libraries(noveltea-engine-worker PRIVATE shell32)
+endif()
 if(MINGW)
-    target_link_options(noveltea-ui-test-runner PRIVATE -static -static-libgcc -static-libstdc++)
+    target_link_options(noveltea-engine-worker PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 if(MSVC)
-    target_compile_options(noveltea-ui-test-runner PRIVATE /bigobj)
+    target_compile_options(noveltea-engine-worker PRIVATE /bigobj)
 endif()
-target_compile_definitions(noveltea-ui-test-runner PRIVATE
-    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
-    NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}/system")
-noveltea_apply_policy_warnings(noveltea-ui-test-runner)
-add_dependencies(noveltea_tooling_native noveltea-ui-test-runner)
-target_compile_definitions(noveltea_tooling_native PRIVATE
-    NOVELTEA_UI_TEST_RUNNER_PATH="$<TARGET_FILE:noveltea-ui-test-runner>")
+target_compile_definitions(noveltea-engine-worker PRIVATE
+    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+noveltea_apply_policy_warnings(noveltea-engine-worker)
+add_custom_command(TARGET noveltea-engine-worker POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_SOURCE_DIR}/engine/assets/system"
+        "$<TARGET_FILE_DIR:noveltea-engine-worker>/assets/system"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/native-cli"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:noveltea-engine-worker>"
+        "${CMAKE_CURRENT_BINARY_DIR}/native-cli/$<TARGET_FILE_NAME:noveltea-engine-worker>"
+    COMMENT "Staging private engine worker system assets")
+add_dependencies(noveltea_tooling_native noveltea-engine-worker)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(noveltea-windowless-capture-certify EXCLUDE_FROM_ALL
+        "${CMAKE_SOURCE_DIR}/tests/tooling/windowless_capture_tests.cpp")
+    target_link_libraries(noveltea-windowless-capture-certify PRIVATE
+        noveltea_engine PNG::PNG)
+    noveltea_apply_runtime_compiler_policy(noveltea-windowless-capture-certify)
+    noveltea_apply_policy_warnings(noveltea-windowless-capture-certify)
+endif()
 
 add_executable(noveltea-tooling-bridge tooling_bridge.cpp)
 target_link_libraries(noveltea-tooling-bridge PRIVATE noveltea_tooling_native nlohmann_json::nlohmann_json)
@@ -251,21 +297,6 @@ add_custom_command(OUTPUT "${_native_agent_kit_header}"
     VERBATIM)
 file(GLOB _native_comfyui_workflows CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/editor/assets/comfyui/workflows/*.json")
-# Host-only authoring compilation / artifact serialization boundary; no JSON
-# DOM is linked into the shipped runtime.
-set(_native_project_compiler_codec_sources
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project_save_contract.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_runtime_artifact.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_runtime_physical.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_runtime_media.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_runtime_materials.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_flow_prediction.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_resources.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_messages.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_shared.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_programs.cpp"
-    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_dialogue_interaction.cpp")
 set(_native_comfyui_header "${CMAKE_CURRENT_BINARY_DIR}/native_comfyui_workflows_generated.hpp")
 add_custom_command(OUTPUT "${_native_comfyui_header}"
     COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
@@ -310,13 +341,14 @@ noveltea_apply_policy_warnings(noveltea_narrative)
 
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
+    native_working_validation_worker.cpp
+    native_cli_render.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
     native_cli_platform.cpp native_cli_platform_stage.cpp
     native_cli_comfyui_http.cpp
     "${_native_comfyui_header}"
-    "${_native_agent_kit_header}" native_cli_test_catalog.cpp
-    ${_native_project_compiler_codec_sources})
+    "${_native_agent_kit_header}" native_cli_test_catalog.cpp)
 set_target_properties(noveltea-native-cli PROPERTIES
     OUTPUT_NAME noveltea
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native-cli")
@@ -324,8 +356,52 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_CURRENT_BINARY_D
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tools/project_authoring")
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
-target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native
+target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
+    noveltea_focused_preview_preparation
     nlohmann_json::nlohmann_json miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
+add_executable(noveltea-focused-preparation-certify EXCLUDE_FROM_ALL
+    "${CMAKE_SOURCE_DIR}/tests/tooling/focused_preview_preparation_tests.cpp")
+target_link_libraries(noveltea-focused-preparation-certify PRIVATE
+    noveltea_focused_preview_preparation nlohmann_json::nlohmann_json)
+target_compile_definitions(noveltea-focused-preparation-certify PRIVATE
+    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+noveltea_apply_policy_warnings(noveltea-focused-preparation-certify)
+if(BUILD_TESTING)
+    set_target_properties(noveltea-focused-preparation-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    add_test(NAME native_focused_preview_preparation
+        COMMAND noveltea-focused-preparation-certify
+            "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a"
+            "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-b")
+endif()
+# Follow the linker graph, including PRIVATE dependencies of static archives.
+# Host shader and texture compilers are valid, while player realizers are not.
+function(noveltea_check_cli_link_closure)
+    set(pending noveltea-native-cli)
+    set(visited)
+    while(pending)
+        list(POP_FRONT pending target)
+        if(target IN_LIST visited OR NOT TARGET "${target}")
+            continue()
+        endif()
+        list(APPEND visited "${target}")
+        foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+            get_target_property(libraries "${target}" "${property}")
+            foreach(library IN LISTS libraries)
+                string(REGEX MATCHALL "[A-Za-z0-9_.+-]+(::[A-Za-z0-9_.+-]+)*" names "${library}")
+                foreach(name IN LISTS names)
+                    string(TOLOWER "${name}" normalized)
+                    if(normalized MATCHES "^(noveltea_engine|noveltea_ui|sdl3|rmlui|imgui)([:._-]|$)"
+                       OR normalized MATCHES "^bgfx(::bgfx)?([._-]|$)")
+                        message(FATAL_ERROR
+                            "Headless noveltea CLI links player graphics dependency '${library}' via '${target}'")
+                    endif()
+                    list(APPEND pending "${name}")
+                endforeach()
+            endforeach()
+        endforeach()
+    endwhile()
+endfunction()
+cmake_language(DEFER CALL noveltea_check_cli_link_closure)
 if(MINGW)
     # The standalone CLI is copied into editor installers without the runner's
     # MinGW PATH. Do not import GCC, libstdc++ or winpthreads DLLs from that
@@ -333,7 +409,7 @@ if(MINGW)
     target_link_options(noveltea-native-cli PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 if(WIN32)
-    target_link_libraries(noveltea-native-cli PRIVATE winhttp)
+    target_link_libraries(noveltea-native-cli PRIVATE winhttp advapi32 shell32)
 endif()
 target_compile_definitions(noveltea-native-cli PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 target_compile_definitions(noveltea-native-cli PRIVATE
@@ -347,12 +423,107 @@ add_custom_command(TARGET noveltea-native-cli POST_BUILD
         "${CMAKE_SOURCE_DIR}/engine/assets/system"
         "$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "$<TARGET_FILE:noveltea-ui-test-runner>"
-        "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-ui-test-runner>"
-    COMMENT "Staging native CLI system font assets")
+        "$<TARGET_FILE:noveltea-engine-worker>"
+        "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-engine-worker>"
+    COMMENT "Staging native CLI system assets and private engine worker")
+
+# Compile the worker's shader closure using the freshly linked CLI, never an
+# executable from PATH or a previously installed distribution.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE)
+    if(APPLE)
+        set(_worker_shader_variant metal)
+    else()
+        set(_worker_shader_variant glsl-330)
+    endif()
+    include(NovelTeaShaders)
+    if(NOVELTEA_PREBUILT_SHADERC_ROOT)
+        set(_worker_shader_include "${NOVELTEA_PREBUILT_SHADERC_ROOT}/resources")
+    else()
+        noveltea_find_shader_tools(OUT_BGFX_INCLUDE _worker_shader_include)
+    endif()
+    if(NOT EXISTS "${_worker_shader_include}/bgfx_shader.sh")
+        message(FATAL_ERROR "Cannot find the pinned engine worker shader includes")
+    endif()
+    set(_worker_shader_root "${CMAKE_CURRENT_BINARY_DIR}/engine-worker-shaders")
+    noveltea_add_shader_target(TARGET noveltea-engine-worker-shaders
+        NOVELTEA "$<TARGET_FILE:noveltea-native-cli>"
+        SOURCE_DIR "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx"
+        OUTPUT_ROOT "${_worker_shader_root}"
+        VARIANTS "${_worker_shader_variant}"
+        BGFX_INCLUDE_DIR "${_worker_shader_include}")
+    add_custom_target(noveltea-stage-engine-worker
+        COMMAND "${CMAKE_COMMAND}"
+            "-DNOVELTEA_SHADER_VARIANTS=${_worker_shader_variant}"
+            "-DNOVELTEA_SHADER_ASSET_SOURCE=${_worker_shader_root}"
+            "-DNOVELTEA_SHADER_ASSET_DESTINATION=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
+            -P "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
+        COMMAND "${CMAKE_COMMAND}"
+            -DNOVELTEA_VERIFY_ONLY=ON "-DNOVELTEA_SHADER_VARIANTS=${_worker_shader_variant}"
+            "-DNOVELTEA_SHADER_OUTPUT_ROOT=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
+            -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
+        DEPENDS noveltea-native-cli noveltea-engine-worker-shaders
+        VERBATIM)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_dependencies(noveltea-windowless-capture-certify noveltea-stage-engine-worker)
+    if(BUILD_TESTING)
+        set_target_properties(noveltea-windowless-capture-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
+        add_test(NAME native_windowless_capture
+            COMMAND "${CMAKE_COMMAND}" -E env
+                --unset=DISPLAY --unset=WAYLAND_DISPLAY
+                EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+                "$<TARGET_FILE:noveltea-windowless-capture-certify>"
+                "$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system")
+        set_tests_properties(native_windowless_capture PROPERTIES TIMEOUT 60)
+    endif()
+endif()
 if(BUILD_TESTING)
     set_target_properties(noveltea-native-cli PROPERTIES EXCLUDE_FROM_ALL FALSE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(noveltea-cli-render-transport-certify
+        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_render_transport_tests.cpp")
+    target_compile_features(noveltea-cli-render-transport-certify PRIVATE cxx_std_20)
+    target_include_directories(noveltea-cli-render-transport-certify PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(noveltea-cli-render-transport-certify PRIVATE nlohmann_json::nlohmann_json)
+    if(WIN32)
+        target_link_libraries(noveltea-cli-render-transport-certify PRIVATE advapi32 shell32)
+    endif()
+    noveltea_apply_policy_warnings(noveltea-cli-render-transport-certify)
+    add_test(NAME native_cli_render_transport COMMAND noveltea-cli-render-transport-certify)
+    set_tests_properties(native_cli_render_transport PROPERTIES TIMEOUT 60)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME native_cli_focused_worker
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --worker "$<TARGET_FILE_DIR:noveltea-native-cli>/$<TARGET_FILE_NAME:noveltea-engine-worker>"
+                --preparation "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                --source-root "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_focused_worker PROPERTIES TIMEOUT 180)
+        add_test(NAME native_cli_focused_render
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                --source-root "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_focused_render PROPERTIES TIMEOUT 240)
+        add_test(NAME native_cli_focused_stage_text
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                --source-root "${CMAKE_SOURCE_DIR}" --stage-text-only)
+        set_tests_properties(native_cli_focused_stage_text PROPERTIES TIMEOUT 120)
+        add_test(NAME native_cli_focused_stage_preparation
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_preparation.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" --render)
+        set_tests_properties(native_cli_focused_stage_preparation PROPERTIES TIMEOUT 180)
+        add_test(NAME native_cli_focused_feature_lab
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                --source-root "${CMAKE_SOURCE_DIR}" --feature-lab-only)
+        set_tests_properties(native_cli_focused_feature_lab PROPERTIES TIMEOUT 300)
+        add_test(NAME native_cli_focused_room_queries
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                --source-root "${CMAKE_SOURCE_DIR}" --room-query-only)
+        set_tests_properties(native_cli_focused_room_queries PROPERTIES TIMEOUT 180)
+    endif()
     add_executable(noveltea-cli-windows-pe-certify
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_windows_pe_tests.cpp")
     target_link_libraries(noveltea-cli-windows-pe-certify PRIVATE
@@ -417,6 +588,43 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
     set_tests_properties(native_cli_public_contract PROPERTIES
         ENVIRONMENT "NOVELTEA_TEST_COMPILER_IDENTITY=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set(_stage_preparation_package)
+    if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
+        set(_stage_preparation_package --package)
+    endif()
+    add_test(NAME native_cli_stage_preparation
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_preparation.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
+    set_tests_properties(native_cli_stage_preparation PROPERTIES TIMEOUT 180)
+    add_test(NAME native_cli_stage_controller
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_controller.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
+    set_tests_properties(native_cli_stage_controller PROPERTIES TIMEOUT 180)
+    add_test(NAME native_cli_stage_mounts
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_mounts.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
+    set_tests_properties(native_cli_stage_mounts PROPERTIES TIMEOUT 180)
+    add_test(NAME native_cli_stage_activity
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_activity.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+            "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_stage_activity PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+    add_test(NAME native_cli_player_loop
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/player_loop.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+            "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_player_loop PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+    add_test(NAME native_cli_phase5a_voice_package
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/phase5a_voice_package.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
+            "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_phase5a_voice_package PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+    add_test(NAME native_cli_spatial_reference_f
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_f.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" --semantic-only
+            "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_spatial_reference_f PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+    unset(_stage_preparation_package)
     add_test(NAME native_cli_production_regressions
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/production_regressions.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
@@ -436,9 +644,16 @@ if(BUILD_TESTING)
                 "$<TARGET_FILE:noveltea-native-cli>"
                 "$<TARGET_FILE:noveltea-authoring-node>" "${CMAKE_SOURCE_DIR}")
         set_tests_properties(native_cli_cache_writer_editor_interop PROPERTIES TIMEOUT 180)
+        add_test(NAME native_cli_working_validation_worker
+            COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/editor/scripts/certify-working-validation-worker.mjs"
+                "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-authoring-node>"
+                "${CMAKE_SOURCE_DIR}/editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project"
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a")
+        set_tests_properties(native_cli_working_validation_worker PROPERTIES TIMEOUT 180)
     endif()
     add_test(NAME native_cli_platform_commands
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform_commands.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
             "$<TARGET_FILE:noveltea-cli-windows-pe-certify>")
     add_test(NAME native_cli_agent_tools
@@ -453,11 +668,6 @@ if(BUILD_TESTING)
     add_test(NAME native_cli_comfyui_run
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/comfyui_run.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
-    add_test(NAME native_cli_runtime_cache
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/runtime_cache.py"
-            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
-            "--compiler-identity=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
-    set_tests_properties(native_cli_runtime_cache PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME native_cli_cold_runtime
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/cold_runtime.py"
             "$<TARGET_FILE:noveltea-native-cli>"
@@ -490,11 +700,18 @@ if(BUILD_TESTING)
             "${_native_cli_cold_player}")
     set_tests_properties(native_cli_feature_lab_cold PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME native_cli_focused_stage_video
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>" --source-root "${CMAKE_SOURCE_DIR}"
+                --media-only --ffmpeg "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}")
+        set_tests_properties(native_cli_focused_stage_video PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    endif()
     add_executable(noveltea-runtime-cache-publish-certify
-        tooling_runtime_cache_publish_certify.cpp
-        ${_native_project_compiler_codec_sources})
+        tooling_runtime_cache_publish_certify.cpp)
     target_link_libraries(noveltea-runtime-cache-publish-certify PRIVATE
-        noveltea_tooling_native noveltea_script_lua noveltea_presentation nlohmann_json::nlohmann_json)
+        noveltea_tooling_native noveltea_native_project_compiler
+        noveltea_script_lua noveltea_presentation nlohmann_json::nlohmann_json)
     target_include_directories(noveltea-runtime-cache-publish-certify PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_SOURCE_DIR}/tools/project_authoring"
@@ -504,6 +721,12 @@ if(BUILD_TESTING)
         COMMAND "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>"
             "${CMAKE_SOURCE_DIR}/tests/projects/feature-lab")
     set_tests_properties(native_runtime_cache_publish PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME native_cli_stage_text_typography
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_text_typography.py"
+            "$<TARGET_FILE:noveltea-native-cli>"
+            "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>"
+            "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(native_cli_stage_text_typography PROPERTIES TIMEOUT 120)
     add_test(NAME native_cli_shader_integrity
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/shader_integrity.py"
             "$<TARGET_FILE:noveltea-native-cli>"

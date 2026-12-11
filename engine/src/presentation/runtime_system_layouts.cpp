@@ -1,5 +1,6 @@
 #include "noveltea/presentation/runtime_system_layouts.hpp"
 
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
@@ -40,6 +41,14 @@ core::MountedLayoutPolicy runtime_system_layout_policy(core::compiled::SystemLay
     case core::compiled::SystemLayoutRole::CommandBuilder:
         policy.plane = core::PresentationPlane::GameUi;
         policy.local_order = 20;
+        policy.clock = core::LayoutClockDomain::Gameplay;
+        policy.input = core::LayoutInputMode::Normal;
+        policy.gameplay_pause = core::GameplayPausePolicy::Continue;
+        policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
+        break;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        policy.plane = core::PresentationPlane::GameUi;
+        policy.local_order = 25;
         policy.clock = core::LayoutClockDomain::Gameplay;
         policy.input = core::LayoutInputMode::Normal;
         policy.gameplay_pause = core::GameplayPausePolicy::Continue;
@@ -170,8 +179,35 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::initialize(bool show
         return core::Result<void, core::Diagnostics>::failure(std::move(scene_choice).error());
     }
     m_scene_choice = *scene_choice.value_if();
+    auto dialogue = m_host.mount_system_layout(
+        core::compiled::SystemLayoutRole::Dialogue,
+        runtime_system_layout_policy(core::compiled::SystemLayoutRole::Dialogue, !show_title));
+    if (!dialogue) {
+        reset();
+        return core::Result<void, core::Diagnostics>::failure(std::move(dialogue).error());
+    }
+    m_dialogue = *dialogue.value_if();
     m_game_active = !show_title;
     publish();
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeSystemLayouts::replace_profile_title(const LayoutPublicationAdmission& admit)
+{
+    auto replaced = m_host.replace_profile_title_layouts(admit);
+    if (!replaced)
+        return core::Result<void, core::Diagnostics>::failure(std::move(replaced).error());
+    const auto& layouts = replaced.value();
+    m_title = layouts.title;
+    m_game_hud = layouts.hud;
+    m_command_builder = layouts.builder;
+    m_dialogue = layouts.dialogue;
+    m_scene_text = layouts.scene_text;
+    m_scene_choice = layouts.scene_choice;
+    m_stack.clear();
+    m_confirmation.reset();
+    m_game_active = false;
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -180,6 +216,9 @@ void RuntimeSystemLayouts::reset() noexcept
     for (auto it = m_stack.rbegin(); it != m_stack.rend(); ++it)
         (void)m_host.unmount_system_layout(it->instance);
     m_stack.clear();
+    if (m_dialogue)
+        (void)m_host.unmount_system_layout(*m_dialogue);
+    m_dialogue.reset();
     if (m_command_builder)
         (void)m_host.unmount_system_layout(*m_command_builder);
     if (m_scene_choice)
@@ -278,6 +317,11 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::start_game()
         if (!shown)
             return shown;
     }
+    if (m_dialogue) {
+        auto shown = m_host.set_system_layout_visible(*m_dialogue, true);
+        if (!shown)
+            return shown;
+    }
     if (m_scene_text) {
         auto shown = m_host.set_system_layout_visible(*m_scene_text, true);
         if (!shown)
@@ -299,12 +343,16 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::return_to_title()
     if (!cleared)
         return cleared;
     if (!m_host.dispatch_shell_runtime_input(
-            core::RuntimeInputMessage{core::ResetRuntimeInput{}}) ||
-        !m_host.dispatch_shell_runtime_input(core::RuntimeInputMessage{core::StopRuntimeInput{}}))
+            core::RuntimeInputMessage{core::ResetRuntimeInput{.show_title = true}}))
         return core::Result<void, core::Diagnostics>::failure(shell_diagnostic(
             "runtime_shell.return_to_title_failed", "Runtime rejected the return-to-title reset"));
     if (m_command_builder) {
         auto hidden = m_host.set_system_layout_visible(*m_command_builder, false);
+        if (!hidden)
+            return hidden;
+    }
+    if (m_dialogue) {
+        auto hidden = m_host.set_system_layout_visible(*m_dialogue, false);
         if (!hidden)
             return hidden;
     }
@@ -366,6 +414,19 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::confirm()
             return closed;
     }
     switch (confirmation.kind) {
+    case core::RuntimeShellConfirmationKind::SwitchProfile:
+    case core::RuntimeShellConfirmationKind::DeleteProfile: {
+        if (!confirmation.profile)
+            return core::Result<void, core::Diagnostics>::failure(shell_diagnostic(
+                "runtime_shell.profile_missing", "Profile confirmation requires a profile ID"));
+        auto changed = m_host.apply_profile_shell_command(
+            confirmation.kind == core::RuntimeShellConfirmationKind::SwitchProfile
+                ? core::RuntimeShellCommand{core::SwitchProfileShellCommand{*confirmation.profile}}
+                : core::RuntimeShellCommand{
+                      core::DeleteProfileShellCommand{*confirmation.profile}});
+        publish();
+        return changed;
+    }
     case core::RuntimeShellConfirmationKind::ReturnToTitle:
         return return_to_title();
     case core::RuntimeShellConfirmationKind::Quit:
@@ -390,6 +451,8 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::confirm()
             (void)m_host.set_system_layout_visible(*m_game_hud, true);
         if (m_command_builder)
             (void)m_host.set_system_layout_visible(*m_command_builder, true);
+        if (m_dialogue)
+            (void)m_host.set_system_layout_visible(*m_dialogue, true);
         if (m_scene_text)
             (void)m_host.set_system_layout_visible(*m_scene_text, true);
         if (m_scene_choice)
@@ -484,12 +547,64 @@ RuntimeSystemLayouts::dispatch(const core::RuntimeShellCommand& command)
                 publish(m_host.realize_system_message("noveltea.status.settings_updated")
                             .value_or(std::string{}));
                 return core::Result<void, core::Diagnostics>::success();
+            } else if constexpr (std::is_same_v<T, core::SetRuntimePlayerPreferenceShellCommand>) {
+                auto changed = m_host.set_runtime_player_preference(value.change);
+                if (!changed)
+                    return changed;
+                publish(m_host.realize_system_message("noveltea.status.settings_updated")
+                            .value_or(std::string{}));
+                return core::Result<void, core::Diagnostics>::success();
             } else if constexpr (std::is_same_v<T, core::RequestRuntimeLocaleShellCommand>) {
                 auto requested = m_host.request_runtime_locale_change(value.locale);
                 publish();
                 if (!requested)
                     return requested;
                 return core::Result<void, core::Diagnostics>::success();
+            } else if constexpr (std::is_same_v<T, core::CreateProfileShellCommand> ||
+                                 std::is_same_v<T, core::RenameProfileShellCommand> ||
+                                 std::is_same_v<T, core::SwitchProfileShellCommand> ||
+                                 std::is_same_v<T, core::DeleteProfileShellCommand>) {
+                const auto view = m_host.build_runtime_shell_view(current_screen(), m_confirmation,
+                                                                  m_game_active);
+                if (!view.profiles_allow_multiple)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        shell_diagnostic("runtime_shell.profiles_disabled",
+                                         "Multiple Player Profiles are disabled"));
+                if constexpr (std::is_same_v<T, core::SwitchProfileShellCommand> ||
+                              std::is_same_v<T, core::DeleteProfileShellCommand>) {
+                    const auto found =
+                        std::find_if(view.profiles.begin(), view.profiles.end(),
+                                     [&](const auto& p) { return p.id == value.id; });
+                    if (found == view.profiles.end())
+                        return core::Result<void, core::Diagnostics>::failure(shell_diagnostic(
+                            "runtime_shell.profile_missing", "Unknown Player Profile"));
+                    if constexpr (std::is_same_v<T, core::SwitchProfileShellCommand>) {
+                        if (found->active)
+                            return core::Result<void, core::Diagnostics>::success();
+                        if (m_game_active)
+                            return request_confirmation(
+                                {core::RuntimeShellConfirmationKind::SwitchProfile, std::nullopt,
+                                 m_host
+                                     .realize_system_message("noveltea.confirmation.switch_profile")
+                                     .value_or("Switch profiles and return to Title? Current "
+                                               "unsaved gameplay will be lost."),
+                                 value.id});
+                    } else {
+                        if (found->active && m_game_active)
+                            return core::Result<void, core::Diagnostics>::failure(
+                                shell_diagnostic("runtime_shell.profile_delete_during_game",
+                                                 "Delete the active profile from Title"));
+                        return request_confirmation(
+                            {core::RuntimeShellConfirmationKind::DeleteProfile, std::nullopt,
+                             m_host.realize_system_message("noveltea.confirmation.delete_profile")
+                                 .value_or(
+                                     "Delete this profile and all of its saves and progression?"),
+                             value.id});
+                    }
+                }
+                auto changed = m_host.apply_profile_shell_command(core::RuntimeShellCommand{value});
+                publish();
+                return changed;
             } else if constexpr (std::is_same_v<T, core::ConfirmShellCommand>) {
                 return confirm();
             }

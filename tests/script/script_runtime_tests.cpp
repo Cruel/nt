@@ -1112,6 +1112,75 @@ TEST_CASE("Project Script Modules cache exports and Bootstrap uses controlled im
     REQUIRE(fixture.runtime.run_project_bootstrap());
 }
 
+TEST_CASE("Stage Controller imports isolate entry and helper closures per occurrence")
+{
+    RuntimeFixture fixture;
+    REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+    auto project = load_script_project_with_modules({
+        {"bootstrap", "return {}"},
+        {"helper", "local n = 0; return { next = function() n = n + 1; return n end }"},
+        {"controller", "local helper = import('helper'); local n = 0; "
+                       "return { tick = function() n = n + 1; assert(helper.next() == n); "
+                       "return n end }"},
+    });
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    auto first = fixture.runtime.create_controller_environment();
+    auto second = fixture.runtime.create_controller_environment();
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK_FALSE(fixture.runtime.activate_environment(first.value()));
+    auto tick = [&](script::ScriptEnvironmentHandle occurrence, int count) {
+        REQUIRE(fixture.runtime.execute_in_environment(
+            occurrence, "assert(import('controller', 'tick')() == " + std::to_string(count) + ")"));
+    };
+    tick(first.value(), 1);
+    tick(first.value(), 2);
+    tick(second.value(), 1);
+    REQUIRE_FALSE(fixture.runtime.execute_in_environment(first.value(), "error('fault')"));
+    auto quarantined =
+        fixture.runtime.execute_in_environment(first.value(), "import('controller')");
+    REQUIRE_FALSE(quarantined);
+    CHECK(quarantined.error().code == script::ScriptErrorCode::StaleInvocation);
+    fixture.runtime.destroy_environment(first.value());
+    CHECK_FALSE(fixture.runtime.execute_in_environment(first.value(), "import('controller')"));
+    tick(second.value(), 2);
+    auto remounted = fixture.runtime.create_controller_environment();
+    REQUIRE(remounted);
+    tick(remounted.value(), 1);
+    tick(second.value(), 3);
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    CHECK_FALSE(fixture.runtime.execute_in_environment(second.value(), "import('controller')"));
+}
+
+TEST_CASE("Stage Controller execution budget includes helper initialization and resets per call")
+{
+    RuntimeFixture fixture;
+    REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+    auto project = load_script_project_with_modules({
+        {"bootstrap", "return {}"},
+        {"helper", "while true do end; return {}"},
+        {"controller", "return { tick = function() while true do end end }"},
+    });
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    auto first = fixture.runtime.create_controller_environment();
+    auto second = fixture.runtime.create_controller_environment();
+    auto healthy = fixture.runtime.create_controller_environment();
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(healthy);
+    auto failed = fixture.runtime.execute_in_environment(first.value(), "import('helper')");
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().message.find("budget exhausted") != std::string::npos);
+    auto callback = fixture.runtime.execute_in_environment(second.value(),
+                                                           "pcall(import('controller', 'tick'))");
+    REQUIRE_FALSE(callback);
+    CHECK(callback.error().message.find("budget exhausted") != std::string::npos);
+    CHECK_FALSE(fixture.runtime.execute_in_environment(first.value(), "return"));
+    CHECK_FALSE(fixture.runtime.execute_in_environment(second.value(), "return"));
+    REQUIRE(fixture.runtime.execute_in_environment(healthy.value(), "assert(coroutine == nil)"));
+    REQUIRE(fixture.runtime.execute_in_environment(healthy.value(), "assert(2 + 2 == 4)"));
+}
+
 TEST_CASE("Project Script Module imports reject cycles missing modules exports and failed retries")
 {
     RuntimeFixture fixture;
@@ -1763,6 +1832,28 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
         assert(not ok and type(error_message) == "string")
         ok, error_message = noveltea.notify("Found the key")
         assert(ok and error_message == nil)
+        -- Admission here queues a request; RuntimeWorld validates actual
+        -- surface coverage at execution, against its admitted Stage frame.
+        ok, error_message = noveltea.interactables.drop("key", "hall")
+        assert(ok and error_message == nil)
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = 0, target = { kind = "uv", u = 0.75, v = 0.5 }
+        })
+        assert(ok and error_message == nil)
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = 2, target = { kind = "slot", index = 1, offsetX = 0.25, offsetY = 0 }
+        })
+        assert(ok and error_message == nil)
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = -1
+        })
+        assert(not ok and type(error_message) == "string")
+        ok, error_message = noveltea.interactables.drop("key", "hall", 1)
+        assert(not ok and type(error_message) == "string")
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = 0, target = { kind = "uv", u = 1.5, v = 0.5 }
+        })
+        assert(not ok and type(error_message) == "string")
     )",
                                     "typed-host");
     const std::string execution_error =
@@ -1775,7 +1866,7 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
     std::vector<runtime::DeferredRuntimeCommand> commands;
     while (auto command = invoker.gateway().command_queue().pop_front())
         commands.push_back(std::move(*command));
-    REQUIRE(commands.size() == 11);
+    REQUIRE(commands.size() == 14);
     CHECK(is_runtime_command<runtime::SetInteractableWorldStateCommand>(commands[0]));
     CHECK(is_runtime_command<runtime::SetInteractableWorldStateCommand>(commands[1]));
     CHECK(is_runtime_command<runtime::SetInteractableWorldStateCommand>(commands[2]));
@@ -1787,6 +1878,22 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[8]));
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[9]));
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[10]));
+    const auto* random_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[11].payload);
+    REQUIRE(random_drop);
+    CHECK(random_drop->require_drop);
+    CHECK_FALSE(random_drop->drop);
+    const auto* uv_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[12].payload);
+    REQUIRE(uv_drop);
+    CHECK(uv_drop->require_drop);
+    REQUIRE(uv_drop->drop);
+    CHECK(uv_drop->drop->claim_index == 0);
+    CHECK(uv_drop->drop->target == core::DropTarget{noveltea::Vec2{.75f, .5f}});
+    const auto* slot_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[13].payload);
+    REQUIRE(slot_drop);
+    CHECK(slot_drop->require_drop);
+    REQUIRE(slot_drop->drop);
+    CHECK(slot_drop->drop->claim_index == 2);
+    CHECK(slot_drop->drop->target == core::DropTarget{core::DropSlotTarget{1, {.25f, 0}}});
     auto events = invoker.gateway().take_events();
     REQUIRE(events.size() == 1);
     CHECK(std::holds_alternative<runtime::NotificationEvent>(events.front()));

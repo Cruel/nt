@@ -138,6 +138,47 @@ and retry nonoverlapping semantic changes using the established external-conflic
 external YAML is not overwritten. Ordinary non-YAML source ownership and transactional target CAS
 remain unchanged.
 
+Stage and Composition sources use `records/stages/<id>.yaml` and
+`records/compositions/<id>.yaml`. Like other records, they have an ID, label,
+and `data`, with the family-specific `data.kind` inferred. Stage `data.space`
+selects `canvas-2d` or `world-3d`; `data.nodes` holds the ordered node tree.
+A Canvas group can set `flatten: true` with an optional `gridMesh` containing
+`columns` and `rows`, and an optional `flattenMaterialApplication` for the
+group's composited output. Composition `data.nodes` holds a reusable node tree. Node `composition` and
+asset/layout references use bare IDs. Rooms may declare `data.stages` as an
+ordered sequence of `{slotId, stage}` mounts. No numeric stacking field is
+admitted. Absent mounts retain the existing Room source representation; an
+explicit empty mount list is distinct from absence. Compilation retains these
+records and their ordered mounts in the compiled Project. Spatial dependencies
+are validated using the Feature Contract Graph; package inclusion follows its
+declared resource closure. A player without spatial-3d support rejects a
+Project that requires that feature, even when its package was produced by a
+headless compiler. A mounted Stage Node is identified by its Stage record and node
+path. Phase 1 viewport editing targets direct Stage nodes. Composition children
+retain their Composition record and instance path for inspection and selection,
+and viewport editing of those children is read-only.
+Focused Room previews report that authored mounts are unavailable until Stage
+realization is wired into that preview mode.
+
+In the editor, create a Stage or Composition using its Project Explorer category.
+The Stage wizard selects Canvas 2D or World 3D and initializes an output camera.
+In Stage Edit, the Layers panel can add root and child nodes, including groups,
+images, Composition instances, and World 3D box/plane meshes. Image creation
+preserves the asset aspect ratio; an optional longest-edge size controls its
+initial bounds. Output camera nodes and their ancestors cannot be removed by
+the node removal control. The Composition editor supports basic editing of its
+own reusable tree; its instances are previewed in a Stage. These edits participate
+in native authoring, Undo/Redo, and the owning record's Save unit.
+
+Room > General > Stages manages the explicit mount list. Choose a Stage and add
+it; the same Stage can be mounted more than once under distinct slot IDs. Move
+mounts earlier or later to change bottom-to-top presentation order. Removing a
+mount does not delete the referenced Stage. Removing the last mount retains an
+explicit empty stack; **Use traditional Room** removes the mount list and
+restores implicit Canvas presentation without discarding legacy Room fields.
+Use Play to inspect the combined presentation until Phase 2 unifies the Room
+viewport with native Stage editing.
+
 Room and Map records use `records/rooms/<id>.yaml` and `records/maps/<id>.yaml`. Their
 restricted YAML omits the redundant `data.kind`; statically typed references use bare IDs,
 while registry and owner-qualified references remain explicit. A scalar `always` expands to

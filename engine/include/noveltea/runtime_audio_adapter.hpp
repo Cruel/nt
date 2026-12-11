@@ -3,8 +3,10 @@
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -26,14 +28,21 @@ class RuntimeAudioAssetResolver {
 public:
     virtual ~RuntimeAudioAssetResolver() = default;
 
-    [[nodiscard]] virtual std::optional<std::string> resolve(const core::AssetId& asset) const = 0;
+    [[nodiscard]] virtual std::optional<std::string>
+    resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const = 0;
 };
 
 class RuntimeAudioAdapter final {
 public:
+    using ControllerLeaseLookup = std::function<const assets::AssetLease<assets::AudioAsset>*(
+        const assets::AudioAssetRequest&)>;
     RuntimeAudioAdapter(AudioSystem& audio, const RuntimeAudioAssetResolver& assets,
-                        assets::AssetManager& typed_assets) noexcept
-        : m_audio(audio), m_assets(assets), m_typed_assets(typed_assets)
+                        assets::AssetManager& typed_assets,
+                        std::string controller_track_prefix = "noveltea.controller.sfx.",
+                        ControllerLeaseLookup controller_leases = {}) noexcept
+        : m_audio(audio), m_assets(assets), m_typed_assets(typed_assets),
+          m_controller_track_prefix(std::move(controller_track_prefix)),
+          m_controller_leases(std::move(controller_leases))
     {
     }
     ~RuntimeAudioAdapter();
@@ -49,14 +58,30 @@ public:
     prepare(const core::AudioOperation& operation);
     void poll_preparations();
     [[nodiscard]] bool causal_preparation_pending() const noexcept;
+    [[nodiscard]] bool voice_operation_pending(core::AudioOperationId operation) const noexcept;
     [[nodiscard]] std::vector<RuntimeAudioPreparationFailure> take_preparation_failures();
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
+    // A detached preview pause freezes even unscaled Controller voices.
+    void set_controller_paused(bool paused) noexcept;
+    // Presentation-only playback: never requests assets or creates runtime operations.
+    static constexpr std::size_t max_controller_voices = 16;
+    [[nodiscard]] core::Result<void, core::Diagnostic>
+    play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
+                        core::LayoutClockDomain clock, double gain, double pan);
+    void retire_controller(core::StageOccurrenceId owner) noexcept;
     void cancel_owner(const core::PresentationOwner& owner) noexcept;
     void cancel_inactive_owners(std::span<const core::PresentationOwner> owners) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_desired(const std::vector<core::PresentationDesiredAudio>& desired);
+    [[nodiscard]] core::Result<void, core::Diagnostics> prepare_desired(
+        const std::vector<core::PresentationDesiredAudio>& desired,
+        const std::vector<core::DesiredAudioFilter>& effective_filters, bool reconstruct = false,
+        std::span<const core::AudioFilterTransitionHint> transitions = {}, bool snap = false);
+    [[nodiscard]] core::Result<void, core::Diagnostics> commit_prepared_desired();
+    void discard_prepared_desired() noexcept;
+    void snap_filters() noexcept;
     void begin_locale_audio_transition(std::uint64_t generation);
     [[nodiscard]] std::vector<core::CompleteAudioInput> take_completions();
     [[nodiscard]] std::vector<core::AcknowledgeAudioTerminationInput> take_terminations();
@@ -65,6 +90,14 @@ public:
                    core::PresentationCancellationReason::OwnerEnded) noexcept;
 
 private:
+    struct ControllerVoice {
+        core::StageOccurrenceId owner;
+        AudioTrackId track;
+        core::LayoutClockDomain clock;
+        double gain;
+    };
+    std::vector<ControllerVoice> m_controller_voices;
+    std::uint64_t m_next_controller_voice = 1;
     struct ActiveTrack {
         core::AudioOperationId operation;
         core::compiled::AudioPurpose purpose;
@@ -86,6 +119,18 @@ private:
         AudioTrackId track;
         std::string physical_path;
         bool locale_suspended = false;
+    };
+
+    struct PreparedFilterUpdate {
+        std::variant<AudioBus, AudioTrackId> target;
+        AudioFilterUpdate update;
+    };
+
+    struct PreparedDesired {
+        std::vector<RealizedDesiredTrack> realized;
+        std::vector<AudioTrackId> started_tracks;
+        std::vector<core::DesiredAudioFilter> filters;
+        std::vector<PreparedFilterUpdate> updates;
     };
 
     struct PendingCompletion {
@@ -132,8 +177,14 @@ private:
     AudioSystem& m_audio;
     const RuntimeAudioAssetResolver& m_assets;
     assets::AssetManager& m_typed_assets;
+    std::string m_controller_track_prefix;
+    ControllerLeaseLookup m_controller_leases;
+    bool m_controller_paused = false;
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;
+    std::vector<core::DesiredAudioFilter> m_effective_filters;
+    bool m_has_filter_state = false;
+    std::optional<PreparedDesired> m_prepared_desired;
     std::vector<PendingCompletion> m_pending;
     std::vector<PendingPreparation> m_preparations;
     std::vector<PendingLocaleReplacement> m_locale_replacements;

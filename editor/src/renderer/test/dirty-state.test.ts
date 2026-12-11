@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   getResourceDirtyState,
   getTabDirtyState,
@@ -7,6 +7,9 @@ import {
 } from '@/workbench/dirty-state';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { restoredDraftPayload, useDraftDirtyStore } from '@/workbench/draft-dirty-store';
+import { useProjectStore, selectProjectDirty } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
+import { currentTabRecoveryDirtySaveUnitIds } from '@/workbench/project-editor-state';
 
 const tab: WorkbenchTab = {
   id: 'tab:materials:panel',
@@ -21,6 +24,54 @@ const tab: WorkbenchTab = {
 };
 
 describe('workbench dirty state', () => {
+  it('uses native dirty membership without reading unrelated records or command history', () => {
+    const record = { id: 'panel', label: 'Panel' };
+    const document = { materials: { panel: record } };
+    useProjectStore.getState().loadProjectDocument({
+      document,
+      savedDocument: document,
+      nativeSession: true,
+      nativeDirtyOwnerPaths: { 'materials/panel': ['/materials/panel/label'] },
+      projectPath: '/mock',
+      projectFilePath: '/mock/project.yaml',
+    });
+    const history = vi.spyOn(useCommandStore, 'getState').mockImplementation(() => {
+      throw new Error('Ordinary native dirty indicators must not inspect command history');
+    });
+    try {
+      const state = useProjectStore.getState();
+      expect(selectProjectDirty(state)).toBe(true);
+      expect(
+        getTabDirtyState(
+          tab,
+          state.document,
+          state.savedDocument,
+          {},
+          undefined,
+          currentTabRecoveryDirtySaveUnitIds(),
+          undefined,
+          state.nativeDirtyIndex,
+        ).dirty,
+      ).toBe(true);
+      state.syncNativeDirtyOwners({ 'materials/other': ['/materials/other/label'] });
+      const next = useProjectStore.getState();
+      expect(
+        getTabDirtyState(
+          tab,
+          next.document,
+          next.savedDocument,
+          {},
+          undefined,
+          currentTabRecoveryDirtySaveUnitIds(),
+          undefined,
+          next.nativeDirtyIndex,
+        ).dirty,
+      ).toBe(false);
+    } finally {
+      history.mockRestore();
+      useProjectStore.getState().clearProject();
+    }
+  });
   it('restores draft payloads only for the exact current schema version', () => {
     useDraftDirtyStore.getState().restoreSerializedDrafts({
       'shader:vertex': {
@@ -150,10 +201,15 @@ describe('workbench dirty state', () => {
         '/bootstrapModule',
         '/entrypoint',
         '/export/assetMemoryPolicies',
+        '/inputActions',
         '/prefetchHints',
+        '/profileProperties',
+        '/profiles',
         '/project',
+        '/sessionStages',
         '/settings',
         '/undefinedInteractionProgram',
+        '/unlocks',
       ],
     });
     expect(restoreSaveUnitPatchesFromSaved(settingsTab, current, saved)).toEqual([

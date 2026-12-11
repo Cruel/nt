@@ -16,9 +16,9 @@ Start from the installed contract, not assumptions:
 Raw JSON Schema under `.noveltea/agent/schemas/` is an exhaustive fallback. It is not the preferred
 way to learn NovelTea semantics when the compact reference already explains them.
 
-## Edit tracked source, not generated state
+## Edit authored source, not generated state
 
-The project root contains `project.yaml`. Editable source lives in the tracked Project workspace:
+The project root contains `project.yaml`. Editable source lives in the Project workspace:
 `project.yaml`, `traits.yaml`, `editor.yaml`, `i18n/`, `records/`, `scripts/`, `shaders/`, and `assets/`.
 Do not author against generated `.noveltea/` state. When an editor diagnostic
 explicitly identifies unsaved working source, the editable exception is
@@ -26,7 +26,7 @@ explicitly identifies unsaved working source, the editable exception is
 `.noveltea/editor/working/manifest.json` for the projected dirty-owner inventory,
 but never modify the manifest, `baselines/`, `state.json` or
 `native-dirty-state.json`. A working-file edit does not Save tracked Project YAML.
-Validate unsaved repairs with `noveltea --project . validate --working --json`, even after
+Validate unsaved repairs with `noveltea validate --working --json`, even after
 closing the editor. This composes working files over unchanged saved Project sources without
 modifying either. Ordinary `validate` checks saved sources only. Report incomplete, stale,
 conflicted or unrepresentable pending working state instead of editing recovery internals.
@@ -37,8 +37,10 @@ companion source files. Do not rename a file independently of its record identit
 
 Script Module project-file paths stay under `scripts/` and must retain one canonical owner. Do not
 use absolute paths, parent traversal, or symlink escapes. Tracked structured source uses `.yaml`, including `i18n/*.yaml` and locale chunks.
-Retain existing comments and field presence;
-avoid unrelated formatting churn.
+Retain existing comments and field presence; avoid unrelated formatting churn.
+Git is optional. Before a broad or uncertain edit, preserve the original affected sources in a
+temporary backup outside the Project (or use existing version control). Compare the resulting
+changes against that baseline; preserve unrelated user edits.
 
 Structured YAML uses the restricted source dialect: one mapping root, string mapping keys,
 no anchors, aliases, merge keys, tags, duplicate keys, directives, or multi-document streams.
@@ -84,7 +86,7 @@ license reader.
 ## Complete coherent edits
 
 Many operations span multiple records. For example, presenting a new exact Interactable in a Room
-can involve a Definition, a declared Instance in `project.yaml`, Room placement/presentation linkage,
+can involve a Definition, a declared Instance in `project.yaml`, a Stage Node and Room mount slot claim,
 and Interaction/Verb support. The shared concepts explain those ownership boundaries and the generated
 reference provides the current fields; do not keep a private template that may drift from either.
 
@@ -103,8 +105,28 @@ When compact source is explicitly desired, use `noveltea fmt --strip-defaults` (
 combined with `--check` or a selected source path). This removes only proven, uncommented
 source defaults; ordinary `fmt`, editor saves, and `validate` never strip authored defaults.
 
-Run relevant authored Tests when the behavior is covered by semantic playback. Validation proves
-structural/semantic validity, not visual quality of placement, hotspot geometry, styling, or art.
+## Resolve diagnostics and verify behavior
+
+Start with `noveltea validate --json` (add `--working` for editor working sources). Fix malformed
+or inadmissible record definitions before
+dependent references: a file can exist but fail record admission, producing downstream missing-ID
+diagnostics. Check the referenced source and revalidate the coherent edit before changing its ID,
+Location or other semantic relationship. Informational diagnostics (including intentional inert
+Input Regions) are not errors.
+
+When behavior is uncertain, use existing source as evidence of intent, current initialized
+records and reference examples for valid shapes, and small reversible experiments to test the
+mapping. Work in coherent batches, revalidate after each batch, and compare diagnostics against
+the initial report. Proceed with supported changes; isolate remaining uncertainties and ask only for
+decisions that affect intent or require unavailable evidence. Missing Git history or a lack of an
+identical example is not by itself a blocker.
+
+Use `noveltea render room <id> --output <path.png> --json` (or the appropriate render target)
+to inspect framing, layering and visible geometry. Rendering is static, not a gameplay test.
+Run relevant authored Tests for navigation, picking, state and interaction behavior. Finish when
+requested changes are complete, affected records validate, and relevant checks pass. Validation
+proves structural/semantic validity, not visual or behavioral equivalence. Report unresolved
+differences, unrelated pre-existing errors, or checks you could not run.
 
 Layout records are directories. In `records/layouts/<layout-id>/layout.yaml`, a persisted
 `sourceMode: "file"` selector means the channel source lives beside the record as `layout.rml`,

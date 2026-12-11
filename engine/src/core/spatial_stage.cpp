@@ -1,0 +1,3037 @@
+#include "noveltea/core/stage_controller_resources.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/session_random.hpp"
+#include "noveltea/core/spatial_region_coverage.hpp"
+#include "spatial_region_coverage_internal.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/stage_motion.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <iterator>
+#include <numeric>
+#include <type_traits>
+
+namespace noveltea::core {
+
+const StageControllerAttachment* find_stage_activity_controller(const Stage& stage)
+{
+    const StageControllerAttachment* primary = nullptr;
+    bool ambiguous = false;
+    const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes) -> void {
+        for (const auto& node : nodes) {
+            for (const auto& attachment : node.attachments) {
+                const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                if (!controller || !controller->activity_contract)
+                    continue;
+                if (primary)
+                    ambiguous = true;
+                primary = controller;
+            }
+            self(self, node.children);
+        }
+    };
+    visit(visit, stage.nodes);
+    return ambiguous ? nullptr : primary;
+}
+namespace {
+
+using region_coverage_detail::aligned_region_bounds;
+using region_coverage_detail::invertible_canvas_projection;
+using region_coverage_detail::polygon_contains;
+using region_coverage_detail::valid_polygon;
+using region_coverage_detail::valid_rectangle;
+using region_coverage_detail::valid_region;
+using region_coverage_detail::valid_source_uv;
+
+std::atomic<std::uint64_t> g_next_stage_occurrence{1};
+
+Diagnostic spatial_error(std::string code, std::string message)
+{
+    return Diagnostic{.code = std::move(code), .message = std::move(message)};
+}
+
+template<class T> Result<T, Diagnostics> fail(std::string code, std::string message)
+{
+    return Result<T, Diagnostics>::failure({spatial_error(std::move(code), std::move(message))});
+}
+
+std::string address_text(const StageNodeAddress& address)
+{
+    std::string result;
+    const auto append = [&](const StageNodePath& path) {
+        for (const auto& id : path)
+            result += "/" + id.text();
+    };
+    for (const auto& instance : address.composition_instances) {
+        append(instance);
+        result += "::";
+    }
+    append(address.terminal);
+    return result;
+}
+
+bool valid_output(const ViewportOutput& output)
+{
+    const auto& b = output.bounds;
+    return b.x >= 0 && b.y >= 0 && b.width > 0 && b.height > 0 && b.x + b.width <= 1 &&
+           b.y + b.height <= 1;
+}
+
+Rect padded_text_bounds(const StageText& text, StageOccurrenceId node,
+                        const StageEvaluationSamples& samples)
+{
+    auto bounds = text.bounds;
+    if (const auto padding = samples.text_effect_padding.find(node);
+        padding != samples.text_effect_padding.end()) {
+        bounds.x -= padding->second;
+        bounds.y -= padding->second;
+        bounds.width += 2 * padding->second;
+        bounds.height += 2 * padding->second;
+    }
+    return bounds;
+}
+
+bool sampled_visibility(const MountedStageNode& node, const StageEvaluationSamples& samples)
+{
+    const auto controller = samples.controllers.find(node.occurrence);
+    if (controller != samples.controllers.end() && controller->second.visible)
+        return *controller->second.visible;
+    const auto visibility = samples.visibility.find(node.occurrence);
+    return visibility != samples.visibility.end() ? visibility->second : node.visible;
+}
+
+bool sampled_region_admission(const MountedStageNode& node, const InputRegion& region,
+                              const StageEvaluationSamples& samples)
+{
+    const auto controller = samples.controllers.find(node.occurrence);
+    if (controller != samples.controllers.end()) {
+        const auto admission = controller->second.region_admission.find(region.id);
+        if (admission != controller->second.region_admission.end())
+            return admission->second;
+    }
+    return region.admits_input;
+}
+
+bool outside_canvas(const std::array<Vec2, 4>& corners, Rect viewport)
+{
+    const auto all = [&](auto predicate) { return std::ranges::all_of(corners, predicate); };
+    return all([&](Vec2 p) { return p.x < viewport.x; }) ||
+           all([&](Vec2 p) { return p.x > viewport.x + viewport.width; }) ||
+           all([&](Vec2 p) { return p.y < viewport.y; }) ||
+           all([&](Vec2 p) { return p.y > viewport.y + viewport.height; });
+}
+
+bool outside_world_box(InputBox shape, const Mat4& world, const CameraMatrices& camera)
+{
+    const auto clip = multiply(camera.projection, multiply(camera.view, world));
+    // Test the bounds' corners against each canonical homogeneous clip plane.
+    // Do not divide by W: bounds crossing the near plane must remain visible.
+    std::array<bool, 6> outside{true, true, true, true, true, true};
+    for (float x : {shape.minimum.x, shape.maximum.x})
+        for (float y : {shape.minimum.y, shape.maximum.y})
+            for (float z : {shape.minimum.z, shape.maximum.z}) {
+                const float w = clip[3] * x + clip[7] * y + clip[11] * z + clip[15];
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const float p =
+                        clip[axis] * x + clip[axis + 4] * y + clip[axis + 8] * z + clip[axis + 12];
+                    outside[2 * axis] &= p < -w;
+                    outside[2 * axis + 1] &= p > w;
+                }
+            }
+    return std::ranges::any_of(outside, [](bool value) { return value; });
+}
+
+bool outside_world(Rect shape, const Mat4& world, const CameraMatrices& camera)
+{
+    return outside_world_box(
+        {{shape.x, shape.y, 0}, {shape.x + shape.width, shape.y + shape.height, 0}}, world, camera);
+}
+bool region_order(const InputRegion& a, const InputRegion& b)
+{
+    if (a.input_order != b.input_order)
+        return a.input_order > b.input_order;
+    if (a.legacy_owner_order != b.legacy_owner_order)
+        return a.legacy_owner_order;
+    return a.legacy_owner_order && a.id < b.id;
+}
+
+struct ExpandedNode {
+    StageNodeAddress address;
+    AuthoredStageNodeId authored;
+    std::optional<std::size_t> parent_index;
+    const StageNode* definition;
+    std::optional<StageNode> bound = std::nullopt;
+    CompositionInputs mount_inputs = {};
+
+    const StageNode& effective() const { return bound ? *bound : *definition; }
+};
+
+template<class Map, class Id>
+std::string record_path(const Map& records, const Id& id, const char* family)
+{
+    const auto found = records.find(id);
+    return std::string("/") + family + "/" +
+           (found == records.end() ? id.text()
+                                   : std::to_string(std::distance(records.begin(), found)));
+}
+
+std::optional<std::pair<compiled::MaterialParameterType, compiled::MaterialParameterValue>>
+material_parameter(const CompositionInputType& type, const CompositionValue& value)
+{
+    using K = CompositionInputKind;
+    using M = compiled::MaterialParameterType;
+    using P = compiled::MaterialParameterValue;
+    switch (type.kind) {
+    case K::Boolean:
+        return std::pair{M::Bool, P{std::get<bool>(value)}};
+    case K::Integer: {
+        const auto integer = std::get<std::int64_t>(value);
+        if (!compiled::material_int_is_exact(integer))
+            return std::nullopt;
+        return std::pair{M::Int, P{integer}};
+    }
+    case K::Number:
+        return std::pair{M::Float, P{std::holds_alternative<double>(value)
+                                         ? std::get<double>(value)
+                                         : static_cast<double>(std::get<std::int64_t>(value))}};
+    case K::Vec2: {
+        const auto v = std::get<Vec2>(value);
+        return std::pair{M::Vec2, P{std::array<double, 2>{v.x, v.y}}};
+    }
+    case K::Vec3: {
+        const auto v = std::get<Vec3>(value);
+        return std::pair{M::Vec3, P{std::array<double, 3>{v.x, v.y, v.z}}};
+    }
+    case K::Color: {
+        const auto v = std::get<Color>(value);
+        return std::pair{M::Color, P{compiled::MaterialColorValue{v.r, v.g, v.b, v.a}}};
+    }
+    default:
+        return std::nullopt;
+    }
+}
+
+bool bind_material(compiled::MaterialApplication& application, std::string_view field,
+                   const CompositionInputType& type, const CompositionValue& value)
+{
+    if (field == "material" && type.kind == CompositionInputKind::Material) {
+        application.material = std::get<MaterialId>(value);
+        return true;
+    }
+    if (field.starts_with("parameters.")) {
+        const auto parameter = field.substr(11);
+        const auto converted = material_parameter(type, value);
+        const auto found = std::ranges::find(application.parameters, parameter,
+                                             &compiled::MaterialApplicationParameterOverride::name);
+        if (!converted || found == application.parameters.end() || found->type != converted->first)
+            return false;
+        found->source = compiled::MaterialApplicationLiteralSource{converted->second};
+        return true;
+    }
+    if (field.starts_with("textures.") && type.kind == CompositionInputKind::Asset &&
+        type.allowed_kinds == std::vector{compiled::AssetKind::Image}) {
+        const auto found = std::ranges::find(application.textures, field.substr(9),
+                                             &compiled::MaterialApplicationTextureOverride::name);
+        if (found == application.textures.end())
+            return false;
+        found->source = std::get<AssetId>(value);
+        return true;
+    }
+    return false;
+}
+
+Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
+                                                     const CompositionContract* contract,
+                                                     const CompositionInputs& inputs,
+                                                     const CompositionContract* nested,
+                                                     const std::string& path)
+{
+    using K = CompositionInputKind;
+    for (const auto& [target, name] : node.bindings) {
+        const auto p = composition_pointer_child(path + "/bindings", target);
+        const auto reject = [&](std::string message) {
+            return Result<void, Diagnostics>::failure({Diagnostic{
+                .code = "composition.binding", .message = std::move(message), .json_pointer = p}});
+        };
+        if (!contract)
+            return reject("Binding must name an input of its owning Composition");
+        const auto declared = contract->inputs.find(name);
+        const auto effective = inputs.find(name);
+        if (declared == contract->inputs.end() || effective == inputs.end())
+            return reject("Binding must name an input of its owning Composition");
+        const auto& type = declared->second.type;
+        const auto& value = effective->second;
+        if (target == "visible" && type.kind == K::Boolean) {
+            node.visible = std::get<bool>(value);
+        } else if (target.starts_with("motion.")) {
+            if (!node.motion)
+                node.motion.emplace();
+            if (target == "motion.track" && type.kind == K::MotionTrack)
+                node.motion->track = std::get<MotionTrackId>(value);
+            else if (target == "motion.enabled" && type.kind == K::Boolean)
+                node.motion->enabled = std::get<bool>(value);
+            else if (target == "motion.playbackRate" &&
+                     (type.kind == K::Integer || type.kind == K::Number))
+                node.motion->playback_rate =
+                    std::holds_alternative<double>(value)
+                        ? std::get<double>(value)
+                        : static_cast<double>(std::get<std::int64_t>(value));
+            else
+                return reject("Invalid Motion Track input binding");
+        } else if (target.starts_with("inputs.") && nested) {
+            const auto child = target.substr(7);
+            const auto found = nested->inputs.find(child);
+            if (found == nested->inputs.end() ||
+                !composition_type_assignable(type, found->second.type) ||
+                node.inputs.contains(child))
+                return reject("Invalid or multiply authored nested Composition input binding");
+            node.inputs.emplace(child, value);
+        } else if (target.starts_with("transform.") &&
+                   (type.kind == K::Vec2 || type.kind == K::Vec3)) {
+            const auto update = [&](Vec3& field) {
+                if (const auto* v = std::get_if<Vec3>(&value))
+                    field = *v;
+                else {
+                    const auto& planar = std::get<Vec2>(value);
+                    field.x = planar.x;
+                    field.y = planar.y;
+                }
+            };
+            if (target == "transform.position")
+                update(node.transform.position);
+            else if (target == "transform.scale")
+                update(node.transform.scale);
+            else if (target == "transform.pivot")
+                update(node.transform.pivot);
+            else if (target == "transform.rotationDeg" && type.kind == K::Vec3 &&
+                     !declared->second.viewport_handle)
+                node.transform.rotation = euler_yxz_degrees(std::get<Vec3>(value));
+            else
+                return reject("Invalid transform input binding");
+        } else if (target.starts_with("materialApplication.") ||
+                   target.starts_with("flattenMaterialApplication.")) {
+            const bool flatten = target.starts_with("flattenMaterialApplication.");
+            compiled::MaterialApplication* application = nullptr;
+            if (flatten && node.flatten_material)
+                application = &*node.flatten_material;
+            if (!flatten)
+                for (auto& attachment : node.attachments)
+                    if (auto* visual = std::get_if<Visual>(&attachment); visual && visual->material)
+                        application = &*visual->material;
+            const auto field = std::string_view(target).substr(flatten ? 27 : 20);
+            if (!application || !bind_material(*application, field, type, value))
+                return reject("Invalid local Material Application binding");
+        } else if (target.starts_with("text.")) {
+            auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<StageText>(attachment);
+            });
+            if (it == node.attachments.end())
+                return reject("Text binding requires a local Text attachment");
+            auto& text = std::get<StageText>(*it);
+            if (target == "text.style" && type.kind == K::TextStyle)
+                text.style = std::get<TextStyleId>(value);
+            else if (target == "text.content" && type.kind == K::String)
+                text.content =
+                    TextContent{InlineText{std::get<std::string>(value)}, TextMarkup::Plain};
+            else if (target == "text.reveal" && type.kind == K::Number)
+                text.reveal = std::clamp(std::holds_alternative<double>(value)
+                                             ? std::get<double>(value)
+                                             : static_cast<double>(std::get<std::int64_t>(value)),
+                                         0.0, 1.0);
+            else
+                return reject("Invalid Text input binding");
+        } else if (target == "visual.source" || target == "visual.tint") {
+            auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<Visual>(attachment);
+            });
+            if (it == node.attachments.end())
+                return reject("Visual binding requires a local Visual attachment");
+            auto& visual = std::get<Visual>(*it);
+            if (target == "visual.tint" && type.kind == K::Color)
+                visual.color = std::get<Color>(value);
+            else if (target == "visual.source" && type.kind == K::Animation)
+                visual.source = compiled::AnimationVisual{std::get<AnimationId>(value), {}};
+            else if (target == "visual.source" && type.kind == K::Asset &&
+                     type.allowed_kinds == std::vector{compiled::AssetKind::Image})
+                visual.source = compiled::ImageVisual{std::get<AssetId>(value)};
+            else
+                return reject("Invalid Visual input binding");
+        } else {
+            return reject("Unknown or incompatible Composition binding target");
+        }
+        if (declared->second.viewport_handle && target != "transform.position" &&
+            target != "transform.scale" && target != "transform.pivot")
+            return reject("Viewport handle must bind a direct invertible transform field");
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+class StageExpansion {
+public:
+    StageExpansion(const SpatialDefinitions& definitions, std::optional<StageSpace> space,
+                   const CompositionAssetKinds* assets = nullptr,
+                   const StageMountKey* mount = nullptr,
+                   const CompositionDesiredInputs* desired = nullptr,
+                   std::size_t node_limit = max_expanded_stage_nodes,
+                   std::size_t composition_depth_offset = 0)
+        : m_definitions(definitions), m_space(space), m_assets(assets), m_mount(mount),
+          m_desired(desired), m_node_limit(node_limit),
+          m_composition_depth_offset(composition_depth_offset)
+    {
+    }
+
+    Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage,
+                                                          std::size_t initial_depth = 0)
+    {
+        if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, initial_depth, nullptr, {},
+                   record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
+            return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
+        if (!validate_text_motion_targets())
+            return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
+        std::set<StageNodeAddress> cameras;
+        for (const auto& node : m_nodes)
+            if (std::any_of(node.effective().attachments.begin(),
+                            node.effective().attachments.end(),
+                            [](const auto& a) { return std::holds_alternative<Camera>(a); }))
+                cameras.insert(node.address);
+        std::set<RenderSurfaceId> surfaces;
+        for (const auto& output : stage.outputs) {
+            if (!cameras.contains(output.camera))
+                return fail<std::vector<ExpandedNode>>(
+                    "spatial.missing_camera",
+                    "Stage output does not reference a Camera: " + address_text(output.camera));
+            if (const auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
+                if (!valid_output(*viewport))
+                    return fail<std::vector<ExpandedNode>>("spatial.invalid_viewport",
+                                                           "Invalid normalized Stage viewport");
+            } else if (!surfaces.insert(std::get<RenderSurfaceId>(output.target)).second) {
+                return fail<std::vector<ExpandedNode>>(
+                    "spatial.duplicate_surface_producer",
+                    "Multiple Camera outputs produce one Render Surface");
+            }
+        }
+        return Result<std::vector<ExpandedNode>, Diagnostics>::success(std::move(m_nodes));
+    }
+
+    Result<void, Diagnostics> validate_composition(const Composition& composition,
+                                                   const CompositionInputs& overrides)
+    {
+        const auto path = record_path(m_definitions.compositions, composition.id, "compositions");
+        auto contract = validate_composition_contract(composition.contract, path, m_assets);
+        if (!contract)
+            return contract;
+        auto inputs = resolve_composition_inputs(composition.contract, {}, overrides,
+                                                 path + "/inputs", m_assets);
+        if (!inputs)
+            return Result<void, Diagnostics>::failure(inputs.error());
+        std::map<std::string, std::size_t> handle_bindings;
+        const auto count_handles = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                       std::size_t depth) -> void {
+            if (depth >= max_stage_node_depth)
+                return;
+            for (const auto& node : nodes) {
+                for (const auto& [target, name] : node.bindings) {
+                    (void)target;
+                    ++handle_bindings[name];
+                }
+                self(self, node.children, depth + 1);
+            }
+        };
+        count_handles(count_handles, composition.nodes, 0);
+        for (const auto& [name, input] : composition.contract.inputs)
+            if (input.viewport_handle && handle_bindings[name] != 1)
+                return Result<void, Diagnostics>::failure({Diagnostic{
+                    .code = "composition.viewport_handle",
+                    .message = "Viewport handle requires exactly one direct transform binding",
+                    .json_pointer =
+                        composition_pointer_child(path + "/inputs", name) + "/viewportHandle"}});
+        m_active_compositions.insert(composition.id);
+        if (!visit(composition.nodes, composition.id, {}, {}, std::nullopt, 0,
+                   &composition.contract, inputs.value(), path + "/nodes"))
+            return Result<void, Diagnostics>::failure(std::move(m_errors));
+        if (!validate_text_motion_targets())
+            return Result<void, Diagnostics>::failure(std::move(m_errors));
+        return Result<void, Diagnostics>::success();
+    }
+
+private:
+    bool validate_text_motion_targets()
+    {
+        // Record track paths are relative to the binding occurrence, including
+        // descendants introduced by Composition expansion. Resolve them using
+        // the same parent-before-child order as the runtime sampler.
+        std::optional<std::map<std::pair<std::size_t, StageNodeId>, std::size_t>> children;
+        std::map<const MotionTrack*, std::set<MotionChannel>> channels_by_track;
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            const auto& effective = m_nodes[i].effective();
+            const MotionTrack* track = nullptr;
+            if (effective.motion && effective.motion->track) {
+                if (const auto found = m_definitions.motion_tracks.find(*effective.motion->track);
+                    found != m_definitions.motion_tracks.end())
+                    track = &found->second;
+            } else if (effective.ambient_motion) {
+                track = &*effective.ambient_motion;
+            }
+            if (!track)
+                continue;
+            auto found = channels_by_track.find(track);
+            if (found == channels_by_track.end()) {
+                auto channels = motion_track_channels(*track);
+                if (!channels) {
+                    m_errors = std::move(channels).error();
+                    return false;
+                }
+                found = channels_by_track.emplace(track, std::move(channels).value()).first;
+            }
+            for (const auto& channel : found->second) {
+                if (channel.property != MotionProperty::TextReveal)
+                    continue;
+                std::size_t target = i;
+                if (!channel.target.empty() && !children) {
+                    children.emplace();
+                    for (std::size_t j = 0; j < m_nodes.size(); ++j)
+                        if (m_nodes[j].parent_index)
+                            children->emplace(
+                                std::pair{*m_nodes[j].parent_index, m_nodes[j].definition->id}, j);
+                }
+                for (const auto& segment : channel.target) {
+                    const auto child = children->find({target, segment});
+                    if (child == children->end())
+                        return error("motion.text_reveal_target", "textReveal target is missing");
+                    target = child->second;
+                }
+                if (std::ranges::none_of(
+                        m_nodes[target].effective().attachments,
+                        [](const auto& a) { return std::holds_alternative<StageText>(a); }))
+                    return error("motion.text_reveal_target",
+                                 "textReveal requires a Stage Text attachment");
+            }
+        }
+        return true;
+    }
+
+    bool error(std::string code, std::string message)
+    {
+        m_errors.push_back(spatial_error(std::move(code), std::move(message)));
+        return false;
+    }
+
+    bool visit(const std::vector<StageNode>& nodes,
+               const std::variant<StageId, CompositionId>& record,
+               const std::vector<StageNodePath>& instances, const StageNodePath& prefix,
+               std::optional<std::size_t> parent, std::size_t depth,
+               const CompositionContract* contract, const CompositionInputs& inputs,
+               const std::string& nodes_path)
+    {
+        if (nodes.empty())
+            return true;
+        if (depth >= max_stage_node_depth)
+            return error("spatial.node_depth", "Stage Node hierarchy exceeds its depth limit");
+        std::set<StageNodeId> siblings;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            const auto& node = nodes[i];
+            const auto node_path = nodes_path + "/" + std::to_string(i);
+            if (!siblings.insert(node.id).second)
+                return error("spatial.duplicate_node",
+                             "Duplicate sibling Stage Node: " + node.id.text());
+            if (m_nodes.size() >= m_node_limit)
+                return error("spatial.node_limit", "Expanded Stage exceeds its node limit");
+            const auto nested = node.composition
+                                    ? m_definitions.compositions.find(*node.composition)
+                                    : m_definitions.compositions.end();
+            const auto* nested_contract =
+                nested == m_definitions.compositions.end() ? nullptr : &nested->second.contract;
+            std::optional<StageNode> bound;
+            const bool emits = std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                const auto* region = std::get_if<InputRegion>(&attachment);
+                return region && region->signal.has_value();
+            });
+            if (!node.bindings.empty() || emits) {
+                bound.emplace(StageNode{node.id,
+                                        node.transform,
+                                        node.canvas,
+                                        node.attachments,
+                                        node.composition,
+                                        {},
+                                        node.visible,
+                                        node.canvas_bounds,
+                                        node.flatten,
+                                        node.grid_mesh,
+                                        node.flatten_material,
+                                        node.ambient_motion,
+                                        node.inputs,
+                                        node.bindings,
+                                        node.motion,
+                                        node.reactive_drivers});
+                auto applied = apply_composition_bindings(*bound, contract, inputs, nested_contract,
+                                                          node_path);
+                if (!applied) {
+                    m_errors = std::move(applied.error());
+                    return false;
+                }
+                for (auto& attachment : bound->attachments) {
+                    auto* region = std::get_if<InputRegion>(&attachment);
+                    if (!region || !region->signal)
+                        continue;
+                    const auto signal_path = node_path + "/inputRegion/signal";
+                    if (!contract || region->target) {
+                        m_errors.push_back(
+                            Diagnostic{.code = "composition.signal",
+                                       .message = "Composition Signal requires an internal Input "
+                                                  "Region without a direct target",
+                                       .json_pointer = signal_path});
+                        return false;
+                    }
+                    auto payload = resolve_composition_signal(*contract, inputs, *region->signal,
+                                                              signal_path, m_assets);
+                    if (!payload) {
+                        m_errors = std::move(payload.error());
+                        return false;
+                    }
+                    for (const auto& [name, value] : payload.value())
+                        region->signal->payload.insert_or_assign(name, value);
+                }
+            }
+            const auto& effective = bound ? *bound : node;
+            if (!effective.composition && !effective.inputs.empty()) {
+                m_errors.push_back(Diagnostic{.code = "composition.inputs_without_mount",
+                                              .message = "Inputs require a Composition mount",
+                                              .json_pointer = node_path + "/inputs"});
+                return false;
+            }
+            auto checked = validate_stage_node(effective, m_space);
+            if (!checked) {
+                m_errors = std::move(checked.error());
+                for (auto& diagnostic : m_errors)
+                    if (diagnostic.json_pointer.empty())
+                        diagnostic.json_pointer = node_path;
+                return false;
+            }
+            for (const auto& attachment : effective.attachments) {
+                const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                if (!controller || !controller->activity_contract)
+                    continue;
+                if (std::holds_alternative<CompositionId>(record) || m_activity_controller_seen) {
+                    m_errors.push_back(Diagnostic{
+                        .code = "stage.invalid_activity_contract",
+                        .message = "Only one Stage-owned node may declare an activity contract",
+                        .json_pointer = node_path + "/controller/activityContract"});
+                    return false;
+                }
+                m_activity_controller_seen = true;
+            }
+            if (effective.motion && effective.motion->track) {
+                const auto track = m_definitions.motion_tracks.find(*effective.motion->track);
+                if (track == m_definitions.motion_tracks.end()) {
+                    m_errors.push_back(Diagnostic{.code = "motion.missing_track",
+                                                  .message = "Unknown selected Motion Track",
+                                                  .json_pointer = node_path + "/motion/track"});
+                    return false;
+                }
+                for (std::size_t marker_index = 0; marker_index < track->second.markers.size();
+                     ++marker_index) {
+                    const auto& marker = track->second.markers[marker_index];
+                    if (!marker.composition_signal)
+                        continue;
+                    const auto signal_path =
+                        record_path(m_definitions.motion_tracks, track->first, "motionTracks") +
+                        "/markers/" + std::to_string(marker_index) + "/signal";
+                    if (!contract) {
+                        m_errors.push_back(
+                            Diagnostic{.code = "composition.signal_owner",
+                                       .message = "Signal marker requires a Composition owner",
+                                       .json_pointer = signal_path});
+                        return false;
+                    }
+                    auto payload = resolve_composition_signal(
+                        *contract, inputs, *marker.composition_signal, signal_path, m_assets);
+                    if (!payload) {
+                        m_errors = std::move(payload.error());
+                        return false;
+                    }
+                }
+            }
+            auto path = prefix;
+            path.push_back(node.id);
+            const auto index = m_nodes.size();
+            auto overrides = effective.inputs;
+            CompositionInputs desired;
+            if (m_mount && m_desired) {
+                const auto found = m_desired->find(StageNodeKey{*m_mount, {instances, path}});
+                if (found != m_desired->end()) {
+                    if (!effective.composition || !instances.empty()) {
+                        m_errors.push_back(Diagnostic{
+                            .code = "composition.invalid_desired_target",
+                            .message = "Desired inputs require a public Stage Composition mount",
+                            .json_pointer = node_path + "/inputs"});
+                        return false;
+                    }
+                    desired = found->second;
+                }
+            }
+            m_nodes.push_back({{instances, path}, {record, path}, parent, &node, std::move(bound)});
+            if (node.composition) {
+                if (instances.size() + m_composition_depth_offset >= max_composition_depth)
+                    return error("spatial.composition_depth",
+                                 "Composition nesting exceeds its depth limit");
+                if (!m_active_compositions.insert(*node.composition).second)
+                    return error("spatial.composition_cycle",
+                                 "Composition cycle: " + node.composition->text());
+                const auto found = nested;
+                if (found == m_definitions.compositions.end() || found->second.id != found->first)
+                    return error("spatial.missing_composition",
+                                 "Unknown Composition: " + node.composition->text());
+                auto nested_instances = instances;
+                nested_instances.push_back(path);
+                auto resolved = resolve_composition_inputs(
+                    found->second.contract, overrides, desired, node_path + "/inputs", m_assets);
+                if (!resolved) {
+                    m_errors = std::move(resolved.error());
+                    return false;
+                }
+                m_nodes[index].mount_inputs = resolved.value();
+                if (!visit(found->second.nodes, found->first, nested_instances, {}, index,
+                           depth + 1, &found->second.contract, resolved.value(),
+                           record_path(m_definitions.compositions, found->first, "compositions") +
+                               "/nodes"))
+                    return false;
+                m_active_compositions.erase(*node.composition);
+            }
+            if (!visit(node.children, record, instances, path, index, depth + 1, contract, inputs,
+                       node_path + "/children"))
+                return false;
+        }
+        return true;
+    }
+
+    const SpatialDefinitions& m_definitions;
+    std::optional<StageSpace> m_space;
+    const CompositionAssetKinds* m_assets;
+    const StageMountKey* m_mount;
+    const CompositionDesiredInputs* m_desired;
+    std::size_t m_node_limit;
+    std::size_t m_composition_depth_offset;
+    std::set<CompositionId> m_active_compositions;
+    bool m_activity_controller_seen = false;
+    std::vector<ExpandedNode> m_nodes;
+    Diagnostics m_errors;
+};
+
+SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOwner& owner)
+{
+    return SavedStageNodeKey{owner, key.mount.slot, key.address};
+}
+
+} // namespace
+
+Result<StageTransientSubtree, Diagnostics>
+prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const MountedStage& stage,
+                                StageOccurrenceId parent, StageNode root, std::size_t node_limit)
+{
+    using Result = core::Result<StageTransientSubtree, Diagnostics>;
+    node_limit = std::min<std::size_t>(node_limit, max_stage_transient_nodes);
+    if (node_limit == 0)
+        return fail<StageTransientSubtree>("spatial.node_limit", "Transient node budget exhausted");
+
+    auto ancestor = std::optional{parent};
+    std::size_t depth = 0;
+    std::size_t composition_depth = 0;
+    while (ancestor) {
+        const auto found = std::ranges::find(stage.nodes, *ancestor, &MountedStageNode::occurrence);
+        if (found == stage.nodes.end())
+            return fail<StageTransientSubtree>("spatial.stale_node",
+                                               "Transient parent is not mounted");
+        if (++depth >= max_stage_node_depth)
+            return fail<StageTransientSubtree>("spatial.node_depth",
+                                               "Stage Node hierarchy exceeds its depth limit");
+        if (found->composition)
+            ++composition_depth;
+        ancestor = found->parent;
+    }
+
+    // Use the same process-wide occurrence allocator as authored mounts. The synthetic
+    // address only supports presentation-local lookup and never reaches SessionState.
+    std::optional<StageOccurrenceId> root_occurrence;
+    do {
+        root_occurrence = allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
+        if (!root_occurrence)
+            return fail<StageTransientSubtree>("spatial.occurrence_exhausted",
+                                               "Stage occurrence IDs exhausted");
+        root.id = StageNodeId::create("nt-transient-" + std::to_string(root_occurrence->number()))
+                      .value();
+    } while (std::ranges::any_of(stage.nodes, [&](const auto& node) {
+        const auto& address = node.key.address;
+        const auto& prefix = address.composition_instances.empty()
+                                 ? address.terminal
+                                 : address.composition_instances.front();
+        return !prefix.empty() && prefix.front() == root.id;
+    }));
+
+    const Stage synthetic{stage.stage, stage.space, {std::move(root)}, {}};
+    auto expanded = StageExpansion(definitions, stage.space, nullptr, &stage.key, nullptr,
+                                   node_limit, composition_depth)
+                        .expand(synthetic, depth);
+    if (!expanded)
+        return Result::failure(std::move(expanded).error());
+    for (const auto& entry : expanded.value())
+        if (std::ranges::any_of(entry.effective().attachments, [](const auto& item) {
+                return std::holds_alternative<StageControllerAttachment>(item);
+            }))
+            return fail<StageTransientSubtree>("spatial.transient_controller",
+                                               "Transient subtrees cannot contain Controllers");
+
+    StageTransientSubtree subtree;
+    subtree.nodes.reserve(expanded.value().size());
+    for (const auto& entry : expanded.value()) {
+        const auto occurrence =
+            subtree.nodes.empty()
+                ? root_occurrence
+                : allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
+        if (!occurrence)
+            return fail<StageTransientSubtree>("spatial.occurrence_exhausted",
+                                               "Stage occurrence IDs exhausted");
+        const auto& node = entry.effective();
+        subtree.nodes.push_back(
+            {StageNodeKey{stage.key, entry.address}, entry.authored, *occurrence,
+             entry.parent_index ? subtree.nodes[*entry.parent_index].occurrence : parent,
+             node.transform, node.canvas, node.attachments, node.visible, node.canvas_bounds,
+             node.flatten, node.grid_mesh, node.flatten_material, node.ambient_motion,
+             node.composition, entry.mount_inputs, node.motion, node.reactive_drivers});
+        subtree.nodes.back().transient = true;
+        if (const auto* composition = std::get_if<CompositionId>(&entry.authored.record))
+            if (const auto found = definitions.compositions.find(*composition);
+                found != definitions.compositions.end() && !found->second.motion_tracks.empty())
+                subtree.composition_motion_tracks.try_emplace(*composition,
+                                                              found->second.motion_tracks);
+    }
+    return Result::success(std::move(subtree));
+}
+
+InputRegion lower_interactable_input_region(const compiled::InteractableInputRegion& region,
+                                            Rect owner_bounds, bool admits_input, StageSpace space)
+{
+    const auto* envelope = std::get_if<compiled::RectHotspotShape>(&region.shape);
+    const auto uv = envelope ? envelope->bounds : compiled::NormalizedRect{0, 0, 1, 1};
+    const auto y = space == StageSpace::World3D ? 1 - uv.y - uv.height : uv.y;
+    InputRegion result{.id = InputRegionId::create(region.id.text()).value(),
+                       .shape = Rect{static_cast<float>(owner_bounds.x + uv.x * owner_bounds.width),
+                                     static_cast<float>(owner_bounds.y + y * owner_bounds.height),
+                                     static_cast<float>(uv.width * owner_bounds.width),
+                                     static_cast<float>(uv.height * owner_bounds.height)},
+                       .alpha_mask = region.alpha_mask,
+                       .alpha_threshold = region.alpha_threshold,
+                       .sample_visual_alpha = region.sample_visual_alpha,
+                       .admits_input = admits_input,
+                       .input_order = region.input_order,
+                       .source_uv =
+                           Rect{static_cast<float>(uv.x), static_cast<float>(uv.y),
+                                static_cast<float>(uv.width), static_cast<float>(uv.height)},
+                       .include_max_x = uv.x + uv.width >= 1,
+                       .include_max_y = uv.y + uv.height >= 1,
+                       .hit_tolerance_px = region.hit_tolerance_px,
+                       .mask_mode = region.mask_mode,
+                       .mask_index = region.mask_index,
+                       .highlight = region.highlight,
+                       .cursor = region.cursor};
+    if (const auto* box = std::get_if<InputBox>(&region.shape))
+        result.shape = *box;
+    for (const auto& vertex : region.polygon)
+        result.polygon.push_back({static_cast<float>(vertex.x), static_cast<float>(vertex.y)});
+    return result;
+}
+
+Mesh lower_interactable_mesh(const compiled::InteractableMesh& mesh)
+{
+    return Mesh{.primitive = mesh.primitive,
+                .texture = mesh.texture,
+                .transparent = mesh.transparent,
+                .size = mesh.size};
+}
+
+InputRegion lower_world_interactable_input_region(
+    const compiled::InteractableInputRegion& region, const compiled::InteractableMesh& mesh,
+    const std::optional<InteractableInstanceId>& instance, bool eligible)
+{
+    auto result = lower_interactable_input_region(
+        region, {-mesh.size.x / 2, -mesh.size.y / 2, mesh.size.x, mesh.size.y}, false,
+        StageSpace::World3D);
+    if (instance) {
+        result.target = std::visit(
+            [&](const auto& target) -> std::optional<compiled::ResolvedHotspotTarget> {
+                using T = std::decay_t<decltype(target)>;
+                if constexpr (std::is_same_v<T, compiled::NoHotspotTarget>)
+                    return std::nullopt;
+                else if constexpr (std::is_same_v<T, compiled::HotspotOwnerTarget>)
+                    return compiled::InteractionSubject{
+                        compiled::InteractableInteractionSubject{*instance}};
+                else if constexpr (std::is_same_v<T, compiled::HotspotOwnerFeatureTarget>)
+                    return compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+                        InteractableFeatureRef{*instance, target.feature_id}}};
+                else
+                    return target.subject;
+            },
+            region.target);
+        result.admits_input = eligible && result.target.has_value();
+    }
+    return result;
+}
+
+bool valid_drop_surface(const DropSurface& surface, std::optional<StageSpace> space)
+{
+    const auto valid_drop_region = [](const DropRegion& region) {
+        return valid_rectangle(region.bounds) && valid_polygon(region.polygon) &&
+               (!region.mask || region.polygon.empty());
+    };
+    if (const auto* canvas = std::get_if<CanvasDropRegion>(&surface.geometry)) {
+        if (space == StageSpace::World3D || !valid_drop_region(canvas->region))
+            return false;
+        if (const auto& depth = canvas->depth) {
+            return std::isfinite(depth->min_scale) && std::isfinite(depth->max_scale) &&
+                   depth->min_scale > 0 && depth->max_scale >= depth->min_scale &&
+                   (!depth->painter_order ||
+                    (*depth->painter_order)[0] <= (*depth->painter_order)[1]) &&
+                   (!depth->zpos ||
+                    (std::isfinite((*depth->zpos)[0]) && std::isfinite((*depth->zpos)[1]) &&
+                     (*depth->zpos)[0] <= (*depth->zpos)[1]));
+        }
+        return true;
+    }
+    if (space == StageSpace::Canvas2D)
+        return false;
+    if (const auto* plane = std::get_if<WorldDropPlane>(&surface.geometry))
+        return valid_drop_region(plane->region) && plane->region.polygon.empty();
+    const auto& slots = std::get<WorldDropSlots>(surface.geometry).slots;
+    std::set<StageNodeAddress> seen;
+    return !slots.empty() && std::ranges::all_of(slots, [&](const DropSlot& slot) {
+        return !slot.anchor.terminal.empty() && std::isfinite(slot.radius) && slot.radius >= 0 &&
+               seen.insert(slot.anchor).second;
+    });
+}
+
+Result<SampledDropPlacement, Diagnostics>
+sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
+                    const CanvasPlacement& canvas, std::uint64_t random_state,
+                    const DropMaskLookup& masks, const DropAnchorLookup& anchors,
+                    std::optional<DropTarget> target)
+{
+    const auto reject = [](const char* message) {
+        return fail<SampledDropPlacement>("spatial.drop_rejected", message);
+    };
+    if (!valid_drop_surface(surface))
+        return reject("Invalid Drop Surface geometry");
+    const auto draw = [&] { return advance_session_random_unit(random_state); };
+    const auto valid_mask = [](const DropMaskView& mask) {
+        return mask.width && mask.height &&
+               std::uint64_t{mask.width} * mask.height == mask.texels.size();
+    };
+    const auto texel = [](const DropMaskView& mask, Vec2 uv) {
+        const auto x =
+            static_cast<std::size_t>(std::min<double>(mask.width - 1, double{uv.x} * mask.width));
+        const auto y =
+            static_cast<std::size_t>(std::min<double>(mask.height - 1, double{uv.y} * mask.height));
+        return mask.texels[y * mask.width + x];
+    };
+    const auto unit_uv = [](Vec2 uv) { return uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1; };
+    SampledDropPlacement placement{};
+    placement.painter_order = canvas.painter_order;
+    placement.zpos = canvas.zpos;
+    Mat4 matrix = stage_from_node;
+    Vec3 local{};
+    const auto* canvas_region = std::get_if<CanvasDropRegion>(&surface.geometry);
+    if (const auto* pool = std::get_if<WorldDropSlots>(&surface.geometry)) {
+        std::size_t index;
+        Vec2 offset{};
+        if (target) {
+            const auto* slot = std::get_if<DropSlotTarget>(&*target);
+            if (!slot || slot->index >= pool->slots.size())
+                return reject("Explicit target is not a Drop Slot");
+            index = slot->index;
+            offset = slot->offset;
+        } else {
+            index = static_cast<std::size_t>(draw() * pool->slots.size());
+            const auto radius = pool->slots[index].radius;
+            if (radius > 0) {
+                const auto distance = radius * std::sqrt(draw());
+                const auto angle = 6.28318530717958647692 * draw();
+                offset = {static_cast<float>(distance * std::cos(angle)),
+                          static_cast<float>(distance * std::sin(angle))};
+            }
+        }
+        const auto& slot = pool->slots[index];
+        if (!(std::hypot(offset.x, offset.y) <= slot.radius))
+            return reject("Explicit target exceeds Drop Slot radius");
+        const auto anchor = anchors ? anchors(slot.anchor) : std::nullopt;
+        if (!anchor)
+            return reject("Drop Slot anchor is unresolved");
+        matrix = *anchor;
+        local = {offset.x, offset.y, 0};
+    } else {
+        const auto& region = canvas_region ? canvas_region->region
+                                           : std::get<WorldDropPlane>(surface.geometry).region;
+        std::optional<DropMaskView> coverage;
+        std::optional<DropMaskView> depth;
+        if (region.mask) {
+            coverage = masks ? masks(*region.mask, false) : std::nullopt;
+            if (!coverage || !valid_mask(*coverage) ||
+                std::ranges::none_of(coverage->texels, [](auto value) { return value > 0; }))
+                return reject("Drop mask is missing, malformed, or has no valid coverage");
+        }
+        if (canvas_region && canvas_region->depth) {
+            depth = masks ? masks(canvas_region->depth->image, true) : std::nullopt;
+            if (!depth || !valid_mask(*depth))
+                return reject("Drop depth mask is missing or malformed");
+        }
+        const auto admits = [&](Vec2 uv) {
+            return unit_uv(uv) && polygon_contains(region.polygon, uv) &&
+                   (!coverage || texel(*coverage, uv) > 0);
+        };
+        std::optional<Vec2> point;
+        if (target) {
+            const auto* uv = std::get_if<Vec2>(&*target);
+            if (uv && admits(*uv))
+                point = *uv;
+        } else {
+            for (std::size_t i = 0; i < max_drop_attempts; ++i) {
+                const Vec2 uv{static_cast<float>(draw()), static_cast<float>(draw())};
+                if (admits(uv)) {
+                    point = uv;
+                    break;
+                }
+            }
+        }
+        if (!point)
+            return reject("Drop target lies outside coverage or sampling attempts exhausted");
+        local = {region.bounds.x + region.bounds.width * point->x,
+                 region.bounds.y + region.bounds.height * (canvas_region ? point->y : 1 - point->y),
+                 0};
+        if (depth) {
+            const auto& policy = *canvas_region->depth;
+            const auto luma = texel(*depth, *point) / 255.0;
+            placement.scale = static_cast<float>(
+                std::lerp(double{policy.min_scale}, double{policy.max_scale}, luma));
+            if (policy.painter_order)
+                placement.painter_order = static_cast<std::int32_t>(
+                    std::round(std::lerp(static_cast<double>((*policy.painter_order)[0]),
+                                         static_cast<double>((*policy.painter_order)[1]), luma)));
+            if (policy.zpos)
+                placement.zpos = static_cast<float>(
+                    std::lerp(double{(*policy.zpos)[0]}, double{(*policy.zpos)[1]}, luma));
+        }
+    }
+    const auto inverse = inverse_affine(matrix);
+    if (!inverse)
+        return reject("Drop transform is singular");
+    placement.position = transform_point(matrix, local);
+    if (!std::isfinite(placement.position.x) || !std::isfinite(placement.position.y) ||
+        !std::isfinite(placement.position.z))
+        return reject("Drop position is not finite");
+    if (canvas_region) {
+        if (!invertible_canvas_projection(matrix))
+            return reject("Drop transform has no Canvas projection");
+        const auto half_angle = std::atan2(matrix[1], matrix[0]) / 2;
+        placement.rotation = {0, 0, std::sin(half_angle), std::cos(half_angle)};
+    } else {
+        // The inverse transpose keeps the normal perpendicular even under parent shear.
+        Vec3 normal{(*inverse)[2], (*inverse)[6], (*inverse)[10]};
+        const auto length = std::hypot(normal.x, normal.y, normal.z);
+        if (!(length > 0 && std::isfinite(length)))
+            return reject("Drop plane normal is invalid");
+        normal = {normal.x / length, normal.y / length, normal.z / length};
+        placement.normal = normal;
+        const auto tangent_length = std::hypot(normal.x, normal.y);
+        if (tangent_length > 0) {
+            const auto half_angle = std::atan2(tangent_length, normal.z) / 2;
+            const auto sine = std::sin(half_angle);
+            placement.rotation = {-normal.y / tangent_length * sine,
+                                  normal.x / tangent_length * sine, 0, std::cos(half_angle)};
+        } else if (normal.z < 0) {
+            placement.rotation = {1, 0, 0, 0};
+        }
+    }
+    placement.random_state = random_state;
+    return Result<SampledDropPlacement, Diagnostics>::success(placement);
+}
+
+Result<void, Diagnostics> validate_stage_node(const StageNode& node,
+                                              std::optional<StageSpace> space)
+{
+    if (node.motion && (!node.motion->track || !std::isfinite(node.motion->playback_rate) ||
+                        node.motion->playback_rate <= 0 || node.motion->playback_rate > 64))
+        return fail<void>("composition.invalid_motion", "Invalid Stage Node Motion Track binding");
+    if (!local_matrix(node.transform))
+        return fail<void>("spatial.invalid_transform",
+                          "Invalid Stage Node transform: " + node.id.text());
+    if (node.reactive_drivers.size() > 64 ||
+        !std::ranges::all_of(node.reactive_drivers, valid_reactive_driver))
+        return fail<void>("spatial.invalid_reactive_driver", "Invalid Reactive Driver list");
+    if (node.canvas_bounds && !valid_rectangle(*node.canvas_bounds))
+        return fail<void>("spatial.invalid_canvas_bounds", "Invalid Stage Node canvas bounds");
+    const bool canvas = space == StageSpace::Canvas2D;
+    if ((node.flatten && space == StageSpace::World3D) ||
+        (!node.flatten && (node.grid_mesh || node.flatten_material)))
+        return fail<void>("spatial.invalid_flatten", "Flatten is a Canvas-only group operation");
+    // Keep every grid vertex addressable with the 16-bit Engine2D index path.
+    if (node.grid_mesh &&
+        (!node.grid_mesh->columns || !node.grid_mesh->rows ||
+         (std::uint64_t{node.grid_mesh->columns} + 1) * (std::uint64_t{node.grid_mesh->rows} + 1) >
+             65536))
+        return fail<void>("spatial.invalid_grid_mesh", "Invalid flatten grid subdivisions");
+    if (!std::isfinite(node.canvas.zpos) || node.canvas.plane > PresentationPlane::WorldOverlay ||
+        (canvas && node.transform.billboard != Billboard::None))
+        return fail<void>("spatial.invalid_canvas_node", "Invalid Canvas placement or billboard");
+    bool camera_seen = false;
+    bool controller_seen = false;
+    if (node.canvas_layout &&
+        (space == StageSpace::World3D || (!node.canvas_layout->screen && !node.canvas_bounds)))
+        return fail<void>("spatial.invalid_canvas_layout",
+                          "Canvas Layout requires Canvas2D and bounds in bounds mode");
+    const Mesh* panel_mesh = nullptr;
+    std::size_t mesh_count = 0;
+    std::size_t layout_count = 0;
+    bool text_seen = false;
+    bool drop_surface_seen = false;
+    bool rectangular_regions = true;
+    std::set<InputRegionId> regions;
+    std::set<std::pair<AssetId, std::uint8_t>> indexed_regions;
+    for (const auto& attachment : node.attachments) {
+        if (const auto* camera = std::get_if<Camera>(&attachment)) {
+            if (node.id.text() == "inherit")
+                return fail<void>("spatial.reserved_camera_id",
+                                  "Camera node ID 'inherit' is reserved for Room mount policy");
+            if (camera_seen || !valid_projection(camera->projection) ||
+                node.transform.billboard != Billboard::None ||
+                (space && canvas != std::holds_alternative<Canvas2D>(camera->projection)))
+                return fail<void>("spatial.invalid_camera",
+                                  "Duplicate, invalid, or cross-space Camera");
+            if (camera->canvas_containment) {
+                const auto& bounds = *camera->canvas_containment;
+                if (!std::holds_alternative<Canvas2D>(camera->projection) ||
+                    !std::isfinite(bounds.x) || !std::isfinite(bounds.y) ||
+                    !std::isfinite(bounds.width) || !std::isfinite(bounds.height) ||
+                    bounds.width <= 0 || bounds.height <= 0)
+                    return fail<void>(
+                        "spatial.invalid_camera_containment",
+                        "Containment requires a Canvas Camera and positive finite bounds");
+            }
+            camera_seen = true;
+        } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+            rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
+                                   region->polygon.empty() && region->hit_tolerance_px == 0;
+            if (!regions.insert(region->id).second || !valid_region(*region) ||
+                (canvas && !std::holds_alternative<Rect>(region->shape)))
+                return fail<void>("spatial.invalid_input_region",
+                                  "Duplicate or invalid Input Region");
+            if (region->mask_mode == InputMaskMode::Indexed &&
+                !indexed_regions.emplace(*region->alpha_mask, *region->mask_index).second)
+                return fail<void>("spatial.duplicate_mask_index",
+                                  "Indexed Input Regions on one node must have distinct keys");
+            if (region->has_highlight() && !std::holds_alternative<Rect>(region->shape))
+                return fail<void>("spatial.invalid_region_highlight",
+                                  "Region highlights require planar coverage");
+        } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
+            if (space == StageSpace::World3D && visual->material)
+                return fail<void>("spatial.world_material_unavailable",
+                                  "World Visual requires the built-in Material");
+            if ((!visual->source && !visual->material && !visual->color) ||
+                !valid_rectangle(visual->bounds) || !valid_source_uv(visual->source_uv))
+                return fail<void>("spatial.invalid_visual",
+                                  "Visual needs a source, color, or Material and valid bounds");
+        } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+            panel_mesh = mesh;
+            ++mesh_count;
+            if (mesh->material)
+                return fail<void>("spatial.world_material_unavailable",
+                                  "Mesh requires the built-in Material");
+            if (canvas)
+                return fail<void>("spatial.cross_space_mesh", "Mesh requires a 3D World Stage");
+            if (!std::isfinite(mesh->size.x) || !std::isfinite(mesh->size.y) ||
+                !std::isfinite(mesh->size.z) || mesh->size.x <= 0 || mesh->size.y <= 0 ||
+                mesh->size.z <= 0)
+                return fail<void>("spatial.invalid_mesh_size",
+                                  "Mesh size must be finite and positive");
+        } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+            if (text_seen || !valid_rectangle(text->bounds) ||
+                std::holds_alternative<LuaTextExpression>(text->content.source) ||
+                !std::isfinite(text->reveal) || text->reveal < 0 || text->reveal > 1 ||
+                !std::isfinite(text->reveal_feather_glyphs) || text->reveal_feather_glyphs <= 0 ||
+                !std::isfinite(text->pixels_per_meter) || text->pixels_per_meter <= 0 ||
+                text->alignment > StageTextAlignment::End || text->wrap > StageTextWrap::Character)
+                return fail<void>("spatial.invalid_text", "Duplicate or invalid Stage Text");
+            text_seen = true;
+        } else if (const auto* surface = std::get_if<DropSurface>(&attachment)) {
+            if (drop_surface_seen || !valid_drop_surface(*surface, space) ||
+                node.transform.billboard != Billboard::None)
+                return fail<void>("spatial.invalid_drop_surface",
+                                  "Duplicate, invalid, or cross-space Drop Surface");
+            drop_surface_seen = true;
+        } else if (const auto* controller = std::get_if<StageControllerAttachment>(&attachment)) {
+            using Escape = StageControllerEscapeBehavior;
+            if (controller_seen || controller->clock > LayoutClockDomain::UnscaledPresentation ||
+                controller->escape_behavior > Escape::ControllerInput ||
+                (controller->fixed_step_ms &&
+                 (*controller->fixed_step_ms < 8 || *controller->fixed_step_ms > 250)) ||
+                controller->max_transient_nodes == 0 ||
+                controller->max_transient_nodes > max_stage_transient_nodes ||
+                (controller->escape_behavior == Escape::CancelActivity &&
+                 (!controller->activity_contract || !controller->activity_contract->allow_cancel)))
+                return fail<void>("stage.invalid_controller", "Invalid or duplicate Controller");
+            controller_seen = true;
+            if (const auto& activity = controller->activity_contract) {
+                const auto valid_name = [](const std::string& name) {
+                    return !name.empty() && name.find_first_of("./~") == std::string::npos;
+                };
+                if (activity->outcomes.empty())
+                    return fail<void>("stage.invalid_activity_contract",
+                                      "Activity requires at least one named outcome");
+                for (const auto& [name, type] : activity->inputs)
+                    if (!valid_name(name) || !validate_composition_type(type))
+                        return fail<void>("stage.invalid_activity_contract",
+                                          "Invalid activity input declaration");
+                for (const auto& [name, type] : activity->outcomes)
+                    if (!valid_name(name) || (type && (type->kind > CompositionInputKind::Enum ||
+                                                       !validate_composition_type(*type))))
+                        return fail<void>("stage.invalid_activity_contract",
+                                          "Invalid activity outcome declaration");
+            }
+        } else if (std::holds_alternative<LayoutSurface>(attachment)) {
+            ++layout_count;
+        }
+    }
+    if (layout_count && (canvas || layout_count != 1 || mesh_count != 1 ||
+                         panel_mesh->primitive != MeshPrimitive::Plane || regions.size() > 1 ||
+                         !rectangular_regions))
+        return fail<void>("spatial.invalid_layout_panel",
+                          "LayoutSurface requires one plane Mesh and at most one rectangular "
+                          "Input Region on the same World Stage Node");
+    for (const auto& attachment : node.attachments) {
+        const auto* region = std::get_if<InputRegion>(&attachment);
+        if (!region || !region->has_highlight())
+            continue;
+        const auto owner = input_region_highlight_owner(*region, node.attachments);
+        if (layout_count || !owner)
+            return fail<void>(
+                "spatial.invalid_region_highlight_owner",
+                "A highlighted mask must align with one raster Visual or textured Plane");
+        if (space)
+            if (const auto* visual = std::get_if<Visual>(&node.attachments[*owner]);
+                visual && !aligned_region_bounds(*region, visual->bounds, visual->source_uv,
+                                                 *space == StageSpace::World3D))
+                return fail<void>(
+                    "spatial.invalid_region_highlight_owner",
+                    "Highlight sub-envelope must use the owning Stage's UV orientation");
+    }
+    if (space == StageSpace::World3D && node.flatten)
+        return fail<void>("spatial.cross_space_flatten", "Group flatten requires a Canvas Stage");
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& definitions,
+                                                    const Stage& stage)
+{
+    auto expanded = StageExpansion(definitions, stage.space).expand(stage);
+    return expanded ? Result<void, Diagnostics>::success()
+                    : Result<void, Diagnostics>::failure(std::move(expanded.error()));
+}
+
+Result<void, Diagnostics> validate_composition_definition(const SpatialDefinitions& definitions,
+                                                          const Composition& composition,
+                                                          const CompositionAssetKinds* assets,
+                                                          const CompositionInputs& overrides)
+{
+    return StageExpansion(definitions, std::nullopt, assets)
+        .validate_composition(composition, overrides);
+}
+
+Result<void, Diagnostics> visit_effective_stage_nodes(const SpatialDefinitions& definitions,
+                                                      const Stage& stage,
+                                                      const EffectiveStageNodeVisitor& visitor,
+                                                      const CompositionAssetKinds* assets)
+{
+    auto expanded = StageExpansion(definitions, stage.space, assets).expand(stage);
+    if (!expanded)
+        return Result<void, Diagnostics>::failure(std::move(expanded.error()));
+    for (const auto& node : expanded.value())
+        visitor(node.effective(), node.mount_inputs);
+    return Result<void, Diagnostics>::success();
+}
+
+CanvasRasterFit fit_canvas_raster(Size viewport, Size texture, compiled::BackgroundFit fit) noexcept
+{
+    CanvasRasterFit result{{0, 0, viewport.width, viewport.height}, {0, 0, 1, 1}};
+    if (texture.width <= 0 || texture.height <= 0 || viewport.width <= 0 || viewport.height <= 0 ||
+        fit == compiled::BackgroundFit::Stretch)
+        return result;
+    const float texture_aspect = texture.width / texture.height;
+    const float viewport_aspect = viewport.width / viewport.height;
+    if (fit == compiled::BackgroundFit::Cover) {
+        if (texture_aspect > viewport_aspect) {
+            result.source_uv.width = viewport_aspect / texture_aspect;
+            result.source_uv.x = (1 - result.source_uv.width) * 0.5f;
+        } else if (texture_aspect < viewport_aspect) {
+            result.source_uv.height = texture_aspect / viewport_aspect;
+            result.source_uv.y = (1 - result.source_uv.height) * 0.5f;
+        }
+        return result;
+    }
+    const float scale =
+        fit == compiled::BackgroundFit::Contain
+            ? std::min(viewport.width / texture.width, viewport.height / texture.height)
+            : 1;
+    result.bounds.width = texture.width * scale;
+    result.bounds.height = texture.height * scale;
+    result.bounds.x = (viewport.width - result.bounds.width) * 0.5f;
+    result.bounds.y = (viewport.height - result.bounds.height) * 0.5f;
+    return result;
+}
+
+compiled::CameraView resolve_canvas_camera_view(const compiled::WorldPresentationSpace& space,
+                                                compiled::CameraView view) noexcept
+{
+    if (space.edge_policy != compiled::WorldPresentationEdgePolicy::Contain)
+        return view;
+    const auto bounds =
+        space.bounds.value_or(compiled::WorldPresentationRect{0, 0, space.size.x, space.size.y});
+    constexpr double degrees_to_radians = 0.017453292519943295769;
+    const auto radians = view.rotation_degrees * degrees_to_radians;
+    const auto cosine = std::abs(std::cos(radians));
+    const auto sine = std::abs(std::sin(radians));
+    const auto half_width = (cosine * space.size.x + sine * space.size.y) / (2 * view.zoom);
+    const auto half_height = (sine * space.size.x + cosine * space.size.y) / (2 * view.zoom);
+    const auto clamp_axis = [](double center, double start, double extent, double half_extent) {
+        return half_extent * 2 >= extent
+                   ? start + extent * 0.5
+                   : std::clamp(center, start + half_extent, start + extent - half_extent);
+    };
+    view.center.x = clamp_axis(view.center.x, bounds.x, bounds.width, half_width);
+    view.center.y = clamp_axis(view.center.y, bounds.y, bounds.height, half_height);
+    return view;
+}
+
+Result<std::vector<std::size_t>, Diagnostics> stage_draw_order(StageSpace space,
+                                                               std::span<const StageDrawItem> items)
+{
+    std::vector<std::size_t> result(items.size());
+    std::iota(result.begin(), result.end(), 0);
+    if (space == StageSpace::Canvas2D) {
+        std::stable_sort(result.begin(), result.end(), [&](auto a, auto b) {
+            return std::pair{items[a].canvas.plane, items[a].canvas.painter_order} <
+                   std::pair{items[b].canvas.plane, items[b].canvas.painter_order};
+        });
+    } else {
+        for (const auto& item : items)
+            if (!std::isfinite(item.camera_depth))
+                return fail<std::vector<std::size_t>>("spatial.invalid_depth",
+                                                      "Invalid 3D draw depth");
+        const auto blended = [](const StageDrawItem& item) {
+            return item.transparent || item.billboard != Billboard::None;
+        };
+        std::stable_sort(result.begin(), result.end(), [&](auto a, auto b) {
+            const auto& x = items[a];
+            const auto& y = items[b];
+            if (blended(x) != blended(y))
+                return !blended(x);
+            return blended(x) && x.camera_depth > y.camera_depth;
+        });
+    }
+    return Result<std::vector<std::size_t>, Diagnostics>::success(std::move(result));
+}
+
+std::optional<std::size_t> pick_stage_output(const StageSnapshot& snapshot, Vec2 pointer,
+                                             LayoutInputMode screen_ui, bool screen_consumed)
+{
+    if (screen_ui == LayoutInputMode::BlockGameplay || screen_ui == LayoutInputMode::Modal ||
+        (screen_ui == LayoutInputMode::Normal && screen_consumed))
+        return std::nullopt;
+    for (std::size_t i = snapshot.outputs.size(); i > 0; --i) {
+        const auto* viewport = std::get_if<ViewportOutput>(&snapshot.outputs[i - 1].target);
+        if (viewport && viewport->visible && viewport->admits_input && valid_output(*viewport) &&
+            viewport->bounds.contains(pointer))
+            return i - 1;
+    }
+    return std::nullopt;
+}
+
+Result<void, Diagnostics>
+StageOccurrences::recompose(const SpatialDefinitions& definitions,
+                            const std::vector<StageMount>& mounts,
+                            const std::map<StageMountKey, Stage>& resolved)
+{
+    auto candidate = prepare(definitions, mounts, resolved);
+    if (!candidate)
+        return Result<void, Diagnostics>::failure(std::move(candidate.error()));
+    *this = std::move(candidate).value();
+    return Result<void, Diagnostics>::success();
+}
+
+const StageNode* find_stage_slot(const Stage& stage, const StageNodePath& path)
+{
+    const auto* nodes = &stage.nodes;
+    const StageNode* result = nullptr;
+    for (const auto& id : path) {
+        const auto found = std::ranges::find(*nodes, id, &StageNode::id);
+        if (found == nodes->end() || found->composition)
+            return nullptr;
+        result = &*found;
+        nodes = &result->children;
+    }
+    return result;
+}
+
+Result<StageMount, Diagnostics> lower_inline_room_stage(SpatialDefinitions& spatial,
+                                                        const CurrentRoomPresentationOwner& owner,
+                                                        const StageMountSlotId& local, Stage stage)
+{
+    auto identity = StageId::create_inline_stage(owner.room.text(), local.text());
+    if (!identity)
+        return Result<StageMount, Diagnostics>::failure(identity.error());
+    const auto id = identity.value();
+    const auto mounts = spatial.room_mounts.find(owner.room);
+    if (spatial.stages.contains(id) ||
+        (mounts != spatial.room_mounts.end() &&
+         std::ranges::find(mounts->second, local, &RoomStageMount::slot) != mounts->second.end()))
+        return Result<StageMount, Diagnostics>::failure(
+            {Diagnostic{.code = "spatial.duplicate_inline_stage",
+                        .message = "Duplicate inline Stage or Room mount slot"}});
+    stage.id = id;
+    stage.continuity = StageContinuity::RoomLocal;
+    if (auto valid = validate_stage_definition(spatial, stage); !valid)
+        return Result<StageMount, Diagnostics>::failure(std::move(valid.error()));
+    spatial.stages.emplace(id, std::move(stage));
+    spatial.room_mounts[owner.room].push_back(RoomStageMount{local, id});
+    return Result<StageMount, Diagnostics>::success(StageMount{{owner, local}, id});
+}
+
+const Stage* resolve_focused_stage_identity(const SpatialDefinitions& spatial,
+                                            std::string_view identity)
+{
+    if (!identity.starts_with("room:")) {
+        const auto id = StageId::create(std::string(identity));
+        if (!id)
+            return nullptr;
+        const auto stage = spatial.stages.find(id.value());
+        return stage == spatial.stages.end() ? nullptr : &stage->second;
+    }
+    identity.remove_prefix(5);
+    const auto delimiter = identity.find(':');
+    if (delimiter == std::string_view::npos)
+        return nullptr;
+    const auto room = RoomId::create(std::string(identity.substr(0, delimiter)));
+    const auto local = StageMountSlotId::create(std::string(identity.substr(delimiter + 1)));
+    if (!room || !local)
+        return nullptr;
+    const auto id = StageId::create_inline_stage(room.value().text(), local.value().text());
+    if (!id)
+        return nullptr;
+    const auto mounts = spatial.room_mounts.find(room.value());
+    if (mounts == spatial.room_mounts.end() ||
+        std::ranges::none_of(mounts->second, [&](const RoomStageMount& mount) {
+            return mount.slot == local.value() && mount.stage == id.value();
+        }))
+        return nullptr;
+    const auto stage = spatial.stages.find(id.value());
+    return stage == spatial.stages.end() || stage->second.continuity != StageContinuity::RoomLocal
+               ? nullptr
+               : &stage->second;
+}
+
+const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
+                                                 const RoomId& room, const StageId& stage)
+{
+    const auto definition = spatial.stages.find(stage);
+    const auto mounts = spatial.room_mounts.find(room);
+    if (definition == spatial.stages.end() ||
+        definition->second.continuity != StageContinuity::Continuous ||
+        mounts == spatial.room_mounts.end())
+        return nullptr;
+    const auto mount = std::ranges::find(mounts->second, stage, &RoomStageMount::stage);
+    return mount == mounts->second.end() ? nullptr : &*mount;
+}
+
+StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
+                                         const PresentationOwner& owner,
+                                         const StageMountSlotId& slot)
+{
+    const auto* current = std::get_if<CurrentRoomPresentationOwner>(&owner);
+    const auto* durable = std::get_if<RoomPresentationOwner>(&owner);
+    if (current || durable) {
+        const auto& room = current ? current->room : durable->room;
+        const auto mounts = spatial.room_mounts.find(room);
+        if (mounts != spatial.room_mounts.end()) {
+            const auto mount = std::ranges::find(mounts->second, slot, &RoomStageMount::slot);
+            if (mount != mounts->second.end() &&
+                find_continuous_room_mount(spatial, room, mount->stage))
+                return continuous_stage_mount_key(mount->stage);
+        }
+    }
+    return {owner, slot};
+}
+
+const std::vector<RoomStageMount>*
+room_configuration_mounts(const SpatialDefinitions& spatial, const RoomId& room,
+                          const compiled::RoomDefinition* configuration)
+{
+    if (configuration && configuration->spatial_configuration)
+        return &configuration->spatial_configuration->mounts;
+    const auto found = spatial.room_mounts.find(room);
+    return found == spatial.room_mounts.end() ? nullptr : &found->second;
+}
+
+const RoomStageMount* find_configured_continuous_mount(const SpatialDefinitions& spatial,
+                                                       const std::vector<RoomStageMount>* mounts,
+                                                       const StageId& stage)
+{
+    if (!mounts)
+        return nullptr;
+    const auto definition = spatial.stages.find(stage);
+    if (definition == spatial.stages.end() ||
+        definition->second.continuity != StageContinuity::Continuous)
+        return nullptr;
+    const auto mount = std::ranges::find(*mounts, stage, &RoomStageMount::stage);
+    return mount == mounts->end() ? nullptr : &*mount;
+}
+
+const std::vector<DropSurfaceClaim>*
+room_configuration_drop_surfaces(const SpatialDefinitions& spatial, const RoomId& room,
+                                 const compiled::RoomDefinition* configuration)
+{
+    if (configuration && configuration->spatial_configuration)
+        return &configuration->spatial_configuration->drop_surfaces;
+    const auto found = spatial.room_drop_surfaces.find(room);
+    return found == spatial.room_drop_surfaces.end() ? nullptr : &found->second;
+}
+
+StageMountKey normalize_configured_room_mount(const SpatialDefinitions& spatial,
+                                              const PresentationOwner& owner,
+                                              const RoomStageMount& mount)
+{
+    const auto stage = spatial.stages.find(mount.stage);
+    if ((std::holds_alternative<CurrentRoomPresentationOwner>(owner) ||
+         std::holds_alternative<RoomPresentationOwner>(owner)) &&
+        stage != spatial.stages.end() && stage->second.continuity == StageContinuity::Continuous)
+        return continuous_stage_mount_key(mount.stage);
+    return {owner, mount.slot};
+}
+
+const StageNode* find_room_stage_node(const SpatialDefinitions& spatial, const RoomId& room,
+                                      const StageMountSlotId& slot, const StageNodeAddress& address)
+{
+    if (!valid_stage_node_address(address))
+        return nullptr;
+    const auto room_mounts = spatial.room_mounts.find(room);
+    if (room_mounts == spatial.room_mounts.end())
+        return nullptr;
+    const auto mount = std::ranges::find(room_mounts->second, slot, &RoomStageMount::slot);
+    if (mount == room_mounts->second.end())
+        return nullptr;
+    return find_mounted_stage_node(spatial, *mount, address);
+}
+
+const StageNode* find_mounted_stage_node(const SpatialDefinitions& spatial,
+                                         const RoomStageMount& mount,
+                                         const StageNodeAddress& address)
+{
+    if (!valid_stage_node_address(address))
+        return nullptr;
+    const auto stage = spatial.stages.find(mount.stage);
+    if (stage == spatial.stages.end())
+        return nullptr;
+    const auto find_path = [](const std::vector<StageNode>& roots, const StageNodePath& path) {
+        const auto* nodes = &roots;
+        const StageNode* target = nullptr;
+        for (const auto& id : path) {
+            const auto node = std::ranges::find(*nodes, id, &StageNode::id);
+            if (node == nodes->end())
+                return static_cast<const StageNode*>(nullptr);
+            target = &*node;
+            nodes = &target->children;
+        }
+        return target;
+    };
+    const auto* nodes = &stage->second.nodes;
+    for (const auto& path : address.composition_instances) {
+        const auto* instance = find_path(*nodes, path);
+        if (!instance || !instance->composition)
+            return nullptr;
+        const auto composition = spatial.compositions.find(*instance->composition);
+        if (composition == spatial.compositions.end())
+            return nullptr;
+        nodes = &composition->second.nodes;
+    }
+    return find_path(*nodes, address.terminal);
+}
+
+const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const RoomId& room,
+                                        const StageMountSlotId& slot,
+                                        const StageNodeAddress& address)
+{
+    const auto* target = find_room_stage_node(spatial, room, slot, address);
+    return target && target->composition ? target : nullptr;
+}
+
+bool StageOccurrences::bind_region_target(const StageNodeKey& key, const InputRegionId& region,
+                                          std::optional<compiled::ResolvedHotspotTarget> target,
+                                          bool admits_input)
+{
+    const auto occurrence = m_keys.find(key);
+    if (occurrence == m_keys.end())
+        return false;
+    const auto index = m_indices.find(occurrence->second);
+    if (index == m_indices.end())
+        return false;
+    auto& node = m_snapshot.stages[index->second.first].nodes[index->second.second];
+    for (auto& attachment : node.attachments) {
+        auto* input = std::get_if<InputRegion>(&attachment);
+        if (!input || input->id != region)
+            continue;
+        if (input->signal)
+            return false;
+        input->target = std::move(target);
+        input->admits_input = admits_input && input->target.has_value();
+        return true;
+    }
+    return false;
+}
+
+bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageNodeKey& key)
+{
+    if (normalize_room_stage_mount(spatial, key.mount.owner, key.mount.slot) != key.mount)
+        return false;
+    const auto* owner = std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner);
+    if (!owner)
+        return true;
+    const auto stage = spatial.stages.find(owner->stage);
+    if (key.mount != continuous_stage_mount_key(owner->stage) || stage == spatial.stages.end() ||
+        stage->second.continuity != StageContinuity::Continuous ||
+        !valid_stage_node_address(key.address))
+        return false;
+    const auto find_path = [](const std::vector<StageNode>& roots, const StageNodePath& path) {
+        const auto* nodes = &roots;
+        const StageNode* target = nullptr;
+        for (const auto& id : path) {
+            const auto node = std::ranges::find(*nodes, id, &StageNode::id);
+            if (node == nodes->end())
+                return static_cast<const StageNode*>(nullptr);
+            target = &*node;
+            nodes = &target->children;
+        }
+        return target;
+    };
+    const auto* nodes = &stage->second.nodes;
+    for (const auto& path : key.address.composition_instances) {
+        const auto* instance = find_path(*nodes, path);
+        if (!instance || !instance->composition)
+            return false;
+        const auto composition = spatial.compositions.find(*instance->composition);
+        if (composition == spatial.compositions.end())
+            return false;
+        nodes = &composition->second.nodes;
+    }
+    return find_path(*nodes, key.address.terminal) != nullptr;
+}
+
+const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
+                                               const RoomId& room, const StageMountSlotId& slot,
+                                               const StageNodeAddress& address)
+{
+    return address.composition_instances.empty()
+               ? find_composition_mount(spatial, room, slot, address)
+               : nullptr;
+}
+
+Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProject& project,
+                                                            const RoomId& room,
+                                                            const StageMountSlotId& slot,
+                                                            const StageNodeAddress& address,
+                                                            const CompositionInputs& overrides)
+{
+    const auto invalid_target = [] {
+        return fail<void>("composition.invalid_desired_target",
+                          "Desired inputs require a public Stage Composition mount");
+    };
+    const auto* spatial = project.spatial();
+    const auto* target =
+        spatial ? find_public_composition_mount(*spatial, room, slot, address) : nullptr;
+    if (!target)
+        return invalid_target();
+    const auto composition = spatial->compositions.find(*target->composition);
+    if (composition == spatial->compositions.end())
+        return invalid_target();
+    CompositionAssetKinds kinds;
+    for (const auto& asset : project.assets())
+        kinds.emplace(asset.id, asset.kind);
+    auto resolved = resolve_composition_inputs(composition->second.contract, target->inputs,
+                                               overrides, "/compositionInputs", &kinds);
+    if (!resolved)
+        return Result<void, Diagnostics>::failure(std::move(resolved.error()));
+
+    std::vector<FeatureDependency> resources;
+    for (const auto& [name, value] : overrides) {
+        (void)name;
+        // Persist the authored color spelling; the effective value is a float Color.
+        if (std::holds_alternative<Color>(value))
+            return fail<void>("composition.invalid_desired_value",
+                              "Desired Composition colors must use a hexadecimal string");
+        std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId> ||
+                              std::is_same_v<T, TextStyleId>)
+                    resources.emplace_back(item);
+            },
+            value);
+    }
+    if (!resources.empty()) {
+        const auto* graph = project.feature_contract();
+        if (!graph)
+            return fail<void>("spatial.unadmitted_dependency",
+                              "Composition resources require a declared Feature Contract");
+        auto demand = graph->runtime_demand(resources);
+        if (!demand)
+            return Result<void, Diagnostics>::failure(std::move(demand.error()));
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+Result<StageOccurrences, Diagnostics>
+StageOccurrences::prepare(const SpatialDefinitions& definitions,
+                          const std::vector<StageMount>& mounts,
+                          const std::map<StageMountKey, Stage>& resolved) const
+{
+    return prepare_with_composition_inputs(definitions, mounts, resolved, {});
+}
+
+void StageOccurrences::bind_activity(StageSnapshot::Activity activity)
+{
+    for (auto& output : m_snapshot.outputs)
+        if (auto* viewport = std::get_if<ViewportOutput>(&output.target))
+            if (output.stage != activity.mount)
+                viewport->admits_input = false;
+    for (auto& stage : m_snapshot.stages)
+        if (stage.key != activity.mount)
+            for (auto& output : stage.outputs)
+                if (auto* viewport = std::get_if<ViewportOutput>(&output.target))
+                    viewport->admits_input = false;
+    m_snapshot.activity = std::move(activity);
+}
+
+Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition_inputs(
+    const SpatialDefinitions& definitions, const std::vector<StageMount>& mounts,
+    const std::map<StageMountKey, Stage>& resolved, const CompositionDesiredInputs& desired) const
+{
+    StageSnapshot next;
+    decltype(m_keys) keys;
+    decltype(m_indices) indices;
+    std::set<StageMountKey> mount_keys;
+    for (const auto& mount : mounts) {
+        if (!mount_keys.insert(mount.key).second)
+            return fail<StageOccurrences>("spatial.duplicate_mount", "Duplicate Stage mount slot");
+        const auto override = resolved.find(mount.key);
+        const auto found = definitions.stages.find(mount.stage);
+        const Stage* definition = override != resolved.end()          ? &override->second
+                                  : found != definitions.stages.end() ? &found->second
+                                                                      : nullptr;
+        if (!definition || definition->id != mount.stage)
+            return fail<StageOccurrences>("spatial.missing_stage",
+                                          "Unknown Stage: " + mount.stage.text());
+        const auto& stage = *definition;
+        if (const auto* continuous =
+                std::get_if<ContinuousStagePresentationOwner>(&mount.key.owner);
+            continuous &&
+            (continuous->stage != stage.id || stage.continuity != StageContinuity::Continuous ||
+             mount.key != continuous_stage_mount_key(stage.id)))
+            return fail<StageOccurrences>("spatial.invalid_continuous_mount",
+                                          "Invalid continuous Stage mount identity");
+        auto expanded = StageExpansion(definitions, stage.space, nullptr, &mount.key,
+                                       desired.empty() ? nullptr : &desired)
+                            .expand(stage);
+        if (!expanded)
+            return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
+        MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
+                             stage.motion_tracks, {},       mount.reset};
+        const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
+        const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset &&
+                                  prior->stage == mount.stage;
+        const auto stage_index = next.stages.size();
+        for (const auto& entry : expanded.value()) {
+            if (const auto* comp_id = std::get_if<CompositionId>(&entry.authored.record)) {
+                if (!mounted.composition_motion_tracks.contains(*comp_id)) {
+                    if (const auto comp = definitions.compositions.find(*comp_id);
+                        comp != definitions.compositions.end() &&
+                        !comp->second.motion_tracks.empty())
+                        mounted.composition_motion_tracks.emplace(*comp_id,
+                                                                  comp->second.motion_tracks);
+                }
+            }
+            const StageNodeKey key{mount.key, entry.address};
+            const auto* old = resolve(key);
+            std::optional<StageOccurrenceId> parent;
+            if (entry.parent_index)
+                parent = mounted.nodes[*entry.parent_index].occurrence;
+            // Replacing an ancestor replaces the occurrence lineage even if a child record matches.
+            const bool retained =
+                retain_mount && old && old->authored == entry.authored && old->parent == parent;
+            const auto occurrence =
+                retained ? std::optional{old->occurrence}
+                         : allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
+            if (!occurrence)
+                return fail<StageOccurrences>("spatial.occurrence_exhausted",
+                                              "Stage occurrence IDs exhausted");
+            const auto& node = entry.effective();
+            keys.emplace(key, *occurrence);
+            indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
+            mounted.nodes.push_back(
+                {key, entry.authored, *occurrence, parent, node.transform, node.canvas,
+                 node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
+                 node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
+                 node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
+            mounted.nodes.back().room_authoring_target = node.room_authoring_target;
+            mounted.nodes.back().room_authoring_placement = node.room_authoring_placement;
+            if (const auto* id = std::get_if<CompositionId>(&entry.authored.record)) {
+                const auto composition = definitions.compositions.find(*id);
+                if (composition == definitions.compositions.end())
+                    return fail<StageOccurrences>("spatial.missing_composition",
+                                                  "Unknown Composition: " + id->text());
+                const auto& contract = composition->second.contract;
+                for (const auto& [target, name] : entry.definition->bindings) {
+                    if (!target.starts_with("transform."))
+                        continue;
+                    const auto input = contract.inputs.find(name);
+                    if (input == contract.inputs.end())
+                        continue;
+                    mounted.nodes.back().transform_bindings.emplace(
+                        target, CompositionTransformBinding{name, input->second.type.kind,
+                                                            input->second.viewport_handle});
+                }
+            }
+        }
+        for (const auto& output : stage.outputs) {
+            const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
+            if (camera == keys.end())
+                return fail<StageOccurrences>("spatial.missing_camera",
+                                              "Stage output has no mounted Camera");
+            next.outputs.push_back({mount.key, camera->second, output.target});
+        }
+        next.stages.push_back(std::move(mounted));
+    }
+    next.motion_tracks = definitions.motion_tracks;
+    for (const auto& [key, inputs] : desired) {
+        (void)inputs;
+        if (!keys.contains(key))
+            return fail<StageOccurrences>(
+                "composition.invalid_desired_target",
+                "Desired Composition inputs reference an unmounted Stage Node");
+    }
+    StageOccurrences candidate;
+    candidate.m_snapshot = std::move(next);
+    candidate.m_keys = std::move(keys);
+    candidate.m_indices = std::move(indices);
+    return Result<StageOccurrences, Diagnostics>::success(std::move(candidate));
+}
+
+const MountedStageNode* StageOccurrences::resolve(StageOccurrenceId id) const
+{
+    const auto it = m_indices.find(id);
+    if (it == m_indices.end())
+        return nullptr;
+    return &m_snapshot.stages[it->second.first].nodes[it->second.second];
+}
+
+const MountedStageNode* StageOccurrences::resolve(const StageNodeKey& key) const
+{
+    const auto it = m_keys.find(key);
+    return it == m_keys.end() ? nullptr : resolve(it->second);
+}
+
+Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_direct_transforms(
+    const StageId& stage, const std::vector<std::pair<StageNodeAddress, Transform>>& edits) const
+{
+    if (edits.empty())
+        return fail<StageOccurrences>("spatial.empty_transform_delta", "No Stage transforms");
+    StageOccurrences candidate;
+    candidate.m_snapshot = m_snapshot;
+    candidate.m_keys = m_keys;
+    candidate.m_indices = m_indices;
+    std::set<StageNodeAddress> seen;
+    for (const auto& [address, transform] : edits) {
+        if (!address.composition_instances.empty() || address.terminal.empty() ||
+            !seen.insert(address).second)
+            return fail<StageOccurrences>("spatial.invalid_transform_target",
+                                          "Expected a unique direct Stage Node address");
+        bool found = false;
+        for (auto& mounted : candidate.m_snapshot.stages) {
+            if (mounted.stage != stage)
+                continue;
+            const auto node = std::ranges::find_if(mounted.nodes, [&](const auto& item) {
+                return item.key.address == address &&
+                       item.authored.record == std::variant<StageId, CompositionId>{stage};
+            });
+            if (node == mounted.nodes.end())
+                return fail<StageOccurrences>("spatial.invalid_transform_target",
+                                              "Direct Stage Node not mounted");
+            StageNode definition{.id = address.terminal.back(),
+                                 .transform = transform,
+                                 .canvas = node->canvas,
+                                 .attachments = node->attachments,
+                                 .visible = node->visible,
+                                 .canvas_bounds = node->canvas_bounds,
+                                 .flatten = node->flatten,
+                                 .grid_mesh = node->grid_mesh,
+                                 .flatten_material = node->flatten_material,
+                                 .ambient_motion = node->ambient_motion,
+                                 .reactive_drivers = node->reactive_drivers};
+            auto valid = validate_stage_node(definition, mounted.space);
+            if (!valid)
+                return Result<StageOccurrences, Diagnostics>::failure(std::move(valid).error());
+            node->authored_transform = transform;
+            found = true;
+        }
+        if (!found)
+            return fail<StageOccurrences>("spatial.invalid_transform_target", "Stage not mounted");
+    }
+    return Result<StageOccurrences, Diagnostics>::success(std::move(candidate));
+}
+
+Result<void, Diagnostics> StageOccurrences::inherit_camera_position(
+    const StageOccurrences& previous, const StageNodeKey& camera, const StageDesiredState& desired)
+{
+    auto stage = std::ranges::find(m_snapshot.stages, camera.mount, &MountedStage::key);
+    const auto old_stage =
+        std::ranges::find(previous.snapshot().stages, camera.mount, &MountedStage::key);
+    if (stage == m_snapshot.stages.end() || old_stage == previous.snapshot().stages.end())
+        return fail<void>("spatial.camera_inherit_missing", "Inherited Camera Stage missing");
+    auto node = std::ranges::find(stage->nodes, camera, &MountedStageNode::key);
+    const auto* old_node = previous.resolve(camera);
+    if (node == stage->nodes.end() || !old_node || old_node->occurrence != node->occurrence)
+        return fail<void>("spatial.camera_inherit_missing", "Inherited Camera occurrence missing");
+    auto before = evaluate_stage(*old_stage, desired, {}, {});
+    auto after = evaluate_stage(*stage, desired, {}, {});
+    if (!before)
+        return Result<void, Diagnostics>::failure(std::move(before).error());
+    if (!after)
+        return Result<void, Diagnostics>::failure(std::move(after).error());
+    const auto old_pose =
+        std::ranges::find(*before.value_if(), node->occurrence, &EvaluatedStageNode::occurrence);
+    const auto new_pose =
+        std::ranges::find(*after.value_if(), node->occurrence, &EvaluatedStageNode::occurrence);
+    const auto old_position = transform_point(old_pose->transform.world, {});
+    const auto new_position = transform_point(new_pose->transform.world, {});
+    const Vec3 difference{old_position.x - new_position.x, old_position.y - new_position.y,
+                          old_position.z - new_position.z};
+    if (node->parent) {
+        const auto parent =
+            std::ranges::find(*after.value_if(), *node->parent, &EvaluatedStageNode::occurrence);
+        const auto inverse = inverse_affine(parent->transform.world);
+        if (!inverse)
+            return fail<void>("spatial.camera_inherit_invalid_parent",
+                              "Inherited Camera parent is singular");
+        node->inherited_camera_offset = transform_vector(*inverse, difference);
+    } else {
+        node->inherited_camera_offset = difference;
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+Result<std::vector<StageNodeKey>, Diagnostics>
+StageOccurrences::bind_desired(const StageDesiredState& desired)
+{
+    StageDesiredState mounted;
+    std::set<PresentationOwner> owners;
+    for (const auto& stage : m_snapshot.stages)
+        owners.insert(stage.key.owner);
+    std::vector<StageNodeKey> missing;
+    for (const auto& [key, value] : desired) {
+        if (resolve(key))
+            mounted.emplace(key, value);
+        else if (owners.contains(key.mount.owner))
+            missing.push_back(key);
+    }
+    // Invocation-qualified inherited Scene overrides are disposable layers over
+    // the retained underlying mount, not a second Stage occurrence. Apply them
+    // after base desired state, in invocation order, without changing storage keys.
+    for (const auto& [key, value] : desired) {
+        if (!std::holds_alternative<ScenePresentationOwner>(key.mount.owner))
+            continue;
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (alias == m_snapshot.operation_aliases.end() ||
+            alias->second.mount.owner == key.mount.owner || !resolve(alias->second))
+            continue;
+        auto& target = mounted[alias->second];
+        if (value.position)
+            target.position = value.position;
+        if (value.rotation)
+            target.rotation = value.rotation;
+        if (value.scale)
+            target.scale = value.scale;
+        if (value.pivot)
+            target.pivot = value.pivot;
+        if (value.billboard)
+            target.billboard = value.billboard;
+    }
+    if (mounted.empty()) {
+        m_snapshot.desired.clear();
+        return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+    }
+    for (const auto& stage : m_snapshot.stages) {
+        if (!std::ranges::any_of(mounted,
+                                 [&](const auto& entry) { return entry.first.mount == stage.key; }))
+            continue;
+        auto evaluated = evaluate_stage(stage, mounted, {}, {});
+        if (!evaluated)
+            return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
+                std::move(evaluated).error());
+    }
+    m_snapshot.desired = std::move(mounted);
+    return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
+Result<std::vector<StageNodeKey>, Diagnostics>
+StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
+{
+    StageMotionState mounted;
+    std::set<PresentationOwner> owners;
+    for (const auto& stage : m_snapshot.stages)
+        owners.insert(stage.key.owner);
+    std::vector<StageNodeKey> missing;
+    auto effective = desired_motion;
+    for (const auto& [key, value] : desired_motion) {
+        if (!std::holds_alternative<ScenePresentationOwner>(key.mount.owner))
+            continue;
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (alias != m_snapshot.operation_aliases.end() &&
+            alias->second.mount.owner != key.mount.owner && resolve(alias->second)) {
+            effective.erase(key);
+            effective.insert_or_assign(alias->second, value);
+        }
+    }
+    for (const auto& [key, value] : effective) {
+        const auto* node = resolve(key);
+        if (!node) {
+            if (owners.contains(key.mount.owner))
+                missing.push_back(key);
+            continue;
+        }
+        if (!valid_stage_node_motion(value))
+            return fail<std::vector<StageNodeKey>>("spatial.invalid_desired_motion",
+                                                   "Invalid Stage Node motion override");
+        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&value)) {
+            if (bound->track.kind == MotionTrackRefKind::Record) {
+                if (!m_snapshot.motion_tracks.contains(bound->track.id))
+                    return fail<std::vector<StageNodeKey>>("motion.missing_track",
+                                                           "Unknown standalone Motion Track: " +
+                                                               bound->track.id.text());
+            } else {
+                const auto stage = std::ranges::find_if(
+                    m_snapshot.stages, [&](const auto& s) { return s.key == key.mount; });
+                bool found_inline = false;
+                if (stage != m_snapshot.stages.end()) {
+                    if (const auto* comp_id = std::get_if<CompositionId>(&node->authored.record)) {
+                        if (const auto it = stage->composition_motion_tracks.find(*comp_id);
+                            it != stage->composition_motion_tracks.end()) {
+                            found_inline = std::ranges::any_of(
+                                it->second, [&](const auto& t) { return t.id == bound->track.id; });
+                        }
+                    } else {
+                        found_inline =
+                            std::ranges::any_of(stage->motion_tracks, [&](const auto& t) {
+                                return t.id == bound->track.id;
+                            });
+                    }
+                }
+                if (!found_inline)
+                    return fail<std::vector<StageNodeKey>>("motion.missing_track",
+                                                           "Unknown inline Motion Track: " +
+                                                               bound->track.id.text());
+            }
+        }
+        mounted.emplace(key, value);
+    }
+    m_snapshot.desired_motion = std::move(mounted);
+    return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
+}
+
+Result<SavedStageDesiredState, Diagnostics>
+save_stage_desired_state(const StageDesiredState& desired, const SessionState& session,
+                         const SavedFrameMap& frames)
+{
+    SavedStageDesiredState result;
+    for (const auto& [key, value] : desired) {
+        const auto saved = save_presentation_owner(session, frames, key.mount.owner);
+        if (!saved)
+            return Result<SavedStageDesiredState, Diagnostics>::failure(saved.error());
+        if (saved.value()) {
+            if (!result.emplace(project_key(key, *saved.value()), value).second)
+                return fail<SavedStageDesiredState>("spatial.duplicate_saved_key",
+                                                    "Duplicate saved Stage Node key");
+        }
+    }
+    return Result<SavedStageDesiredState, Diagnostics>::success(std::move(result));
+}
+
+RestoredStageDesiredState restore_stage_desired_state(const SavedStageDesiredState& saved,
+                                                      const StageOccurrences& mounted,
+                                                      const SessionState& session,
+                                                      const RestoredFrameMap& frames)
+{
+    RestoredStageDesiredState result;
+    for (const auto& [key, value] : saved) {
+        const auto owner = restore_presentation_owner(key.owner, frames, session);
+        if (!owner) {
+            result.diagnostics.insert(result.diagnostics.end(), owner.error().begin(),
+                                      owner.error().end());
+            continue;
+        }
+        StageNodeKey live{{owner.value(), key.slot}, key.address};
+        if (!mounted.resolve(live)) {
+            result.diagnostics.push_back(spatial_error(
+                "spatial.saved_node_missing", "Saved Stage Node no longer exists: " +
+                                                  key.slot.text() + address_text(key.address)));
+            continue;
+        }
+        result.desired.emplace(std::move(live), value);
+    }
+    return result;
+}
+
+Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageTransformSamples& finite_operations,
+               const StageTransformSamples& disposable)
+{
+    return evaluate_stage(stage, desired, {}, finite_operations, {}, disposable);
+}
+
+static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layers(
+    const MountedStage& stage, const StageDesiredState& desired,
+    const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable,
+    const std::map<StageOccurrenceId, StageControllerSample>& controllers)
+{
+    std::map<StageOccurrenceId, Mat4> world;
+    std::vector<EvaluatedStageNode> evaluated;
+    const TransformOverride empty;
+    for (const auto& node : stage.nodes) {
+        const auto d = desired.find(node.key);
+        const auto f = finite_operations.find(node.occurrence);
+        const auto t = disposable.find(node.occurrence);
+        const auto r = motion_replace.find(node.occurrence);
+        const auto a = motion_additive.find(node.occurrence);
+        const auto c = controllers.find(node.occurrence);
+        const Mat4* parent = &identity_matrix;
+        if (node.parent) {
+            const auto p = world.find(*node.parent);
+            if (p == world.end())
+                return fail<std::vector<EvaluatedStageNode>>("spatial.missing_parent",
+                                                             "Missing evaluated parent");
+            parent = &p->second;
+        }
+        auto transform =
+            evaluate_transform(node.authored_transform, d == desired.end() ? empty : d->second,
+                               r == motion_replace.end() ? empty : r->second,
+                               f == finite_operations.end() ? empty : f->second,
+                               a == motion_additive.end() ? empty : a->second,
+                               t == disposable.end() ? empty : t->second,
+                               c == controllers.end() ? empty : c->second.transform, *parent);
+        if (!transform)
+            return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
+                                                         "Invalid evaluated Stage Node transform");
+        if (node.inherited_camera_offset != Vec3{}) {
+            auto& position = transform->local.position;
+            position.x += node.inherited_camera_offset.x;
+            position.y += node.inherited_camera_offset.y;
+            position.z += node.inherited_camera_offset.z;
+            const auto local = local_matrix(transform->local);
+            if (!local)
+                return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
+                                                             "Invalid inherited Camera transform");
+            transform->world = multiply(*parent, *local);
+        }
+        world.emplace(node.occurrence, transform->world);
+        evaluated.push_back({node.occurrence, *transform});
+    }
+    return Result<std::vector<EvaluatedStageNode>, Diagnostics>::success(std::move(evaluated));
+}
+
+Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
+    const MountedStage& stage, const StageDesiredState& desired,
+    const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable)
+{
+    return evaluate_stage_layers(stage, desired, motion_replace, finite_operations, motion_additive,
+                                 disposable, {});
+}
+
+Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageEvaluationSamples& samples)
+{
+    return evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                 samples.motion_additive, samples.disposable, samples.controllers);
+}
+
+Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const StageTransformSamples& finite, const StageTransformSamples& disposable,
+                       const StageViewOverride* workspace_view)
+{
+    StageEvaluationSamples samples;
+    samples.finite = finite;
+    samples.disposable = disposable;
+    return evaluate_canvas_output(stage, output, target_viewport, desired, samples, workspace_view);
+}
+
+Result<CanvasStageOutputFrame, Diagnostics>
+evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                       Rect target_viewport, const StageDesiredState& desired,
+                       const StageEvaluationSamples& samples,
+                       const StageViewOverride* workspace_view, bool workspace_viewport)
+{
+    if (stage.space != StageSpace::Canvas2D || stage.key != output.stage ||
+        !valid_rectangle(target_viewport))
+        return fail<CanvasStageOutputFrame>("spatial.invalid_canvas_output",
+                                            "Canvas output requires a matching Stage and viewport");
+    bool visible = true;
+    bool admits_input = false;
+    if (const auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
+        if (!valid_output(*viewport))
+            return fail<CanvasStageOutputFrame>("spatial.invalid_viewport",
+                                                "Invalid normalized Stage viewport");
+        const auto& bounds = viewport->bounds;
+        target_viewport = {target_viewport.x + bounds.x * target_viewport.width,
+                           target_viewport.y + bounds.y * target_viewport.height,
+                           bounds.width * target_viewport.width,
+                           bounds.height * target_viewport.height};
+        visible = viewport->visible;
+        admits_input = viewport->admits_input && visible;
+    }
+    CanvasStageOutputFrame frame{stage.key, output.camera, target_viewport, admits_input, {}, {}};
+    if (!visible)
+        return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
+
+    auto evaluated = evaluate_stage(stage, desired, samples);
+    if (!evaluated)
+        return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(evaluated).error());
+    const auto camera = std::ranges::find_if(
+        stage.nodes, [&](const auto& node) { return node.occurrence == output.camera; });
+    if (camera == stage.nodes.end())
+        return fail<CanvasStageOutputFrame>("spatial.missing_camera", "Missing mounted Camera");
+    const Canvas2D* projection = nullptr;
+    const Camera* authored_lens = nullptr;
+    for (const auto& attachment : camera->attachments)
+        if (const auto* lens = std::get_if<Camera>(&attachment)) {
+            authored_lens = lens;
+            projection = std::get_if<Canvas2D>(&lens->projection);
+        }
+    if (workspace_view)
+        projection = std::get_if<Canvas2D>(&workspace_view->projection);
+    if (!projection)
+        return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
+    auto sampled_projection = *projection;
+    if (!workspace_view)
+        if (const auto controller = samples.controllers.find(camera->occurrence);
+            controller != samples.controllers.end() && controller->second.camera_zoom)
+            sampled_projection.zoom = *controller->second.camera_zoom;
+    sampled_projection.workspace_uniform_scale =
+        workspace_viewport && std::holds_alternative<ViewportOutput>(output.target);
+    projection = &sampled_projection;
+    frame.camera_zoom = projection->zoom;
+    const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
+    auto camera_world =
+        workspace_view ? workspace_view->world : evaluated.value()[camera_index].transform.world;
+    if (!workspace_view && !sampled_projection.workspace_uniform_scale && authored_lens &&
+        authored_lens->canvas_containment) {
+        // Clamp the evaluated camera, not the authored transform. Runtime
+        // motion and desired poses use the same framing policy; editor
+        // workspace cameras remain deliberately unconstrained.
+        const compiled::WorldPresentationSpace space{
+            .size = {projection->reference_size.width, projection->reference_size.height},
+            .bounds = authored_lens->canvas_containment,
+            .edge_policy = compiled::WorldPresentationEdgePolicy::Contain,
+            .views = {}};
+        const auto direction = transform_vector(camera_world, {1, 0, 0});
+        constexpr double radians_to_degrees = 57.295779513082320877;
+        const auto view = resolve_canvas_camera_view(
+            space, {{camera_world[12] + space.size.x / 2, camera_world[13] + space.size.y / 2},
+                    projection->zoom,
+                    std::atan2(direction.y, direction.x) * radians_to_degrees});
+        camera_world[12] = static_cast<float>(view.center.x - space.size.x / 2);
+        camera_world[13] = static_cast<float>(view.center.y - space.size.y / 2);
+    }
+    frame.projection = *projection;
+    frame.camera_world = camera_world;
+    if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
+        return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Invalid Canvas Camera pose");
+    frame.evaluated_nodes = evaluated.value();
+
+    std::map<StageOccurrenceId, bool> visibility;
+    std::vector<StageDrawItem> ordering;
+    ordering.reserve(stage.nodes.size());
+    for (const auto& node : stage.nodes) {
+        const auto parent = node.parent ? visibility.find(*node.parent) : visibility.end();
+        if (node.parent && parent == visibility.end())
+            return fail<CanvasStageOutputFrame>("spatial.invalid_parent",
+                                                "Canvas parent must precede its child");
+        const bool node_visible = sampled_visibility(node, samples);
+        visibility.emplace(node.occurrence, node_visible && (!node.parent || parent->second));
+        ordering.push_back({node.canvas});
+    }
+    auto sorted = stage_draw_order(stage.space, ordering);
+    if (!sorted)
+        return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(sorted).error());
+    std::vector<std::vector<CanvasInputTarget>> input_by_node;
+    for (const auto index : sorted.value()) {
+        const auto& node = stage.nodes[index];
+        const auto shown = visibility.find(node.occurrence);
+        if (shown == visibility.end() || !shown->second)
+            continue;
+        const auto view = canvas_view_matrix(*projection, camera_world, target_viewport,
+                                             node.canvas.zpos, node.canvas.zzoom);
+        if (!view)
+            return fail<CanvasStageOutputFrame>("spatial.invalid_parallax",
+                                                "Canvas node has invalid parallax depth");
+        const auto& world = evaluated.value()[index].transform.world;
+        const auto projected = multiply(*view, world);
+        std::vector<CanvasInputTarget> regions;
+        for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+            const auto& attachment = node.attachments[i];
+            if (const auto* visual = std::get_if<Visual>(&attachment)) {
+                const auto& b = visual->bounds;
+                const auto point = [&](float x, float y) {
+                    const auto p = transform_point(projected, {x, y, 0});
+                    return Vec2{p.x, p.y};
+                };
+                frame.sprites.push_back(
+                    {node.occurrence,
+                     i,
+                     *visual,
+                     {point(b.x, b.y), point(b.x + b.width, b.y),
+                      point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
+                     node.canvas,
+                     projected});
+            } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+                const auto b = padded_text_bounds(*text, node.occurrence, samples);
+                if (!valid_rectangle(b))
+                    return fail<CanvasStageOutputFrame>("stage.text_bounds_invalid",
+                                                        "Invalid padded Stage Text bounds");
+                const auto point = [&](float x, float y) {
+                    const auto p = transform_point(projected, {x, y, 0});
+                    return Vec2{p.x, p.y};
+                };
+                frame.sprites.push_back(
+                    {node.occurrence,
+                     i,
+                     Visual{.source = std::nullopt,
+                            .material = std::nullopt,
+                            .color = std::nullopt,
+                            .bounds = b},
+                     {point(b.x, b.y), point(b.x + b.width, b.y),
+                      point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
+                     node.canvas,
+                     projected,
+                     *text});
+                auto& draw = frame.sprites.back();
+                draw.text_culled = outside_canvas(draw.corners, target_viewport);
+            } else if (const auto* region = std::get_if<InputRegion>(&attachment);
+                       region && admits_input && sampled_region_admission(node, *region, samples)) {
+                auto effective = *region;
+                effective.admits_input = true;
+                regions.push_back({node.occurrence, std::move(effective), world, *view});
+            }
+        }
+        std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+            return region_order(a.region, b.region);
+        });
+        input_by_node.push_back(std::move(regions));
+    }
+    for (auto it = input_by_node.rbegin(); it != input_by_node.rend(); ++it)
+        frame.regions.insert(frame.regions.end(), std::make_move_iterator(it->begin()),
+                             std::make_move_iterator(it->end()));
+    return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
+}
+
+Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageTransformSamples& finite, const StageTransformSamples& disposable,
+                      const StageViewOverride* workspace_view)
+{
+    StageEvaluationSamples samples;
+    samples.finite = finite;
+    samples.disposable = disposable;
+    return evaluate_world_output(stage, output, target_viewport, desired, samples, workspace_view);
+}
+
+Result<WorldStageOutputFrame, Diagnostics>
+evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
+                      Rect target_viewport, const StageDesiredState& desired,
+                      const StageEvaluationSamples& samples,
+                      const StageViewOverride* workspace_view)
+{
+    using Result = core::Result<WorldStageOutputFrame, Diagnostics>;
+    if (stage.space != StageSpace::World3D || stage.key != output.stage ||
+        !valid_rectangle(target_viewport))
+        return fail<WorldStageOutputFrame>("spatial.invalid_world_output",
+                                           "World output requires a matching Stage and viewport");
+    bool visible = true;
+    bool admits_input = false;
+    if (const auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
+        if (!valid_output(*viewport))
+            return fail<WorldStageOutputFrame>("spatial.invalid_viewport",
+                                               "Invalid normalized Stage viewport");
+        const auto& b = viewport->bounds;
+        target_viewport = {target_viewport.x + b.x * target_viewport.width,
+                           target_viewport.y + b.y * target_viewport.height,
+                           b.width * target_viewport.width, b.height * target_viewport.height};
+        visible = viewport->visible;
+        admits_input = visible && viewport->admits_input;
+    }
+    auto evaluated = evaluate_stage(stage, desired, samples);
+    if (!evaluated)
+        return Result::failure(std::move(evaluated).error());
+    const auto camera = std::ranges::find_if(
+        stage.nodes, [&](const auto& node) { return node.occurrence == output.camera; });
+    if (camera == stage.nodes.end())
+        return fail<WorldStageOutputFrame>("spatial.missing_camera", "Missing mounted Camera");
+    const Camera* lens = nullptr;
+    for (const auto& attachment : camera->attachments)
+        if (const auto* value = std::get_if<Camera>(&attachment))
+            lens = value;
+    if (!lens || std::holds_alternative<Canvas2D>(lens->projection))
+        return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Missing World Camera");
+    auto projection = workspace_view ? workspace_view->projection : lens->projection;
+    if (!workspace_view)
+        if (const auto controller = samples.controllers.find(camera->occurrence);
+            controller != samples.controllers.end()) {
+            if (auto* perspective = std::get_if<Perspective3D>(&projection);
+                perspective && controller->second.camera_fov)
+                perspective->vertical_fov_degrees = *controller->second.camera_fov;
+            if (auto* orthographic = std::get_if<Orthographic3D>(&projection);
+                orthographic && controller->second.camera_zoom)
+                orthographic->vertical_size /= *controller->second.camera_zoom;
+        }
+    const auto& camera_world =
+        workspace_view ? workspace_view->world
+                       : evaluated.value()[static_cast<std::size_t>(camera - stage.nodes.begin())]
+                             .transform.world;
+    const auto matrices = camera_matrices(projection, camera_world, target_viewport);
+    if (!matrices)
+        return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Invalid World Camera pose");
+    WorldStageOutputFrame frame{stage.key,  output.camera, target_viewport, admits_input,
+                                projection, camera_world,  *matrices,       {},
+                                {}};
+    if (!visible)
+        return Result::success(std::move(frame));
+    frame.evaluated_nodes = evaluated.value();
+    std::map<StageOccurrenceId, bool> visibility;
+    std::vector<StageDrawItem> ordering;
+    for (std::size_t index = 0; index < stage.nodes.size(); ++index) {
+        const auto& node = stage.nodes[index];
+        const auto parent = node.parent ? visibility.find(*node.parent) : visibility.end();
+        if (node.parent && parent == visibility.end())
+            return fail<WorldStageOutputFrame>("spatial.invalid_parent",
+                                               "World parent must precede its child");
+        const bool node_visible = sampled_visibility(node, samples);
+        const bool shown = node_visible && (!node.parent || parent->second);
+        visibility.emplace(node.occurrence, shown);
+        if (!shown)
+            continue;
+        const auto& transform = evaluated.value()[index].transform;
+        const auto world = billboard_matrix(transform.world, transform.local.billboard,
+                                            camera_world, projection, transform.local.pivot);
+        if (!world)
+            return fail<WorldStageOutputFrame>("spatial.invalid_billboard",
+                                               "Invalid evaluated World billboard");
+        frame.evaluated_nodes[index].transform.world = *world;
+        const LayoutSurface* layout_surface = nullptr;
+        std::optional<Rect> panel;
+        for (const auto& attachment : node.attachments)
+            if (const auto* layout = std::get_if<LayoutSurface>(&attachment))
+                layout_surface = layout;
+        if (layout_surface)
+            for (const auto& attachment : node.attachments)
+                if (const auto* mesh = std::get_if<Mesh>(&attachment);
+                    mesh && mesh->primitive == MeshPrimitive::Plane)
+                    panel = Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y};
+        const auto append_draw = [&](std::size_t attachment_index, auto attachment,
+                                     WorldPrimitive shape, bool transparent, Vec3 center) {
+            const auto depth = -transform_point(matrices->view, transform_point(*world, center)).z;
+            const auto controller = samples.controllers.find(node.occurrence);
+            const bool controller_transparent = controller != samples.controllers.end() &&
+                                                controller->second.opacity &&
+                                                *controller->second.opacity < 1.0;
+            const bool blended = transparent || controller_transparent ||
+                                 transform.local.billboard != Billboard::None;
+            ordering.push_back({node.canvas, depth, blended, transform.local.billboard});
+            frame.draws.push_back(
+                {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
+        };
+        std::vector<WorldInputTarget> regions;
+        for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+            const auto& attachment = node.attachments[i];
+            if (const auto* visual = std::get_if<Visual>(&attachment)) {
+                if (visual->base_visible) {
+                    const auto& b = visual->bounds;
+                    append_draw(i, *visual, b, visual->transparent,
+                                {b.x + b.width / 2, b.y + b.height / 2, 0});
+                }
+            } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+                const auto& s = mesh->size;
+                const WorldPrimitive shape =
+                    mesh->primitive == MeshPrimitive::Plane
+                        ? WorldPrimitive{Rect{-s.x / 2, -s.y / 2, s.x, s.y}}
+                        : WorldPrimitive{InputBox{{-s.x / 2, -s.y / 2, -s.z / 2},
+                                                  {s.x / 2, s.y / 2, s.z / 2}}};
+                append_draw(i, *mesh, shape, mesh->transparent || panel.has_value(), {});
+                if (panel && std::holds_alternative<Rect>(shape))
+                    frame.draws.back().layout_surface = *layout_surface;
+            } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+                const auto scale = static_cast<float>(1.0 / text->pixels_per_meter);
+                const auto b = padded_text_bounds(*text, node.occurrence, samples);
+                const Rect shape{b.x * scale, -(b.y + b.height) * scale, b.width * scale,
+                                 b.height * scale};
+                if (!valid_rectangle(shape))
+                    return fail<WorldStageOutputFrame>("stage.text_bounds_invalid",
+                                                       "Invalid padded Stage Text bounds");
+                // Text sorts by node origin, independent of bounds or shader displacement.
+                append_draw(i, *text, shape, true, {});
+                frame.draws.back().text_culled = outside_world(shape, *world, *matrices);
+            } else if (const auto* region = std::get_if<InputRegion>(&attachment);
+                       region && admits_input && sampled_region_admission(node, *region, samples)) {
+                auto effective = *region;
+                effective.admits_input = true;
+                regions.push_back({node.occurrence, std::move(effective), *world, panel});
+            }
+        }
+        std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+            return region_order(a.region, b.region);
+        });
+        frame.regions.insert(frame.regions.end(), std::make_move_iterator(regions.begin()),
+                             std::make_move_iterator(regions.end()));
+    }
+    auto sorted = stage_draw_order(stage.space, ordering);
+    if (!sorted)
+        return Result::failure(std::move(sorted).error());
+    auto unsorted = std::move(frame.draws);
+    frame.draws.reserve(unsorted.size());
+    for (const auto index : sorted.value())
+        frame.draws.push_back(std::move(unsorted[index]));
+    return Result::success(std::move(frame));
+}
+
+StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
+{
+    return std::visit(
+        [](const auto& value) -> StageNodeAddress {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, EnvironmentMotionOperationTarget>) {
+                return {{}, {stage_semantic_node("environment", value.environment)}};
+            } else if constexpr (std::is_same_v<T, ActorLayerMotionOperationTarget>) {
+                return stage_actor_layer_address(value.actor, value.layer);
+            } else {
+                if (!value.occurrence)
+                    return {{},
+                            {stage_semantic_node("interactable-placement", value.interactable,
+                                                 value.placement.placement_id)}};
+                return std::visit(
+                    [](const auto& occurrence) -> StageNodeAddress {
+                        using O = std::decay_t<decltype(occurrence)>;
+                        if constexpr (std::is_same_v<O, RoomInteractableEntryId>)
+                            return {{}, {stage_semantic_node("interactable-entry", occurrence)}};
+                        else
+                            return {{},
+                                    {stage_semantic_node("interactable-dynamic",
+                                                         occurrence.interactable)}};
+                    },
+                    *value.occurrence);
+            }
+        },
+        target);
+}
+
+std::vector<StageNodeKey>
+stage_material_operation_nodes(const StageSnapshot& stages,
+                               const MaterialParameterOperationTarget& target)
+{
+    std::vector<StageNodeKey> result;
+    const bool wide = std::holds_alternative<MaterialWideMaterialOccurrence>(target.occurrence);
+    const bool definition =
+        std::holds_alternative<InteractableDefinitionMaterialOccurrence>(target.occurrence);
+    for (const auto& stage : stages.stages) {
+        if (std::ranges::none_of(stages.outputs, [&](const auto& output) {
+                const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+                return output.stage == stage.key && (!viewport || viewport->visible);
+            }))
+            continue;
+        for (const auto& node : stage.nodes) {
+            // Finite Material sampling currently addresses Sprite applications.
+            // Matching names on unrelated Materials are not eligible.
+            if (std::ranges::none_of(node.attachments, [&](const auto& attachment) {
+                    const auto* visual = std::get_if<Visual>(&attachment);
+                    return visual && visual->material &&
+                           visual->material->material == target.material;
+                }))
+                continue;
+            bool matches = wide;
+            if (const auto* concrete = std::get_if<StageNodeMaterialOccurrence>(&target.occurrence))
+                matches |= target.owner == stage.key.owner && concrete->slot == stage.key.slot &&
+                           concrete->address == node.key.address;
+            if (const auto found = stages.material_selectors.find(node.key);
+                found != stages.material_selectors.end())
+                matches |= std::ranges::any_of(found->second, [&](const auto& selector) {
+                    return selector.occurrence == target.occurrence &&
+                           (definition || selector.owner == target.owner);
+                });
+            if (matches)
+                result.push_back(node.key);
+        }
+    }
+    return result;
+}
+
+bool stage_has_visible_viewport(const MountedStage& stage)
+{
+    return std::ranges::any_of(stage.outputs, [](const auto& output) {
+        const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+        return viewport && viewport->visible;
+    });
+}
+
+Result<RetainedRoomCamera, Diagnostics>
+resolve_retained_room_camera(const StageSnapshot& source, const StageSnapshot& target,
+                             const std::optional<StageId>& selected)
+{
+    const MountedStage* retained = nullptr;
+    for (const auto& stage : target.stages) {
+        if (!std::holds_alternative<ContinuousStagePresentationOwner>(stage.key.owner) ||
+            (selected && stage.stage != *selected))
+            continue;
+        const auto before = std::ranges::find(source.stages, stage.key, &MountedStage::key);
+        if (before == source.stages.end() || before->stage != stage.stage ||
+            before->reset != stage.reset)
+            continue;
+        if (retained)
+            return fail<RetainedRoomCamera>(
+                "room_navigation.camera_stage_ambiguous",
+                "Select one retained continuous Stage for Camera navigation");
+        retained = &stage;
+    }
+    if (!retained)
+        return fail<RetainedRoomCamera>("room_navigation.camera_stage_not_retained",
+                                        "Camera navigation requires a retained continuous Stage");
+    const auto primary = [&](const StageSnapshot& snapshot) -> const StageOutputSnapshot* {
+        const auto output = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
+            const auto* viewport = std::get_if<ViewportOutput>(&item.target);
+            return item.stage == retained->key && viewport && viewport->visible;
+        });
+        return output == snapshot.outputs.end() ? nullptr : &*output;
+    };
+    const auto* before = primary(source);
+    const auto* after = primary(target);
+    const auto projection = [](const StageSnapshot& snapshot,
+                               const StageOutputSnapshot* output) -> const CameraProjection* {
+        if (!output)
+            return nullptr;
+        const auto stage = std::ranges::find(snapshot.stages, output->stage, &MountedStage::key);
+        if (stage == snapshot.stages.end())
+            return nullptr;
+        const auto camera =
+            std::ranges::find(stage->nodes, output->camera, &MountedStageNode::occurrence);
+        if (camera == stage->nodes.end())
+            return nullptr;
+        for (const auto& attachment : camera->attachments)
+            if (const auto* lens = std::get_if<Camera>(&attachment))
+                return &lens->projection;
+        return nullptr;
+    };
+    const auto* from = projection(source, before);
+    const auto* to = projection(target, after);
+    if (!from || !to || from->index() != to->index())
+        return fail<RetainedRoomCamera>(
+            "room_navigation.camera_projection_incompatible",
+            "Retained Camera navigation requires compatible primary projections");
+    return Result<RetainedRoomCamera, Diagnostics>::success(
+        {retained->key, before->camera, after->camera});
+}
+
+Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track)
+{
+    auto channels = motion_track_channels(track);
+    if (!channels)
+        return Result<void, Diagnostics>::failure(std::move(channels).error());
+    const auto valid_segment = [](const auto& self, const MotionSegment& segment) -> bool {
+        return std::visit(
+            [&](const auto& value) -> bool {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, MotionOscillate>)
+                    return value.space == MotionSpace::Local;
+                else if constexpr (std::is_same_v<T, MotionKeyframes>)
+                    return true;
+                else
+                    return std::ranges::all_of(
+                        value.children, [&](const auto& child) { return self(self, child); });
+            },
+            segment.body);
+    };
+    if (track.loop != MotionTrackLoop::Once || track.blend != MotionBlend::Replace ||
+        !track.markers.empty() || channels.value().empty() ||
+        !valid_segment(valid_segment, track.root) ||
+        !std::ranges::all_of(channels.value(), [](const auto& channel) {
+            return channel.target.empty() && (channel.property == MotionProperty::Position ||
+                                              channel.property == MotionProperty::Rotation ||
+                                              channel.property == MotionProperty::Scale ||
+                                              channel.property == MotionProperty::Pivot);
+        }))
+        return fail<void>("room_navigation.camera_track_invalid",
+                          "Camera Track must be a pure, finite replacement track of local self "
+                          "transforms without markers");
+    return Result<void, Diagnostics>::success();
+}
+
+Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& snapshot,
+                                                         const InteractableInstanceId& instance,
+                                                         Size reference)
+{
+    return canonical_interactable_visible(snapshot, instance, reference, {});
+}
+
+Result<bool, Diagnostics>
+canonical_interactable_visible(const StageSnapshot& snapshot,
+                               const InteractableInstanceId& instance, Size reference,
+                               const StageEvaluationSamples& logical_samples)
+{
+    if (!std::isfinite(reference.width) || !std::isfinite(reference.height) ||
+        reference.width <= 0 || reference.height <= 0)
+        return fail<bool>("spatial.invalid_reference", "Invalid canonical reference resolution");
+    const Rect viewport{0, 0, reference.width, reference.height};
+    for (const auto& stage : snapshot.stages) {
+        std::set<StageOccurrenceId> nodes;
+        for (const auto& node : stage.nodes) {
+            const auto binding = snapshot.semantic_bindings.find(node.key);
+            if (binding != snapshot.semantic_bindings.end())
+                if (const auto* interactable =
+                        std::get_if<StageInteractableBinding>(&binding->second);
+                    interactable && interactable->interactable == instance)
+                    nodes.insert(node.occurrence);
+            if (node.parent && nodes.contains(*node.parent))
+                nodes.insert(node.occurrence);
+        }
+        if (nodes.empty())
+            continue;
+        for (const auto& output : snapshot.outputs) {
+            const auto* target = std::get_if<ViewportOutput>(&output.target);
+            if (output.stage != stage.key || !target || !target->visible)
+                continue;
+            if (stage.space == StageSpace::Canvas2D) {
+                auto frame = evaluate_canvas_output(stage, output, viewport, snapshot.desired,
+                                                    logical_samples);
+                if (!frame)
+                    return Result<bool, Diagnostics>::failure(std::move(frame.error()));
+                for (const auto& draw : frame.value_if()->sprites)
+                    if (nodes.contains(draw.node) && draw.visual.base_visible &&
+                        !outside_canvas(draw.corners, frame.value_if()->viewport))
+                        return Result<bool, Diagnostics>::success(true);
+            } else {
+                auto frame = evaluate_world_output(stage, output, viewport, snapshot.desired,
+                                                   logical_samples);
+                if (!frame)
+                    return Result<bool, Diagnostics>::failure(std::move(frame.error()));
+                for (const auto& draw : frame.value_if()->draws) {
+                    if (!nodes.contains(draw.node))
+                        continue;
+                    const bool outside = std::visit(
+                        [&](const auto& bounds) {
+                            using T = std::decay_t<decltype(bounds)>;
+                            if constexpr (std::is_same_v<T, Rect>)
+                                return outside_world(bounds, draw.world,
+                                                     frame.value_if()->matrices);
+                            else
+                                return outside_world_box(bounds, draw.world,
+                                                         frame.value_if()->matrices);
+                        },
+                        draw.shape);
+                    if (!outside)
+                        return Result<bool, Diagnostics>::success(true);
+                }
+            }
+        }
+    }
+    return Result<bool, Diagnostics>::success(false);
+}
+
+bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node)
+{
+    const auto* current = &node;
+    while (current) {
+        if (!current->visible)
+            return false;
+        if (!current->parent)
+            return true;
+        const auto parent =
+            std::ranges::find(stage.nodes, *current->parent, &MountedStageNode::occurrence);
+        if (parent == stage.nodes.end())
+            return false;
+        current = &*parent;
+    }
+    return false;
+}
+
+const MountedStageNode* mounted_stage_node(const StageSnapshot& stages, const StageNodeKey& key)
+{
+    const auto stage = std::ranges::find(stages.stages, key.mount, &MountedStage::key);
+    if (stage == stages.stages.end())
+        return nullptr;
+    const auto node = std::ranges::find(stage->nodes, key, &MountedStageNode::key);
+    return node == stage->nodes.end() ? nullptr : &*node;
+}
+
+std::optional<MountedCompositionSignal>
+resolve_mounted_composition_signal(const StageSnapshot& snapshot, const StageNodeKey& source,
+                                   const CompositionSignalEmission& emission, bool source_is_mount)
+{
+    const auto* source_node = mounted_stage_node(snapshot, source);
+    if (!source_node)
+        return std::nullopt;
+    auto instance = source;
+    if (!source_is_mount) {
+        if (instance.address.composition_instances.empty())
+            return std::nullopt;
+        instance.address.terminal = std::move(instance.address.composition_instances.back());
+        instance.address.composition_instances.pop_back();
+    }
+    const auto* mount = mounted_stage_node(snapshot, instance);
+    if (!mount || !mount->composition)
+        return std::nullopt;
+    CompositionInputs payload;
+    for (const auto& [name, value] : emission.payload) {
+        if (const auto* literal = std::get_if<CompositionValue>(&value))
+            payload.emplace(name, *literal);
+        else {
+            const auto& reference = std::get<CompositionInputReference>(value);
+            const auto input = mount->composition_inputs.find(reference.input);
+            if (input == mount->composition_inputs.end())
+                return std::nullopt;
+            payload.emplace(name, input->second);
+        }
+    }
+    return MountedCompositionSignal{std::move(instance), mount->occurrence, *mount->composition,
+                                    emission.name, std::move(payload)};
+}
+
+std::optional<MountedCompositionSignal> resolve_stage_region_signal(const StageSnapshot& snapshot,
+                                                                    const SpatialHitResult& hit)
+{
+    for (const auto& stage : snapshot.stages) {
+        const auto node = std::ranges::find(stage.nodes, hit.node, &MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            continue;
+        if (node->transient || !stage_node_visible(stage, *node))
+            return std::nullopt;
+        for (const auto& attachment : node->attachments)
+            if (const auto* region = std::get_if<InputRegion>(&attachment);
+                region && region->id == hit.region && region->admits_input && region->signal)
+                return resolve_mounted_composition_signal(snapshot, node->key, *region->signal,
+                                                          false);
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+Result<void, Diagnostics>
+validate_mounted_composition_signal(const CompiledProject& project, const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal)
+{
+    return validate_mounted_composition_signal(StageControllerResourceView(&project), snapshot,
+                                               signal);
+}
+
+Result<void, Diagnostics>
+validate_mounted_composition_signal(const StageControllerResourceView& project,
+                                    const StageSnapshot& snapshot,
+                                    const MountedCompositionSignal& signal)
+{
+    const auto* node = mounted_stage_node(snapshot, signal.instance);
+    if (!node || node->occurrence != signal.occurrence || node->composition != signal.composition)
+        return fail<void>("composition.stale_signal",
+                          "Composition Signal belongs to a stale mount");
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return fail<void>("composition.invalid_signal", "No Composition definitions");
+    const auto composition = spatial->compositions.find(signal.composition);
+    if (composition == spatial->compositions.end())
+        return fail<void>("composition.invalid_signal", "Unknown Composition Signal owner");
+    CompositionSignalEmission emission{signal.signal, {}};
+    for (const auto& [name, value] : signal.payload)
+        emission.payload.emplace(name, value);
+    CompositionAssetKinds kinds;
+    for (const auto& asset : project.assets())
+        kinds.emplace(asset.id, asset.kind);
+    auto checked =
+        resolve_composition_signal(composition->second.contract, node->composition_inputs, emission,
+                                   "/compositionSignal", &kinds);
+    if (!checked)
+        return Result<void, Diagnostics>::failure(std::move(checked.error()));
+    std::vector<FeatureDependency> resources;
+    for (const auto& [name, value] : signal.payload) {
+        (void)name;
+        std::visit(
+            [&](const auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId> ||
+                              std::is_same_v<T, TextStyleId>)
+                    resources.emplace_back(item);
+            },
+            value);
+    }
+    if (!resources.empty()) {
+        if (!project.feature_contract())
+            return fail<void>("spatial.unadmitted_dependency", "Signal resource is not admitted");
+        auto demand = project.feature_contract()->runtime_demand(resources);
+        if (!demand)
+            return Result<void, Diagnostics>::failure(std::move(demand.error()));
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+bool matches_composition_signal(const MountedCompositionSignal& signal,
+                                const PresentationOwner& owner,
+                                const compiled::CompositionSignalSelector& selector,
+                                std::string_view name)
+{
+    if (signal.instance.mount.owner != owner || signal.signal != name)
+        return false;
+    if (const auto* target = std::get_if<compiled::CompositionSignalInstanceTarget>(&selector))
+        return signal.instance.mount.slot == target->slot &&
+               signal.instance.address == target->address;
+    return signal.composition == std::get<CompositionId>(selector);
+}
+
+std::optional<compiled::ResolvedHotspotTarget> room_composition_signal_target(
+    const CompiledProject& project, const MountedCompositionSignal& signal,
+    const CurrentRoomPresentationOwner& current, const compiled::RoomDefinition* configuration)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return std::nullopt;
+    const auto* mounts = room_configuration_mounts(*spatial, current.room, configuration);
+    if (!mounts)
+        return std::nullopt;
+    const auto mount = std::ranges::find_if(*mounts, [&](const auto& candidate) {
+        return normalize_configured_room_mount(*spatial, PresentationOwner{current}, candidate) ==
+               signal.instance.mount;
+    });
+    if (mount == mounts->end())
+        return std::nullopt;
+    const auto binding = std::ranges::find_if(mount->signal_bindings, [&](const auto& value) {
+        return value.instance == signal.instance.address && value.signal == signal.signal;
+    });
+    if (binding == mount->signal_bindings.end())
+        return std::nullopt;
+    if (const auto* feature = std::get_if<FeatureId>(&binding->target))
+        return compiled::InteractionSubject{
+            compiled::FeatureInteractionSubject{RoomFeatureRef{current.room, *feature}}};
+    return compiled::RoomExitRef{current.room, std::get<RoomExitId>(binding->target)};
+}
+
+StageSemanticCounts stage_semantic_counts(const StageSnapshot* stages)
+{
+    StageSemanticCounts counts;
+    if (!stages)
+        return counts;
+    for (const auto& stage : stages->stages) {
+        if (!stage_has_visible_viewport(stage))
+            continue;
+        for (const auto& node : stage.nodes) {
+            const auto binding = stages->semantic_bindings.find(node.key);
+            if (binding == stages->semantic_bindings.end())
+                continue;
+            std::visit(
+                [&](const auto& value) {
+                    using T = std::decay_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, StageCharacterBinding>)
+                        ++counts.characters;
+                    else if constexpr (std::is_same_v<T, StageInteractableBinding>)
+                        ++counts.interactables;
+                    else if constexpr (std::is_same_v<T, StagePropBinding>)
+                        ++counts.props;
+                    else
+                        ++counts.environments;
+                },
+                binding->second);
+        }
+    }
+    return counts;
+}
+
+namespace {
+template<class Snapshot>
+auto mounted_motion_visual_impl(Snapshot& snapshot, const MotionOperationTarget& target)
+    -> std::conditional_t<std::is_const_v<Snapshot>, const compiled::AnimationVisual*,
+                          compiled::AnimationVisual*>
+{
+    using Result = std::conditional_t<std::is_const_v<Snapshot>, const compiled::AnimationVisual*,
+                                      compiled::AnimationVisual*>;
+    const auto address = stage_motion_address(target);
+    Result result = nullptr;
+    bool resolved = false;
+    for (auto& stage : snapshot.stages) {
+        if (!std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+                const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+                return output.stage == stage.key && viewport && viewport->visible;
+            }))
+            continue;
+        StageNodeKey key{stage.key, address};
+        if (const auto alias = snapshot.operation_aliases.find(key);
+            alias != snapshot.operation_aliases.end())
+            key = alias->second;
+        const auto node = std::ranges::find(stage.nodes, key, &MountedStageNode::key);
+        if (node == stage.nodes.end())
+            continue;
+        if (resolved)
+            return nullptr;
+        resolved = true;
+        // As with evaluated output geometry, hidden ancestors suppress the
+        // occurrence even if the target's own visibility flag is true.
+        auto ancestor = node;
+        for (;;) {
+            if (!ancestor->visible)
+                return nullptr;
+            if (!ancestor->parent)
+                break;
+            ancestor =
+                std::ranges::find(stage.nodes, *ancestor->parent, &MountedStageNode::occurrence);
+            if (ancestor == stage.nodes.end())
+                return nullptr;
+        }
+        for (auto& attachment : node->attachments) {
+            auto* visual = std::get_if<Visual>(&attachment);
+            if (!visual || !visual->source)
+                continue;
+            auto* animation = std::get_if<compiled::AnimationVisual>(&*visual->source);
+            if (!animation)
+                continue;
+            if (result)
+                return nullptr;
+            result = animation;
+        }
+    }
+    return result;
+}
+} // namespace
+
+const compiled::AnimationVisual* mounted_motion_visual(const StageSnapshot& stages,
+                                                       const MotionOperationTarget& target)
+{
+    return mounted_motion_visual_impl(stages, target);
+}
+
+compiled::AnimationVisual* mounted_motion_visual(StageSnapshot& stages,
+                                                 const MotionOperationTarget& target)
+{
+    return mounted_motion_visual_impl(stages, target);
+}
+
+} // namespace noveltea::core

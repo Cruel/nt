@@ -7,8 +7,10 @@ import json
 from copy import deepcopy
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 binary, source = map(lambda p: Path(p).resolve(), sys.argv[1:3])
 reference = source / "editor/scripts/native-runtime-artifact-parity-reference.mjs"
@@ -59,10 +61,199 @@ def assert_artifact_matches(name, reference_result, native_result):
                                  f"native={str(right)[:250]!r}")
 
 
+def check_input_region_export():
+    native = invoke([str(binary), str(source / "tests/projects/spatial-reference-a"),
+                     "--emit-native-prepared"])
+    assert native["status"] == "prepared", native.get("diagnostics", [])[:5]
+    # Isolate the Feature Contract Graph from the ordinary authoring reference
+    # inventory: none of these new assets appears in that inventory.
+    project = deepcopy(native["project"])
+    for asset_id in ("region-export-mask", "region-export-interactable-mask", "profile-export-gallery",
+                     "region-export-unused"):
+        record = deepcopy(project["assets"]["white"])
+        record["id"] = asset_id
+        record["label"] = asset_id
+        record["data"]["aliases"] = []
+        record["data"]["sampling"] = "nearest"
+        record["data"]["source"]["path"] = f"assets/images/{asset_id}.png"
+        project["assets"][asset_id] = record
+    def asset_ref(id):
+        return {"$ref": {"collection": "assets", "id": id}}
+
+    project["unlocks"] = {"gallery": {"kind": "cg", "asset": asset_ref("profile-export-gallery")}}
+    node = project["compositions"]["layers"]["data"]["nodes"][0]
+    node["inputRegions"] = [{
+        "id": "export-region", "shape": "bounds", "alphaMask": asset_ref("region-export-mask"),
+        "maskMode": "indexed", "maskIndex": 2, "hitTolerance": 4,
+        "highlight": {"kind": "default"},
+    }]
+    project.setdefault("interactables", {})["export-interactable"] = {
+        "id": "export-interactable", "label": "Export Interactable",
+        "archetype": None, "archetypeOverrides": {}, "traits": [], "defaultProperties": [],
+        "data": {
+            "displayName": "Export Interactable", "stackable": False, "stackLimit": None,
+            "features": [], "inventories": [],
+            "presentation": {
+                "visual": {"kind": "image", "image": asset_ref("white")},
+                "materialApplication": None, "inputRegions": [],
+                "inputRegions": [{
+                    "id": "export-region", "label": "Export region",
+                    "condition": {"kind": "always"}, "inputOrder": 0,
+                    "target": {"kind": "owner"}, "highlight": {"kind": "default"},
+                    "shape": {"kind": "rect", "bounds": {"x": 0, "y": 0, "width": 1, "height": 1}},
+                    "alphaMask": asset_ref("region-export-interactable-mask"),
+                    "maskMode": "indexed", "maskIndex": 2, "hitTolerance": 4,
+                }],
+            },
+        },
+    }
+    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(project))
+    assert "definitions" in compiled, compiled.get("diagnostics")
+    prepared = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
+        "project": project, "compiledProject": compiled,
+        "referencedAssetIds": native["referencedAssetIds"],
+        "materialEffectiveInputs": native["materialEffectiveInputs"],
+        "profile": {**native["artifact"]["profile"], "excludeUnusedAssets": True},
+    }))
+    assert prepared["status"] == "prepared", prepared.get("diagnostics", [])[:5]
+    artifact = prepared["artifact"]
+    retained = {asset["id"] for asset in artifact["compiledProject"]["resources"]["assets"]}
+    payload = {entry["assetId"] for entry in artifact["fileEntries"]}
+    for ids in (retained, payload):
+        assert "region-export-mask" in ids, "Input Region mask was pruned"
+        assert "region-export-interactable-mask" in ids, "Reusable Interactable mask was pruned"
+        assert "profile-export-gallery" in ids, "Unlock-only gallery Asset was pruned"
+        assert "region-export-unused" not in ids, "Unreferenced control was retained"
+    verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
+    assert verified["verified"], verified.get("diagnostics", [])[:8]
+
+
+def check_voice_locale_export(native):
+    """Voice-only variants survive filtering without inventing Source mappings."""
+    project = deepcopy(native["project"])
+    localization = project["localization"]
+    localization["audioLocales"] = ["ko"]
+    localization["assets"].setdefault("fr", {})
+    localization["assets"]["ko"] = {}
+
+    def variant(base, locale):
+        variant_id = f"{base}-{locale}-761"
+        record = deepcopy(project["assets"][base])
+        record["id"] = variant_id
+        record["label"] = variant_id
+        record["data"]["aliases"] = []
+        record["data"]["source"]["path"] = f"assets/audio/{variant_id}.mp3"
+        project["assets"][variant_id] = record
+        localization["assets"][locale][base] = {
+            "asset": {"$ref": {"collection": "assets", "id": variant_id}},
+            "origin": "human", "review": "reviewed",
+            "sourceFingerprint": "fnv1a:" + "0" * 32,
+        }
+        return variant_id
+
+    voice = "pilot-voice-audio"
+    cue = "pilot-cue-audio"
+    music = "music-loop"
+    voice_fr = variant(voice, "fr")
+    cue_fr = variant(cue, "fr")
+    music_fr = variant(music, "fr")
+    voice_ko = variant(voice, "ko")
+    localization["assets"]["ko"][cue] = {"useSource": True}
+    # music has no ko realization and therefore must remain absent.
+    profile = {**native["artifact"]["profile"],
+               "localization": {"locales": ["fr"], "defaultLocale": "fr",
+                                "quality": "development"}}
+    referenced = sorted(set(native["referencedAssetIds"]) | {voice, cue, music})
+    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(project))
+    assert compiled["localization"]["audioLocales"] == ["ko"]
+    artifact = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
+        "project": project, "compiledProject": compiled,
+        "referencedAssetIds": referenced,
+        "materialEffectiveInputs": native["materialEffectiveInputs"],
+        "profile": profile,
+    }))
+    assert artifact["status"] == "prepared", artifact.get("diagnostics", [])[:6]
+    expected = invoke(["node", str(reference)], json.dumps({
+        "project": project, "referencedAssetIds": referenced,
+        "materialEffectiveInputs": native["materialEffectiveInputs"],
+        "profile": profile, "nativeArtifact": artifact["artifact"],
+    }), source / "editor")
+    assert_artifact_matches("voice-only locale", expected, artifact)
+    wire = artifact["artifact"]["compiledProject"]
+    assert wire["localization"]["audioLocales"] == ["ko"]
+    assert [locale["locale"] for locale in wire["localization"]["locales"]] == ["fr"]
+    assets = {item["id"]: item for item in wire["resources"]["assets"]}
+    for base, localized in (
+        (voice, {"fr": voice_fr, "ko": voice_ko}),
+        (cue, {"fr": cue_fr, "ko": None}),
+        (music, {"fr": music_fr}),
+    ):
+        actual = {mapping["locale"]: mapping for mapping in assets[base]["localized"]}
+        assert set(actual) == set(localized), actual
+        for locale, target in localized.items():
+            assert actual[locale]["state"] == ("source" if target is None else "variant")
+            if target is not None:
+                assert actual[locale]["asset"]["id"] == target
+                assert target in assets
+    verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["artifact"]["gameplayJson"])
+    assert verified["verified"], verified.get("diagnostics", [])[:8]
+
+
+def check_voice_locale_source_admission():
+    with tempfile.TemporaryDirectory(prefix="nt-761-voice-locale-") as temp:
+        fixture = Path(temp) / "project"
+        shutil.copytree(source / "tests/projects/feature-lab", fixture)
+        policy = fixture / "i18n/project.yaml"
+        original_policy = policy.read_text()
+        policy.write_text(original_policy + "\naudioLocales: [ko]\n")
+        mapping = fixture / "i18n/assets/ko.yaml"
+        mapping.write_text(
+            "pilot-voice-audio:\n"
+            "  asset: {$ref: {collection: assets, id: pilot-cue-audio}}\n"
+            "  origin: human\n"
+            "  review: reviewed\n"
+            "  sourceFingerprint: fnv1a:00000000000000000000000000000000\n"
+        )
+        def prepare():
+            return invoke([str(binary), str(fixture), "--emit-native-prepared"])
+
+        valid = prepare()
+        assert valid["status"] == "prepared", valid.get("diagnostics", [])[:6]
+        assert valid["project"]["localization"]["audioLocales"] == ["ko"]
+        assert valid["artifact"]["compiledProject"]["localization"]["audioLocales"] == ["ko"]
+        assert all(locale["locale"] != "ko"
+                   for locale in valid["artifact"]["compiledProject"]["localization"]["locales"])
+        original_mapping = mapping.read_text()
+        mapping.write_text(original_mapping.replace("pilot-cue-audio", "ui-pattern"))
+        wrong_kind = prepare()
+        assert wrong_kind["status"] == "blocked", wrong_kind.get("diagnostics", [])[:6]
+        assert any(d["path"].startswith("/localization/assets/ko/pilot-voice-audio")
+                   for d in wrong_kind["diagnostics"]), wrong_kind["diagnostics"][:6]
+        mapping.unlink()
+        missing = prepare()
+        assert missing["status"] == "blocked", missing.get("diagnostics", [])[:6]
+        assert any(d["path"].startswith("/localization/audioLocales")
+                   for d in missing["diagnostics"]), missing["diagnostics"][:6]
+
+
 def main():
+    if "--voice-locales-only" in sys.argv[3:]:
+        native = invoke([str(binary), str(source / "tests/projects/feature-lab"),
+                         "--emit-native-prepared"])
+        assert native["status"] == "prepared", native.get("diagnostics", [])[:5]
+        check_voice_locale_export(native)
+        check_voice_locale_source_admission()
+        print("Voice-only locale export and native/TypeScript parity passed")
+        return
+    check_input_region_export()
+    if "--input-region-only" in sys.argv[3:]:
+        print("Input Region package mask inclusion and unused-asset pruning passed")
+        return
     for name, fixture in (("feature-lab", source / "tests/projects/feature-lab"),):
         native = invoke([str(binary), str(fixture), "--emit-native-prepared"])
         assert native["status"] == "prepared", (name, native.get("diagnostics", [])[:5])
+        check_voice_locale_export(native)
+        check_voice_locale_source_admission()
         compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(native["project"]))
         assert "localization" in compiled, "Native compiled input is invalid"
         expected = invoke(["node", str(reference)], json.dumps({
@@ -77,6 +268,11 @@ def main():
         assert_artifact_matches(name, expected, native)
         assert native["artifact"]["gameplayJson"] == json.dumps(
             native["artifact"]["compiledProject"], separators=(",", ":"), ensure_ascii=False)
+        # Custom shaders have not been reflected at this logical seam. Their
+        # admitted ActiveText declarations must survive into gameplay wire.
+        material = next(item for item in native["artifact"]["compiledProject"]["resources"]
+                        ["materialInterfaces"] if item["id"] == "lab-text")
+        assert {parameter["name"] for parameter in material["parameters"]} >= {"u_amount", "u_tint"}, material
         physical = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
             "project": native["project"], "compiledProject": compiled,
             "referencedAssetIds": native["referencedAssetIds"],
@@ -90,7 +286,7 @@ def main():
         assert physical["artifact"]["sourceFingerprint"] == native["artifact"]["sourceFingerprint"]
         decoded = invoke([str(binary), "--verify-compiled-stdin"],
                          native["artifact"]["gameplayJson"])
-        assert decoded["verified"], "Prepared gameplay JSON fails native runtime codec"
+        assert decoded["verified"], decoded.get("diagnostics", [])
         exercised = invoke([str(binary), "--exercise-compiled-stdin"],
                            native["artifact"]["gameplayJson"])
         assert exercised["dialogueExecuted"] and exercised["interactionExecuted"], (

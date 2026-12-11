@@ -17,10 +17,8 @@ data:
     cursor:
       kind: system
       cursor: crosshair
-    hotspots:
-      kind: visual-alpha
-      hotspot:
-        id: button
+    inputRegions:
+      - id: button
         label: Wall Button
         condition: always
         inputOrder: 0
@@ -28,6 +26,10 @@ data:
           kind: default
         target:
           kind: owner
+        shape:
+          kind: rect
+          bounds: {x: 0, "y": 0, width: 1, height: 1}
+        sampleVisualAlpha: true
   features:
     - id: badge
       label: Shared badge

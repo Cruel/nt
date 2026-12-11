@@ -21,6 +21,8 @@
 
 namespace noveltea::runtime {
 
+class RuntimeProfileProgression;
+
 class RuntimeCommandGatewayServices {
 public:
     virtual ~RuntimeCommandGatewayServices() = default;
@@ -35,6 +37,7 @@ public:
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
+    [[nodiscard]] virtual const core::StageSnapshot& controller_stage_snapshot() const noexcept = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     set_gameplay_cursor(std::string name) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
@@ -42,6 +45,8 @@ public:
                               std::optional<std::uint32_t> hotspot_y) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics> clear_gameplay_cursor() = 0;
     virtual void queue_input(core::RuntimeInputMessage input) = 0;
+    [[nodiscard]] virtual core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const = 0;
 };
 
 class RuntimeCommandGateway final : public RuntimeQueryProvider,
@@ -56,6 +61,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
 
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
+    void bind_profile(RuntimeProfileProgression& profile) noexcept { m_profile = &profile; }
+    void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }
     void invalidate() noexcept { m_active = false; }
     [[nodiscard]] bool active(CapabilityGeneration generation) const noexcept override
     {
@@ -64,10 +71,54 @@ public:
     [[nodiscard]] CapabilityGeneration generation() const noexcept { return m_generation; }
     [[nodiscard]] RuntimeSourceContext current_source_context() const { return source_context(); }
 
+    // Internal native command seam; deliberately not exposed as a Lua capability.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    request_stage_node_transform(core::StageOccurrenceId occurrence, core::StageNodeKey key,
+                                 core::TransformOverride transform);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_property(const core::ControllerPropertyCommand& command,
+                                 std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_state_command(const core::ControllerStateCommand& command,
+                                      std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_stage_mount(core::StageOccurrenceId owner,
+                                    const core::StageId& stage) const;
+    [[nodiscard]] core::Result<core::ControllerWorldCommand, core::Diagnostics>
+    prepare_controller_world_command(std::span<const core::ControllerCommand> prior,
+                                     core::ControllerWorldOperation operation) const;
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_state_command(const core::CompiledProject& project, core::SessionState& state,
+                                   const core::ControllerStateCommand& command,
+                                   const DropMoveSource& drop_source = {});
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_transition(const core::ControllerTransition& transition,
+                                   std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_audio(const core::ControllerAudioCommand& command) const;
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    validate_controller_audio(const core::CompiledProject& project,
+                              const core::ControllerAudioCommand& command);
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_transition(const core::CompiledProject& project, core::SessionState& state,
+                                const core::ControllerTransition& transition);
+
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const override;
     [[nodiscard]] core::Result<core::RuntimeValue, core::Diagnostics>
     global_property(const core::PropertyId& id) const override;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    profile_unlocked(const core::UnlockId& id) const override;
+    [[nodiscard]] core::Result<core::PersistableValue, core::Diagnostics>
+    profile_property(const core::ProfilePropertyId& id) const override;
+    [[nodiscard]] core::Result<core::LayoutStateShape, core::Diagnostics>
+    profile_property_shape(const core::ProfilePropertyId& id) const override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    unlock_profile_entry(const core::UnlockId& id);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_profile_property(const core::ProfilePropertyId& id, core::PersistableValue value);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    clear_profile_property(const core::ProfilePropertyId& id);
     [[nodiscard]] core::Result<core::PropertyLookupResult, core::Diagnostics>
     global_property_lookup(const core::PropertyId& id) const override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -137,9 +188,16 @@ public:
     character_location(const core::CharacterId& character) const override;
     [[nodiscard]] core::Result<core::CharacterWorldState, core::Diagnostics>
     character_world_state(const core::CharacterId& character) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> request_interactable_location(
+        core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
+        bool require_drop = false, std::optional<core::DropSelection> drop = std::nullopt);
+    [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    request_interactable_location(core::InteractableInstanceId interactable,
-                                  core::compiled::InteractableLocation target);
+    move_interactable_offscreen(const core::InteractableInstanceId& interactable,
+                                const core::RoomId& room, const core::StageMountSlotId& mount,
+                                const core::StageNodePath& node,
+                                RuntimePublicationRevision revision);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_state(core::InteractableInstanceId interactable,
                                std::optional<core::compiled::InteractableLocation> location,
@@ -219,10 +277,11 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_material_parameter(core::DesiredMaterialParameter value);
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    remove_material_parameter(core::MaterialOccurrence occurrence, core::PresentationOwner owner,
-                              core::MaterialId material, std::string parameter);
+    remove_material_parameter(core::MaterialParameterTarget occurrence,
+                              core::PresentationOwner owner, core::MaterialId material,
+                              std::string parameter);
     [[nodiscard]] core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-    material_parameter(const core::MaterialOccurrence& occurrence,
+    material_parameter(const core::MaterialParameterTarget& occurrence,
                        const core::PresentationOwner& owner, const core::MaterialId& material,
                        std::string_view parameter) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -243,9 +302,23 @@ public:
     [[nodiscard]] core::Result<std::optional<core::DesiredAudioInstance>, core::Diagnostics>
     desired_audio(const core::DesiredAudioInstanceId& instance,
                   const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_desired_audio_filter(core::DesiredAudioFilter value, std::uint32_t fade_ms);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_desired_audio_filter(core::PresentationOwner owner, core::AudioFilterTarget target,
+                                std::optional<core::AudioFilterKind> kind, std::uint32_t fade_ms);
+    [[nodiscard]] core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+    audio_filter_state(const core::PresentationOwner& owner, const core::AudioFilterTarget& target,
+                       std::optional<core::AudioFilterKind> kind, bool effective) const;
     [[nodiscard]] core::Result<core::PresentationOwner, core::Diagnostics>
     presentation_owner(RuntimePresentationOwnerScope scope,
                        std::optional<core::RoomId> room = std::nullopt) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_mounted_stage(core::DesiredMountedStage value);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_mounted_stage(core::StageMountKey key);
+    [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+    mounted_stage(const core::StageMountKey& key) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_mounted_layout(core::DesiredMountedLayout value,
                           std::optional<LayoutFadeRequest> entrance = std::nullopt);
@@ -308,6 +381,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> autosave();
 
     void request_autosave_safe_point();
+    void request_rollback_barrier() noexcept
+    {
+        m_mutations.record(MutationImpact::RollbackBarrier);
+    }
 
     [[nodiscard]] DeferredRuntimeCommandQueue& command_queue() noexcept { return m_commands; }
     [[nodiscard]] const DeferredRuntimeCommandQueue& command_queue() const noexcept
@@ -325,6 +402,8 @@ public:
     void clear_transient_state() noexcept;
 
 private:
+    [[nodiscard]] core::Result<core::SessionState, core::Diagnostics>
+    controller_candidate(std::span<const core::ControllerCommand> prior) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     require_services(std::string operation) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -345,6 +424,8 @@ private:
     MutationImpactJournal m_mutations;
     CapabilityGeneration m_generation;
     bool m_active = true;
+    RuntimeProfileProgression* m_profile = nullptr;
+    bool m_controller_precommit = false;
 };
 
 } // namespace noveltea::runtime

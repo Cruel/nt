@@ -17,17 +17,18 @@ Do not edit the NovelTea-managed block in the root `AGENTS.md`.
 
 1. Read the relevant page under `.noveltea/agent/concepts/` to understand identity, ownership, and
    how the domain composes.
+   For Stage, Room visuals, camera, spatial interaction or motion, read `concepts/spatial-presentation.md`.
 2. Read the matching generated page under `.noveltea/agent/reference/` for the exact current shape,
    defaults, variants, constraints, semantic notes, lifecycle notes, and checked examples.
-3. Inspect nearby initialized project records. When a new top-level record is needed, prefer
-   `noveltea entity create` to obtain a current canonical starting shape rather than inventing one.
+3. Inspect nearby project records for existing intent and IDs; use the installed schema for the
+   current shape. For new records, prefer `noveltea entity create`.
 4. Use `.noveltea/agent/schemas/` only when an exhaustive machine-oriented JSON Schema view is useful.
 5. Make the complete coherent project edit, optionally run `noveltea fmt`, then run the read-only
    `noveltea validate` semantic check and relevant authored Tests.
 
-Do not guess behavior from field names or JSON shape when the generated reference contains semantic
-or lifecycle notes. Do not treat old examples from memory as more authoritative than the installed
-reference.
+Use documented semantics over assumptions from field names or old examples. For uncertain behavior,
+make a reversible edit and verify it with validation, rendering or Tests; see
+`workflows/AUTHORING.md` for recovery and diagnostic ordering.
 
 ## Source map
 
@@ -37,6 +38,8 @@ reference.
   `.noveltea/agent/workflows/AUTHORING.md`.
 - Layout/RmlUi/Lua/shader authoring surfaces that are not Project-schema concepts:
   `.noveltea/agent/technical/`.
+- ActiveText markup (including font/style/Material spans, pacing and static-text restrictions):
+  `.noveltea/agent/technical/ACTIVE_TEXT.md`.
 - Exact built-in system Layout roles, baseline cascade, and source paths:
   `.noveltea/agent/system-layouts/manifest.json` and `.noveltea/agent/system-layouts/ui/`.
 - Raw workspace-v1 JSON Schemas: `.noveltea/agent/schemas/`.
@@ -60,11 +63,31 @@ materialize localization tracking.
 Structural and behavioral validation is the agent's responsibility. Visual judgment such as whether
 a sprite or hotspot is positioned attractively or precisely remains a user decision.
 
+For static Stage visual evidence on Linux, use `noveltea render status --json` to
+probe the renderer, then `noveltea render stage <id> --output /tmp/stage.png --json`.
+Select an authored camera with `--camera <node-path>`, sample motion with `--time-ms`,
+and fit the output with `--width` / `--height`. The image uses saved source and
+restricted initialization only; it does not simulate gameplay or validate unrelated
+records. Read the published PNG only on success. Use `--backend software` for a
+displayless CPU-only environment. Use `render composition <id>` for a detached
+Composition (`--space canvas-2d|world-3d`, optional `--inputs <file.json>`) and
+`render animation <id>` for an Animation on its authored canvas (optional
+`--motion <id>`). Both require `--output <path.png>` and share the common render
+options. Use `render layout <id>` for a standalone document or fragment host
+with authored defaults and restricted initialization. Use `render room <id>`
+for the initial declared Room presentation, including its authored Stage stack
+and pure resolve hooks, without gameplay entry or lifecycle
+execution. Use `render text-style <id>` with optional `--sample <text>`
+to capture the authored Text Style using static ActiveText markup. Composition
+Text Style input values in `--inputs` are objects of the form
+`{"kind":"text-style","id":"style-id"}` and must belong to the declared
+`allowedStyles` domain. String content inputs are always literal text.
+
 When the editor is open, continue editing tracked Project source normally unless an unsaved working
 source is explicitly identified in the publication manifest. This also works after the editor closes:
 its native checkpoint and working files remain on disk. Working-file edits are proposals to the
 editor, not saved Project content; let normal conflict reconciliation import them.
-Run `noveltea --project . validate --working --json` to validate the composed working sources
+Run `noveltea validate --working --json` to validate the composed working sources
 read-only, including references to unchanged saved files. Failures can indicate malformed input,
 incomplete publication, stale source evidence or pending editor values. Ordinary `noveltea validate`
 checks saved source only; it is not proof that a working-file repair is valid. Neither mode Saves.

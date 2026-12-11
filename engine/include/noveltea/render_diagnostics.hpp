@@ -10,6 +10,7 @@ struct RendererDeviceDiagnostics {
     std::string vendor;
     std::string device;
     std::string acceleration = "unknown";
+    std::string version;
 };
 
 struct VideoHardwareDiagnostics {

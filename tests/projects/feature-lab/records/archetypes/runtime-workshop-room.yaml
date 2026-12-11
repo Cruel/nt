@@ -3,5 +3,11 @@ label: Runtime Workshop Room Archetype
 data:
   instanceKind: room
   overrides:
-    /data/background/color: "#182430"
+    /data/stages:
+      - inline:
+          id: default
+          space: canvas-2d
+          nodes: []
+          background:
+            visualColor: "#182430"
     /data/displayName: Runtime annex template

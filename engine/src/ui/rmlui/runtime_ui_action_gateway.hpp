@@ -33,6 +33,9 @@ public:
     void set_lua_state(lua_State* state) noexcept;
     void bind_input_sink(RuntimeUiInputSink* sink) noexcept;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
+    void bind_continue_handler(std::function<std::optional<bool>()> handler);
+    void bind_vn_control_handler(std::function<bool(std::string_view)> handler);
+    void bind_static_initialization_failure(std::function<void(std::string)> failure);
 
     void set_startup_context(core::PersistableValue context) noexcept;
     [[nodiscard]] bool apply(const RuntimeUiGameplayValues& values);
@@ -56,6 +59,7 @@ public:
     [[nodiscard]] bool action_restart(core::PersistableValue startup_context,
                                       bool show_title = false);
     [[nodiscard]] bool action_continue();
+    [[nodiscard]] bool action_vn_control(std::string_view action);
     [[nodiscard]] bool action_choose(std::string kind, std::string id);
     [[nodiscard]] bool action_navigate_room(std::string id);
     [[nodiscard]] bool action_toggle_subject(std::string kind, std::string id);
@@ -90,6 +94,10 @@ public:
     [[nodiscard]] CommandBuilderDraftSnapshot command_builder_draft() const;
     [[nodiscard]] bool action_save_slot(std::uint64_t number);
     [[nodiscard]] bool action_load_slot(std::string kind, std::uint64_t number);
+    [[nodiscard]] bool action_rollback(bool forward = false);
+    [[nodiscard]] bool action_text_log_jump(std::string occurrence);
+    [[nodiscard]] bool action_quicksave();
+    [[nodiscard]] bool action_quickload();
 
     void begin_event_capture() noexcept;
     [[nodiscard]] RuntimeUiEventResult finish_event_capture() noexcept;
@@ -122,6 +130,9 @@ private:
     lua_State* m_lua_state = nullptr;
     RuntimeUiInputSink* m_input_sink = nullptr;
     std::function<bool()> m_layout_gameplay_admission;
+    std::function<std::optional<bool>()> m_continue_handler;
+    std::function<bool(std::string_view)> m_vn_control_handler;
+    std::function<void(std::string)> m_static_initialization_failure;
     std::optional<RuntimeUiGameplayValues> m_values;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
     std::optional<CommandBuilderDraft> m_command_builder_draft;

@@ -11,21 +11,36 @@ import {
 } from '../../shared/project-schema/authoring-material-presets';
 
 describe('Material contract registry projection', () => {
-  it('defines the five current roles and six stable V1 preset identities', () => {
+  it('defines the six current roles and twenty stable V1 preset identities', () => {
     expect(materialContractRoleIds).toEqual([
       'engine-2d',
       'active-text',
       'rmlui-decorator',
       'postprocess',
       'hotspot-overlay',
+      'transition',
     ]);
     expect(materialContractPresetIds).toEqual([
       'engine-2d',
       'active-text',
+      'typewriter-fade',
+      'fade-across',
+      'wave',
+      'shake',
+      'tremble',
+      'nod',
+      'pop',
+      'glow-pulse',
+      'glitch',
+      'dissolve',
       'rmlui-decorator',
       'postprocess-tint',
       'hotspot-overlay-alpha',
       'hotspot-overlay-custom',
+      'transition-dissolve',
+      'transition-rule-mask',
+      'transition-wipe',
+      'transition-iris',
     ]);
     expect(materialPresetIdValues).toEqual(materialContractPresetIds);
 

@@ -9,6 +9,9 @@ export const authoringCollectionKeys = [
   'archetypes',
   'characters',
   'rooms',
+  'stages',
+  'compositions',
+  'motion-tracks',
   'interactables',
   'verbs',
   'interactions',
@@ -34,6 +37,9 @@ export interface AuthoringCollectionMetadata {
     | 'archetype'
     | 'character'
     | 'room'
+    | 'stage'
+    | 'composition'
+    | 'motion-track'
     | 'interactable'
     | 'verb'
     | 'interaction'
@@ -81,6 +87,19 @@ export const authoringCollectionMetadata: Record<
     nodeType: 'character',
   },
   rooms: { key: 'rooms', label: 'Rooms', singularLabel: 'Room', nodeType: 'room' },
+  stages: { key: 'stages', label: 'Stages', singularLabel: 'Stage', nodeType: 'stage' },
+  compositions: {
+    key: 'compositions',
+    label: 'Compositions',
+    singularLabel: 'Composition',
+    nodeType: 'composition',
+  },
+  'motion-tracks': {
+    key: 'motion-tracks',
+    label: 'Motion Tracks',
+    singularLabel: 'Motion Track',
+    nodeType: 'motion-track',
+  },
   interactables: {
     key: 'interactables',
     label: 'Interactables',

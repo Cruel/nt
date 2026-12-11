@@ -107,6 +107,16 @@ restore resumes the rejection program instead of re-evaluating the failed guard.
 
 ## Saves
 
+Slot Load and structured candidate restoration share the
+`RuntimeSession::restore_candidate` hydration path. The public graphics-free
+`RuntimeSession::restore_structured` entrypoint accepts a native `SaveState`, so
+callers do not need to create a temporary save slot or decode a serialized
+checkpoint to restore one. Both entrypoints restore through `FlowExecutor` and
+run On Game Ready with the supplied candidate Project Lua VM. The caller owns
+that fresh VM and candidate presentation ports until admission; profile context
+is supplied independently of the saved gameplay state. Encoded bytes are
+retained for the existing disk-save baseline, not written during hydration.
+
 `SaveState` is a typed native snapshot. Its codec is an explicit serialization boundary and
 validates Project identity plus the compiler-produced Save Contract, strong IDs, runtime values,
 flow state, blockers, feature state, and safe-point rules. Normal load is strict and atomic: a missing
@@ -152,6 +162,63 @@ completed operation or replaying an acknowledged one-shot.
 `TypedSaveSlotStore` persists encoded save bytes without owning a JSON DOM. The memory
 implementation supports preview/tests; the filesystem implementation supports players and keeps
 slots below its configured root.
+
+The runtime checkpoint service also owns a separate in-memory rollback timeline.
+It retains structured `SaveState` snapshots, not encoded save strings or thumbnails.
+A cursor partitions the retained entries into backward and forward history; selecting
+a target clamps the requested distance to the available depth. Candidate hydration
+forks the timeline without changing the source session, so rejection cannot consume
+history. Admitting a new branch drops the forward entries. The timeline uses an
+entry-count limit and a combined accounted-byte limit, with oldest-first eviction.
+Accounting walks structured snapshot allocations, including vector and string
+capacity, map nodes, nested values and the entry's ownership overhead. It
+conservatively charges inline string capacity and estimated allocator/node
+overhead rather than measuring whole-process heap residency. Capture shares
+the ordinary retained save projection when both are promoted together.
+It skips an individually oversized entry and reports a warning.
+
+Rollback capture reuses checkpoint readiness and admits settled dialogue/scene
+text and choice waits, Room Exploration idle, and Scene Activity pre-entry; repeated
+transactions at the same wait do not add entries. The ordinary retained save
+baseline still has its independent time-refresh policy. A rollback candidate at
+Activity pre-entry stays there until an explicit Continue, unlike an ordinary
+disk Load, which retains its existing automatic entry behavior.
+
+Project `settings.rollback` optionally configures history. Defaults are
+`enabled: true`, `maxSteps: 100`, `memoryBudgetBytes: 33554432`, and
+`allowAcrossChoices: true`, `allowAcrossRoomTransitions: true`,
+`allowAcrossStageActivities: true`. The positive limits are capped at 1,000
+entries and 256 MiB. Missing fields inherit defaults, including in existing
+compiled Projects. A disallowed crossing clears earlier entries; disabling
+rollback does not disable the reserved Quicksave slot. Gameplay Lua can also
+request a barrier with `noveltea.rollback.block()`.
+
+Authors can also set `blockRollback: true` on a Dialogue Line or a runtime
+Scene step. When the Line is presented or the Scene step executes, earlier
+history is cleared; the next settled checkpoint becomes the new earliest
+rollback target. A conditionally skipped step or a skipped show-once Line
+does not execute its barrier. Omission and `false` have identical behavior.
+
+Text Log rows have monotonic, session-local occurrence IDs, preserved in
+structured timeline snapshots and never reused after divergence. Disk Load
+creates a new timeline and reassigns IDs to its loaded log. A row is jumpable
+only when its exact interactive line checkpoint remains behind the live
+cursor; immediate text, notifications and rows without a retained visit do
+not alias unrelated checkpoints. The runtime UI exposes rollback/rollforward
+availability and exact visit jumps. The host combines adjacent queued
+rollback/rollforward requests, including direction changes, by clamping each
+move against the logical timeline before a single candidate Hydration.
+An unchanged final cursor requires no Hydration. The predecessor session and
+Project Lua VM remain available until candidate presentation and UI admission
+complete, including deferred mandatory asset preparation; rejected candidates
+restore the predecessor without changing its history or session generation.
+
+The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
+is distinct from autosave and every numbered manual slot. Typed save/load inputs
+can target it directly. Like manual saves, quicksave writes the latest retained
+checkpoint immediately; it does not request deferred autosave capture. The
+shell load menu exposes it separately, while the numbered save menu remains
+manual-only.
 
 `RuntimeSession` owns the runtime checkpoint service and one private, non-reentrant outer
 dispatch transaction. Nested Flow, Lua, and deferred-command work appends to that transaction rather
@@ -221,10 +288,72 @@ System save/load menus consume the published `CheckpointRuntimeObservation` and 
 confirmation state, and the mounted shell stack remain shell-owned ephemeral state and are cleared by
 reset/load/project reload. Runtime user settings are passed as the typed `RuntimeUserSettings` value
 and are not stored in gameplay checkpoints. Their separate strict Runtime User Settings Format V1
-persistence document contains independent UI and text scales. Loading clamps both values against the
-accessibility policy on the validated loaded compiled project, while disabled settings resolve to
-`1.0`. A project reload retains the user selections only through that new
-project's authoritative policy rather than interpreting bootstrap accessibility metadata again.
+persistence document requires independent UI and text scales, `volumes` (master, music, ambience,
+voice, sfx in [0, 1]), `textRevealSpeed` (0.25–4 multiplier or `"instant"`),
+`autoAdvanceDelayMs` (0–10000 ms), `autoWaitForVoice`, `skipUnseen`, `skipAfterChoices`,
+`touchGesturesEnabled`, `textLocale`, nullable `voiceLocale`, and `inputBindings`.
+The retired scale-only document is invalid even with schema version 1. The input map contains only
+overrides; a missing action or missing/null device inherits its Project or engine default. An empty
+device array explicitly unbinds it, and a nonempty device array contains at most two distinct
+device-appropriate Stage Controller key names (desktop also admits `wheel_up` and `wheel_down`).
+An action whose two devices inherit is omitted from canonical output; a retained action writes
+both device fields. Reconciliation discards overrides for action IDs no longer admitted and leaves
+newly declared IDs inheriting defaults. Loading clamps scales against the accessibility policy on
+the validated loaded compiled project, while disabled settings resolve to `1.0`. Accessibility
+reconfiguration preserves the other user preferences.
+
+The domain Input Action catalog defines engine defaults and overlapping VN, Shell, Controller and
+modal input contexts. A rebind replaces one action's device overrides atomically and removes only
+the assigned tokens from other actions in overlapping contexts, including inherited defaults.
+Nonconflicting tokens and other device slots remain intact. Resetting an action inherits its
+defaults and applies the same displacement rule; reset-all clears the override map. Controller
+actions can share tokens with VN-only actions. Cancel, Pause Menu and UI Confirm must retain a
+keyboard key and a gamepad button; conflicts that would empty either device are rejected without
+changing settings. Wheel bindings are unavailable to essential actions, held Skip, and custom
+Controller actions; F10 is reserved for Devtools and cannot be persisted as an override.
+Project admission synchronizes the settings text locale with the negotiated startup locale
+and drops an explicit Voice locale no longer present in the package. A rejected Project
+replacement restores the previous settings together with the previous running game.
+Packaged players open the active Player Profile's separate `settings.json` through the strict
+text codec. Fresh or recovered profiles use the Project's default text locale; a valid stored
+Supported text locale is restored before candidate startup and catalog/font admission unless
+the host supplied an explicit locale. Obsolete, malformed, or unreadable settings are backed up,
+diagnosed, and reset to defaults. Failed backups leave the original file untouched; subsequent
+explicit settings saves may replace it. The live repository receives the admitted Input
+Action catalog to reconcile stored overrides on load and copy. Retired IDs are discarded;
+an otherwise well-formed binding graph that violates the current conflict or essential-action
+policy is diagnosed and restored to defaults on load without losing other player preferences.
+Explicit saves and copies reject unsafe binding graphs. SettingsMenu captures up to two keyboard
+or wheel tokens and two gamepad tokens per action, with per-slot clearing, per-action reset and
+reset-all. A captured event cannot also trigger Shell navigation.
+
+At the compiled-project lookup boundary, an explicitly authored localized Source realization is
+distinct from an absent realization. The purpose-aware audio lookup consults the voice locale
+first for Voice cues only; an explicit Source or localized variant ends that lookup, while an
+absent realization falls through to the text locale and finally the base Asset. Non-Voice audio
+uses the ordinary text-locale lookup.
+
+The optional `audioLocales` array in authored `i18n/project.yaml` declares voice-only
+locale IDs (for example, `audioLocales: [ja]`). Each is distinct from text locales and
+must be backed by at least one Audio Asset variant in `i18n/assets/<locale>.yaml`.
+Voice-only locales cannot own image/video realizations or text catalogs. Runtime export
+retains declared voice-only locales that have packaged variants in addition to its selected
+text locales. Missing audio realizations remain absent rather than being synthesized as
+explicit Source realizations, so the Voice fallback order is preserved in the package.
+
+Runtime playback resolves transient operations, desired audio, and Controller SFX with an
+explicit Audio Purpose; the mandatory readiness gate and structured Flow prefetch resolve the
+same physical Asset before generating their typed request/cache keys. A live voice-locale change
+rebuilds the dependency index and speculative plan at a settled publication boundary. It does not
+replace active tracks, discard the current mandatory leases, or invoke text/font realization.
+Player bus gains are applied separately from Project mix and voice-ducking track gains.
+The five player volume preferences control six AudioSystem buses: UiSound has a dedicated
+backend group but uses the same player volume preference as SoundEffect.
+Typed Shell preference commands change one validated preference at a
+time, persist it through the active profile repository, and republish the resulting settings
+value. Failed saves reject the command without applying new bus gains or playback preferences;
+Voice locale preparation is restored if saving fails. Text locale changes persist after semantic
+and resource admission and before post-commit Cue/media realization.
 
 ## Playback and Debugging
 
@@ -266,6 +395,14 @@ headless tests therefore remain on the same semantic input/publication seam.
 Recorder begin/end/clear/undo/replay are typed session inputs. Replayed steps therefore exercise the
 same runtime state machine as live actions.
 
+Native controller recording additionally exposes the accepted `RecordedControllerBatch` stream at
+`RuntimeSession::recorded_controller_batches()`. Pending and rejected controller batches do not
+appear in the stream. Native drivers retain the stream across a fresh session reset, enter Replay,
+and submit the indexed batch inputs at the corresponding semantic boundaries. Presentation frame
+callbacks cannot resubmit ambient writes while Replay is active. The native stream has not yet
+been added to the saved authoring test format or editor recorder export; those tools cannot
+currently capture and replay these transactions automatically.
+
 ## Presentation Boundary
 
 `RuntimeUI` consumes typed publications/events and emits typed inputs through a host-provided
@@ -306,6 +443,33 @@ coherent publication instead of synchronously loading the source. Editor preview
 runtime track identity and uses asynchronous Demand requests before handing leases to `AudioSystem`.
 Music and Ambience desired instances reconstruct from their declared beginning/loop entry after load;
 save state retains semantic configuration rather than decoder position, sample cursor, or fade phase.
+
+The miniaudio backend has fixed high-pass, low-pass and reverb stages on Music, Ambience,
+Voice and SoundEffect buses. Looping voices can lazily acquire the same chain before their bus;
+the bus filter output applies the user volume before reaching the master output. UiSound bypasses
+gameplay filters. Filter commands are handed off from the owner thread to the audio callback
+without allocating or waiting in that callback. The backend supports ramp, snap and reconstruct
+updates; reconstruction clears filter histories.
+
+Desired audio filter declarations are keyed by declaring presentation owner, qualified target, and
+filter kind. A target is either a gameplay bus or a desired instance identified by its own owner
+and instance ID. The effective declaration is selected among active owners in Dialogue, Scene,
+CurrentRoom, NamedRoom, Session order (innermost foreground frame within a kind). An absent
+instance retains its declarations without realizing DSP. Ending an owner removes its declarations;
+ending an instance alone does not. Save File V1 requires `presentation.desiredAudioFilters`, even
+when empty, and persists owner, target, filter kind and canonical parameters, not DSP state or
+fade progress. Loading remaps both owner identities and reconstructs the effective filters.
+
+Ordinary zero-duration changes retain the internal anti-click crossfade. Semantic Skip instead
+carries snap intent with the candidate presentation publication: existing ramps and newly admitted
+filter changes reach their target immediately without resetting filter histories. A rejected
+candidate does not mutate the published DSP state. The VN playback controller uses semantic
+Skip inputs rather than ordinary Continue when Skip is admitted.
+
+For deterministic audio tests, the cooperative device-free backend can pump a bounded number of
+resource-manager jobs and render interleaved stereo floating-point PCM at 48 kHz. Paused reads
+produce silence without advancing playback. This seam exercises the same backend graph as device
+playback and requires neither an audio device nor wall-clock sleeps.
 
 Runtime locale changes deliberately exclude already-playing streaming audio from the atomic
 commit-critical Asset set. After the catalog/font/visible-presentation locale commit succeeds,

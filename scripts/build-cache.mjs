@@ -15,7 +15,7 @@ const format = 'noveltea-local-build-package';
 const version = 1;
 const sha = value => createHash('sha256').update(value).digest('hex');
 const keyPattern = /^[a-f0-9]{64}$/;
-const kinds = new Set(['vcpkg', 'bgfx', 'rmlui', 'rmlui-bgfx', 'lief', 'shaders',
+const kinds = new Set(['vcpkg', 'bgfx', 'rmlui', 'rmlui-bgfx', 'lief', 'shaders', 'editor-shaders',
     'source-archive', 'source-git']);
 
 function hashFile(path) {
@@ -263,8 +263,12 @@ function producer(path, kind, source, options) {
             ...args], source);
         if (!existsSync(join(path, 'vcpkg_installed', 'vcpkg', 'status')))
             throw new Error('vcpkg did not produce an installation database');
-    } else if (kind === 'shaders') {
+    } else if (kind === 'shaders' || kind === 'editor-shaders') {
+        const editor = kind === 'editor-shaders';
+        if (editor && !args.some(arg => /^-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=(ON|TRUE|1)$/.test(arg)))
+            throw new Error('Editor shader cache requires editor viewport opt-in');
         run(options.cmake || 'cmake', [...args, `-DNOVELTEA_SHADER_OUTPUT_ROOT=${join(path, 'assets')}`,
+            `-DNOVELTEA_SHADER_SET=${editor ? 'editor' : 'runtime'}`,
             '-P', join(source, 'cmake', 'CompileNovelTeaShaders.cmake')], source);
         if (!existsSync(join(path, 'assets', 'shaders')))
             throw new Error('Shader compilation did not produce assets');
@@ -330,8 +334,11 @@ function main() {
         const code = runLocked(opts.root, opts.kind, key, ['_publish', ...argv, '--key', key]);
         if (code !== 0) process.exitCode = code;
         else if (command === 'materialize-shaders') {
-            if (opts.kind !== 'shaders' || !opts.output) throw new Error('Shader output directory is required');
-            cpSync(join(packagePath(opts.root, opts.kind, key), 'assets'), opts.output, { recursive: true });
+            if (!['shaders', 'editor-shaders'].includes(opts.kind) || !opts.output)
+                throw new Error('Shader output directory is required');
+            const destination = join(opts.output, 'shaders');
+            rmSync(destination, { recursive: true, force: true });
+            cpSync(join(packagePath(opts.root, opts.kind, key), 'assets', 'shaders'), destination, { recursive: true });
         }
     } else if (command === '_publish') {
         const checkInputs = () => {

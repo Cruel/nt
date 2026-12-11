@@ -16,18 +16,26 @@ between, or after the command arguments (for example,
 command prefix in any non-raw position (for example, `noveltea narrative --help`,
 `noveltea platform template --help`, or `noveltea --help narrative validate`) to
 print scoped usage, matching commands, and global options in plain text or
-`--json` mode; `--version` still rejects command paths, and raw
+`--json` mode; `--version` still rejects command paths. `--version --json` includes
+the configured `buildIdentity`. Raw
 `shaderc`/`texturec` continue forwarding trailing `--help` directly to the
 embedded tool. The editor invokes
 this installed binary for headless operations. The old
 `noveltea-editor-tool`, ScriptC host and separately distributed bgfx
 `shaderc` executable are retired.
 
+`noveltea validate` checks declared Stage and Composition records and their
+dependencies, including Composition cycles. `noveltea fmt` uses the same
+tracked-source contract. `noveltea package export` can compile and package a
+`world-3d` Stage and its assets in the headless CLI. Playable platform export
+also needs an installed template whose `compiledFeatures` include the
+project's required features.
+
 ## Current direct-C++ release and verification (#551)
 
 Use `pnpm -C editor run noveltea:build` to build the native CLI for the
 host, producing `build/cli/linux/noveltea`, `build/cli/windows/noveltea.exe`
-or `build/cli/macos/noveltea`. The binary includes its UI Test runner, assets,
+or `build/cli/macos/noveltea`. The distribution includes its private engine worker, assets,
 private FFmpeg tools and an SHA-256 build proof. Installed production checks
 run through `pnpm -C editor run noveltea:certify`, including relocation,
 CLI JSON/exit-code goldens, daemon/worker lifecycle, ComfyUI, platform,
@@ -37,7 +45,7 @@ is a development-only forwarder to an installed, authenticated C++ binary.
 Neither the public CLI nor resident workers require Node at runtime.
 Editor-only native tooling calls use the same installed executable through
 the private `__editor-native <operation>` entry point: bounded JSON stdin,
-native operation dispatch and JSON stdout. This is not part of the 45-path
+native operation dispatch and JSON stdout. This is not part of the
 public CLI inventory and does not start a ScriptC host or JavaScript runtime.
 
 ## Completed migration history
@@ -46,9 +54,11 @@ The pre-#551 direct-C++ candidate, partial compiler parity, native mutation tria
 ScriptC/QuickJS cutover gates, and dated certification notes are preserved in the
 [Native CLI cutover archive](../archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md).
 Those candidate-only switches and historical acceptance states are not supported
-production operation. The current 45-path public command contract is verified by
+production operation. The current public command contract is verified by
 `node editor/scripts/certify-native-cli-inventory.mjs`, sourcing the canonical C++ help
-contract at `tools/editor_tool/native_cli_help.txt`. The obsolete `editor/src/cli`
+contract at `tools/editor_tool/native_cli_help.txt`. Editor checks and CLI builds run
+the source-only inventory preflight before native compilation; pass the installed
+CLI path to additionally verify its embedded help. The obsolete `editor/src/cli`
 TypeScript command engine and its differential CI oracle are retired; Electron
 TypeScript UI and build-time Agent Kit/schema generation remain supported. Production qualification
 runs `pnpm -C editor run noveltea:certify` with the real native authoring addon.
@@ -100,6 +110,99 @@ typed canonical Story IDs, as can nested Scene Events, Dialogue blocks/segments/
 and Interaction rules. These author-only references persist in YAML and portable
 exports, but have no runtime effect and do not require a Story root. See
 [Project narrative traceability](../engine/PROJECT.md#optional-narrative-traceability-529).
+
+## Static rendering (Linux, Windows and macOS)
+
+See the [Linux focused rendering qualification ledger](../architecture/certifications/cli-focused-rendering.md)
+for the installed-archive gates and current certification status.
+
+```sh
+noveltea render status --backend software --json
+noveltea render stage layered --output /tmp/stage.png --width 1280 --json
+noveltea render composition tile --output /tmp/composition.png --json
+noveltea render animation custom-board-loop --output /tmp/animation.png --motion rest --json
+noveltea render layout effects-panel --output /tmp/layout.png --json
+noveltea render room hall --output /tmp/room.png --time-ms 250 --json
+```
+
+The status probe initializes OpenGL (Linux/Windows) or Metal (macOS) and performs an offscreen readback without a
+Project. Stage rendering uses saved source, the authored camera outputs and a
+fixed sample time (default 0 ms). Use `--camera <authored-node-path>` to select one
+unique viewport camera output, `--time-ms <0..86400000>` to sample motion,
+`--locale <declared-locale>` to select the locale, and `--width` or `--height`
+to fit the reference aspect ratio (both are maximum bounds). The default size is
+the Project reference resolution. Maximum output is 8192 per axis and 16,777,216
+pixels; use explicit smaller bounds for larger authored reference resolutions.
+Integral Layout initialization is allowed with a shared restricted Lua
+budget; gameplay progression, simulated input, and frame callbacks are not.
+This is not a gameplay screenshot or a whole-Project validation.
+
+Composition rendering uses the existing Composition Contract and a detached
+synthetic Stage. The default space is Canvas2D; select World3D with
+`--space world-3d`. Supply optional typed overrides in a UTF-8 JSON object
+with `--inputs <file.json>`; omitted inputs retain their authored defaults.
+Resource-valued overrides use the authored reference form, for example
+`{"image":{"$ref":{"collection":"assets","id":"green"}}}`. Canvas2D
+framing fits sampled visual bounds with a 1.2 margin. Empty geometry uses
+the reference canvas. Animation rendering instead fits the authored Animation
+canvas and selects the authored default motion unless `--motion <id>` is
+specified. These subjects accept the common options but not `--camera`.
+
+Layout rendering uses the Project reference viewport and the existing document
+or fragment host, with declared Layout Contract defaults. Dedicated Lua,
+embedded RML Lua and initial load events are admitted only under the restricted
+initialization profile. There is no gameplay, input simulation or frame-event
+execution; shader and UI clocks use the requested fixed sample time.
+
+Room rendering resolves the isolated initial declared world using the native
+Room resolver, including pure Conditions and Room resolve hooks. It renders
+the authored ordered Stage mounts or the implicit Room Canvas, and admits
+authored Layouts without the unrelated built-in gameplay HUD. It never enters
+a gameplay Room or runs lifecycle programs. The query world retains declared
+properties, traits, inventories, features and locations independently of the
+visual resources needed by the selected Room. Unrelated Room and entity
+presentation is not a mandatory resource dependency. Room accepts the common
+render options, not state overrides or camera selection.
+
+The selected locale applies to localized Asset realizations and managed
+Messages in integral Layout documents, with the declared font stack.
+Video-backed Stage Animations use the native prepared VP9/alpha representation;
+cold preparation needs pinned FFmpeg, while a verified warm media cache does not.
+
+`--backend auto|hardware|software` defaults to auto. On Linux, auto may retry
+once with software OpenGL after graphics initialization failure. On Windows,
+rendering requires a compatible installed OpenGL driver in a supported desktop
+session. WGL uses a bgfx-owned hidden dummy HWND, without initializing SDL
+video, presenting a visible window, or enabling audio. Windows software
+rendering requires an explicitly trusted compatible worker-local Mesa WGL
+driver: place its `opengl32.dll` and `libgallium_wgl.dll` beside the private
+engine worker in a disposable or user-managed installation and set
+`NOVELTEA_RENDER_WINDOWS_SOFTWARE=1` for the render invocation. The worker
+requires actual llvmpipe identity and the admitted modules; Windows auto does
+not search for or switch drivers, and explicit hardware rejects software.
+NovelTea does not bundle Mesa or claim support in Windows Session 0 or
+noninteractive services. Windows native qualification is tracked in #738.
+On macOS arm64 (macOS 14 or later), the worker uses bgfx Metal without an SDL
+video window, CAMetalLayer, presentation or audio. There is no admitted CPU
+Metal renderer: software requests return code 6 and auto never retries.
+Hardware requires an identified, GPU-family-capable Metal device; a paravirtual
+device can qualify for rendering but does not prove physical GPU ownership.
+macOS native qualification is tracked in #739.
+`--timeout-ms` defaults to 120000 and applies to preparation, rendering, and
+publication. OS filesystem calls that stall in uninterruptible I/O may outlast the deadline. No daemon or Xvfb is required. Unsupported platforms return code 6.
+
+Output must be a .png path in an existing non-symlink directory, outside
+authored source/cache paths. A prior output is preserved on failure.
+Exclude concurrent writers to admitted sources and the output directory during
+final reproof and publication: atomic replacement is not a conditional
+filesystem transaction. See the [render contract](../rendering/plans/CLI_RENDERING_PLAN.md).
+JSON returns `renderStatus` for the status probe and `render` only after
+successful PNG publication (absolute output path, source SHA-256 revision,
+dimensions, sample time, locale, backend, actual vendor, device, version and
+acceleration). Metal reports its supported GPU family as the version rather than
+an OpenGL-style driver version. Exit codes: 2 usage,
+3 Workspace discovery, 4 admission, 5 source drift/publication, 6 unavailable
+or timeout, 70 invalid worker response/internal invariant, 130 interruption.
 
 ## Project discovery and direct editing
 
@@ -370,6 +473,16 @@ incompatible or corrupt entries trigger fresh native reconciliation, never a
 legacy ScriptC fallback. Source and Asset changes must be re-proven before a
 cached result or heavy-output publication can be accepted.
 
+Public `validate` first admits the Project's schema, semantics and localization.
+If that admission succeeds, portable sources, distribution notices, physical
+Drop Surface masks, font coverage, Material/shader checks and eligible Compiled
+Project/ActiveText checks contribute independent findings. A missing entrypoint
+skips only Compiled Project lowering and reports `COMPILER_ENTRYPOINT_REQUIRED`.
+The same pipeline serves daemon and `--no-daemon` validation. Mixed failures
+use exit-code precedence 70 > 5 > 3 > 6 > 4 > 0; a downstream portable-source
+`WORKSPACE_SOURCE_READ` is exit 4, whereas a Stage 1 workspace parse failure is
+exit 3. Font coverage errors and native shader/tool errors are exit 6.
+
 Runtime and authored-Test caches are separate from editor dirty state. Native
 Test catalog entries have their own freshness checks; source changes invalidate
 the affected runtime or catalog evidence. Runtime Packages, editable Project
@@ -381,7 +494,7 @@ notes are preserved in the [migration archive](../archive/reports/NATIVE_CLI_CUT
 
 ## Machine-readable protocol
 
-Use `--json` on NovelTea command surfaces that support the structured protocol. Expected success and failure produce exactly one compact JSON object followed by one LF on stdout and keep stderr empty. The envelope includes `success`, `exitCode`, and deterministic `diagnostics`; source-aware diagnostics carry stable paths/codes and source locations when available.
+Use `--json` on NovelTea command surfaces that support the structured protocol. Expected success and failure produce exactly one compact JSON object followed by one LF on stdout and keep stderr empty. The envelope includes `success`, `exitCode`, and deterministic `diagnostics`; source-aware diagnostics carry stable paths/codes and source locations when available. Restricted YAML read failures preserve the parser’s reason (for example, ambiguous mapping keys), rather than replacing it with a generic malformed-record message.
 
 Exit categories are:
 
@@ -410,7 +523,7 @@ The CLI does not require Electron or an open editor. If an editor is open, its w
 
 ## Build and release
 
-The native C++ build identity, executable hash, UI Test runner hash and resource
+The native C++ build identity, executable hash, engine worker hash and resource
 closure are checked against the actual installed binary, independent of the
 build-time JavaScript schema generator. Tagged releases publish `noveltea-<tag>-linux-x64.tar.gz` and
 `noveltea-<tag>-windows-x64.zip`, include both in `SHA256SUMS`, and attest their build provenance.

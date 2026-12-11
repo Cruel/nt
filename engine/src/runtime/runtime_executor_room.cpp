@@ -180,6 +180,30 @@ public:
     {
     }
 
+    core::Result<void, core::Diagnostics> resolve_stage(const core::RoomVisitContext& visit,
+                                                        const core::RoomStageResolveDraft& stage,
+                                                        core::RoomPresentationDraft& draft) override
+    {
+        RoomCompositionDraftAccess access(draft, stage.slot);
+        RuntimeCapabilityIssuer issuer(m_gateway, m_gateway.generation());
+        const auto capabilities = issuer.issue_room_composition(access);
+        auto invoked = m_scripts.invoke_project_hook(
+            ProjectHookInvocationRequest{.semantic_kind = ProjectHookSemanticKind::Stage,
+                                         .hook = ProjectHookKind::StageResolve,
+                                         .target = stage.stage.text(),
+                                         .room_transition = std::nullopt,
+                                         .active_room_context = visit,
+                                         .rejection_stage = std::nullopt,
+                                         .result_kind = ScriptInvocationResultKind::None,
+                                         .stage_slot = stage.slot},
+            capabilities);
+        access.close();
+        if (!invoked)
+            return core::Result<void, core::Diagnostics>::failure(
+                script_diagnostics(invoked.error()));
+        return core::Result<void, core::Diagnostics>::success();
+    }
+
     core::Result<void, core::Diagnostics> compose(const core::RoomVisitContext& visit,
                                                   core::RoomPresentationDraft& draft) override
     {
@@ -193,7 +217,7 @@ public:
 
         ProjectHookInvocationRequest request{
             .semantic_kind = ProjectHookSemanticKind::Room,
-            .hook = ProjectHookKind::RoomCompose,
+            .hook = ProjectHookKind::RoomResolve,
             .target = visit.room.text(),
             .room_transition = std::nullopt,
             .active_room_context = visit,
@@ -264,7 +288,12 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
 {
     auto fault = [this](core::Diagnostics diagnostics) -> std::optional<core::FlowRunOutcome> {
         const auto copy = diagnostics;
-        (void)m_flow.fault(std::move(diagnostics));
+        const bool precommit = room_precommit_active();
+        const bool controller_precommit = m_controller_room_precommit;
+        rollback_room_precommit();
+        if (!controller_precommit &&
+            (!precommit || !std::holds_alternative<core::RoomMode>(m_state.mode())))
+            (void)m_flow.fault(std::move(diagnostics));
         return core::FlowFaultOutcome{copy};
     };
     if (m_state.flow_stack().empty())
@@ -310,8 +339,10 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
             std::move(*invoked.value_if()));
     };
     auto record_directed_guard = [this](std::string message) {
-        m_room_lifecycle_diagnostics.push_back(core::Diagnostic{
-            .code = "execution.directed_room_guard_false", .message = std::move(message)});
+        m_room_lifecycle_diagnostics.push_back(
+            core::Diagnostic{.code = "execution.directed_room_guard_false",
+                             .message = std::move(message),
+                             .severity = core::ErrorSeverity::Warning});
     };
     auto guard_result = [](const core::Result<bool, RuntimeExecutionError>& evaluated)
         -> core::Result<bool, core::Diagnostics> {
@@ -384,6 +415,9 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
     };
     auto reject_navigation =
         [&](core::RoomRejectionStage stage) -> std::optional<core::FlowRunOutcome> {
+        if (m_controller_room_precommit)
+            return fault(execution_error("runtime.controller_navigation_rejected",
+                                         "A Room guard rejected the Controller navigation batch"));
         auto finalized = m_flow.finalize_room_rejection(transition.position, stage);
         if (!finalized)
             return fault(finalized.error());
@@ -597,6 +631,10 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
     case core::RoomTransitionStage::BeforeEnter:
     case core::RoomTransitionStage::AfterLeave:
     case core::RoomTransitionStage::AfterEnter: {
+        if ((transition.position.stage == core::RoomTransitionStage::BeforeLeave ||
+             transition.position.stage == core::RoomTransitionStage::BeforeEnter) &&
+            !m_room_precommit_state)
+            m_room_precommit_state = m_state;
         const auto program = lifecycle_program(transition.position.stage);
         const auto plan_size = gameplay_program_node_count(program);
         if (transition.position.next_effect < plan_size)
@@ -664,9 +702,12 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
         if (!prepared)
             return fault(prepared.error());
 
-        const core::SessionState source_state = m_state;
+        const core::SessionState source_state =
+            m_room_precommit_state ? *m_room_precommit_state : m_state;
         const auto source_room = m_room_presentation;
-        auto committed = m_world.commit_room_navigation(prepared.value_if()->resolution);
+        auto committed =
+            m_world.commit_room_navigation(prepared.value_if()->resolution,
+                                           prepared.value_if()->transition.policy.reset_continuous);
         if (!committed)
             return fault(committed.error());
         m_room_presentation = std::move(prepared.value_if()->resolution);
@@ -676,9 +717,20 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
 
         const auto policy = prepared.value_if()->transition.policy;
         if (policy.kind == core::compiled::TransitionKind::Cut) {
-            return advance({transition.source_room ? core::RoomTransitionStage::AfterLeave
-                                                   : core::RoomTransitionStage::AfterEnter,
-                            0, false});
+            if (auto advanced =
+                    advance({transition.source_room ? core::RoomTransitionStage::AfterLeave
+                                                    : core::RoomTransitionStage::AfterEnter,
+                             0, false}))
+                return advanced;
+            stage_pending_presentation(
+                PendingRoomNavigationOperation{transition.source_room, transition.target_room,
+                                               policy.kind, std::chrono::milliseconds{0},
+                                               std::nullopt, false, std::nullopt},
+                source_state, source_room);
+            m_room_precommit_state.reset();
+            m_controller_room_precommit = false;
+            m_gateway.set_controller_precommit(false);
+            return core::FlowPresentationBoundaryOutcome{};
         }
 
         auto waiting = begin(core::WaitSpec{core::PresentationCompletionWait{}});
@@ -708,8 +760,12 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
             PendingRoomNavigationOperation{
                 transition.source_room, transition.target_room, policy.kind,
                 std::chrono::milliseconds{policy.duration_ms}, policy.color, policy.skippable,
-                core::PresentationFlowCompletion{presentation->owner, presentation->handle}},
+                core::PresentationFlowCompletion{presentation->owner, presentation->handle},
+                policy.material, policy.camera_stage, policy.camera_track, policy.easing},
             source_state, source_room);
+        m_room_precommit_state.reset();
+        m_controller_room_precommit = false;
+        m_gateway.set_controller_precommit(false);
         return core::FlowBlockedOutcome{*m_state.blocker()};
     }
     case core::RoomTransitionStage::Complete: {
@@ -817,9 +873,31 @@ RuntimeExecutor::refresh_room_presentation(std::string_view runtime_locale)
         m_room_presentation_locale == runtime_locale)
         return core::Result<void, RuntimeExecutionError>::success();
 
+    auto resolution = resolve_room_snapshot(*visit, runtime_locale);
+    auto* resolved = resolution.value_if();
+    if (resolved == nullptr) {
+        m_room_presentation_diagnostics = resolution.error();
+        if (m_room_presentation && m_room_presentation->presentation.visit == *visit &&
+            m_room_presentation_locale == runtime_locale) {
+            m_room_presentation_dirty = false;
+            return core::Result<void, RuntimeExecutionError>::success();
+        }
+        return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
+    }
+    m_room_presentation = std::move(*resolved);
+    m_room_presentation_diagnostics.clear();
+    m_room_presentation_locale = runtime_locale;
+    m_room_presentation_dirty = false;
+    return core::Result<void, RuntimeExecutionError>::success();
+}
+
+core::Result<core::RoomPresentationResolution, core::Diagnostics>
+RuntimeExecutor::resolve_room_snapshot(const core::RoomVisitContext& visit,
+                                       std::string_view runtime_locale)
+{
     RuntimeRoomComposition composition(m_scripts, m_gateway);
-    auto resolution = m_presentation_model.resolve_room(
-        m_project, m_world, m_state, *visit,
+    return m_presentation_model.resolve_room(
+        m_project, m_world, m_state, visit,
         [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {
             auto result = evaluate(condition);
             const auto* value = result.value_if();
@@ -838,62 +916,61 @@ RuntimeExecutor::refresh_room_presentation(std::string_view runtime_locale)
                 execution_diagnostics(result.error()));
         },
         &composition);
-    auto* resolved = resolution.value_if();
-    if (resolved == nullptr) {
-        m_room_presentation_diagnostics = resolution.error();
-        if (m_room_presentation && m_room_presentation->presentation.visit == *visit &&
-            m_room_presentation_locale == runtime_locale) {
-            m_room_presentation_dirty = false;
-            return core::Result<void, RuntimeExecutionError>::success();
-        }
-        return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
-    }
-    m_room_presentation = std::move(*resolved);
-    m_room_presentation_diagnostics.clear();
-    m_room_presentation_locale = runtime_locale;
-    m_room_presentation_dirty = false;
-    return core::Result<void, RuntimeExecutionError>::success();
 }
 
 core::Result<void, RuntimeExecutionError>
 RuntimeExecutor::refresh_scene_stage_presentations(std::string_view runtime_locale)
 {
     std::vector<core::SceneStageRoomPresentation> resolved_stages;
-    for (const auto& value : m_state.flow_stack()) {
-        const auto* frame = std::get_if<core::SceneFrame>(&value);
-        if (frame == nullptr || !frame->position.stage_initialized)
-            continue;
-        const auto* scene = m_project.find_scene(frame->scene);
-        if (scene == nullptr)
-            return core::Result<void, RuntimeExecutionError>::failure(
-                execution_error("execution.invalid_scene", "Active Scene definition is missing"));
-        const auto* staged = std::get_if<core::compiled::StagedRoomSceneStage>(&scene->stage);
-        if (staged == nullptr)
-            continue;
-        auto resolution = m_presentation_model.resolve_staged_room(
-            m_project, m_world, m_state, staged->room,
-            [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {
-                auto result = evaluate(condition);
-                const auto* value = result.value_if();
-                if (value != nullptr)
-                    return core::Result<bool, core::Diagnostics>::success(*value);
-                return core::Result<bool, core::Diagnostics>::failure(
-                    execution_diagnostics(result.error()));
-            },
-            [this, runtime_locale](
-                const core::TextSource& source) -> core::Result<std::string, core::Diagnostics> {
-                auto result = resolve(source, runtime_locale);
-                const auto* value = result.value_if();
-                if (value != nullptr)
-                    return core::Result<std::string, core::Diagnostics>::success(*value);
-                return core::Result<std::string, core::Diagnostics>::failure(
-                    execution_diagnostics(result.error()));
-            });
-        if (!resolution)
-            return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
-        resolved_stages.push_back(core::SceneStageRoomPresentation{
-            core::ScenePresentationOwner{frame->frame_id, frame->scene},
-            std::move(*resolution.value_if())});
+    const auto resolve_stack =
+        [&](const core::FlowStack& stack) -> core::Result<void, RuntimeExecutionError> {
+        for (const auto& value : stack) {
+            const auto* frame = std::get_if<core::SceneFrame>(&value);
+            if (frame == nullptr || !frame->position.stage_initialized)
+                continue;
+            const auto* scene = m_project.find_scene(frame->scene);
+            if (scene == nullptr)
+                return core::Result<void, RuntimeExecutionError>::failure(execution_error(
+                    "execution.invalid_scene", "Active Scene definition is missing"));
+            const auto* staged = std::get_if<core::compiled::StagedRoomSceneStage>(&scene->stage);
+            if (staged == nullptr)
+                continue;
+            RuntimeRoomComposition composition(m_scripts, m_gateway);
+            auto resolution = m_presentation_model.resolve_staged_room(
+                m_project, m_world, m_state, staged->room,
+                [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {
+                    auto result = evaluate(condition);
+                    const auto* value = result.value_if();
+                    if (value != nullptr)
+                        return core::Result<bool, core::Diagnostics>::success(*value);
+                    return core::Result<bool, core::Diagnostics>::failure(
+                        execution_diagnostics(result.error()));
+                },
+                [this, runtime_locale](const core::TextSource& source)
+                    -> core::Result<std::string, core::Diagnostics> {
+                    auto result = resolve(source, runtime_locale);
+                    const auto* value = result.value_if();
+                    if (value != nullptr)
+                        return core::Result<std::string, core::Diagnostics>::success(*value);
+                    return core::Result<std::string, core::Diagnostics>::failure(
+                        execution_diagnostics(result.error()));
+                },
+                &composition);
+            if (!resolution)
+                return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
+            resolved_stages.push_back(core::SceneStageRoomPresentation{
+                core::ScenePresentationOwner{frame->frame_id, frame->scene},
+                std::move(*resolution.value_if())});
+        }
+        return core::Result<void, RuntimeExecutionError>::success();
+    };
+    auto foreground = resolve_stack(m_state.flow_stack());
+    if (!foreground)
+        return foreground;
+    for (const auto& detached : m_state.detached_flow_executions()) {
+        auto resolved = resolve_stack(detached.context.flow_stack);
+        if (!resolved)
+            return resolved;
     }
     m_scene_stage_presentations = std::move(resolved_stages);
     return core::Result<void, RuntimeExecutionError>::success();

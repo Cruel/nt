@@ -37,8 +37,8 @@ test('native coverage artifact restores exact executable, CTest and gcov inputs 
     run('ctest', ['--test-dir', build, '--output-on-failure', '--no-tests=error']);
     const binary = path.join(build, 'tools/editor_tool/native-cli/noveltea');
     const bytes = readFileSync(binary);
-    const runner = path.join(build, 'tools/editor_tool/noveltea-ui-test-runner');
-    const stagedRunner = path.join(path.dirname(binary), 'noveltea-ui-test-runner');
+    const runner = path.join(build, 'tools/editor_tool/noveltea-engine-worker');
+    const stagedRunner = path.join(path.dirname(binary), 'noveltea-engine-worker');
     for (const file of [runner, stagedRunner]) writeFileSync(file, bytes, { mode: 0o755 });
     writeFileSync(path.join(build, 'ci-native-shards.json'), '{"profile":"coverage"}');
     const profile = path.join(build, 'engine/CMakeFiles/model.dir/src/model.cpp');
@@ -51,7 +51,7 @@ test('native coverage artifact restores exact executable, CTest and gcov inputs 
     writeFileSync(stagedRunner, bytes, { mode: 0o755 });
     run('bash', [script, 'pack', artifact]);
     const entries = run('tar', ['-I', 'zstd --long=30', '-tf', path.join(artifact, 'native-test-build.tar.zst')]).stdout;
-    assert.ok(!entries.split('\n').some(name => name.endsWith('/native-cli/noveltea-ui-test-runner')));
+    assert.ok(!entries.split('\n').some(name => name.endsWith('/native-cli/noveltea-engine-worker')));
     assert.notEqual(execute('bash', [script, 'restore', artifact]).status, 0, 'Existing build must not be overlaid');
     for (const dir of ['build/linux-debug', 'build/prebuilt-shader-assets', 'build/prebuilt-shaderc-toolchain', 'editor/dist-electron'])
       rmSync(path.join(root, dir), { recursive: true });

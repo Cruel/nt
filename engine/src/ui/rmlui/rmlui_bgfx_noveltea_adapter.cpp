@@ -905,6 +905,19 @@ std::optional<std::uint16_t> BgfxRenderInterface::reserve_external_pass(bool con
 }
 
 void BgfxRenderInterface::end_frame() { m_core->end_frame(); }
+
+core::Result<void, core::Diagnostics> BgfxRenderInterface::frame_result() const
+{
+    const auto result = m_core->frame_result();
+    if (result)
+        return core::Result<void, core::Diagnostics>::success();
+    return core::Result<void, core::Diagnostics>::failure(
+        {{.code = result.code == rmlui_bgfx::FrameResultCode::ViewRangeExhausted
+                      ? "stage.layout_surface_pass_capacity"
+                      : "stage.layout_producer_failed",
+          .message =
+              result.message.empty() ? "RmlUi frame submission incomplete" : result.message}});
+}
 void BgfxRenderInterface::set_perf_logging_enabled(bool enabled)
 {
     m_core->set_perf_logging_enabled(enabled);

@@ -16,7 +16,7 @@ The public interpolation primitive is `noveltea::animation::TweenService` in
 `engine/include/noveltea/animation/tween_service.hpp`. It is an engine animation-layer utility, not a
 core-domain service and not an `Engine`-global broker.
 
-Each realization backend owns the service instances it needs. `WorldTransitionBackend` currently owns
+Each realization backend owns the service instances it needs. `StageTransitionBackend` currently owns
 one instance for the gameplay clock and one for the unscaled-presentation clock. This arrangement
 means gameplay-paused animation freezes without pausing menu/UI animation, while no string owner or
 global channel registry is required.
@@ -40,7 +40,9 @@ clock selection, and resource lifetime aligned with the realization that consume
 `TweenService` exposes opaque `TweenHandle` values and retains scalar samples internally. A caller
 starts a typed `ScalarTweenSpec`, advances the owning service with an explicit duration, samples the
 current value, and releases or cancels the handle. The service validates finite endpoints and
-non-negative duration.
+non-negative durations that fit signed 64-bit nanoseconds. It rejects larger durations with
+`animation.tween_spec_invalid`; negative advances do nothing and arbitrarily large positive
+microsecond advances saturate at the exact endpoint.
 
 The boundary deliberately excludes:
 
@@ -56,31 +58,35 @@ reconstructs realization from current desired state.
 
 ## Twink integration
 
-Twink is a mandatory private dependency of the engine animation layer. NovelTea maps its own
-`TweenEasing` enum to Twink equations, so Twink types do not leak into public engine APIs. Twink owns
-the low-level equation evaluation; `TweenService` owns stable track storage, typed validation,
-microsecond clock adaptation, handle lookup, and safe cancellation/retirement.
+Twink v0.2.2 is a mandatory private dependency of the engine animation layer. NovelTea explicitly
+maps its own 31 `TweenEasing` presets to Twink presets, so Twink types do not leak into public engine
+APIs. Each retained track owns a pure `Tween<double>` definition and one canonical nanosecond
+playhead. The definition supplies the scalar sample and raw normalized progress; completion is an
+exact playhead comparison. This uses pure evaluation rather than `ValueTween` because its
+`update` rejects elapsed-plus-delta overflow before clamping and exposes no exact remaining time;
+NovelTea must saturate even a maximum signed microsecond advance on an almost-complete track.
+Clamping before conversion and addition preserves that contract without a second clock.
+
+The public sample remains a float. Interpolation in double preserves easing overshoot within the
+representable float range and saturates only results outside that range to the signed finite float
+limit. Zero-duration tracks immediately sample the destination. Completed tracks retain their
+endpoint until release; cancel and release remove storage immediately, and reset invalidates
+all handles without reusing their identities.
 
 NovelTea source-builds the pinned Twink commit so the dependency receives the no-exceptions/no-RTTI
 compiler policy. Local Twink development can use CMake's standard
 `FETCHCONTENT_SOURCE_DIR_TWINK=/path/to/twink` override without adding a second dependency mode.
 
-The current Twink API is sufficient for this boundary. NovelTea uses Twink's manager auto-removal and
-an internal completion callback; no caller-supplied callback crosses the service boundary.
-
-Before NovelTea depends on advanced timelines, high-volume glyph tracks, or arbitrary per-track
-removal, the preferred Twink improvements are:
-
-1. add a manager-owned creation API that returns an opaque handle instead of a heap-owned reference;
-2. add explicit manager removal/retirement for one tween;
-3. expose completion/status through a stable handle after auto-removal;
-4. consider a `double` or chrono-based update overload for long-running precision.
-
-These are API/lifetime improvements, not blockers for the current backend-local scalar service.
+The engine links only `twink::evaluation` and its transitive `twink::math`; it does not link the
+Player/Manager component. There are no borrowed backend pointers, completion callbacks, or
+deferred retirement steps. The presentation coordinator remains the sole semantic operation
+authority. Domain Reactive Drivers privately use only `twink::math` for their Disposable
+solvers; see [Reactive Drivers](../architecture/SPATIAL_STAGE_CONTRACTS.md#reactive-drivers)
+for their clock, constraint and state contract. Motion Track evaluation is unchanged here.
 
 ## Current use
 
-`WorldTransitionBackend` uses linear `0..1` tracks for complete world transitions and targeted
+`StageTransitionBackend` uses linear `0..1` tracks for complete world transitions and targeted
 background, actor, and Layout operations. Rendering maps the sampled scalar to opacity, rectangle
 interpolation, and transition composite progress. The backend advances each track from the operation's
 declared gameplay or unscaled-presentation clock and reports completion through the existing typed
@@ -101,7 +107,7 @@ Room Environments, Interactables, and Character layers. These are the canonical 
 inputs; retired sprite/image compatibility fields are not dual-read. Realization reuses mandatory Asset publication, `AssetWorldPresentationResourceResolver`,
 retained texture/Material leases, and the raster quad/Engine2D Material path.
 
-`WorldPresentationBackend` owns occurrence-local epochs. A Visual's explicit playback policy selects
+`StagePresentationBackend` owns occurrence-local epochs. A Visual's explicit playback policy selects
 its clock/rate/repetition/initial marker; otherwise the Environment's clock or gameplay time applies.
 Character raster identity includes the actor occurrence and stable layer ID, unlike actor-wide idle
 and automatic-clip epochs. Explicit clip Visual overrides sample at frame-local choreography time;

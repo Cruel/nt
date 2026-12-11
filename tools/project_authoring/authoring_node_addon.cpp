@@ -1,10 +1,12 @@
 #include "room_session.hpp"
+#include "working_validation_error.hpp"
 #include "validation_work_instrumentation.hpp"
 
 #include <node_api.h>
 #include <jsoncons/json.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -65,6 +68,9 @@ struct Session {
     std::unique_ptr<ProjectSession> project;
     std::filesystem::path root;
     std::map<std::string, std::vector<noveltea::authoring::Diagnostic>> record_diagnostics;
+    std::optional<std::vector<noveltea::authoring::Diagnostic>> patch_diagnostics;
+    std::uint64_t patch_diagnostics_generation = 0;
+    std::uint64_t command_generation = 0;
 };
 
 std::string string_arg(napi_env env, napi_value value)
@@ -222,7 +228,10 @@ Json project_snapshot_json(const ProjectSession& project)
     return value;
 }
 
-Json result_json(const ProjectSession& project, const RoomSessionResult& result)
+Json result_json(ProjectSession& project, const RoomSessionResult& result,
+                 std::optional<std::uint64_t> patch_base = std::nullopt,
+                 Session* patch_session = nullptr,
+                 std::optional<std::uint64_t> known_diagnostics_generation = std::nullopt)
 {
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::AddonResultJsonConversions>();
@@ -232,13 +241,50 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result)
     // The serialized native operation already produced its revision-consistent
     // after-state (or failure-state) snapshot. Recomputing it here repeats
     // Project-wide dependency and localization analysis on every command.
-    auto current = snapshot_json(result.snapshot);
-    current["recordSnapshots"] = Json::object();
-    for (const auto& owner : result.affected_records) {
-        if (const auto record = project.record_snapshot(owner))
-            current["recordSnapshots"][owner] = snapshot_json(*record);
+    if (patch_base) {
+        value["baseWorkingRevision"] = *patch_base;
+        value["workingRevision"] = result.snapshot.working_revision;
+        value["projectDirty"] = result.snapshot.dirty;
+        value["projectValid"] = result.snapshot.valid;
+        value["affectedSnapshots"] = Json::object();
+        value["dirtyOwnerUpdates"] = Json::object();
+        for (const auto& owner : result.affected_records) {
+            const auto record = owner == "project"
+                                    ? std::optional<RoomSessionSnapshot>(result.snapshot)
+                                    : project.record_snapshot(owner);
+            Json status = Json::object();
+            if (record) {
+                value["affectedSnapshots"][owner] = snapshot_json(*record);
+                status["dirty"] =
+                    owner == "project" ? !record->dirty_patches.empty() : record->dirty;
+                status["diskSourceRevision"] = record->disk_source_revision;
+                status["conflictingPaths"] = json_array(record->conflicting_paths);
+                status["deleted"] = false;
+            } else {
+                const auto deleted = project.deleted_record_revision(owner);
+                value["affectedSnapshots"][owner] = Json::null();
+                status["dirty"] = deleted.has_value();
+                status["diskSourceRevision"] = deleted.value_or("absent");
+                status["conflictingPaths"] = Json::array();
+                status["deleted"] = true;
+            }
+            value["dirtyOwnerUpdates"][owner] = std::move(status);
+        }
+        Json proof = Json::object();
+        const auto graph = project.semantic_graph_proof(result.snapshot.working_revision);
+        proof["graphGeneration"] = graph.generation ? Json(*graph.generation) : Json::null();
+        proof["graphComplete"] = graph.complete;
+        proof["incompleteOwners"] = json_array(graph.incomplete_owners);
+        value["graphProof"] = std::move(proof);
+    } else {
+        auto current = snapshot_json(result.snapshot);
+        current["recordSnapshots"] = Json::object();
+        for (const auto& owner : result.affected_records) {
+            if (const auto record = project.record_snapshot(owner))
+                current["recordSnapshots"][owner] = snapshot_json(*record);
+        }
+        value["snapshot"] = std::move(current);
     }
-    value["snapshot"] = std::move(current);
     value["affectedRecords"] = json_array(result.affected_records);
     auto diagnostics = [](const std::vector<noveltea::authoring::Diagnostic>& entries) {
         Json list = Json::array();
@@ -260,6 +306,20 @@ Json result_json(const ProjectSession& project, const RoomSessionResult& result)
     };
     value["diagnosticsAdded"] = diagnostics(result.diagnostics_added);
     value["diagnosticsRemoved"] = diagnostics(result.diagnostics_removed);
+    if (patch_base) {
+        // The caller may reuse only an exact, previously emitted diagnostic
+        // publication from this native handle. Never infer equality from the
+        // (order-independent) added/removed lists or the working revision.
+        auto& cached = patch_session->patch_diagnostics;
+        auto& generation = patch_session->patch_diagnostics_generation;
+        if (!cached || *cached != result.snapshot.diagnostics) {
+            cached = result.snapshot.diagnostics;
+            ++generation;
+        }
+        value["diagnosticsGeneration"] = generation;
+        value["projectDiagnostics"] =
+            known_diagnostics_generation == generation ? Json::null() : diagnostics(*cached);
+    }
     if (!result.comment_impacts.empty()) {
         value["commentImpacts"] = Json::array();
         for (const auto& impact : result.comment_impacts) {
@@ -294,7 +354,7 @@ std::string serialize_result_json(Json value)
     return output;
 }
 
-std::string result_string(const ProjectSession& project, const RoomSessionResult& result)
+std::string result_string(ProjectSession& project, const RoomSessionResult& result)
 {
     return serialize_result_json(result_json(project, result));
 }
@@ -391,6 +451,137 @@ Session& session_arg(napi_env env, napi_value value)
     return *session;
 }
 
+std::string working_validation_json(ProjectSession& project, std::uint64_t revision)
+{
+    noveltea::authoring::ValidationWorkCounters counts;
+    noveltea::authoring::ScopedValidationWork measure(counts);
+    const auto validated = project.validate_working_project();
+    if (static_cast<std::uint64_t>(revision) != project.working_revision())
+        throw std::runtime_error("Working Project changed during native validation.");
+    bool valid = validated.valid;
+    bool entrypoint_configured = false;
+    auto diagnostics = validated.diagnostics;
+    // Compiler readiness belongs to validation, not mutable Project admission.
+    // A Project without an entrypoint must remain editable in the editor.
+    if (!validated.normalized_json.empty()) {
+        const auto manifest = Json::parse(validated.normalized_json);
+        entrypoint_configured =
+            manifest.contains("entrypoint") && !manifest.at("entrypoint").is_null();
+        if (valid && !entrypoint_configured) {
+            noveltea::authoring::Diagnostic issue{
+                "/entrypoint", "COMPILER_ENTRYPOINT_REQUIRED",
+                "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay."};
+            issue.source_path = "project.yaml";
+            diagnostics.push_back(std::move(issue));
+            valid = false;
+        }
+    }
+    Json result = Json::object();
+    result["workingRevision"] = static_cast<std::uint64_t>(revision);
+    counts.setSemanticWork(project.validation_work().rechecked_contributions,
+                           project.validation_work().reference_indexed_records,
+                           project.validation_work().localization_rebuilds);
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+    result["work"] = validation_work_json(counts);
+#endif
+    result["valid"] = valid;
+    result["semanticValid"] = validated.valid;
+    result["entrypointConfigured"] = entrypoint_configured;
+    result["diagnostics"] =
+        Json::parse(noveltea::authoring::validation_result_json(
+                        noveltea::authoring::ValidationResult{valid, "", diagnostics}))
+            .at("diagnostics");
+    return result.to_string();
+}
+
+struct DetachedValidation {
+    Session* live = nullptr;
+    std::unique_ptr<ProjectSession> fork;
+    std::uint64_t revision = 0;
+    std::uint64_t command_generation = 0;
+    napi_deferred deferred = nullptr;
+    napi_async_work work = nullptr;
+    napi_ref session_ref = nullptr;
+    std::string result;
+    std::string error;
+    const char* error_code = nullptr;
+};
+
+napi_value detached_working_validation(napi_env env, napi_value handle, Session& session,
+                                       std::uint64_t revision)
+{
+    auto fork = session.project->fork_working_validation();
+    if (!fork)
+        return js_string(env, working_validation_json(*session.project, revision));
+    auto job = std::make_unique<DetachedValidation>();
+    job->live = &session;
+    job->fork = std::move(fork);
+    job->revision = revision;
+    job->command_generation = session.command_generation;
+    napi_value promise = nullptr;
+    auto cleanup = [&] {
+        if (job->work)
+            napi_delete_async_work(env, job->work);
+        if (job->session_ref)
+            napi_delete_reference(env, job->session_ref);
+    };
+    if (napi_create_promise(env, &job->deferred, &promise) != napi_ok ||
+        napi_create_reference(env, handle, 1, &job->session_ref) != napi_ok ||
+        napi_create_async_work(
+            env, nullptr, js_string(env, "NovelTea semantic validation"),
+            [](napi_env, void* opaque) {
+                auto& task = *static_cast<DetachedValidation*>(opaque);
+                try {
+                    task.result = working_validation_json(*task.fork, task.revision);
+                } catch (const noveltea::authoring::WorkingValidationSourceConflict& error) {
+                    task.error_code = error.code;
+                    task.error = error.what();
+                } catch (const std::exception& error) {
+                    task.error = error.what();
+                } catch (...) {
+                    task.error = "Unknown detached semantic validation failure.";
+                }
+            },
+            [](napi_env env, napi_status status, void* opaque) {
+                std::unique_ptr<DetachedValidation> task(static_cast<DetachedValidation*>(opaque));
+                if (!env)
+                    return;
+                try {
+                    if (status != napi_ok && task->error.empty())
+                        task->error = "Detached semantic validation was cancelled.";
+                    if (task->error.empty()) {
+                        if (!task->live->project ||
+                            task->live->command_generation != task->command_generation ||
+                            !task->live->project->adopt_working_validation(*task->fork))
+                            throw noveltea::authoring::WorkingValidationSourceConflict(
+                                "Working Project changed during detached semantic validation.");
+                        napi_resolve_deferred(env, task->deferred, js_string(env, task->result));
+                    }
+                } catch (const noveltea::authoring::WorkingValidationSourceConflict& error) {
+                    task->error_code = error.code;
+                    task->error = error.what();
+                } catch (const std::exception& error) {
+                    task->error = error.what();
+                }
+                if (!task->error.empty()) {
+                    napi_value error = nullptr;
+                    napi_create_error(env,
+                                      task->error_code ? js_string(env, task->error_code) : nullptr,
+                                      js_string(env, task->error), &error);
+                    napi_reject_deferred(env, task->deferred, error);
+                }
+                napi_delete_reference(env, task->session_ref);
+                napi_delete_async_work(env, task->work);
+            },
+            job.get(), &job->work) != napi_ok ||
+        napi_queue_async_work(env, job->work) != napi_ok) {
+        cleanup();
+        throw std::runtime_error("Cannot schedule detached semantic validation.");
+    }
+    job.release();
+    return promise;
+}
+
 napi_value call(napi_env env, napi_callback_info info)
 {
     void* callback_data = nullptr;
@@ -450,6 +641,7 @@ napi_value call(napi_env env, napi_callback_info info)
             auto project = ProjectSession::open_editor(string_arg(env, argv[0]), error);
             if (!project)
                 throw std::runtime_error("Native Project open failed: " + error);
+            project->enable_editor_source_observation();
             auto handle = std::make_unique<Session>();
             handle->project = std::move(project);
             handle->root = std::filesystem::canonical(string_arg(env, argv[0]));
@@ -466,21 +658,14 @@ napi_value call(napi_env env, napi_callback_info info)
         if (argc < 1)
             throw std::runtime_error("Native session handle required.");
         auto& session = session_arg(env, argv[0]);
+        // Read-only polling and inspection of physical evidence do not
+        // advance the command lane. A same-revision mutable operation must
+        // not be overwritten by a detached cache publication.
+        if (name != "validateWorkingDetached" && name != "snapshot" && name != "observe" &&
+            name != "hint" && name != "coverageLost")
+            ++session.command_generation;
         if (name == "close") {
             session.project.reset();
-            napi_value value = nullptr;
-            napi_get_undefined(env, &value);
-            return value;
-        }
-        if (name == "startCacheMaintenance" || name == "maintainCache") {
-            if (argc != 1)
-                throw std::runtime_error("Cache maintenance requires only the session handle.");
-            if (name == "startCacheMaintenance")
-                session.project->enable_resident_cache_maintenance();
-            else
-                // Electron already polled the exact source authority on the
-                // same serialized worker turn; do not capture it twice.
-                session.project->maintain_clean_cache(false, true);
             napi_value value = nullptr;
             napi_get_undefined(env, &value);
             return value;
@@ -495,47 +680,51 @@ napi_value call(napi_env env, napi_callback_info info)
                     result["inventory"].push_back(file.path);
             return js_string(env, result.to_string());
         }
-        if (name == "validateWorking") {
+        if (name == "validateWorking" || name == "validateWorkingDetached") {
             if (argc != 2)
                 throw std::runtime_error("Working validation requires a working revision.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0 ||
                 static_cast<std::uint64_t>(revision) != session.project->working_revision())
                 throw std::runtime_error("Stale native working validation revision.");
-            noveltea::authoring::ValidationWorkCounters counts;
-            noveltea::authoring::ScopedValidationWork measure(counts);
-            const auto validated = session.project->validate_working_project();
-            if (static_cast<std::uint64_t>(revision) != session.project->working_revision())
-                throw std::runtime_error("Working Project changed during native validation.");
-            bool valid = validated.valid;
-            auto diagnostics = validated.diagnostics;
-            // Compiler readiness belongs to validation, not mutable Project admission.
-            // A Project without an entrypoint must remain editable in the editor.
-            if (valid && !validated.normalized_json.empty()) {
-                const auto project = Json::parse(validated.normalized_json);
-                if (!project.contains("entrypoint") || project.at("entrypoint").is_null()) {
-                    noveltea::authoring::Diagnostic issue{
-                        "/entrypoint", "COMPILER_ENTRYPOINT_REQUIRED",
-                        "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay."};
-                    issue.source_path = "project.yaml";
-                    diagnostics.push_back(std::move(issue));
-                    valid = false;
-                }
+            if (name == "validateWorkingDetached")
+                return detached_working_validation(env, argv[0], session,
+                                                   static_cast<std::uint64_t>(revision));
+            return js_string(env, working_validation_json(*session.project,
+                                                          static_cast<std::uint64_t>(revision)));
+        }
+        if (name == "workingValidationProjection" || name == "locateWorkingDiagnostics") {
+            if (argc != (name == "workingValidationProjection" ? 2 : 4))
+                throw std::runtime_error("Invalid working validation operation arguments.");
+            std::int64_t revision = -1;
+            if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
+                throw std::runtime_error("Invalid working validation revision.");
+            if (name == "workingValidationProjection")
+                return js_string(env, session.project->working_validation_projection(
+                                          static_cast<std::uint64_t>(revision)));
+            const auto projection_id = string_arg(env, argv[2]);
+            const auto input = Json::parse(string_arg(env, argv[3]));
+            if (!input.is_array())
+                throw std::runtime_error("Working diagnostic locations require an array.");
+            std::vector<noveltea::authoring::Diagnostic> diagnostics;
+            for (const auto& item : input.array_range()) {
+                noveltea::authoring::Diagnostic diagnostic{
+                    item.at("path").as<std::string>(), item.at("code").as<std::string>(),
+                    item.at("message").as<std::string>(), item.at("severity").as<std::string>()};
+                if (item.contains("sourcePath"))
+                    diagnostic.source_path = item.at("sourcePath").as<std::string>();
+                if (item.contains("line"))
+                    diagnostic.line = item.at("line").as<std::size_t>();
+                if (item.contains("column"))
+                    diagnostic.column = item.at("column").as<std::size_t>();
+                diagnostics.push_back(std::move(diagnostic));
             }
-            Json result = Json::object();
-            result["workingRevision"] = static_cast<std::uint64_t>(revision);
-            counts.setSemanticWork(session.project->validation_work().rechecked_contributions,
-                                   session.project->validation_work().reference_indexed_records,
-                                   session.project->validation_work().localization_rebuilds);
-#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
-            result["work"] = validation_work_json(counts);
-#endif
-            result["valid"] = valid;
-            result["diagnostics"] =
-                Json::parse(noveltea::authoring::validation_result_json(
-                                noveltea::authoring::ValidationResult{valid, "", diagnostics}))
-                    .at("diagnostics");
-            return js_string(env, result.to_string());
+            const auto located = session.project->locate_working_diagnostics(
+                static_cast<std::uint64_t>(revision), projection_id, std::move(diagnostics));
+            return js_string(
+                env, Json::parse(noveltea::authoring::validation_result_json({true, "", located}))
+                         .at("diagnostics")
+                         .to_string());
         }
         if (name == "validateClean") {
             if (argc != 1)
@@ -821,7 +1010,8 @@ napi_value call(napi_env env, napi_callback_info info)
             if (argc != 1)
                 throw std::runtime_error("observe takes only the session handle.");
             return js_string(
-                env, observation_json(session, session.project->observe_sources()).to_string());
+                env,
+                observation_json(session, session.project->observe_editor_sources()).to_string());
         }
         if (name == "coverageLost") {
             session.project->source_watch_coverage_lost();
@@ -939,13 +1129,144 @@ napi_value call(napi_env env, napi_callback_info info)
             return js_string(env, sources.to_string());
         }
         if (name == "semanticGraph") {
-            if (argc != 2)
+            if (argc != 2 && argc != 3)
                 throw std::runtime_error("Native semantic graph requires a working revision.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
                 throw std::runtime_error("Invalid native semantic graph revision.");
-            return js_string(env,
-                             session.project->semantic_graph(static_cast<std::uint64_t>(revision)));
+            std::optional<std::uint64_t> known_generation;
+            if (argc == 3) {
+                std::int64_t generation = -1;
+                if (napi_get_value_int64(env, argv[2], &generation) != napi_ok || generation < 0)
+                    throw std::runtime_error("Invalid native semantic graph generation.");
+                known_generation = static_cast<std::uint64_t>(generation);
+            }
+            const auto started = std::chrono::steady_clock::now();
+            const auto graph = session.project->semantic_graph(static_cast<std::uint64_t>(revision),
+                                                               known_generation);
+            const auto query_finished = std::chrono::steady_clock::now();
+            const auto result = js_string(env, graph);
+            if (profile) {
+                const auto finished = std::chrono::steady_clock::now();
+                const auto micros = [](auto duration) {
+                    return std::chrono::duration<double, std::micro>(duration).count();
+                };
+                std::fprintf(stderr,
+                             "[native-authoring-graph-query] {\"revision\":%lld,"
+                             "\"knownGeneration\":%s,\"bytes\":%zu,"
+                             "\"nativeMicros\":%.3f,\"addonStringMicros\":%.3f}\n",
+                             static_cast<long long>(revision), known_generation ? "true" : "false",
+                             graph.size(), micros(query_finished - started),
+                             micros(finished - query_finished));
+            }
+            return result;
+        }
+        if (name == "prepareFocusedWorking") {
+            if (argc != 3)
+                throw std::runtime_error("Focused preparation requires revision and request.");
+            std::int64_t revision = -1;
+            if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
+                throw std::runtime_error("Invalid focused working revision.");
+            const auto request = Json::parse(string_arg(env, argv[2]));
+            const auto subject = request.at("subject").as<std::string>();
+            const auto id = request.at("recordId").as<std::string>();
+            const auto locale = request.at("locale").as<std::string>();
+            if ((subject != "stage" && subject != "composition" && subject != "room" &&
+                 subject != "layout" && subject != "text-style") ||
+                id.empty() || id.size() > 256 || locale.size() > 256)
+                throw std::runtime_error("Invalid focused working subject, ID or locale.");
+            std::set<std::string> input_owners;
+            if (subject == "composition") {
+                const auto& inputs = request.at("previewInputs").at("testInputs");
+                for (const auto& input : inputs.object_range()) {
+                    const auto& value = input.value();
+                    if (!value.is_object())
+                        continue;
+                    // Text Style choices are closed by the Composition's own
+                    // declared domain. They are typed values, not extra asset
+                    // roots, and the entire allowed domain is already pinned.
+                    if (value.contains("kind") && value.at("kind") == "text-style")
+                        continue;
+                    const auto& ref = value.at("$ref");
+                    input_owners.insert(ref.at("collection").as<std::string>() + "/" +
+                                        ref.at("id").as<std::string>());
+                }
+            }
+            const auto& preview_inputs = request.at("previewInputs");
+            if (subject == "stage" && preview_inputs.contains("hotspotFocus")) {
+                // Draft-only mask and Material dependencies must be admitted
+                // through the same graph closure as saved Stage dependencies.
+                const auto collect = [&](auto&& self, const Json& value) -> void {
+                    if (value.is_object()) {
+                        if (value.contains("$ref")) {
+                            const auto& ref = value.at("$ref");
+                            const auto family = ref.at("collection").as<std::string>();
+                            if (family != "assets" && family != "materials")
+                                throw std::runtime_error("Invalid Stage Focus resource reference.");
+                            input_owners.insert(family + "/" + ref.at("id").as<std::string>());
+                        } else {
+                            for (const auto& entry : value.object_range())
+                                self(self, entry.value());
+                        }
+                    } else if (value.is_array()) {
+                        for (const auto& entry : value.array_range())
+                            self(self, entry);
+                    }
+                };
+                for (const auto& region :
+                     preview_inputs.at("hotspotFocus").at("regions").array_range()) {
+                    if (region.contains("alphaMask"))
+                        collect(collect, region.at("alphaMask"));
+                    if (region.contains("highlight"))
+                        collect(collect, region.at("highlight"));
+                }
+            }
+            const auto sample_text =
+                subject == "text-style" && preview_inputs.contains("sampleText")
+                    ? preview_inputs.at("sampleText").as<std::string>()
+                    : std::string{};
+            const auto prepared = session.project->prepare_focused_working(
+                static_cast<std::uint64_t>(revision), subject, id, locale, input_owners, true,
+                sample_text);
+            Json result = Json::object();
+            result["accepted"] = prepared.accepted;
+            result["error"] = prepared.error;
+            result["workingRevision"] = prepared.working_revision;
+            result["graphGeneration"] =
+                prepared.graph_generation ? Json(*prepared.graph_generation) : Json::null();
+            result["owners"] = Json::array();
+            for (const auto& owner : prepared.owners)
+                result["owners"].push_back(owner);
+            result["project"] =
+                prepared.accepted ? Json::parse(prepared.project_json) : Json::null();
+            result["locale"] = prepared.locale;
+            const auto as_object = [](const auto& entries) {
+                Json object = Json::object();
+                for (const auto& [path, value] : entries)
+                    object[path] = value;
+                return object;
+            };
+            result["sourceRevisions"] = as_object(prepared.source_revisions);
+            result["textOverlays"] = as_object(prepared.text_overlays);
+            result["shaderOverlays"] = as_object(prepared.shader_overlays);
+            result["localizedAssets"] = as_object(prepared.localized_assets);
+            if (prepared.inline_stage_origin) {
+                Json origin = Json::object();
+                origin["room"] = prepared.inline_stage_origin->room;
+                origin["local"] = prepared.inline_stage_origin->local;
+                result["inlineStageOrigin"] = std::move(origin);
+            }
+            result["diagnostics"] =
+                Json::parse(
+                    noveltea::authoring::validation_result_json(
+                        noveltea::authoring::ValidationResult{false, "", prepared.diagnostics}))
+                    .at("diagnostics");
+            // Physical revisions alone do not identify unsaved normalized records or overlays.
+            result["sourceRevision"] =
+                prepared.accepted
+                    ? Json(noveltea::authoring::exact_source_revision(result.to_string()))
+                    : Json::null();
+            return js_string(env, result.to_string());
         }
         if (name == "prepareWorking" || name == "prepareCompleteWorking") {
             if (argc != 3 && argc != 4)
@@ -1076,7 +1397,7 @@ napi_value call(napi_env env, napi_callback_info info)
                                                 session.project->save(string_arg(env, argv[1]))));
         }
         if (name == "patch") {
-            if (argc < 3 || argc > 5)
+            if (argc < 3 || argc > 6)
                 throw std::runtime_error("patch requires working revision and operations JSON.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
@@ -1107,7 +1428,7 @@ napi_value call(napi_env env, napi_callback_info info)
                 }
             }
             std::map<std::string, std::string> layout_sources;
-            if (argc == 5) {
+            if (argc >= 5) {
                 const auto source = Json::parse(string_arg(env, argv[4]));
                 if (!source.is_object() || source.size() > 128)
                     throw std::runtime_error("Invalid Layout copy source selection.");
@@ -1117,11 +1438,24 @@ napi_value call(napi_env env, napi_callback_info info)
                     layout_sources.emplace(entry.key(), entry.value().as<std::string>());
                 }
             }
+            std::optional<std::uint64_t> known_diagnostics_generation;
+            if (argc == 6) {
+                std::int64_t known = -1;
+                if (napi_get_value_int64(env, argv[5], &known) != napi_ok || known < 0)
+                    throw std::runtime_error("Invalid known patch diagnostics generation.");
+                known_diagnostics_generation = static_cast<std::uint64_t>(known);
+            }
             const auto updated = session.project->patch(
                 static_cast<std::uint64_t>(revision), patches, disk_preconditions, layout_sources);
-            return js_string(env, result_string(*session.project, updated));
+            return js_string(
+                env, serialize_result_json(result_json(*session.project, updated,
+                                                       static_cast<std::uint64_t>(revision),
+                                                       &session, known_diagnostics_generation)));
         }
         throw std::runtime_error("Unknown native Project operation.");
+    } catch (const noveltea::authoring::WorkingValidationSourceConflict& error) {
+        napi_throw_error(env, error.code, error.what());
+        return nullptr;
     } catch (const std::exception& error) {
         napi_throw_error(env, nullptr, error.what());
         return nullptr;
@@ -1139,9 +1473,10 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "close",
                                     "snapshot",
                                     "validateClean",
-                                    "startCacheMaintenance",
-                                    "maintainCache",
                                     "validateWorking",
+                                    "validateWorkingDetached",
+                                    "workingValidationProjection",
+                                    "locateWorkingDiagnostics",
                                     "observe",
                                     "inspect",
                                     "reconcile",
@@ -1167,6 +1502,7 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "semanticGraph",
                                     "prepareWorking",
                                     "prepareCompleteWorking",
+                                    "prepareFocusedWorking",
                                     "publishMaterialCompilerResult"};
     for (const auto* name : operations) {
         napi_value callback = nullptr;

@@ -1,4 +1,5 @@
 #include "native_authoring_shared.hpp"
+#include "contracts.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_resources.hpp"
 #include "embedded_material_registry.hpp"
@@ -182,6 +183,8 @@ Json condition(const Json& source)
     const auto kind = string(source, "kind");
     if (kind == "always")
         return source;
+    if (kind == "profile-unlocked" || kind == "profile-property")
+        return source;
     if (kind == "lua-predicate")
         return {{"kind", "lua-predicate"}, {"source", source.at("source")}};
     if (kind == "not")
@@ -301,26 +304,11 @@ Json hotspot(const Json& source, bool room)
     result["target"] = hotspot_target(source.at("target"));
     if (room)
         result["shape"] = {{"kind", "rect"}, {"bounds", source.at("shape").at("bounds")}};
-    else if (result.contains("shape"))
+    else if (result.contains("shape") && string(result.at("shape"), "kind") == "rect")
         result["shape"]["motionTracks"] = array(source.at("shape"), "motionTracks");
     if (!result.contains("cursor"))
         result["cursor"] = nullptr;
     return result;
-}
-
-Json interactable_hotspots(const Json& source)
-{
-    const auto kind = string(source, "kind");
-    if (kind == "none")
-        return {{"kind", "none"}};
-    if (kind == "visual-alpha") {
-        Json value = hotspot(source.at("hotspot"), false);
-        value["cursor"] = nullptr;
-        return {{"kind", kind}, {"hotspot", value}};
-    }
-    return {{"kind", "custom"},
-            {"hotspots", map_array(array(source, "hotspots"),
-                                   [](const Json& h) { return hotspot(h, false); })}};
 }
 
 Json feature(const Json& project, const NativeMessageProjection& messages, const Json& source,
@@ -340,6 +328,12 @@ Json navigation_transition(const Json& value)
     Json result = value;
     result["durationMs"] = string(value, "kind") == "cut" ? Json(0) : value.at("durationMs");
     result["color"] = string(value, "kind") == "fade" ? value.at("color") : Json(nullptr);
+    if (value.contains("material") && !value.at("material").is_null())
+        result["material"] = reference(value.at("material"), "material");
+    if (value.contains("stage") && !value.at("stage").is_null())
+        result["stage"] = reference(value.at("stage"), "stage");
+    if (value.contains("track") && !value.at("track").is_null())
+        result["track"] = reference(value.at("track"), "motion-track");
     return result;
 }
 
@@ -448,6 +442,10 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
 {
     const auto& source = project.at("settings");
     Json result;
+    if (source.contains("dialogueLineMetaShape"))
+        result["dialogueLineMetaShape"] = state_shape(source.at("dialogueLineMetaShape"));
+    if (source.contains("rollback"))
+        result["rollback"] = source.at("rollback");
     for (const auto* key : {"display", "accessibility", "audio"})
         result[key] = source.at(key);
     result["cursors"] = source.at("cursors");
@@ -460,10 +458,6 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
     result["interaction"] = {
         {"defaultVerbMenuLayout",
          reference(optional(source.at("interaction"), "defaultVerbMenuLayout"), "layout")}};
-    result["text"] = {
-        {"defaultFont", reference(optional(source.at("text"), "defaultFont"), "asset")},
-        {"fontStack", map_array(array(source.at("text"), "fontStack"),
-                                [](const Json& ref) { return reference(ref, "asset"); })}};
     const auto& title = source.at("titleScreen");
     result["titleScreen"] = {{"titleImage", reference(optional(title, "titleImage"), "asset")},
                              {"showProjectTitle", title.at("showProjectTitle")},
@@ -478,7 +472,8 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
     const auto& system_layouts = object(source.at("ui"), "systemLayouts");
     for (const auto* role :
          {"title", "game-hud", "pause-menu", "save-menu", "load-menu", "settings-menu", "text-log",
-          "modal", "debug-overlay", "command-builder", "scene-text", "scene-choice", "licenses"})
+          "modal", "debug-overlay", "command-builder", "scene-text", "scene-choice", "dialogue",
+          "licenses"})
         system.push_back(
             {{"role", role}, {"layout", reference(optional(system_layouts, role), "layout")}});
     result["systemLayouts"] = std::move(system);
@@ -731,108 +726,28 @@ Json character_data(const Json& project, const NativeMessageProjection& messages
 }
 
 Json room_data(const Json& project, const NativeMessageProjection& messages,
-               const std::string& path, const Json& data, bool archetype)
+               const std::string& path, const Json& data)
 {
-    const auto& background = data.at("background");
-    Json lowered_background = material_application(optional(background, "materialApplication"));
-    lowered_background["asset"] = reference(optional(background, "asset"), "asset");
-    lowered_background["fit"] = background.at("fit");
-    lowered_background["color"] = background.at("color");
     Json result{
         {"displayName",
          label_text(project, messages, data.at("displayName"), path + "/displayName")},
-        {"background", lowered_background},
-        {"description", text(project, messages, data.at("description"), path + "/description")},
-        {"presentationSpace", data.at("presentationSpace")},
-        {"anchors", array(data, "anchors")},
-        {"fallbackInteractablePlacementId", optional(data, "fallbackInteractablePlacementId")}};
-    Json overlays = Json::array();
-    for (const auto& entry : array(data, "overlays"))
-        overlays.push_back({{"id", entry.at("id")},
-                            {"layout", reference(entry.at("layout"), "layout")},
-                            {"condition", condition(entry.at("condition"))},
-                            {"visible", entry.at("visible")},
-                            {"order", entry.at("order")}});
-    result["overlays"] = overlays;
-    Json placements = Json::array();
-    for (const auto& placement : array(data, "placements")) {
-        const auto& source = placement.at("presentation");
-        placements.push_back(
-            {{"id", placement.at("id")},
-             {"bounds", placement.at("bounds")},
-             {"presentation",
-              {{"label", optional(source, "label").is_null()
-                             ? Json(nullptr)
-                             : text(project, messages, source.at("label"),
-                                    path + "/placements/@" + string(placement, "id") +
-                                        "/presentation/label")},
-               {"layout", reference(optional(source, "layout"), "layout")},
-               {"layoutOrder", optional(source, "layout").is_null()
-                                   ? Json(nullptr)
-                                   : optional(source, "layoutOrder")}}}});
+        {"description", text(project, messages, data.at("description"), path + "/description")}};
+    if (data.contains("reachability")) {
+        result["reachability"] = map_array(data.at("reachability"), [](const Json& rule) {
+            auto lowered = rule;
+            if (rule.at("match").contains("subject"))
+                lowered["match"]["subject"] = operand(rule.at("match").at("subject"));
+            if (rule.at("match").contains("room"))
+                lowered["match"]["room"] = reference(rule.at("match").at("room"), "room");
+            if (rule.contains("verbs"))
+                lowered["verbs"] = map_array(
+                    rule.at("verbs"), [](const Json& verb) { return reference(verb, "verb"); });
+            return lowered;
+        });
     }
-    result["placements"] = placements;
     result["features"] = map_array(array(data, "features"), [&](const Json& f) {
         return feature(project, messages, f, false);
     });
-    result["hotspots"] =
-        map_array(array(data, "hotspots"), [](const Json& h) { return hotspot(h, true); });
-    Json cast = Json::array();
-    for (const auto& c : array(data, "cast")) {
-        Json item{{"id", c.at("id")},
-                  {"character", reference(c.at("character"), "character")},
-                  {"condition", condition(c.at("condition"))},
-                  {"placementId", c.at("placementId")},
-                  {"profileId", optional(c, "profileId")},
-                  {"poseId", c.at("poseId")},
-                  {"expressionId", c.at("expressionId")},
-                  {"appearanceId", optional(c, "appearanceId")},
-                  {"visible", c.at("visible")},
-                  {"order", c.at("order")}};
-        if (optional(c, "idleId").is_string() && !string(c, "idleId").empty())
-            item["idleId"] = c.at("idleId");
-        cast.push_back(std::move(item));
-    }
-    result["cast"] = cast;
-    Json props = Json::array();
-    for (const auto& p : array(data, "props")) {
-        Json item = material_application(optional(p, "materialApplication"));
-        item.update({{"id", p.at("id")},
-                     {"condition", condition(p.at("condition"))},
-                     {"placementId", p.at("placementId")},
-                     {"asset", reference(optional(p, "asset"), "asset")},
-                     {"visible", p.at("visible")},
-                     {"order", p.at("order")}});
-        props.push_back(std::move(item));
-    }
-    result["props"] = props;
-    Json interactables = Json::array();
-    for (const auto& instance : array(data, "interactables"))
-        interactables.push_back(
-            {{"id", instance.at("id")},
-             {"interactable", reference(instance.at("interactable"), "interactable")},
-             {"condition", condition(instance.at("condition"))},
-             {"placementId", instance.at("placementId")},
-             {"visible", instance.at("visible")},
-             {"order", instance.at("order")}});
-    result["interactables"] = interactables;
-    Json environments = Json::array();
-    for (const auto& e : array(data, "environments")) {
-        Json item = material_application(e.at("materialApplication"));
-        item.update({{"id", e.at("id")},
-                     {"condition", condition(e.at("condition"))},
-                     {"visual", visual(optional(e, "visual"))},
-                     {"bounds", e.at("bounds")},
-                     {"plane", e.at("plane")},
-                     {"order", e.at("order")},
-                     {"clock", e.at("clock")},
-                     {"scrollPerSecond", e.at("scrollPerSecond")},
-                     {"opacity", e.at("opacity")},
-                     {"visible", e.at("visible")}});
-        environments.push_back(std::move(item));
-    }
-    if (archetype || !environments.empty())
-        result["environments"] = environments;
     Json script_hooks = Json::array();
     for (const auto& hook : array(data, "scriptHooks")) {
         auto exported = string(hook.at("handler"), "export");
@@ -879,7 +794,19 @@ Json interactable_data(const Json& project, const NativeMessageProjection& messa
         material_application(optional(presentation, "materialApplication"));
     compiled_presentation["visual"] = visual(optional(presentation, "visual"));
     compiled_presentation["cursor"] = optional(presentation, "cursor");
-    compiled_presentation["hotspots"] = interactable_hotspots(presentation.at("hotspots"));
+    if (presentation.contains("mesh")) {
+        compiled_presentation["mesh"] = presentation.at("mesh");
+        if (presentation.at("mesh").contains("texture"))
+            compiled_presentation["mesh"]["texture"] =
+                reference(presentation.at("mesh").at("texture"), "asset");
+    }
+    compiled_presentation["inputRegions"] =
+        map_array(array(presentation, "inputRegions"), [](const Json& region) {
+            auto result = hotspot(region, false);
+            if (region.contains("alphaMask"))
+                result["alphaMask"] = reference(region.at("alphaMask"), "asset");
+            return result;
+        });
     return {
         {"displayName",
          label_text(project, messages, data.at("displayName"), path + "/displayName")},
@@ -965,8 +892,38 @@ Json map_data(const Json& project, const NativeMessageProjection& messages, cons
             {"connections", connections}};
 }
 
-Json material_interfaces(const Json& project)
+Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
 {
+    // Publish custom uniform declarations used by spatial drivers and
+    // ActiveText BBCode spans. Keep unrelated Materials' interfaces unchanged.
+    std::map<std::string, std::set<std::string>> driven;
+    const auto scan = [&](const auto& self, const Json& node) -> void {
+        for (const auto& driver : node.value("reactiveDrivers", Json::array())) {
+            if (string(driver, "property") != "materialParameter")
+                continue;
+            const auto parameter = string(driver, "parameter");
+            const auto collect = [&](const Json& owner, const char* key) {
+                if (!owner.contains(key))
+                    return;
+                const auto material = reference(owner.at(key).at("material"), "material");
+                driven[material.at("id").get<std::string>()].insert(parameter);
+            };
+            collect(node, "materialApplication");
+            collect(node, "flattenMaterialApplication");
+            if (node.contains("mesh"))
+                collect(node.at("mesh"), "materialApplication");
+            if (node.contains("layoutSurface"))
+                collect(node.at("layoutSurface"), "materialApplication");
+        }
+        for (const auto& child : node.value("children", Json::array()))
+            self(self, child);
+    };
+    for (const auto* family : {"stages", "compositions"})
+        for (const auto& [id, record] : object(project, family).items())
+            for (const auto& node : record.at("data").at("nodes"))
+                scan(scan, node);
+    if (reactive_defaults && driven.empty())
+        return Json::array();
     // Use the same generated registry shipped to the native shader compiler.
     // This is immutable build-time input, not an authored or on-disk registry.
     static const Json registry = Json::parse(authoring::material_registry_json);
@@ -1024,14 +981,57 @@ Json material_interfaces(const Json& project)
             names.insert(name);
         for (const auto& [name, value] : object(preset->at("shader"), "standardUniforms").items())
             names.insert(name);
+        if (preset->at("role") == "active-text")
+            for (const auto& [name, value] : effective.items())
+                names.insert(name);
+        if (const auto found = driven.find(id); found != driven.end())
+            names.insert(found->second.begin(), found->second.end());
         for (const auto& name : names)
             if (effective.contains(name) && effective.at(name).contains("type")) {
                 const auto& param = effective.at(name);
                 parameters.push_back({{"name", name},
                                       {"type", param.at("type")},
                                       {"rendererBinding", optional(param, "binding")}});
+                if (reactive_defaults && driven.contains(id) && driven.at(id).contains(name) &&
+                    param.at("type") == "float" && optional(param, "binding").is_null())
+                    (*reactive_defaults)[id][name] =
+                        param.contains("value") && param.at("value").is_number() ? param.at("value")
+                                                                                 : Json(0.0);
             }
-        result.push_back({{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}});
+        Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
+        if (preset->at("role") == "transition") {
+            Json textures = Json::object();
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+                for (const auto& [name, override] : object(**it, "textures").items()) {
+                    Json merged = textures.value(name, Json::object());
+                    merged.update(override);
+                    textures[name] = std::move(merged);
+                }
+            std::set<std::string> texture_assets;
+            for (const auto& [_, texture] : textures.items()) {
+                const auto source = optional(texture, "source");
+                if (source.is_null())
+                    continue;
+                if (source.contains("$ref")) {
+                    texture_assets.insert(source.at("$ref").at("id").get<std::string>());
+                    continue;
+                }
+                for (const auto& [asset_id, record] : object(project, "assets").items()) {
+                    const auto& asset = record.at("data");
+                    if (source.contains("uri") &&
+                        source.at("uri") == "project:/" + string(object(asset, "source"), "path"))
+                        texture_assets.insert(asset_id);
+                    if (source.contains("alias"))
+                        for (const auto& alias : asset.value("aliases", Json::array()))
+                            if (alias == source.at("alias"))
+                                texture_assets.insert(asset_id);
+                }
+            }
+            interface["textureAssets"] = Json::array();
+            for (const auto& asset : texture_assets)
+                interface["textureAssets"].push_back({{"kind", "asset"}, {"id", asset}});
+        }
+        result.push_back(std::move(interface));
     }
     return result;
 }
@@ -1047,7 +1047,7 @@ Json archetype_default_data(const std::string& kind)
                  {{"visual", nullptr},
                   {"materialApplication", nullptr},
                   {"cursor", nullptr},
-                  {"hotspots", {{"kind", "none"}}}}},
+                  {"inputRegions", Json::array()}}},
                 {"features", Json::array()},
                 {"inventories", Json::array()}};
     if (kind == "character") {
@@ -1091,33 +1091,16 @@ Json archetype_default_data(const std::string& kind)
     }
     if (kind == "room")
         return {{"kind", "room"},
+                {"stages",
+                 Json::array(
+                     {{{"inline",
+                        {{"id", "default"}, {"space", "canvas-2d"}, {"nodes", Json::array()}}}}})},
                 {"displayName", "Room"},
-                {"background",
-                 {{"asset", nullptr},
-                  {"materialApplication", nullptr},
-                  {"fit", "cover"},
-                  {"color", nullptr}}},
                 {"description",
                  {{"markup", "active-text"}, {"source", {{"kind", "inline"}, {"text", ""}}}}},
-                {"presentationSpace",
-                 {{"size", {{"width", 1920}, {"height", 1080}}},
-                  {"bounds", nullptr},
-                  {"edgePolicy", "contain"},
-                  {"defaultView",
-                   {{"center", {{"x", 960}, {"y", 540}}}, {"zoom", 1}, {"rotationDegrees", 0}}},
-                  {"views", Json::array()}}},
-                {"anchors", Json::array()},
-                {"overlays", Json::array()},
-                {"placements", Json::array()},
-                {"fallbackInteractablePlacementId", nullptr},
-                {"cast", Json::array()},
-                {"props", Json::array()},
-                {"interactables", Json::array()},
-                {"environments", Json::array()},
                 {"scriptHooks", Json::array()},
                 {"exits", Json::array()},
                 {"features", Json::array()},
-                {"hotspots", Json::array()},
                 {"lifecycle",
                  {{"canEnter", {{"kind", "always"}}},
                   {"canLeave", {{"kind", "always"}}},
@@ -1229,7 +1212,7 @@ Json archetype_definition(const Json& project, const NativeMessageProjection& me
     const std::string path = "/archetypes/" + escape(id) + "/configuration";
     Json lowered;
     if (kind == "room")
-        lowered = room_data(project, messages, path, configuration.at("data"), true);
+        lowered = room_data(project, messages, path, configuration.at("data"));
     else if (kind == "character")
         lowered = character_data(project, messages, path, configuration.at("data"), true);
     else
@@ -1484,7 +1467,7 @@ Json lower_shared_authoring_project(const Json& admitted_project,
         item["properties"] =
             property_contracts(project, messages, inherited, array(record, "localProperties"));
         item.update(room_data(admitted_project, messages, "/rooms/" + escape(id) + "/data",
-                              effective.at("data"), false));
+                              effective.at("data")));
         definitions["rooms"].push_back(std::move(item));
     }
     for (const auto& [id, record] : object(project, "interactables").items()) {
@@ -1553,7 +1536,10 @@ Json lower_shared_authoring_project(const Json& admitted_project,
                 project_inventory = true;
                 player_operand = true;
             }
-            if (optional(value, "inventoryId") == "player" &&
+            // Authored project-owned references are normalized to the
+            // canonical player Inventory by inventory(), regardless of the
+            // authored inventoryId spelling.
+            if (!optional(value, "inventoryId").is_null() &&
                 string(object(value, "owner"), "kind") == "project")
                 project_inventory = true;
             for (const auto& [key, item] : value.items())
@@ -1564,19 +1550,44 @@ Json lower_shared_authoring_project(const Json& admitted_project,
     Json compiled_settings = settings(admitted_project, messages);
     if (player_operand)
         compiled_settings["inventory"]["playerInventory"] = "player";
-    return {{"project", project.at("project")},
-            {"settings", compiled_settings},
-            {"properties", compiled_properties},
-            {"traits", traits(admitted_project, messages)},
-            {"archetypes", compiled_archetypes},
-            {"inventories", project_inventory
-                                ? Json::array({{{"id", "player"}, {"label", "Player Inventory"}}})
-                                : Json::array()},
-            {"interactableInstances", instances},
-            {"definitions", definitions},
-            {"resources",
-             {{"layouts", layouts(admitted_project, messages)},
-              {"materialInterfaces", material_interfaces(project)}}}};
+    Json result{{"project", project.at("project")},
+                {"settings", compiled_settings},
+                {"properties", compiled_properties},
+                {"traits", traits(admitted_project, messages)},
+                {"archetypes", compiled_archetypes},
+                {"inventories", project_inventory ? Json::array({{{"id", "player"},
+                                                                  {"label", "Player Inventory"}}})
+                                                  : Json::array()},
+                {"interactableInstances", instances},
+                {"definitions", definitions},
+                {"resources",
+                 {{"layouts", layouts(admitted_project, messages)},
+                  {"materialInterfaces", material_interfaces(project)}}}};
+    if (project.contains("profiles"))
+        result["profiles"] = project.at("profiles");
+    if (project.contains("inputActions"))
+        result["inputActions"] = project.at("inputActions");
+    if (project.contains("unlocks")) {
+        Json unlocks = Json::object();
+        for (const auto& [id, definition] : project.at("unlocks").items()) {
+            Json entry{{"kind", definition.at("kind")}};
+            for (const auto* field : {"title", "description"})
+                if (definition.contains(field))
+                    entry[field] = lower_authoring_message_value(admitted_project, messages,
+                                                                 definition.at(field));
+            if (definition.contains("asset"))
+                entry["asset"] = reference(definition.at("asset"), "asset");
+            unlocks[id] = std::move(entry);
+        }
+        result["unlocks"] = std::move(unlocks);
+    }
+    if (project.contains("profileProperties")) {
+        Json properties = Json::object();
+        for (const auto& [id, shape] : project.at("profileProperties").items())
+            properties[id] = state_shape(shape);
+        result["profileProperties"] = std::move(properties);
+    }
+    return result;
 }
 
 Json effective_room_authoring_data(const Json& project, const std::string& id, bool archetype)
@@ -1589,4 +1600,462 @@ Json effective_room_authoring_data(const Json& project, const std::string& id, b
 }
 
 Json lower_subject_selector(const Json& source) { return selector(source); }
+Json effective_focused_authoring_record(const Json& project, const std::string& collection,
+                                        const std::string& id)
+{
+    if (collection != "rooms" && collection != "characters" && collection != "interactables")
+        throw std::runtime_error("Unsupported focused Archetype instance collection.");
+    return effective_record(project, collection.substr(0, collection.size() - 1),
+                            project.at(collection).at(id));
+}
+
+Json lower_focused_material_interfaces(const Json& project) { return material_interfaces(project); }
+
+Json lower_focused_material_application(const Json& application)
+{
+    auto result = material_application(application);
+    result["materialId"] =
+        result.at("material").is_null() ? Json(nullptr) : result.at("material").at("id");
+    result.erase("material");
+    if (!result.contains("materialParameters"))
+        result["materialParameters"] = Json::array();
+    if (!result.contains("materialTextures"))
+        result["materialTextures"] = Json::array();
+    return result;
+}
+
+Json focused_room_property_value(const Json& project, const std::string& collection,
+                                 const std::string& id, const std::string& property_id)
+{
+    const auto scalar = [](const Json& value) -> Json {
+        return value.is_boolean() || value.is_number() || value.is_string()
+                   ? Json{{"kind", "value"}, {"value", value}}
+                   : Json{{"kind", "missing"}};
+    };
+    const auto missing = Json{{"kind", "missing"}};
+    if (collection == "interactables" && object(project, "interactableInstances").contains(id)) {
+        const auto& instance = project.at("interactableInstances").at(id);
+        const auto definition_id = instance.at("definition").at("$ref").at("id").get<std::string>();
+        auto properties = effective_instance_properties(
+            project, instance, effective_definition_properties(project, definition_id));
+        const auto* property = property_by_id(properties, property_id);
+        if (!property)
+            return missing;
+        for (const auto& local : array(instance, "localProperties"))
+            if (local.at("id") == property_id && !local.at("value").is_null())
+                return scalar(local.at("value"));
+        return property->has_default ? scalar(property->default_value) : missing;
+    }
+    if (!object(project, collection).contains(id))
+        return missing;
+    auto record = project.at(collection).at(id);
+    if (collection == "rooms" || collection == "characters" || collection == "interactables")
+        record = effective_focused_authoring_record(project, collection, id);
+    for (const auto& local : array(record, "localProperties"))
+        if (local.at("id") == property_id)
+            return scalar(local.at("value"));
+    for (const auto& trait_id : array(record, "traits"))
+        for (const auto& property :
+             array(object(object(project, "traits"), trait_id.get<std::string>()), "properties"))
+            if (property.at("id") == property_id && property.contains("defaultValue"))
+                return scalar(property.at("defaultValue"));
+    return missing;
+}
+
+Json lower_focused_controller_queries(const Json& project)
+{
+    Json queries{{"variables", Json::array()},
+                 {"definitions", Json::array()},
+                 {"properties", Json::array()},
+                 {"interactableLocations", Json::array()},
+                 {"characterLocations", Json::array()}};
+    for (const auto& [id, record] : object(project, "variables").items()) {
+        const auto& data = record.at("data");
+        if (data.at("type") != "message")
+            queries["variables"].push_back(
+                {{"id", id}, {"type", data.at("type")}, {"value", data.at("value")}});
+    }
+    const auto append_properties = [&](const std::string& kind, const std::string& id,
+                                       const auto& values) {
+        for (const auto& [property, value] : values) {
+            Json result{{"kind", "missing"}};
+            if (value && (value->is_null() || value->is_boolean() || value->is_number() ||
+                          value->is_string()))
+                result = {{"kind", "value"}, {"value", *value}};
+            queries["properties"].push_back({{"ownerKind", kind},
+                                             {"ownerId", id},
+                                             {"propertyId", property},
+                                             {"result", std::move(result)}});
+        }
+    };
+    for (const auto* family : {"rooms", "characters", "interactables", "scenes", "dialogues",
+                               "verbs", "interactions", "maps"}) {
+        for (const auto& [id, record] : object(project, family).items()) {
+            const std::string collection(family);
+            Json name = optional(record.at("data"), "displayName");
+            if (collection == "rooms" || collection == "characters" ||
+                collection == "interactables") {
+                try {
+                    Json inherited;
+                    const auto kind = collection.substr(0, collection.size() - 1);
+                    const auto effective = effective_record(project, kind, record, &inherited);
+                    name = optional(effective.at("data"), "displayName");
+                    if (kind != "interactable") {
+                        std::map<std::string, std::optional<Json>> values;
+                        for (const auto& property :
+                             trait_properties(project, array(effective, "traits"), kind))
+                            values[property.id] = property.has_default
+                                                      ? std::optional{property.default_value}
+                                                      : std::nullopt;
+                        for (const auto& property : inherited)
+                            if (property.contains("defaultValue"))
+                                values[string(property, "id")] = property.at("defaultValue");
+                            else
+                                values.try_emplace(string(property, "id"), std::nullopt);
+                        for (const auto& property : array(record, "localProperties"))
+                            if (property.contains("value"))
+                                values[string(property, "id")] = property.at("value");
+                            else
+                                values.try_emplace(string(property, "id"), std::nullopt);
+                        append_properties(kind, id, values);
+                    }
+                    if (kind == "character")
+                        queries["characterLocations"].push_back(
+                            {{"characterId", id},
+                             {"location",
+                              location(
+                                  effective.at("data").at("initialWorldState").at("location"))}});
+                } catch (const std::exception&) {
+                    // Unresolvable query-only configuration does not admit
+                    // entity state or invalidate an unrelated focused Stage.
+                    continue;
+                }
+            }
+            queries["definitions"].push_back(
+                {{"collection", collection},
+                 {"id", id},
+                 {"displayName", name.is_string() ? name : Json(nullptr)}});
+        }
+    }
+    for (const auto& [id, instance] : object(project, "interactableInstances").items()) {
+        try {
+            const auto definition =
+                object(instance.at("definition"), "$ref").at("id").get<std::string>();
+            if (!object(project, "interactables").contains(definition))
+                continue;
+            const auto properties = effective_instance_properties(
+                project, instance, effective_definition_properties(project, definition));
+            std::map<std::string, std::optional<Json>> values;
+            for (const auto& property : properties)
+                values[property.id] =
+                    property.has_default ? std::optional{property.default_value} : std::nullopt;
+            for (const auto& property : array(instance, "localProperties"))
+                if (property.contains("value"))
+                    values[string(property, "id")] = property.at("value");
+            append_properties("interactable", id, values);
+            queries["interactableLocations"].push_back(
+                {{"interactableId", id}, {"location", location(instance.at("location"))}});
+        } catch (const std::exception&) {
+            continue;
+        }
+    }
+    return queries;
+}
+
+Json lower_focused_layout_resources(const Json& project, const NativeMessageProjection& messages)
+{
+    return layouts(project, messages);
+}
+
+Json lower_spatial_composition_value(Json value)
+{
+    if (value.is_object() && value.contains("$ref")) {
+        const auto& collection = value.at("$ref").at("collection");
+        for (const auto& [family, kind] :
+             {std::pair{"assets", "asset"}, std::pair{"animations", "animation"},
+              std::pair{"materials", "material"}, std::pair{"motion-tracks", "motion-track"}})
+            if (collection == family) {
+                return reference(value, kind);
+            }
+    }
+    return value;
+}
+
+Json lower_typography(const Json& typography)
+{
+    Json result = typography;
+    for (auto& family : result["fontFamilies"]) {
+        for (const auto* field : {"regular", "bold", "italic", "boldItalic"})
+            if (family.contains(field))
+                family[field] = reference(family.at(field), "asset");
+    }
+    for (auto& style : result["styles"]) {
+        if (!style.contains("material"))
+            continue;
+        const auto lowered = material_application(style.at("material"));
+        style["material"] = {{"material", lowered.at("material")},
+                             {"parameters", lowered.value("materialParameters", Json::array())},
+                             {"textures", lowered.value("materialTextures", Json::array())}};
+    }
+    return result;
+}
+
+Json lower_spatial_authoring_project(const Json& project, const NativeMessageProjection& messages,
+                                     bool include_archetype_stacks)
+{
+    const auto lower_composition_value = [](Json& value) {
+        value = lower_spatial_composition_value(std::move(value));
+    };
+    const auto lower_signal = [&](Json& signal) {
+        for (auto& source : signal.at("payload"))
+            if (source.contains("literal"))
+                lower_composition_value(source["literal"]);
+    };
+    const auto lower_track = [&](Json& track) {
+        if (track.contains("markers"))
+            for (auto& marker : track["markers"])
+                if (marker.contains("signal") && marker["signal"].is_object())
+                    lower_signal(marker["signal"]);
+    };
+    Json reactive_defaults = Json::object();
+    if (!object(project, "stages").empty() || !object(project, "compositions").empty() ||
+        !object(project, "rooms").empty())
+        (void)material_interfaces(project, &reactive_defaults);
+    const auto lower_node = [&](const auto& self, Json node, const std::string& path) -> Json {
+        if (node.contains("visual"))
+            node["visual"] = visual(node.at("visual"));
+        if (node.contains("canvasLayout")) {
+            auto& layout = node["canvasLayout"];
+            layout["layout"] = reference(layout.at("layout"), "layout");
+            if (layout.contains("condition"))
+                layout["condition"] = condition(layout.at("condition"));
+        }
+        if (node.contains("text")) {
+            auto& content = node["text"].at("content");
+            content = lower_authoring_text(project, messages, content, path + "/text/content");
+        }
+        const auto lower_application = [&](Json& owner, const char* key = "materialApplication") {
+            if (!owner.contains(key))
+                return;
+            const auto lowered = material_application(owner.at(key));
+            owner[key] = {{"material", lowered.at("material")},
+                          {"parameters", lowered.value("materialParameters", Json::array())},
+                          {"textures", lowered.value("materialTextures", Json::array())}};
+            const auto id = owner[key].at("material").at("id").get<std::string>();
+            if (!reactive_defaults.contains(id))
+                return;
+            auto& parameters = owner[key]["parameters"];
+            for (const auto& driver : node.value("reactiveDrivers", Json::array())) {
+                if (string(driver, "property") != "materialParameter")
+                    continue;
+                const auto name = string(driver, "parameter");
+                if (!reactive_defaults.at(id).contains(name) ||
+                    std::ranges::any_of(parameters, [&](const auto& parameter) {
+                        return string(parameter, "name") == name;
+                    }))
+                    continue;
+                parameters.push_back(
+                    {{"name", name},
+                     {"type", "float"},
+                     {"source",
+                      {{"kind", "literal"},
+                       {"value",
+                        {{"type", "float"}, {"value", reactive_defaults.at(id).at(name)}}}}}});
+            }
+            std::sort(parameters.begin(), parameters.end(), [](const auto& a, const auto& b) {
+                return string(a, "name") < string(b, "name");
+            });
+        };
+        lower_application(node);
+        lower_application(node, "flattenMaterialApplication");
+        if (node.contains("composition"))
+            node["composition"] = reference(node.at("composition"), "composition");
+        if (node.contains("controller")) {
+            auto& controller = node["controller"];
+            controller["script"] = reference(controller.at("script"), "script");
+            if (controller.contains("dependencies"))
+                for (const auto& [field, kind] : {std::pair{"assets", "asset"},
+                                                  {"materials", "material"},
+                                                  {"animations", "animation"},
+                                                  {"compositions", "composition"},
+                                                  {"audio", "asset"},
+                                                  {"stages", "stage"}})
+                    if (controller["dependencies"].contains(field))
+                        for (auto& entry : controller["dependencies"][field])
+                            entry = reference(entry, kind);
+        }
+        if (node.contains("motion"))
+            node["motion"]["track"] = reference(node["motion"].at("track"), "motion-track");
+        if (node.contains("inputs"))
+            for (auto& value : node["inputs"])
+                lower_composition_value(value);
+        if (node.contains("mesh")) {
+            auto& mesh = node["mesh"];
+            if (mesh.contains("texture"))
+                mesh["texture"] = reference(mesh.at("texture"), "asset");
+            lower_application(mesh);
+        }
+        if (node.contains("layoutSurface")) {
+            auto& surface = node["layoutSurface"];
+            surface["layout"] = reference(surface.at("layout"), "layout");
+            lower_application(surface);
+        }
+        if (node.contains("dropSurface")) {
+            auto& surface = node["dropSurface"];
+            if (surface.contains("mask"))
+                surface["mask"] = reference(surface.at("mask"), "asset");
+            if (surface.contains("depthMask"))
+                surface["depthMask"]["image"] =
+                    reference(surface["depthMask"].at("image"), "asset");
+        }
+        const auto lower_region = [&](Json& region) {
+            if (region.contains("alphaMask"))
+                region["alphaMask"] = reference(region.at("alphaMask"), "asset");
+            if (region.contains("target"))
+                region["target"]["room"] = reference(region.at("target").at("room"), "room");
+            if (region.contains("signal"))
+                lower_signal(region["signal"]);
+            if (region.contains("highlight"))
+                region["highlight"] = highlight(region.at("highlight"));
+        };
+        if (node.contains("inputRegion"))
+            lower_region(node["inputRegion"]);
+        if (node.contains("inputRegions"))
+            for (auto& region : node["inputRegions"])
+                lower_region(region);
+        if (node.contains("children"))
+            for (auto& child : node["children"]) {
+                const auto child_path = path + "/children/@" + escape(string(child, "id"));
+                child = self(self, std::move(child), child_path);
+            }
+        return node;
+    };
+    const auto lower_definition = [&](Json lowered, const std::string& id,
+                                      const std::string& source_path) {
+        lowered.erase("kind");
+        lowered["id"] = id;
+        if (lowered.contains("cast"))
+            for (auto& entry : lowered["cast"]) {
+                entry["character"] = reference(entry.at("character"), "character");
+                entry["condition"] = condition(entry.at("condition"));
+            }
+        if (lowered.contains("motionTracks") && lowered.at("motionTracks").empty())
+            lowered.erase("motionTracks");
+        if (lowered.contains("motionTracks"))
+            for (auto& track : lowered["motionTracks"])
+                lower_track(track);
+        if (lowered.contains("inputs")) {
+            for (auto& input : lowered["inputs"])
+                lower_composition_value(input.at("default"));
+            if (lowered["inputs"].empty())
+                lowered.erase("inputs");
+        }
+        if (lowered.contains("signals") && lowered["signals"].empty())
+            lowered.erase("signals");
+        for (auto& node : lowered["nodes"]) {
+            const auto path = source_path + "/nodes/@" + escape(string(node, "id"));
+            node = lower_node(lower_node, std::move(node), path);
+        }
+        return lowered;
+    };
+    Json result = Json::object();
+    for (const auto* family : {"stages", "compositions"}) {
+        const auto& records = object(project, family);
+        if (records.empty())
+            continue;
+        auto& output = result[family] = Json::array();
+        for (const auto& [id, record] : records.items()) {
+            output.push_back(lower_definition(
+                record.at("data"), id, std::string("/") + family + "/" + escape(id) + "/data"));
+        }
+    }
+    for (const auto& [id, record] : object(project, "motion-tracks").items()) {
+        Json lowered = record.at("data");
+        lowered.erase("kind");
+        lowered["id"] = id;
+        lower_track(lowered);
+        if (!result.contains("motionTracks"))
+            result["motionTracks"] = Json::array();
+        result["motionTracks"].push_back(std::move(lowered));
+    }
+    const auto lower_room_stack = [&](const std::string& id, bool archetype) {
+        const auto data = effective_room_authoring_data(project, id, archetype);
+        const auto* stacks = archetype ? "roomArchetypeStageMounts" : "roomStageMounts";
+        const auto* drops = archetype ? "roomArchetypeDropSurfaces" : "roomDropSurfaces";
+        const auto base = archetype ? "/archetypes/" + escape(id) + "/configuration"
+                                    : "/rooms/" + escape(id) + "/data";
+        if (data.contains("dropSurfaces"))
+            result[drops][id] = data.at("dropSurfaces");
+        if (!data.contains("stages"))
+            return;
+        auto mounts = data.at("stages");
+        std::size_t mount_index = 0;
+        for (auto& mount : mounts) {
+            if (mount.contains("inline")) {
+                const auto& inline_data = mount.at("inline");
+                const auto local = string(inline_data, "id");
+                const auto synthetic =
+                    std::string(archetype ? "archetype:" : "room:") + id + ":" + local;
+                const auto normalized = authoring::normalize_inline_stage_data(inline_data.dump());
+                if (!normalized.accepted)
+                    throw std::runtime_error("Invalid inline Stage at " + base + "/stages/" +
+                                             std::to_string(mount_index));
+                if (!result.contains("stages"))
+                    result["stages"] = Json::array();
+                result["stages"].push_back(
+                    lower_definition(Json::parse(normalized.effective_json), synthetic,
+                                     base + "/stages/@" + escape(local) + "/inline"));
+                mount.erase("inline");
+                mount["slotId"] = local;
+                mount["stage"] = {{"kind", "stage"}, {"id", synthetic}};
+            } else
+                mount["stage"] = reference(mount.at("stage"), "stage");
+            if (mount.contains("signalBindings") && mount["signalBindings"].empty())
+                mount.erase("signalBindings");
+            if (mount.contains("slotClaims"))
+                for (auto& claim : mount["slotClaims"]) {
+                    if (claim.contains("label"))
+                        claim["label"] = lower_authoring_text(
+                            project, messages, claim.at("label"),
+                            base + "/stages/@" + escape(string(mount, "slotId")) + "/slotClaims/@" +
+                                escape(string(claim, "placementId")) + "/label");
+                    if (claim.contains("occupants"))
+                        for (auto& occupant : claim["occupants"]) {
+                            occupant["interactable"] =
+                                reference(occupant.at("interactable"), "interactable");
+                            occupant["condition"] = condition(occupant.at("condition"));
+                        }
+                }
+            if (data.contains("regionBindings")) {
+                for (const auto& binding : data.at("regionBindings")) {
+                    if (binding.at("slotId") != mount.at("slotId"))
+                        continue;
+                    auto lowered = binding;
+                    lowered.erase("slotId");
+                    lowered["target"] = hotspot_target(binding.at("target"));
+                    if (!mount.contains("regionBindings"))
+                        mount["regionBindings"] = Json::array();
+                    mount["regionBindings"].push_back(std::move(lowered));
+                }
+            }
+            ++mount_index;
+        }
+        result[stacks][id] = std::move(mounts);
+    };
+    for (const auto& [id, record] : object(project, "rooms").items()) {
+        (void)record;
+        lower_room_stack(id, false);
+    }
+    if (include_archetype_stacks)
+        for (const auto& [id, record] : object(project, "archetypes").items())
+            if (string(record.at("data"), "instanceKind") == "room")
+                lower_room_stack(id, true);
+    if (project.contains("sessionStages") && !project.at("sessionStages").empty()) {
+        auto mounts = project.at("sessionStages");
+        for (auto& mount : mounts)
+            mount["stage"] = reference(mount.at("stage"), "stage");
+        result["sessionStages"] = std::move(mounts);
+    }
+    return result;
+}
 } // namespace noveltea::cli

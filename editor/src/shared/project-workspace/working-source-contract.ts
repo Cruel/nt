@@ -22,6 +22,9 @@ const recordCollections = new Set([
   'maps',
   'materials',
   'rooms',
+  'stages',
+  'compositions',
+  'motion-tracks',
   'scenes',
   'scripts',
   'tests',
@@ -46,7 +49,8 @@ export function isWorkingSourceOwner(sourcePath: string): boolean {
     sourcePath.split('/').some((part) => !part || part === '.' || part === '..')
   )
     return false;
-  if (['project.yaml', 'traits.yaml', 'editor.yaml'].includes(sourcePath)) return true;
+  if (['project.yaml', 'traits.yaml', 'editor.yaml', 'typography.yaml'].includes(sourcePath))
+    return true;
   if (localizationOwners.has(sourcePath)) return true;
   if (/^i18n\/(locales|assets)\/[^/]+\.yaml$/.test(sourcePath)) return true;
   const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(sourcePath);
@@ -60,6 +64,7 @@ export function isWorkingSourceOwner(sourcePath: string): boolean {
 export function workingSourceForNativeOwner(nativeOwner: string): string | null {
   if (nativeOwner === 'project') return 'project.yaml';
   if (nativeOwner === 'traits') return 'traits.yaml';
+  if (nativeOwner === 'typography') return 'typography.yaml';
   if (nativeOwner === 'editor') return 'editor.yaml';
   if (isWorkingSourceOwner(nativeOwner)) return nativeOwner;
   const record = /^([^/]+)\/([^/]+)$/.exec(nativeOwner);

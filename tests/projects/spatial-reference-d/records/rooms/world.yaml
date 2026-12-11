@@ -1,0 +1,9 @@
+id: world
+label: World typography
+data:
+  displayName: World typography
+  description: {markup: plain, source: {kind: inline, text: "Planar and billboard text in World3D."}}
+  stages:
+    - {slotId: world, stage: world}
+  exits:
+    - {id: hall, label: Gallery, direction: west, target: hall}

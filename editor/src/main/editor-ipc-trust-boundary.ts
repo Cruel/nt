@@ -1,3 +1,4 @@
+import { nativeFocusedWorkingRequestSchema } from './services/native-authoring-worker-contract';
 import { z } from 'zod';
 import { EDITOR_IPC_FAILURE, EditorIpcBoundaryError } from '../shared/editor-ipc-boundary';
 import {
@@ -24,6 +25,8 @@ import {
   isSafeProjectAssetPath,
   isSafeProjectAttachmentPath,
 } from '../shared/project-schema/authoring-assets';
+import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
+import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
 import {
   editorPendingRawInputSchema,
   editorProjectStateSchema,
@@ -792,11 +795,8 @@ const nativeProjectTextArguments = [
   projectSessionIdSchema,
   z.number().int().nonnegative(),
   projectRelativePathSchema.refine(
-    (value) =>
-      /^(?:scripts|assets)\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.(?:lua|rml|rcss)$/u.test(
-        value,
-      ) || /^records\/layouts\/[a-z][a-z0-9-]*\/layout\.(?:lua|rml|rcss)$/u.test(value),
-    'Native text Save must target an admitted Lua/RML/RCSS source.',
+    (value) => nativeTextReconciliationOwner(value) !== null,
+    'Native text Save must target an admitted Lua/RML/RCSS/shader source.',
   ),
   sourceRevisionSchema,
   z.string().refine((value) => utf8ByteLength(value) <= 4 * 1024 * 1024),
@@ -810,10 +810,23 @@ export const nativeProjectValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
 ]);
+export const nativeProjectSemanticGraphArgumentsSchema = z
+  .tuple([
+    projectSessionIdSchema,
+    z.number().int().nonnegative(),
+    z.number().int().nonnegative().optional(),
+  ])
+  .transform(([session, revision, known]): [string, number, number | undefined] => [
+    session,
+    revision,
+    known,
+  ]);
 export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
   z.boolean(),
+  z.number().int().nonnegative().optional(),
+  z.string().min(1).max(64).optional(),
 ]);
 export const nativeProjectReconcileArgumentsSchema = z.tuple([
   projectSessionIdSchema,
@@ -822,6 +835,15 @@ export const nativeProjectReconcileArgumentsSchema = z.tuple([
     z.literal('project'),
     z.literal('editor'),
     z.literal('traits'),
+    z.literal('typography'),
+    z
+      .string()
+      .refine(
+        (owner) =>
+          owner.startsWith('source:') &&
+          projectRelativePathSchema.safeParse(owner.slice(7)).success &&
+          nativeTextReconciliationOwner(owner.slice(7)) === owner,
+      ),
     z.enum([
       'i18n/project.yaml',
       'i18n/messages.yaml',
@@ -837,7 +859,7 @@ export const nativeProjectReconcileArgumentsSchema = z.tuple([
       .string()
       .max(128)
       .regex(
-        /^(?:animations|archetypes|assets|characters|dialogues|interactables|interactions|layouts|maps|materials|rooms|scenes|scripts|tests|variables|verbs|i18n)\/[a-z][a-z0-9-]*$/u,
+        new RegExp(`^(?:${[...authoringCollectionKeys, 'i18n'].join('|')})/[a-z][a-z0-9-]*$`, 'u'),
       ),
   ]),
 ]);
@@ -854,6 +876,12 @@ export const nativeProjectUseDiskUnitArgumentsSchema = z.tuple([
     .max(256)
     .regex(/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*){1,2}$/u),
   z.enum(['conflicts', 'discard']).optional(),
+]);
+export const nativeProjectPrepareFocusedWorkingArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.number().int().nonnegative().safe(),
+  nativeFocusedWorkingRequestSchema,
+  shaderVariantSchema,
 ]);
 export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   projectSessionIdSchema,
@@ -1064,6 +1092,7 @@ export const runUiPlaybackSpecArgumentsSchema = z.tuple([
   shaderMaterialProjectWireSchema.nullable(),
 ]);
 export const previewSessionArgumentsSchema = z.tuple([projectSessionIdSchema]);
+export const builtinPreviewSessionArgumentsSchema = z.tuple([z.literal('viewport-demo')]);
 export const previewExportedPackageArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.string().min(1).max(MAX_PROJECT_PATH_LENGTH),

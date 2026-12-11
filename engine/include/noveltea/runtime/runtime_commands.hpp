@@ -6,6 +6,8 @@
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_diagnostic_context.hpp"
+#include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
 
 #include <algorithm>
@@ -34,7 +36,14 @@ struct RuntimeSourceContext {
 struct MoveInteractableCommand {
     core::InteractableInstanceId interactable;
     core::compiled::InteractableLocation target;
+    bool require_drop = false;
+    std::optional<core::DropSelection> drop = std::nullopt;
     bool operator==(const MoveInteractableCommand&) const = default;
+};
+
+struct InteractableVisibilityObservation {
+    RuntimePublicationRevision revision;
+    bool visible;
 };
 
 struct SetInteractableWorldStateCommand {
@@ -173,7 +182,7 @@ struct UpsertMaterialParameterCommand {
     bool operator==(const UpsertMaterialParameterCommand&) const = default;
 };
 struct RemoveMaterialParameterCommand {
-    core::MaterialOccurrence occurrence;
+    core::MaterialParameterTarget occurrence;
     core::PresentationOwner owner;
     core::MaterialId material;
     std::string parameter;
@@ -202,10 +211,26 @@ struct RemoveDesiredAudioPurposeCommand {
     core::PresentationOwner owner;
     bool operator==(const RemoveDesiredAudioPurposeCommand&) const = default;
 };
-struct LayoutFadeRequest {
-    std::chrono::milliseconds duration{0};
-    bool skippable = true;
-    bool operator==(const LayoutFadeRequest&) const = default;
+struct UpsertDesiredAudioFilterCommand {
+    core::DesiredAudioFilter value;
+    std::uint32_t fade_ms = 0;
+    bool operator==(const UpsertDesiredAudioFilterCommand&) const = default;
+};
+struct RemoveDesiredAudioFilterCommand {
+    core::PresentationOwner owner;
+    core::AudioFilterTarget target;
+    std::optional<core::AudioFilterKind> kind;
+    std::uint32_t fade_ms = 0;
+    bool operator==(const RemoveDesiredAudioFilterCommand&) const = default;
+};
+using core::LayoutFadeRequest;
+struct UpsertMountedStageCommand {
+    core::DesiredMountedStage value;
+    bool operator==(const UpsertMountedStageCommand&) const = default;
+};
+struct RemoveMountedStageCommand {
+    core::StageMountKey key;
+    bool operator==(const RemoveMountedStageCommand&) const = default;
 };
 struct UpsertMountedLayoutCommand {
     core::DesiredMountedLayout value;
@@ -225,6 +250,13 @@ struct SetReservedLayoutCommand {
     bool operator==(const SetReservedLayoutCommand&) const = default;
 };
 
+struct SetStageNodeTransformCommand {
+    core::StageOccurrenceId occurrence;
+    core::StageNodeKey key;
+    core::TransformOverride transform;
+    bool operator==(const SetStageNodeTransformCommand&) const = default;
+};
+
 using DeferredRuntimeCommandPayload = std::variant<
     MoveInteractableCommand, SetInteractableWorldStateCommand, SetCharacterWorldStateCommand,
     NavigateRoomCommand, StartTransientSceneCommand, StartTransientDialogueCommand,
@@ -237,8 +269,10 @@ using DeferredRuntimeCommandPayload = std::variant<
     RemoveMaterialSelectionCommand, UpsertMotionSelectionCommand, RemoveMotionSelectionCommand,
     UpsertMaterialParameterCommand, RemoveMaterialParameterCommand, UpsertPostprocessEffectCommand,
     RemovePostprocessEffectCommand, UpsertDesiredAudioCommand, RemoveDesiredAudioCommand,
-    RemoveDesiredAudioPurposeCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
-    SetReservedLayoutCommand>;
+    RemoveDesiredAudioPurposeCommand, UpsertDesiredAudioFilterCommand,
+    RemoveDesiredAudioFilterCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
+    SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
+    RemoveMountedStageCommand>;
 
 struct DeferredRuntimeCommand {
     RuntimeCommandSequence sequence;

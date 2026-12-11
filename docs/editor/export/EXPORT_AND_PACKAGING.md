@@ -223,6 +223,12 @@ move; its public interruption exit category is `130` rather than a successful ex
 
 ## Platform Export
 
+Platform export resolves template compatibility using the required features derived by native
+Compiled Project validation. The check includes nested Composition attachments and applies to
+both automatically resolved templates and explicitly selected templates. The dialog's template
+list can use the editable Project for an early hint. Final admission uses the exact compiled
+artifact being exported.
+
 The public headless entrypoint is `noveltea platform export`. `noveltea package export` remains the
 Runtime Package (`.ntpkg`) command and is not an alias for platform publication. Electron has no
 headless export, template-install, or low-level staging arguments; the editor UI and CLI invoke the

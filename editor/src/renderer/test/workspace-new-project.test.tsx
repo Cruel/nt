@@ -1,7 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { WorkspacePage } from '@/routes/workspace';
+import { installNativeValidationFixture } from '../test-support/native-validation-fixture';
 import { useCommandStore } from '@/commands/command-store';
+import * as nativeFieldDrafts from '@/commands/native-field-drafts';
+import * as projectSources from '@/project/project-source-store';
 import { useComfyUiStore } from '@/comfyui/comfyui-store';
 import { useComfyUiQueueStore } from '@/comfyui/comfyui-queue-store';
 import { useProjectStore } from '@/project/project-store';
@@ -13,6 +16,7 @@ import { RepairPromptDialog } from '@/project/RepairPromptDialog';
 import { useRepairPromptStore } from '@/project/repair-prompt-store';
 import { useRepairToolCatalogStore } from '@/project/repair-tool-catalog-store';
 import { defaultComfyUiConfig } from '../../shared/comfyui';
+import type { ProjectWorkspaceWatchEvent } from '../../shared/project-watch-events';
 import {
   authoringProjectSchema,
   createAuthoringProject,
@@ -800,65 +804,83 @@ describe('WorkspacePage new project modal', () => {
     expect(isAuthoringProject(useWorkspaceStore.getState().project)).toBe(true);
   });
 
-  it('reconciles watcher changes using native source, never the conflicting legacy watcher candidate', async () => {
-    const project = createAuthoringProject({ id: 'my-story', name: 'My Story' });
-    project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
-    useProjectStore.getState().loadProjectDocument({
-      document: project,
-      savedDocument: project,
-      projectPath: '/mock/project',
-      projectFilePath: '/mock/project/project.yaml',
-      projectSessionId: 'opened-project-session',
-    });
-    useWorkspaceStore.setState({
-      project,
-      projectPath: '/mock/project',
-      projectFilePath: '/mock/project/project.yaml',
-    });
-    useCommandStore.getState().enableNativeCommandMode(0);
-    window.noveltea.nativeProjectReconcile = vi.fn().mockResolvedValue({
-      accepted: true,
-      error: '',
-      affectedRecords: ['rooms/hall'],
-      diagnosticsAdded: [],
-      diagnosticsRemoved: [],
-      snapshot: {
-        workingRevision: 1,
-        source: {},
-        baseline: {},
-        diskSourceRevision: `xxh3-128:${'a'.repeat(32)}`,
-        normalized: null,
-        dirtyPatches: [],
-        dirty: false,
-        valid: true,
-        diagnostics: [],
-        recordSnapshots: {
-          'rooms/hall': {
-            workingRevision: 1,
-            diskSourceRevision: `xxh3-128:${'d'.repeat(32)}`,
-            source: { ...project.rooms.hall!, description: 'Authoritative native source' },
-            baseline: { ...project.rooms.hall!, description: 'Authoritative native source' },
-            normalized: { ...project.rooms.hall!, description: 'Authoritative native source' },
-            normalizedBaseline: {
-              ...project.rooms.hall!,
-              description: 'Authoritative native source',
-            },
+  it.each([false, true])(
+    'reconciles watcher changes through native source (second drift: %s)',
+    async (secondDrift) => {
+      const project = createAuthoringProject({ id: 'my-story', name: 'My Story' });
+      project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
+      useProjectStore.getState().loadProjectDocument({
+        document: project,
+        savedDocument: project,
+        projectPath: '/mock/project',
+        projectFilePath: '/mock/project/project.yaml',
+        projectSessionId: 'opened-project-session',
+      });
+      useWorkspaceStore.setState({
+        project,
+        projectPath: '/mock/project',
+        projectFilePath: '/mock/project/project.yaml',
+      });
+      useCommandStore.getState().enableNativeCommandMode(0);
+      window.noveltea.nativeProjectReconcile = vi
+        .fn()
+        .mockImplementation(async (_session, revision: number) => ({
+          accepted: true,
+          error: '',
+          affectedRecords: ['rooms/hall'],
+          diagnosticsAdded: [],
+          diagnosticsRemoved: [],
+          snapshot: {
+            workingRevision: revision + 1,
+            source: {},
+            baseline: {},
+            diskSourceRevision: `xxh3-128:${'a'.repeat(32)}`,
+            normalized: null,
             dirtyPatches: [],
             dirty: false,
             valid: true,
             diagnostics: [],
-            conflictingPaths: [],
+            recordSnapshots: {
+              'rooms/hall': {
+                workingRevision: revision + 1,
+                diskSourceRevision: `xxh3-128:${'d'.repeat(32)}`,
+                source: { ...project.rooms.hall!, description: 'Authoritative native source' },
+                baseline: { ...project.rooms.hall!, description: 'Authoritative native source' },
+                normalized: { ...project.rooms.hall!, description: 'Authoritative native source' },
+                normalizedBaseline: {
+                  ...project.rooms.hall!,
+                  description: 'Authoritative native source',
+                },
+                dirtyPatches: [],
+                dirty: false,
+                valid: true,
+                diagnostics: [],
+                conflictingPaths: [],
+              },
+            },
           },
-        },
-      },
-    });
-    render(<WorkspacePage />);
-    await waitFor(() => expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalled());
-    const callback = vi.mocked(window.noveltea.onProjectWorkspaceChanged).mock.calls.at(-1)?.[0];
-    const documentBefore = useProjectStore.getState().document;
-    const revisionBefore = useProjectStore.getState().projectRevision;
-    act(() => {
-      callback?.({
+        }));
+      let supersede!: (value: { validationStatus: 'superseded'; diagnostics: [] }) => void;
+      const nativeValidate = vi.fn((_session, revision, explicit) =>
+        explicit && (revision === 0 || (secondDrift && revision === 1))
+          ? new Promise<{ validationStatus: 'superseded'; diagnostics: [] }>((resolve) => {
+              supersede = resolve;
+            })
+          : Promise.resolve({ diagnostics: [] }),
+      );
+      installNativeValidationFixture(nativeValidate);
+      render(<WorkspacePage />);
+      await waitFor(() => expect(window.noveltea.startProjectWorkspaceWatcher).toHaveBeenCalled());
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'validate' }),
+        );
+      });
+      await waitFor(() => expect(supersede).toBeDefined());
+      const callback = vi.mocked(window.noveltea.onProjectWorkspaceChanged).mock.calls.at(-1)?.[0];
+      const documentBefore = useProjectStore.getState().document;
+      const revisionBefore = useProjectStore.getState().projectRevision;
+      const event: ProjectWorkspaceWatchEvent = {
         projectSessionId: 'opened-project-session',
         changedPaths: ['records/rooms/hall.yaml'],
         authoringChangedPaths: ['records/rooms/hall.yaml'],
@@ -873,26 +895,62 @@ describe('WorkspacePage new project modal', () => {
           fileRevisions: { 'records/rooms/hall.yaml': `xxh3-128:${'c'.repeat(32)}` },
           scriptSourcePaths: {},
         },
+      };
+      act(() => {
+        callback?.(event);
       });
-    });
-    expect(useProjectStore.getState().document).toBe(documentBefore);
-    expect(useProjectStore.getState().projectRevision).toBe(revisionBefore);
-    await waitFor(() => expect(useCommandStore.getState().nativeWorkingRevision).toBe(1));
-    expect(window.noveltea.nativeProjectReconcile).toHaveBeenCalledWith(
-      'opened-project-session',
-      0,
-      'rooms/hall',
-    );
-    expect((useProjectStore.getState().document as typeof project).rooms.hall?.description).toBe(
-      'Authoritative native source',
-    );
-    expect(
-      (useProjectStore.getState().savedDocument as typeof project).rooms.hall?.description,
-    ).toBe('Authoritative native source');
-    expect(useCommandStore.getState().nativeProjectionRevision).toBe(
-      useProjectStore.getState().projectRevision,
-    );
-  });
+      expect(useProjectStore.getState().document).toBe(documentBefore);
+      expect(useProjectStore.getState().projectRevision).toBe(revisionBefore);
+      await waitFor(() => expect(useCommandStore.getState().nativeWorkingRevision).toBe(1));
+      expect(window.noveltea.nativeProjectReconcile).toHaveBeenCalledWith(
+        'opened-project-session',
+        0,
+        'rooms/hall',
+      );
+      expect((useProjectStore.getState().document as typeof project).rooms.hall?.description).toBe(
+        'Authoritative native source',
+      );
+      expect(
+        (useProjectStore.getState().savedDocument as typeof project).rooms.hall?.description,
+      ).toBe('Authoritative native source');
+      expect(useCommandStore.getState().nativeProjectionRevision).toBe(
+        useProjectStore.getState().projectRevision,
+      );
+      await act(async () => supersede({ validationStatus: 'superseded', diagnostics: [] }));
+      if (secondDrift) {
+        await waitFor(() =>
+          expect(nativeValidate).toHaveBeenCalledWith(
+            'opened-project-session',
+            1,
+            true,
+            expect.any(Number),
+          ),
+        );
+        act(() => callback?.(event));
+        await waitFor(() => expect(useCommandStore.getState().nativeWorkingRevision).toBe(2));
+        await act(async () => supersede({ validationStatus: 'superseded', diagnostics: [] }));
+      }
+      await waitFor(() =>
+        expect(
+          useWorkspaceStore.getState().timeline.find((entry) => entry.source === 'validation'),
+        ).toMatchObject({
+          detail: { validationStatus: secondDrift ? 'failed' : 'complete' },
+        }),
+      );
+      expect(
+        nativeValidate.mock.calls.filter((args) => args[2] === true).map((args) => args[1]),
+      ).toEqual([0, 1]);
+      if (secondDrift) {
+        expect(useWorkspaceStore.getState().diagnostics).toContainEqual(
+          expect.objectContaining({
+            code: 'editor.native-validation.source-conflict',
+            severity: 'error',
+          }),
+        );
+      }
+      Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+    },
+  );
 
   it('attributes invalid external YAML to its owner and clears the error when corrected', async () => {
     const project = createAuthoringProject({ id: 'native-invalid', name: 'Native Invalid' });
@@ -910,6 +968,7 @@ describe('WorkspacePage new project modal', () => {
       projectFilePath: '/mock/project/project.yaml',
     });
     useCommandStore.getState().enableNativeCommandMode(0);
+    installNativeValidationFixture(vi.fn().mockResolvedValue({ diagnostics: [] }));
     window.noveltea.nativeProjectReconcile = vi
       .fn()
       .mockResolvedValueOnce({
@@ -945,6 +1004,15 @@ describe('WorkspacePage new project modal', () => {
         ]),
       ),
     );
+    await act(async () => {
+      await refreshNativeProjectDiagnostics(true);
+    });
+    expect(useWorkspaceStore.getState().diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: 'editor.native-external.reconciliation-failed',
+        path: '/rooms/hall',
+      }),
+    );
     act(() => callback?.(event));
     await waitFor(() => expect(window.noveltea.nativeProjectReconcile).toHaveBeenCalledTimes(2));
     await waitFor(() =>
@@ -956,6 +1024,7 @@ describe('WorkspacePage new project modal', () => {
           ),
       ).toBe(false),
     );
+    Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
   });
 
   it('projects a live native working-file repair through the serialized command queue', async () => {
@@ -1204,7 +1273,7 @@ describe('WorkspacePage new project modal', () => {
       patches: [{ op: 'replace', path: '/rooms/hall/label', value: 'Unsaved Room' }],
       affectedPaths: ['/rooms/hall/label'],
       pendingRawInputByPath: {
-        '/rooms/hall/data/presentationSpace/size/width': { value: '-' },
+        '/rooms/hall/data/stages/0/inline/nodes/0/camera/referenceSize/0': { value: '-' },
       },
       atomicTransactionGroupIds: [],
     };
@@ -1273,7 +1342,7 @@ describe('WorkspacePage new project modal', () => {
           saveUnitsById: {
             'record:rooms:hall': {
               pendingRawInputByPath: {
-                '/rooms/hall/data/presentationSpace/size/width': { value: '-' },
+                '/rooms/hall/data/stages/0/inline/nodes/0/camera/referenceSize/0': { value: '-' },
               },
             },
           },
@@ -1287,7 +1356,10 @@ describe('WorkspacePage new project modal', () => {
     act(() =>
       usePendingInputStore
         .getState()
-        .clearPendingInput('record:rooms:hall', '/rooms/hall/data/presentationSpace/size/width'),
+        .clearPendingInput(
+          'record:rooms:hall',
+          '/rooms/hall/data/stages/0/inline/nodes/0/camera/referenceSize/0',
+        ),
     );
     const nativeSave = vi.fn().mockResolvedValue({
       accepted: true,
@@ -1436,10 +1508,9 @@ describe('WorkspacePage new project modal', () => {
       repairs: [],
       diagnostics: [],
     });
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn().mockResolvedValue({ ok: true, success: true, diagnostics: [] }),
-    });
+    installNativeValidationFixture(
+      vi.fn().mockResolvedValue({ ok: true, success: true, diagnostics: [] }),
+    );
     render(<WorkspacePage />);
     dispatchOpenProject('/mock/native');
     await waitFor(() =>
@@ -1490,10 +1561,7 @@ describe('WorkspacePage new project modal', () => {
       diagnosticsAdded: [diagnostic],
       snapshot: { workingRevision: 1 },
     });
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: nativeValidate,
-    });
+    installNativeValidationFixture(nativeValidate);
     Object.defineProperty(window.noveltea, 'nativeProjectSaveUnit', {
       configurable: true,
       value: nativeSave,
@@ -1583,10 +1651,7 @@ describe('WorkspacePage new project modal', () => {
             snapshot: { workingRevision: native.workingRevision(), diagnostics: [diagnostic] },
           }),
     );
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: nativeValidate,
-    });
+    installNativeValidationFixture(nativeValidate);
     Object.defineProperty(window.noveltea, 'nativeProjectSaveUnit', {
       configurable: true,
       value: nativeSave,
@@ -1666,11 +1731,7 @@ describe('WorkspacePage new project modal', () => {
         },
       ],
     });
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      writable: true,
-      value: nativeValidate,
-    });
+    installNativeValidationFixture(nativeValidate);
     render(<WorkspacePage />);
     act(() => {
       window.dispatchEvent(
@@ -1678,7 +1739,12 @@ describe('WorkspacePage new project modal', () => {
       );
     });
     await waitFor(() =>
-      expect(nativeValidate).toHaveBeenCalledWith('opened-project-session', 4, true),
+      expect(nativeValidate).toHaveBeenCalledWith(
+        'opened-project-session',
+        4,
+        true,
+        expect.any(Number),
+      ),
     );
     await waitFor(() =>
       expect(useWorkspaceStore.getState().diagnostics).toContainEqual(
@@ -1696,12 +1762,22 @@ describe('WorkspacePage new project modal', () => {
     );
     act(() => useCommandStore.setState({ nativeWorkingRevision: 5 }));
     await waitFor(() =>
-      expect(nativeValidate).toHaveBeenLastCalledWith('opened-project-session', 5, false),
+      expect(nativeValidate).toHaveBeenLastCalledWith(
+        'opened-project-session',
+        5,
+        false,
+        expect.any(Number),
+      ),
     );
     nativeValidate.mockResolvedValue({ ok: true, success: true, diagnostics: [] });
     act(() => useCommandStore.setState({ nativeWorkingRevision: 6 }));
     await waitFor(() =>
-      expect(nativeValidate).toHaveBeenLastCalledWith('opened-project-session', 6, false),
+      expect(nativeValidate).toHaveBeenLastCalledWith(
+        'opened-project-session',
+        6,
+        false,
+        expect.any(Number),
+      ),
     );
     await act(async () =>
       release({
@@ -1721,6 +1797,143 @@ describe('WorkspacePage new project modal', () => {
     );
     expect(window.noveltea.validateProject).not.toHaveBeenCalled();
     Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+  });
+
+  describe('explicit Validate lifecycle', () => {
+    function setupValidation() {
+      const project = createAuthoringProject({ id: 'validation-test', name: 'Validation Test' });
+      useProjectStore.getState().loadProjectDocument({
+        document: project,
+        savedDocument: project,
+        projectPath: '/mock/project',
+        projectFilePath: '/mock/project/project.yaml',
+        projectSessionId: 'opened-project-session',
+      });
+      useCommandStore.getState().enableNativeCommandMode(4);
+      const nativeValidate = vi.fn().mockResolvedValue({ diagnostics: [] });
+      installNativeValidationFixture(nativeValidate);
+      render(<WorkspacePage />);
+      return nativeValidate;
+    }
+
+    function validate() {
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'validate' }),
+        );
+      });
+    }
+
+    function explicitTimeline() {
+      return useWorkspaceStore.getState().timeline.find((entry) => entry.source === 'validation');
+    }
+
+    it.each(['fields', 'sources'] as const)(
+      'records failed %s flushing without starting explicit validation',
+      async (failure) => {
+        const nativeValidate = setupValidation();
+        const fields = vi
+          .spyOn(nativeFieldDrafts, 'flushNativeFields')
+          .mockResolvedValue(failure !== 'fields');
+        const sources = vi
+          .spyOn(projectSources, 'flushNativeProjectSources')
+          .mockImplementation(async () => {
+            if (failure === 'sources') throw new Error('Text staging failed');
+          });
+        try {
+          validate();
+          const message =
+            failure === 'fields'
+              ? 'Validation could not flush pending form edits.'
+              : 'Text staging failed';
+          await waitFor(() =>
+            expect(explicitTimeline()).toMatchObject({
+              message: 'Validation failed',
+              detail: {
+                validationStatus: 'failed',
+                diagnostics: expect.arrayContaining([expect.objectContaining({ message })]),
+              },
+            }),
+          );
+          expect(useWorkspaceStore.getState().diagnostics).toContainEqual(
+            expect.objectContaining({ message }),
+          );
+          expect(nativeValidate.mock.calls.some((args) => args[2] === true)).toBe(false);
+          if (failure === 'fields') expect(sources).not.toHaveBeenCalled();
+        } finally {
+          fields.mockRestore();
+          sources.mockRestore();
+          Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+        }
+      },
+    );
+
+    it('captures the revision only after both flushes have acknowledged', async () => {
+      const nativeValidate = setupValidation();
+      const fields = vi
+        .spyOn(nativeFieldDrafts, 'flushNativeFields')
+        .mockImplementation(async () => {
+          useCommandStore.setState({ nativeWorkingRevision: 5 });
+          return true;
+        });
+      const sources = vi
+        .spyOn(projectSources, 'flushNativeProjectSources')
+        .mockImplementation(async () => {
+          expect(useCommandStore.getState().nativeWorkingRevision).toBe(5);
+          useCommandStore.setState({ nativeWorkingRevision: 6 });
+        });
+      try {
+        validate();
+        await waitFor(() =>
+          expect(explicitTimeline()).toMatchObject({
+            message: 'Validation passed',
+            detail: { validationStatus: 'complete' },
+          }),
+        );
+        expect(nativeValidate.mock.calls.filter((args) => args[2] === true)).toEqual([
+          ['opened-project-session', 6, true, useProjectStore.getState().projectRevision],
+        ]);
+      } finally {
+        fields.mockRestore();
+        sources.mockRestore();
+        Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+      }
+    });
+
+    it.each(['superseded', 'skipped-stage1', 'failed', 'closed'] as const)(
+      'records %s without claiming validation passed',
+      async (outcome) => {
+        const nativeValidate = setupValidation();
+        let release!: (response: {
+          validationStatus: 'superseded' | 'skipped-stage1' | 'failed' | 'complete';
+          diagnostics: [];
+        }) => void;
+        nativeValidate.mockImplementation((_session, _revision, explicit) =>
+          explicit
+            ? new Promise((resolve) => {
+                release = resolve;
+              })
+            : Promise.resolve({ diagnostics: [] }),
+        );
+        try {
+          validate();
+          await waitFor(() => expect(release).toBeDefined());
+          if (outcome === 'closed') {
+            act(() => useProjectStore.getState().clearProject());
+          } else {
+            await act(async () => release({ validationStatus: outcome, diagnostics: [] }));
+          }
+          await waitFor(() =>
+            expect(explicitTimeline()).toMatchObject({ detail: { validationStatus: outcome } }),
+          );
+          expect(explicitTimeline()?.message).not.toBe('Validation passed');
+          if (outcome === 'closed')
+            await act(async () => release({ validationStatus: 'complete', diagnostics: [] }));
+        } finally {
+          Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+        }
+      },
+    );
   });
 
   it('keeps the workbench mounted when the bottom panel is toggled', async () => {

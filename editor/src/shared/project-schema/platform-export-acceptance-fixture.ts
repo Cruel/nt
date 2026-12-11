@@ -69,8 +69,23 @@ export function createPlatformExportAcceptanceFixture() {
 
   const foyer = defaultRoomData('Foyer');
   foyer.description.source = { kind: 'inline', text: 'A fixture with [b]rich text[/b].' };
-  foyer.background.asset = roomAssetRef('backdrop');
-  foyer.background.materialApplication = emptyMaterialApplication('fixture-material');
+  foyer.stages = [
+    {
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'background',
+            plane: 'world-background',
+            visual: { kind: 'image', image: roomAssetRef('backdrop') },
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+            materialApplication: emptyMaterialApplication('fixture-material'),
+          },
+        ],
+      },
+    },
+  ];
   foyer.scriptHooks = [
     {
       hook: 'after-enter',
@@ -90,15 +105,18 @@ export function createPlatformExportAcceptanceFixture() {
       onRejected: [],
     },
   ];
-  foyer.overlays = [
-    {
-      id: 'hud',
+  const foyerMount = foyer.stages[0]!;
+  if (!('inline' in foyerMount)) throw new Error('Fixture requires an Inline Stage.');
+  foyerMount.inline.nodes.push({
+    id: 'hud',
+    plane: 'world-overlay',
+    canvasLayout: {
       layout: { $ref: { collection: 'layouts', id: 'fixture-hud' } },
+      mode: 'screen',
       condition: { kind: 'always' },
-      visible: true,
       order: 0,
     },
-  ];
+  });
   const gallery = defaultRoomData('Gallery');
   gallery.description.source = { kind: 'inline', text: 'Navigation reached the gallery.' };
   project.rooms.foyer = { id: 'foyer', label: 'Foyer', traits: [], data: foyer };
@@ -120,9 +138,16 @@ export function createPlatformExportAcceptanceFixture() {
   project.editor.recordMetadata.assets = Object.fromEntries(
     assets.map(([id]) => [id, { tags: ['export-fixture'] }]),
   );
-  project.settings.text = {
-    defaultFont: { $ref: { collection: 'assets', id: 'body-font' } },
-    fontStack: [],
+  project.typography = {
+    defaultFontFamily: 'body-font',
+    fontFamilies: {
+      'body-font': {
+        regular: { $ref: { collection: 'assets', id: 'body-font' } },
+        syntheticStyles: true,
+      },
+    },
+    fallbackFontStack: [],
+    styles: {},
   };
   const app = project.settings.app as Record<string, unknown>;
   app.icon = { $ref: { collection: 'assets', id: 'app-icon' } };

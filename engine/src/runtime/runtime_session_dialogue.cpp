@@ -3,6 +3,7 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 
@@ -122,6 +123,20 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
     const auto presented_text = m_kernel->state().presented_text();
     const auto realized_text =
         presented_text ? std::string_view{presented_text->text} : std::string_view{};
+    if (input.page && *input.page != frame->position.reveal_page) {
+        const auto document = core::parse_rich_text(
+            presented_text && presented_text->markup == core::TextMarkup::Plain
+                ? core::escape_rich_text_literal(realized_text)
+                : std::string(realized_text));
+        if (*input.page > document.page_breaks.size())
+            return {diagnostic("runtime.invalid_dialogue_reveal_page",
+                               "Dialogue reveal page is outside the realized text")};
+    }
+    // Continue also reconciles the completed reveal with skipping=true to
+    // suppress late disposable cues. Do not snap unrelated ramps for an
+    // ordinary Continue when the line is already completely revealed.
+    m_transaction_snap_audio_filters |=
+        input.skipping && input.progress > frame->position.reveal_progress;
     std::optional<core::MessageId> message_id;
     if (presented_text && presented_text->localized_message)
         message_id = presented_text->localized_message->message_id;
@@ -135,6 +150,35 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
             dialogue_cue_progress(cue, m_project, m_runtime_locale, message_id, realized_text);
         if (cue_progress > input.progress)
             break;
+
+        if (const auto* filter = std::get_if<core::compiled::DialogueAudioFilterCue>(&cue)) {
+            m_transaction_snap_audio_filters |= input.skipping;
+            auto source = m_kernel->state();
+            const core::PresentationOwner owner{
+                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};
+            auto changed = m_kernel->state().apply_audio_filter_mutation(
+                m_project, owner, filter->filter, input.skipping);
+            if (!changed)
+                return std::move(changed).error();
+            auto advanced = m_kernel->flow().advance_dialogue_reveal(
+                frame->dialogue, frame->position, cue_index + 1,
+                std::max(frame->position.reveal_progress, cue_progress));
+            if (!advanced) {
+                m_kernel->state() = std::move(source);
+                return std::move(advanced).error();
+            }
+            record_structural_mutation();
+            if (source.desired_audio_filters() != m_kernel->state().desired_audio_filters()) {
+                stage_spatial_cut(std::move(source));
+                m_dialogue_filter_resume = core::RuntimeInputMessage{input};
+                return {};
+            }
+            frame = std::get_if<core::DialogueFrame>(&m_kernel->state().flow_stack().back());
+            if (!frame)
+                return {diagnostic("runtime.dialogue_reveal_unavailable",
+                                   "Dialogue frame ended while crossing an Audio Filter cue")};
+            continue;
+        }
 
         const bool suppress = std::visit(
             [&](const auto& value) {
@@ -218,7 +262,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 m_pending_audio = operation;
                 m_dialogue_audio_wait =
                     DialogueAudioWait{{frame->frame_id, frame->dialogue, input.segment,
-                                       input.progress, input.skipping},
+                                       input.progress, input.skipping, input.page},
                                       *completion};
                 return {};
             }
@@ -259,7 +303,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 m_pending_audio = operation;
                 m_dialogue_audio_wait =
                     DialogueAudioWait{{frame->frame_id, frame->dialogue, input.segment,
-                                       input.progress, input.skipping},
+                                       input.progress, input.skipping, input.page},
                                       *completion};
                 return {};
             }
@@ -362,16 +406,18 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 std::visit([](const auto& value) { return value.common.id; }, *operation);
             m_pending_presentation =
                 PendingPresentationCompletion{operation_id, frame->frame_id, *completion, false};
-            m_dialogue_presentation_wait = DialoguePresentationWait{
-                {frame->frame_id, frame->dialogue, input.segment, input.progress, input.skipping},
-                *completion};
+            m_dialogue_presentation_wait =
+                DialoguePresentationWait{{frame->frame_id, frame->dialogue, input.segment,
+                                          input.progress, input.skipping, input.page},
+                                         *completion};
             return {};
         }
     }
 
-    if (frame->position.reveal_progress < input.progress) {
+    if (frame->position.reveal_progress < input.progress ||
+        (input.page && *input.page != frame->position.reveal_page)) {
         auto advanced = m_kernel->flow().advance_dialogue_reveal(
-            frame->dialogue, frame->position, frame->position.next_cue, input.progress);
+            frame->dialogue, frame->position, frame->position.next_cue, input.progress, input.page);
         if (!advanced)
             return std::move(advanced).error();
         record_structural_mutation();
@@ -415,16 +461,17 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
     m_scripts.set_runtime_locale(m_runtime_locale);
 
     const core::MessageRealizer realizer(m_project.localization());
-    const auto realize_occurrence =
-        [&](const core::CapturedMessageOccurrence& occurrence) -> std::optional<std::string> {
-        const auto realized =
-            realizer.realize({occurrence.message_id, m_runtime_locale, occurrence.arguments});
+    const auto realize_occurrence = [&](const core::CapturedMessageOccurrence& occurrence,
+                                        core::TextMarkup markup =
+                                            core::TextMarkup::Plain) -> std::optional<std::string> {
+        const auto realized = realizer.realize(
+            {occurrence.message_id, m_runtime_locale, occurrence.arguments, markup});
         return realized ? std::optional<std::string>{realized->text} : std::nullopt;
     };
 
     if (auto presented = m_kernel->state().presented_text();
         presented && presented->localized_message) {
-        if (auto text = realize_occurrence(*presented->localized_message)) {
+        if (auto text = realize_occurrence(*presented->localized_message, presented->markup)) {
             presented->text = std::move(*text);
             auto refreshed = m_kernel->state().present_text(m_project, *presented);
             if (!refreshed)
@@ -454,7 +501,12 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
                 for (auto& option : value.options) {
                     if (!option.localized_message)
                         continue;
-                    auto text = realize_occurrence(*option.localized_message);
+                    auto text = [&] {
+                        if constexpr (std::is_same_v<T, core::SceneChoiceState>)
+                            return realize_occurrence(*option.localized_message);
+                        else
+                            return realize_occurrence(*option.localized_message, option.markup);
+                    }();
                     if (text)
                         option.label = std::move(*text);
                     else
@@ -477,7 +529,7 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
         for (auto& entry : m_kernel->state().m_text_log) {
             if (!entry.localized_message)
                 continue;
-            auto text = realize_occurrence(*entry.localized_message);
+            auto text = realize_occurrence(*entry.localized_message, entry.markup);
             if (!text) {
                 result.diagnostics.push_back(diagnostic(
                     "runtime.localized_text_log_unavailable",
@@ -506,9 +558,11 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
         project_publication(work, result);
     core::append_diagnostics(result.diagnostics, settle_transaction());
     result.events = std::move(work.events);
-    if (result.publication)
+    if (result.publication) {
+        project_rollback_availability(result.publication->gameplay_ui);
         result.publication->observations.values.emplace_back(
             m_checkpoint_service.observation(m_kernel->state()));
+    }
     if (!result.diagnostics.empty()) {
         m_runtime_locale = previous_locale;
         m_scripts.set_runtime_locale(m_runtime_locale);

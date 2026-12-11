@@ -26,7 +26,17 @@ public:
     virtual void bind_input_sink(RuntimeUiInputSink* sink) noexcept = 0;
     virtual void set_startup_context(core::PersistableValue context) noexcept = 0;
     [[nodiscard]] virtual bool apply_gameplay_ui_values(const RuntimeUiGameplayValues& values) = 0;
+    // Admit a fresh session revision domain atomically; a rejected replacement
+    // must leave the previously published gameplay values intact.
+    [[nodiscard]] virtual bool
+    replace_gameplay_ui_values(const RuntimeUiGameplayValues& values) = 0;
     virtual void clear_gameplay_ui_values() = 0;
+    virtual void apply_profile_values(std::optional<RuntimeUiProfileValues>) {}
+    // Nullopt means callback failure cannot be certified by this backend.
+    [[nodiscard]] virtual std::optional<std::uint64_t> layout_error_serial() const noexcept
+    {
+        return std::nullopt;
+    }
     virtual void clear_runtime_shell_view() = 0;
     virtual void set_runtime_notification(std::string notification) = 0;
     virtual void append_typed_runtime_diagnostics(core::Diagnostics diagnostics) = 0;
@@ -37,6 +47,10 @@ public:
     set_gameplay_cursor_image(core::AssetId asset, std::optional<std::uint32_t> hotspot_x,
                               std::optional<std::uint32_t> hotspot_y) = 0;
     virtual void clear_gameplay_cursor() noexcept = 0;
+    [[nodiscard]] virtual bool controller_cursor_image_ready(const core::AssetId&) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual core::ActiveTextPresentationPhase
     active_text_presentation_phase() const noexcept = 0;
     virtual void bind_title_document(const std::string& project_title, const std::string& subtitle,

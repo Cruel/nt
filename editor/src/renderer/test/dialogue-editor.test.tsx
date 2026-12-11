@@ -1,6 +1,6 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DialogueEditor } from '@/editors/dialogues/DialogueEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -16,6 +16,7 @@ import {
 } from '@/workbench/workbench-tab-state';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { holdFirstNativeProjectPatch } from '../test-support/native-acknowledged-command-fixture';
 
@@ -111,6 +112,110 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('authors an Audio Filter cue and preserves it while editing Stage presentation', async () => {
+    loadDialogue();
+    render(<DialogueEditor tab={tab} />);
+    const cues = () => {
+      const document = useProjectStore.getState().document as {
+        dialogues: { intro: { data: ReturnType<typeof defaultDialogueData> } };
+      };
+      const block = document.dialogues.intro.data.blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues;
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Add Audio Filter' }));
+    await waitFor(() =>
+      expect(cues()).toEqual([
+        expect.objectContaining({ kind: 'audio-filter', filterKind: 'low-pass' }),
+      ]),
+    );
+    const cutoff = screen.getByLabelText('Cutoff (Hz)');
+    fireEvent.change(cutoff, { target: { value: '350' } });
+    fireEvent.blur(cutoff);
+    await waitFor(() => expect(cues()[0]).toMatchObject({ params: { cutoffHz: 350 } }));
+    fireEvent.click(screen.getByText('Add Stage Slot'));
+    await waitFor(() => expect(screen.getByText('Add Stage mutation')).not.toBeDisabled());
+    fireEvent.click(screen.getByText('Add Stage mutation'));
+    await waitFor(() =>
+      expect(cues()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'audio-filter',
+            params: { cutoffHz: 350, order: 2, wet: 1 },
+          }),
+          expect.objectContaining({ kind: 'stage' }),
+        ]),
+      ),
+    );
+  });
+  it('authors optional Dialogue Window configuration and line metadata without losing sibling data', async () => {
+    const source = createAuthoringProject();
+    source.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };
+    source.layouts.vn = { id: 'vn', label: 'VN layout', data: defaultLayoutData('VN layout') };
+    admitNativeRendererCommandFixture(source);
+    const current = () =>
+      (useProjectStore.getState().document as typeof source).dialogues.intro!.data;
+    const view = render(<DialogueEditor tab={tab} />);
+    const window = within(
+      view.container.querySelector('[data-workbench-anchor="dialogue.window"]') as HTMLElement,
+    );
+    fireEvent.change(window.getByLabelText('Dialogue Layout override'), {
+      target: { value: 'vn' },
+    });
+    fireEvent.change(window.getByLabelText('Presentation mode'), { target: { value: 'nvl' } });
+    fireEvent.change(window.getByLabelText('Window policy'), { target: { value: 'append' } });
+    fireEvent.click(window.getByRole('switch', { name: 'Include choices in window' }));
+    fireEvent.change(window.getByLabelText('Maximum window entries'), { target: { value: '25' } });
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        layout: { $ref: { collection: 'layouts', id: 'vn' } },
+        presentationMode: 'nvl',
+        windowPolicy: 'append',
+        includeChoicesInWindow: true,
+        maxWindowEntries: 25,
+      }),
+    );
+    const lineMeta = screen.getAllByLabelText('Window metadata (JSON object)').at(-1)!;
+    fireEvent.change(lineMeta, { target: { value: '{"channel":"narration"}' } });
+    fireEvent.blur(lineMeta);
+    await waitFor(() => {
+      const block = current().blocks[0];
+      expect(block?.type === 'sequence' ? block.segments[0] : null).toMatchObject({
+        meta: { channel: 'narration' },
+      });
+    });
+    fireEvent.change(window.getByLabelText('Window policy'), { target: { value: '' } });
+    await waitFor(() => expect(current()).not.toHaveProperty('windowPolicy'));
+    expect(current()).toMatchObject({ presentationMode: 'nvl', maxWindowEntries: 25 });
+  });
+
+  it('authors Dialogue line seen identity and window/rollback boundaries through native patches', async () => {
+    loadDialogue();
+    render(<DialogueEditor tab={tab} />);
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), {
+      target: { value: 'intro-narration' },
+    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Block rollback' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Clear Dialogue window before line' }));
+    const current = () => {
+      const document = useProjectStore.getState().document as ReturnType<
+        typeof createAuthoringProject
+      >;
+      const block = document.dialogues.intro!.data.blocks[0];
+      return block?.type === 'sequence' ? block.segments[0] : undefined;
+    };
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        seenKey: 'intro-narration',
+        blockRollback: true,
+        clearWindow: true,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), { target: { value: '' } });
+    await waitFor(() => expect(current()).not.toHaveProperty('seenKey'));
+  });
+
   it('keeps inline Dialogue source typing and sibling metadata immediate during held native work', async () => {
     loadDialogue();
     const held = holdFirstNativeProjectPatch();

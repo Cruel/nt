@@ -3,6 +3,7 @@
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/package_export.hpp"
 #include "noveltea/core/json_access.hpp"
@@ -57,6 +58,18 @@ core::Diagnostics load_failure(std::string code, std::string message, std::strin
     return {{.code = std::move(code),
              .message = std::move(message),
              .source_path = std::move(source_path)}};
+}
+
+core::Diagnostics unsupported_features(const core::CompiledProject& project,
+                                       const std::set<std::string>& compiled_features)
+{
+    core::Diagnostics diagnostics;
+    for (const auto& feature : project.required_features())
+        if (!compiled_features.contains(feature))
+            diagnostics.push_back(
+                {.code = "content.compiled_feature_unsupported",
+                 .message = "Player does not support compiled feature: " + feature});
+    return diagnostics;
 }
 
 std::string package_entry_source(std::string_view package_path, std::string_view entry_path)
@@ -375,7 +388,8 @@ decode_indexed_runtime_package(const assets::ZipAssetSource& source, std::string
 
 core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_indexed_runtime_package(std::shared_ptr<assets::ZipAssetSource> package_source,
-                                std::string_view logical_path, std::string runtime_locale)
+                                std::string_view logical_path, std::string runtime_locale,
+                                const std::set<std::string>& compiled_features)
 {
     if (!package_source) {
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
@@ -389,12 +403,24 @@ resolve_indexed_runtime_package(std::shared_ptr<assets::ZipAssetSource> package_
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(decoded_package).error());
 
+    if (decoded_package.value_if()->manifest().required_features !=
+        decoded_package.value_if()->project().required_features())
+        return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(load_failure(
+            "content.compiled_features_mismatch",
+            "Package and gameplay feature requirements differ", std::string(logical_path)));
+    if (auto diagnostics =
+            unsupported_features(decoded_package.value_if()->project(), compiled_features);
+        !diagnostics.empty())
+        return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
+            std::move(diagnostics));
+
     runtime_locale = startup_runtime_locale(decoded_package.value_if()->project().localization(),
                                             runtime_locale);
     assets::AssetManager::NamespaceMounts project_mounts;
     project_mounts.push_back(std::move(package_source));
     RunningGameLoadInput input{.package = std::move(*decoded_package.value_if()),
-                               .runtime_locale = std::move(runtime_locale)};
+                               .runtime_locale = std::move(runtime_locale),
+                               .compiled_features = compiled_features};
     return core::Result<ResolvedRunningGameSource, core::Diagnostics>::success(
         ResolvedRunningGameSource{.input = std::move(input),
                                   .project_mounts = std::move(project_mounts),
@@ -506,7 +532,8 @@ make_loose_project_load_input(core::CompiledProject project,
 
 core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_running_game_source(assets::AssetManager& assets, std::string_view logical_path,
-                            std::string runtime_locale)
+                            std::string runtime_locale,
+                            const std::set<std::string>& compiled_features)
 {
     if (is_runtime_package_path(logical_path)) {
         auto package_source = open_runtime_package_source(assets, logical_path);
@@ -515,7 +542,7 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
                 std::move(package_source).error());
 
         return resolve_indexed_runtime_package(std::move(*package_source.value_if()), logical_path,
-                                               std::move(runtime_locale));
+                                               std::move(runtime_locale), compiled_features);
     }
 
     auto blob = assets.read_binary(logical_path);
@@ -531,6 +558,10 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(project).error());
     }
+    if (auto diagnostics = unsupported_features(*project.value_if(), compiled_features);
+        !diagnostics.empty())
+        return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
+            std::move(diagnostics));
 
     std::optional<ShaderMaterialProject> shader_materials;
     auto shader_text = assets.read_text("project:/shader-materials.json");
@@ -560,6 +591,7 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
     if (!input)
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(
             std::move(input).error());
+    input.value_if()->compiled_features = compiled_features;
     return core::Result<ResolvedRunningGameSource, core::Diagnostics>::success(
         ResolvedRunningGameSource{.input = std::move(*input.value_if()),
                                   .project_mounts = {},
@@ -568,7 +600,8 @@ resolve_running_game_source(assets::AssetManager& assets, std::string_view logic
 
 core::Result<ResolvedRunningGameSource, core::Diagnostics>
 resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> package_source,
-                                    std::string_view logical_path, std::string runtime_locale)
+                                    std::string_view logical_path, std::string runtime_locale,
+                                    const std::set<std::string>& compiled_features)
 {
     if (!is_runtime_package_path(logical_path)) {
         return core::Result<ResolvedRunningGameSource, core::Diagnostics>::failure(load_failure(
@@ -576,25 +609,32 @@ resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> pack
             "Direct runtime package source requires a .ntpkg path", std::string(logical_path)));
     }
     return resolve_indexed_runtime_package(std::move(package_source), logical_path,
-                                           std::move(runtime_locale));
+                                           std::move(runtime_locale), compiled_features);
 }
 
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_certifier,
                   ScriptInvocationPort& scripts, PresentationRuntimePort& presentation,
-                  core::TypedSaveSlotStore& saves)
+                  core::TypedSaveSlotStore& saves, RuntimeProfileContext profile)
 {
+    if (auto diagnostics = unsupported_features(input.package.project(), input.compiled_features);
+        !diagnostics.empty())
+        return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
+            std::move(diagnostics));
     static presentation::RuntimePresentationModel presentation_model;
     return RunningGame::create(std::move(input.package), script_certifier, scripts,
                                presentation_model, presentation, saves,
-                               std::move(input.runtime_locale), std::move(input.startup_context));
+                               std::move(input.runtime_locale), std::move(input.startup_context),
+                               std::move(profile));
 }
 
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 load_running_game(RunningGameLoadInput input, ScriptRuntimePort& scripts,
-                  PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves)
+                  PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                  RuntimeProfileContext profile)
 {
-    return load_running_game(std::move(input), scripts, scripts, presentation, saves);
+    return load_running_game(std::move(input), scripts, scripts, presentation, saves,
+                             std::move(profile));
 }
 
 } // namespace noveltea::runtime

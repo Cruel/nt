@@ -11,13 +11,14 @@ import { consumeWorkbenchRevealTarget } from '@/workbench/workbench-navigation';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useToolingActivityStore } from '@/workbench/tooling-activity-store';
 import { useProjectStore } from '@/project/project-store';
+import { beginExplicitNativeValidation } from '@/project/native-project-diagnostics';
 import type { JsonValue } from '@/project/json-value';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useCandidateRepairStore } from '@/project/candidate-repair-store';
 import { useRepairPromptStore } from '@/project/repair-prompt-store';
 import { repairDiagnosticKey } from '@/project/repair-prompt';
 import { useWorkspaceStore } from '@/stores/workspace-store';
-import { usePreferencesStore } from '@/stores/preferences-store';
+import { DEFAULT_PROBLEMS_SEVERITY_FILTERS, usePreferencesStore } from '@/stores/preferences-store';
 import { WORKSPACE_TOOLBAR_COMMAND_EVENT } from '@/workspace/workspace-toolbar-events';
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
@@ -52,13 +53,39 @@ beforeEach(() => {
   useEntityUsagesStore.getState().clearUsages();
   usePackageExportStore.getState().clear();
   usePreviewManagerStore.getState().resetPreviewManager();
-  usePreferencesStore.setState({ developerMode: false });
+  usePreferencesStore.setState({
+    developerMode: false,
+    problemsSeverityFilters: { ...DEFAULT_PROBLEMS_SEVERITY_FILTERS },
+  });
   useBottomPanelStore.getState().hydrate({ visible: true, activePanelId: 'problems' });
   useWorkbenchStore.getState().resetWorkbench();
   useToolingActivityStore.getState().clear();
 });
 
 describe('BottomPanel', () => {
+  it('keeps the Problems toolbar and explicit checking visible even without matching findings', () => {
+    render(<BottomPanel />);
+    expect(screen.getByRole('button', { name: 'Errors' })).toBeInTheDocument();
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+    let finish!: () => void;
+    act(() => {
+      finish = beginExplicitNativeValidation();
+    });
+    try {
+      expect(screen.getByText('Checking…')).toBeInTheDocument();
+      act(() =>
+        useWorkspaceStore
+          .getState()
+          .setDiagnostics([{ severity: 'info', message: 'Hidden information', path: '/' }]),
+      );
+      expect(screen.getByText('No validation diagnostics match the filters.')).toBeInTheDocument();
+      expect(screen.getByText('Checking…')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Problems' })).toBeInTheDocument();
+    } finally {
+      act(() => finish());
+    }
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+  });
   it('shows only globally available panels without a Project and falls back deterministically', () => {
     useProjectStore.getState().clearProject();
     useBottomPanelStore.getState().hydrate({ visible: true, activePanelId: 'problems' });
@@ -368,6 +395,13 @@ describe('BottomPanel', () => {
         worldHovered: 'room/foyer/hotspot/door',
         worldPressed: null,
         worldTarget: null,
+        spatial: {
+          evaluated: true,
+          hit: null,
+          layoutSurfaceCandidate: null,
+          layoutSurfaceDocuments: [],
+          layoutSurfaceConsumed: false,
+        },
       },
       debuggerMutation: null,
       detail: '',
@@ -395,6 +429,13 @@ describe('BottomPanel', () => {
         worldEvaluated: false,
         worldHit: null,
         worldHovered: null,
+        spatial: {
+          evaluated: false,
+          hit: null,
+          layoutSurfaceCandidate: null,
+          layoutSurfaceDocuments: [],
+          layoutSurfaceConsumed: false,
+        },
       },
     };
     act(() => {
@@ -536,6 +577,15 @@ describe('BottomPanel', () => {
     useWorkspaceStore.getState().setDiagnostics(diagnostics);
     render(<BottomPanel />);
 
+    expect(screen.getByRole('button', { name: /^Problems\s*4$/u })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Errors' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Warnings' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Info' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByText('Info A')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Info' }));
     expect(
       screen.getAllByText(/^(?:Error|Warning|Info) [AB]$/u).map((element) => element.textContent),
     ).toEqual(['Error A', 'Error B', 'Warning A', 'Warning B', 'Info A', 'Info B']);
@@ -550,6 +600,78 @@ describe('BottomPanel', () => {
     });
     expect(useRepairPromptStore.getState().draft?.text).toContain('Error A');
     expect(useRepairPromptStore.getState().draft?.text).not.toContain('Error B');
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    fireEvent.contextMenu(screen.getByText('Warning B'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fix with AI' }));
+    expect(useRepairPromptStore.getState().draft?.selectedKey).toBe(
+      repairDiagnosticKey(diagnostics[5]!),
+    );
+    expect(screen.getByRole('button', { name: /^Problems\s*4$/u })).toBeInTheDocument();
+  });
+
+  it('groups busy records and repeated codes while preserving filters, repair targets and expansion', () => {
+    const glyphs = Array.from({ length: 5 }, (_, index) => ({
+      code: 'localization.font_coverage',
+      severity: 'error' as const,
+      path: '/characters/dfs/data/displayName',
+      sourcePath: 'records/characters/dfs.yaml',
+      message: `Missing glyph ${index}`,
+    }));
+    const diagnostics = [
+      ...glyphs,
+      ...Array.from({ length: 5 }, (_, index) => ({
+        code: 'test.reference',
+        severity: 'warning' as const,
+        path: '/characters/dfs/data',
+        message: `Reference warning ${index}`,
+      })),
+      { severity: 'warning' as const, path: '/characters/dfs/data', message: 'Other DFS warning' },
+      { severity: 'error' as const, path: '/rooms/other/data', message: 'Separate Room error' },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        severity: 'error' as const,
+        path: '/rooms/small/data',
+        message: `Small finding ${index}`,
+      })),
+    ];
+    useWorkspaceStore.getState().setDiagnostics(diagnostics);
+    const { container } = render(<BottomPanel />);
+    const group = () =>
+      screen.getByRole('button', {
+        name: /DFS 5 errors 6 warnings Font coverage, test.reference/u,
+      });
+    expect(group()).toHaveAttribute('aria-expanded', 'false');
+    expect(group().querySelector('[data-diagnostic-group-summary]')).toHaveTextContent(
+      'Font coverage, test.reference',
+    );
+    expect(screen.queryByText('Missing glyph 0')).not.toBeInTheDocument();
+    expect(screen.getByText('Separate Room error')).toBeInTheDocument();
+    expect(screen.getByText('Small finding 3')).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-diagnostic-group="record"]')).toHaveLength(1);
+    fireEvent.click(group());
+    const code = () => screen.getByRole('button', { name: /Font coverage 5 errors/u });
+    expect(code()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Other DFS warning')).toBeInTheDocument();
+    fireEvent.click(code());
+    expect(screen.getByText('Missing glyph 4')).toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByText('Missing glyph 4'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fix with AI' }));
+    expect(useRepairPromptStore.getState().draft?.selectedKey).toBe(
+      repairDiagnosticKey(glyphs[4]!),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    expect(container.querySelectorAll('[data-diagnostic-group="record"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-diagnostic-group="code"]')).toHaveLength(0);
+    expect(screen.getByText('Reference warning 4')).toBeInTheDocument();
+    expect(screen.getByText('Other DFS warning')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    expect(group()).toHaveAttribute('aria-expanded', 'true');
+    expect(code()).toHaveAttribute('aria-expanded', 'true');
+    act(() => useWorkspaceStore.getState().setDiagnostics([]));
+    act(() => useWorkspaceStore.getState().setDiagnostics(diagnostics));
+    expect(group()).toHaveAttribute('aria-expanded', 'true');
+    expect(code()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Missing glyph 0')).toBeInTheDocument();
+    expect(useWorkspaceStore.getState().diagnostics).toEqual(diagnostics);
   });
 
   it('shows candidate diagnostics Error → Warning → Info without changing native order', () => {
@@ -564,6 +686,8 @@ describe('BottomPanel', () => {
       .getState()
       .register('candidate-order', '/candidate/order', 'strong', diagnostics);
     render(<BottomPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Warnings' }));
 
     expect(
       screen
@@ -680,6 +804,7 @@ describe('BottomPanel', () => {
   });
 
   it('localizes coded project diagnostics at the renderer boundary', async () => {
+    usePreferencesStore.getState().toggleProblemsSeverity('info');
     useWorkspaceStore.getState().setDiagnostics([
       {
         code: 'hotspot.authoring.target.none',
@@ -708,21 +833,23 @@ describe('BottomPanel', () => {
   it('uses semantic diagnostic navigation to open a room-placed Instance Property', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.placements = [
+    room.stages = [
       {
-        id: 'key-placement',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    room.interactables = [
-      {
-        id: 'key-entry',
-        interactable: { $ref: { registry: 'interactableInstances', id: 'key-instance' } },
-        condition: { kind: 'always' },
-        placementId: 'key-placement',
-        visible: true,
-        order: 0,
+        inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'key-node' }] },
+        slotClaims: [
+          {
+            node: ['key-node'],
+            placementId: 'key-placement',
+            occupants: [
+              {
+                id: 'key-entry',
+                interactable: { $ref: { registry: 'interactableInstances', id: 'key-instance' } },
+                condition: { kind: 'always' },
+                visible: true,
+              },
+            ],
+          },
+        ],
       },
     ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
@@ -769,11 +896,16 @@ describe('BottomPanel', () => {
       { severity: 'warning', path: '/settings', message: 'Optional warning' },
     ]);
     render(<BottomPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Warnings' }));
+    expect(screen.getByText('No validation diagnostics match the filters.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Fix All Errors' }));
     expect(useRepairPromptStore.getState().draft?.scope).toBe('errors');
     expect(useRepairPromptStore.getState().draft?.text).not.toContain('Optional warning');
     fireEvent.click(screen.getByRole('button', { name: 'Fix All' }));
     expect(useRepairPromptStore.getState().draft?.text).toContain('Optional warning');
+    expect(useRepairPromptStore.getState().draft?.text).toContain('Broken preview');
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
     expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
     fireEvent.contextMenu(screen.getByText('Broken preview'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Fix with AI' }));

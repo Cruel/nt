@@ -6,6 +6,14 @@ export interface AuthoringWebGlGeometry {
   inset?: number;
   positions?: readonly [number, number, number, number, number, number, number, number];
   color?: readonly [number, number, number, number];
+  glyph?: {
+    clusterIndex: number;
+    normalizedClusterIndex: number;
+    lineIndex: number;
+    reveal: number;
+    baseline: number;
+    sdfRange: number;
+  };
   uv?: {
     x: number;
     y: number;
@@ -19,6 +27,7 @@ export interface AuthoringWebGlTextureResource {
   image: TexImageSource | null;
   sampling: 'nearest' | 'linear';
   fallbackColor?: readonly [number, number, number, number];
+  glyphAtlasFixture?: boolean;
 }
 
 export interface AuthoringWebGlMaterialResource {

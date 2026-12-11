@@ -9,6 +9,7 @@ function fixture() {
   const bridge = { close: vi.fn(), onFailure: vi.fn(() => () => {}) };
   const working = {
     snapshot: vi.fn(() => ({ workingRevision: revision })),
+    workingRevision: () => revision,
     prepareCompleteWorking: vi.fn(async () => ({ accepted: true, workingRevision: revision })),
   };
   const controller = new NativeEditorSessionController(

@@ -2,11 +2,13 @@
 #include "noveltea/core/data_asset_codec.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/core/typography.hpp"
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_iostream.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <array>
@@ -20,6 +22,86 @@
 #include <utility>
 
 namespace noveltea::assets {
+
+FontAssetConfig project_font_config(const core::CompiledProject& project, std::string_view locale)
+{
+    FontAssetConfig config;
+    const auto& typography = project.typography();
+    for (const auto& definition : project.localization().locales)
+        if (auto resolved = core::compiled::resolve_typography(typography, project.localization(),
+                                                               definition.locale, std::nullopt))
+            config.locale_styles.emplace(definition.locale, std::move(resolved).value());
+    for (const auto& definition : project.localization().locales)
+        for (const auto& [id, style] : typography.styles)
+            if (auto resolved = core::compiled::resolve_typography(
+                    typography, project.localization(), definition.locale, id))
+                config.named_styles[definition.locale].emplace(id.text(),
+                                                               std::move(resolved).value());
+    config.select_locale(std::string(locale));
+    for (const auto& id : typography.fallback_font_stack)
+        config.fallback_aliases.push_back(id.text());
+    // Only Text Style sampler overrides use this table. Resolve the authored
+    // IDs exactly as the locale-specific mandatory dependency index does.
+    const auto add_style_textures = [&](const std::string& style_locale,
+                                        const core::compiled::ResolvedTypography& style) {
+        if (!style.material)
+            return;
+        auto& sources = config.locale_text_texture_sources[style_locale];
+        for (const auto& texture : style.material->textures) {
+            if (sources.contains(texture.source.text()))
+                continue;
+            if (const auto* resolved = project.resolve_asset(texture.source, style_locale);
+                resolved && resolved->kind == core::compiled::AssetKind::Image &&
+                resolved->sampling)
+                sources.emplace(
+                    texture.source.text(),
+                    std::pair{"project:/" + resolved->path,
+                              *resolved->sampling == core::compiled::ImageSampling::Nearest
+                                  ? MaterialTextureSampler::ClampNearest
+                                  : MaterialTextureSampler::ClampLinear});
+        }
+    };
+    for (const auto& [style_locale, style] : config.locale_styles)
+        add_style_textures(style_locale, style);
+    for (const auto& [style_locale, styles] : config.named_styles)
+        for (const auto& [_, style] : styles)
+            add_style_textures(style_locale, style);
+    // Layout dependencies still use font Asset aliases; ActiveText uses Font Families.
+    for (const auto& asset : project.assets()) {
+        if (asset.kind != core::compiled::AssetKind::Font || asset.id.text() == "sys")
+            continue;
+        const auto id = core::FontFamilyId::create(asset.id.text());
+        if (id && typography.font_families.contains(id.value()))
+            continue;
+        config.families.push_back({.alias = asset.id.text(),
+                                   .regular = FontDesc{.asset_path = "project:/" + asset.path},
+                                   .bold = std::nullopt,
+                                   .italic = std::nullopt,
+                                   .bold_italic = std::nullopt});
+    }
+    const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
+        if (id)
+            if (const auto* asset = project.find_asset(*id))
+                return FontDesc{.asset_path = "project:/" + asset->path};
+        return std::nullopt;
+    };
+    for (const auto& [id, family] : typography.font_families) {
+        if (const auto regular = face(family.regular))
+            config.families.push_back({.alias = id.text(),
+                                       .regular = *regular,
+                                       .bold = face(family.bold),
+                                       .italic = face(family.italic),
+                                       .bold_italic = face(family.bold_italic),
+                                       .synthetic_styles = family.synthetic_styles});
+    }
+    for (const auto& definition : project.localization().locales) {
+        LocaleFontStackAssetConfig stack{.locale = definition.locale, .aliases = {}};
+        for (const auto& id : definition.font_stack)
+            stack.aliases.push_back(id.text());
+        config.locale_fallbacks.push_back(std::move(stack));
+    }
+    return config;
+}
 namespace {
 
 std::string filesystem_path_to_utf8(const std::filesystem::path& path)
@@ -1086,7 +1168,7 @@ void AssetManager::set_font_locale(std::string locale)
 {
     if (m_font_config.active_locale == locale)
         return;
-    m_font_config.active_locale = std::move(locale);
+    m_font_config.select_locale(std::move(locale));
     bump_source_generation_on_owner();
 }
 
@@ -1234,6 +1316,49 @@ AssetManager::prefetch_planning_residency_on_owner() const noexcept
         return {};
     return {.warm = m_async->residency->warm_cost_on_owner(),
             .policy = m_async->residency->policy_on_owner()};
+}
+
+std::shared_ptr<const void>
+AssetManager::retain_video_alpha_highlight_residency_on_owner(std::uint64_t gpu_bytes) const
+{
+    if (!m_async || !gpu_bytes)
+        return {};
+    struct AccountingControl final : ResidentAssetControl {
+        void assert_owner_thread() const noexcept override {}
+        void destroy_on_owner(ResidencyEvictionReason) noexcept override {}
+    };
+    struct Lifetime {
+        std::shared_ptr<AssetResidencyManager> residency;
+        AssetCacheKey key;
+        ReservationPin pin;
+        ~Lifetime()
+        {
+            pin.reset();
+            (void)residency->evict_on_owner(key, ResidencyEvictionReason::ExplicitRelease);
+        }
+    };
+    static std::atomic<std::uint64_t> sequence{0};
+    const AssetCacheKey key{"video-alpha-highlight:" + std::to_string(++sequence),
+                            source_generation_on_owner()};
+    const auto& residency = m_async->residency;
+    const auto admitted =
+        residency->admit_on_owner({.cache_key = key,
+                                   .reason = AssetRequestReason::Demand,
+                                   .estimated_cost = {.gpu_bytes = gpu_bytes},
+                                   .resident_control = std::make_shared<AccountingControl>()});
+    if (admitted.admission != ResidencyAdmission::Admitted &&
+        admitted.admission != ResidencyAdmission::AdmittedOverBudget)
+        return {};
+    auto pin = residency->pin_resident_on_owner(key);
+    if (!pin) {
+        (void)residency->evict_on_owner(key, ResidencyEvictionReason::ExplicitRelease);
+        return {};
+    }
+    auto lifetime = std::make_shared<Lifetime>();
+    lifetime->residency = residency;
+    lifetime->key = key;
+    lifetime->pin = std::move(pin).value();
+    return lifetime;
 }
 
 std::optional<ResidencyClass>
@@ -1590,6 +1715,13 @@ core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>
 AssetManager::request_texture(const TextureAssetRequest& request, AssetRequestReason reason,
                               AssetRequestUrgency urgency) const noexcept
 {
+    if (request.region_highlight &&
+        (request.path.empty() || request.sampler != MaterialTextureSampler::ClampNearest ||
+         request.video_sample || request.video_session || request.retain_alpha_coverage ||
+         request.retain_region_mask_coverage))
+        return core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>::failure(
+            {.code = "assets.region_highlight.invalid_request",
+             .message = "region highlight requires a standalone Nearest image realization"});
     const auto key = make_texture_cache_key(request, m_source_generation);
     return dispatch_typed_request<TextureAsset>(
         m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key, reason,
@@ -1672,6 +1804,13 @@ core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_texture(const TextureAssetRequest& request,
                                PrefetchGenerationId generation) const noexcept
 {
+    if (request.region_highlight &&
+        (request.path.empty() || request.sampler != MaterialTextureSampler::ClampNearest ||
+         request.video_sample || request.video_session || request.retain_alpha_coverage ||
+         request.retain_region_mask_coverage))
+        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
+            {.code = "assets.region_highlight.invalid_request",
+             .message = "region highlight requires a standalone Nearest image realization"});
     const auto key = make_texture_cache_key(request, m_source_generation);
     return dispatch_typed_prefetch(
         m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key,
@@ -1733,6 +1872,16 @@ AssetManager::prefetch_audio(const AudioAssetRequest& request,
         kAudioDispatch, [&] { return m_audio_loader->create_audio_preparation_task(request); });
 }
 
+bool AssetManager::covers_runtime_publication_lease_on_owner(const AssetCacheKey& key,
+                                                             bool retain_predecessor) const noexcept
+{
+    if (!m_leases)
+        return false;
+    const auto& slot = m_leases->slot(AssetLeaseLookupScope::Runtime);
+    return (slot.candidate && slot.candidate->contains(key)) ||
+           (retain_predecessor && slot.published && slot.published->contains(key));
+}
+
 void AssetManager::stage_candidate_leases_on_owner(AssetLeaseLookupScope scope,
                                                    StructuredAssetLeaseSet leases) noexcept
 {
@@ -1749,7 +1898,7 @@ void AssetManager::commit_candidate_leases_on_owner(AssetLeaseLookupScope scope,
     auto& slot = m_leases->slot(scope);
     if (!slot.candidate)
         return;
-    if (scope == AssetLeaseLookupScope::Runtime && retain_predecessor)
+    if (retain_predecessor)
         slot.previous_published = std::move(slot.published);
     else
         slot.previous_published.reset();

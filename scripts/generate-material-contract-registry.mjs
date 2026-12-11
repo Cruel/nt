@@ -105,19 +105,34 @@ function validateRegistry(registry) {
     'rmlui-decorator',
     'postprocess',
     'hotspot-overlay',
+    'transition',
   ];
   const expectedPresetIds = [
     'engine-2d',
     'active-text',
+    'typewriter-fade',
+    'fade-across',
+    'wave',
+    'shake',
+    'tremble',
+    'nod',
+    'pop',
+    'glow-pulse',
+    'glitch',
+    'dissolve',
     'rmlui-decorator',
     'postprocess-tint',
     'hotspot-overlay-alpha',
     'hotspot-overlay-custom',
+    'transition-dissolve',
+    'transition-rule-mask',
+    'transition-wipe',
+    'transition-iris',
   ];
   if (JSON.stringify(roleIds) !== JSON.stringify(expectedRoleIds))
-    fail('roles must define exactly the five current Material roles in canonical order.');
+    fail('roles must define exactly the six current Material roles in canonical order.');
   if (JSON.stringify(presetIds) !== JSON.stringify(expectedPresetIds))
-    fail('presets must define exactly the six current Material presets in canonical order.');
+    fail('presets must define exactly the twenty current Material presets in canonical order.');
 
   const roleSet = new Set(roleIds);
   for (const [index, role] of roles.entries()) {
@@ -233,10 +248,11 @@ function generatedTs(registry) {
   const presetIds = registry.presets.map((preset) => preset.id);
   const fingerprintEntries = registry.presets
     .map((preset) => {
-      const line = `  ${tsString(preset.id)}: ${tsString(preset.contractFingerprint)},`;
+      const key = /^[A-Za-z_$][\w$]*$/.test(preset.id) ? preset.id : tsString(preset.id);
+      const line = `  ${key}: ${tsString(preset.contractFingerprint)},`;
       return line.length <= 100
         ? line
-        : `  ${tsString(preset.id)}:\n    ${tsString(preset.contractFingerprint)},`;
+        : `  ${key}:\n    ${tsString(preset.contractFingerprint)},`;
     })
     .join('\n');
   const projectedPresets = registry.presets

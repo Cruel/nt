@@ -1,11 +1,15 @@
 #include "native_compiled_project_save_contract.hpp"
+#include "source_authority.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <set>
+#include <stdexcept>
 #include <string_view>
 
 namespace noveltea::cli {
@@ -102,9 +106,61 @@ Json resource_contract(const Json& compiled)
     result["scripts"] = resources.at("scripts");
     return result;
 }
+
+Json drop_mask_revisions(const Json& compiled, const Json& revisions)
+{
+    std::set<std::string> masks;
+    const auto visit = [&](const auto& self, const Json& nodes) -> void {
+        for (const auto& node : nodes) {
+            if (node.contains("dropSurface")) {
+                const auto& surface = node.at("dropSurface");
+                if (surface.contains("mask"))
+                    masks.insert(surface.at("mask").at("id").get<std::string>());
+                if (surface.contains("depthMask"))
+                    masks.insert(surface.at("depthMask").at("image").at("id").get<std::string>());
+            }
+            if (node.contains("children"))
+                self(self, node.at("children"));
+        }
+    };
+    for (const auto* field : {"stages", "compositions"})
+        if (compiled.contains(field))
+            for (const auto& record : compiled.at(field))
+                visit(visit, record.at("nodes"));
+
+    Json result = Json::object();
+    const auto& assets = compiled.at("resources").at("assets");
+    // Include localized realizations as well as source images, since the
+    // renderer resolves masks through the active locale's Asset catalog.
+    while (!masks.empty()) {
+        const auto id = *masks.begin();
+        masks.erase(masks.begin());
+        if (result.contains(id))
+            continue;
+        const auto asset =
+            std::ranges::find_if(assets, [&](const auto& value) { return value.at("id") == id; });
+        if (asset == assets.end() || asset->at("kind") != "image")
+            throw std::runtime_error("Drop Surface mask is not an Image Asset: " + id);
+        const auto path = asset->at("path").get<std::string>();
+        if (!revisions.contains(path) || !revisions.at(path).is_string() ||
+            authoring::source_revision_algorithm(revisions.at(path).get<std::string>()) !=
+                authoring::SourceRevisionAlgorithm::Xxh3_128)
+            throw std::runtime_error("Drop Surface mask has no pinned source revision: " + path);
+        Json entry{{"revision", revisions.at(path)}};
+        if (asset->contains("localized")) {
+            entry["localized"] = asset->at("localized");
+            for (const auto& realization : asset->at("localized"))
+                if (realization.contains("asset"))
+                    masks.insert(realization.at("asset").at("id").get<std::string>());
+        }
+        result[id] = std::move(entry);
+    }
+    return result;
+}
 } // namespace
 
-std::string compiled_project_save_contract(const nlohmann::json& compiled_project)
+std::string compiled_project_save_contract(const nlohmann::json& compiled_project,
+                                           const nlohmann::json* source_revisions)
 {
     Json projection{{"bootstrapModule", compiled_project.at("bootstrapModule")},
                     {"archetypes", compiled_project.at("archetypes")},
@@ -114,12 +170,50 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                     {"properties", compiled_project.at("properties")},
                     {"resources", resource_contract(compiled_project)},
                     {"traits", compiled_project.at("traits")}};
+    for (const auto* field : {"stages", "compositions", "roomStageMounts", "roomDropSurfaces",
+                              "roomArchetypeStageMounts", "roomArchetypeDropSurfaces"})
+        if (compiled_project.contains(field))
+            projection[field] = compiled_project.at(field);
+    if (source_revisions) {
+        auto revisions = drop_mask_revisions(compiled_project, *source_revisions);
+        if (!revisions.empty())
+            projection["dropMaskRevisions"] = std::move(revisions);
+    }
+    if (compiled_project.contains("motionTracks") && !compiled_project.at("motionTracks").empty())
+        projection["motionTracks"] = compiled_project.at("motionTracks");
+    if (compiled_project.contains("sessionStages") && !compiled_project.at("sessionStages").empty())
+        projection["sessionStages"] = compiled_project.at("sessionStages");
+    for (const auto* field : {"stages", "compositions"})
+        if (projection.contains(field))
+            for (auto& record : projection[field]) {
+                if (record.contains("motionTracks") && record.at("motionTracks").empty())
+                    record.erase("motionTracks");
+                if (std::string_view(field) == "compositions") {
+                    for (const auto* key : {"inputs", "signals"})
+                        if (record.contains(key) && record.at(key).empty())
+                            record.erase(key);
+                    const auto canonicalize_styles = [](Json& declaration) {
+                        if (declaration.value("type", "") == "text-style" &&
+                            declaration.contains("allowedStyles")) {
+                            auto& styles = declaration.at("allowedStyles");
+                            std::sort(styles.begin(), styles.end());
+                        }
+                    };
+                    if (record.contains("inputs"))
+                        for (auto& input : record.at("inputs"))
+                            canonicalize_styles(input);
+                    if (record.contains("signals"))
+                        for (auto& signal : record.at("signals"))
+                            for (auto& type : signal)
+                                canonicalize_styles(type);
+                }
+            }
     const auto serialized =
         canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);
     std::array<std::uint32_t, 4> hash{2166136261u, 2246822507u, 3266489909u, 668265263u};
     fold_utf16(serialized, hash);
     std::ostringstream output;
-    output << "sc1:" << std::hex << std::setfill('0');
+    output << "sc2:" << std::hex << std::setfill('0');
     for (const auto value : hash)
         output << std::setw(8) << value;
     return output.str();

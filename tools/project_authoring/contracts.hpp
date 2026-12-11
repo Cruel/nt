@@ -16,6 +16,7 @@ struct Diagnostic {
     std::string source_path; // physical source provenance for compiler diagnostics
     std::optional<std::size_t> line;
     std::optional<std::size_t> column;
+    bool operator==(const Diagnostic&) const = default;
 };
 struct ValidationResult {
     bool accepted = false;
@@ -30,10 +31,17 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
 // Scoped disk callers admit Project identity without unrelated manifest domains.
 ValidationResult validate_workspace_project_identity(std::string_view source_json);
 ValidationResult validate_workspace_export_settings(std::string_view source_json);
+// Whether a top-level physical manifest field is admitted by the generated
+// source schema, even when omitted from both sparse and effective JSON.
+bool workspace_manifest_has_field(std::string_view field);
 std::string structural_reference_rules_json();
 // Room-only sparse YAML source adapter for the parallel #477 session. Performs
 // source-to-effective projection before the generated structural/semantic validator.
 ValidationResult validate_room_source(std::string_view source_json);
+// Lower an admitted inline Stage body to ordinary Stage authoring data. The
+// caller supplies its owner/identity; the body cannot declare continuity.
+ValidationResult normalize_inline_stage_data(std::string_view inline_json);
+ValidationResult validate_spatial_source(std::string_view family, std::string_view source_json);
 ValidationResult validate_map_source(std::string_view source_json);
 ValidationResult validate_character_source(std::string_view source_json);
 ValidationResult validate_archetype_source(std::string_view source_json);
@@ -43,6 +51,8 @@ ValidationResult validate_material_source(std::string_view source_json);
 ValidationResult validate_interactable_sparse_source(std::string_view source_json);
 ValidationResult validate_dialogue_source(std::string_view source_json);
 ValidationResult validate_scene_source(std::string_view source_json);
+ValidationResult validate_dialogue_window_metadata(std::string_view normalized_record,
+                                                   std::string_view normalized_manifest);
 ValidationResult validate_verb_source(std::string_view source_json);
 ValidationResult validate_interaction_source(std::string_view source_json);
 ValidationResult validate_test_source(std::string_view source_json);

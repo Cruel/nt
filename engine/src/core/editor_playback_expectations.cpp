@@ -255,11 +255,72 @@ bool location_is_present(const CharacterWorldLocation& actual)
 
 } // namespace
 
+std::optional<SpatialClickability> verify_playback_action(const RuntimeInputMessage& input,
+                                                          const runtime::RuntimeSession& session)
+{
+    if (const auto* activation = std::get_if<PrimaryActivateInput>(&input))
+        return session.spatial_clickability(activation->subject);
+    if (const auto* menu = std::get_if<OpenVerbMenuInput>(&input))
+        return session.spatial_clickability(menu->subject);
+    return std::nullopt;
+}
+
+std::optional<TypedPlaybackExpectationReport>
+evaluate_profile_playback_expectation(const TypedPlaybackExpectation& expectation,
+                                      const CompiledProject& project,
+                                      const PlayerProfileState& profile)
+{
+    const auto& fields = expectation.fields;
+    const auto result = [&](bool passed, std::string message) {
+        return TypedPlaybackExpectationReport{expectation.id, passed,
+                                              passed ? "Expectation passed." : std::move(message)};
+    };
+    switch (expectation.kind) {
+    case TypedPlaybackExpectationKind::ProfileUnlocked: {
+        const auto id = UnlockId::create(json_access::value_or(fields, "unlockId", std::string{}));
+        if (!id || !project.profile_declarations().unlocks.contains(*id.value_if()))
+            return result(false, "Unknown profile unlock.");
+        return result(profile.unlocked().contains(*id.value_if()) ==
+                          json_access::value_or(fields, "unlocked", true),
+                      "Profile unlock state did not match.");
+    }
+    case TypedPlaybackExpectationKind::ProfileProperty: {
+        const auto id =
+            ProfilePropertyId::create(json_access::value_or(fields, "propertyId", std::string{}));
+        if (!id)
+            return result(false, "Invalid profile property identity.");
+        const auto found = profile.properties().find(*id.value_if());
+        const auto value = fields.find("value");
+        const auto expected =
+            value == fields.end() ? std::nullopt : expectation_persistable_value(*value);
+        return result(found != profile.properties().end() && expected &&
+                          persistable_values_equal(found->second, *expected),
+                      "Profile property value did not match.");
+    }
+    case TypedPlaybackExpectationKind::Seen: {
+        const auto resolved =
+            expectation.seen_target
+                ? runtime::resolve_profile_seen_target(project, *expectation.seen_target)
+                : std::nullopt;
+        if (!resolved)
+            return result(false, "Seen target is not tracked by the compiled Project.");
+        return result(profile.seen().contains(*resolved) ==
+                          json_access::value_or(fields, "seen", true),
+                      "Seen state did not match.");
+    }
+    default:
+        return std::nullopt;
+    }
+}
+
 TypedPlaybackExpectationReport evaluate_playback_expectation(
     const TypedPlaybackExpectation& expectation, const runtime::RuntimeSession& session,
     const runtime::RuntimePublication& publication,
     const std::vector<runtime::RuntimeEvent>& events, const Diagnostics& diagnostics)
 {
+    if (auto profile = evaluate_profile_playback_expectation(
+            expectation, session.compiled_project(), session.profile_state()))
+        return std::move(*profile);
     TypedPlaybackExpectationReport report{expectation.id, false, {}};
     const auto& fields = expectation.fields;
     auto fail = [&](std::string message) {
@@ -274,6 +335,58 @@ TypedPlaybackExpectationReport evaluate_playback_expectation(
     const auto& gateway = session.gateway();
 
     switch (expectation.kind) {
+    case TypedPlaybackExpectationKind::ProfileUnlocked:
+    case TypedPlaybackExpectationKind::ProfileProperty:
+    case TypedPlaybackExpectationKind::Seen:
+        return fail("Profile expectation could not be evaluated.");
+    case TypedPlaybackExpectationKind::RollbackAvailable: {
+        const auto back = session.rollback_depth(false);
+        const auto forward = session.rollback_depth(true);
+        if ((back != 0) != json_access::value_or(fields, "canRollback", false) ||
+            (forward != 0) != json_access::value_or(fields, "canRollforward", false))
+            return fail("Rollback availability did not match.");
+        const auto back_depth = fields.find("rollbackDepth");
+        const auto forward_depth = fields.find("rollforwardDepth");
+        if ((back_depth != fields.end() && *back_depth != back) ||
+            (forward_depth != fields.end() && *forward_depth != forward))
+            return fail("Rollback history depth did not match.");
+        return pass();
+    }
+    case TypedPlaybackExpectationKind::SpatialClickable: {
+        const auto kind = json_access::value_or(fields, "targetKind", std::string{});
+        const auto id = json_access::value_or(fields, "targetId", std::string{});
+        const auto room = RoomId::create(json_access::value_or(fields, "roomId", std::string{}));
+        std::optional<compiled::ResolvedHotspotTarget> target;
+        if (kind == "interactable") {
+            if (auto instance = InteractableInstanceId::create(id))
+                target = compiled::InteractionSubject{
+                    compiled::InteractableInteractionSubject{*instance.value_if()}};
+        } else if (kind == "room-feature" && room) {
+            if (auto feature = FeatureId::create(id))
+                target = compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+                    RoomFeatureRef{*room.value_if(), *feature.value_if()}}};
+        } else if (kind == "exit" && room) {
+            if (auto exit = RoomExitId::create(id))
+                target = compiled::RoomExitRef{*room.value_if(), *exit.value_if()};
+        }
+        if (!target)
+            return fail("Spatial clickability requires a valid target identity.");
+        report.spatial = session.spatial_clickability(*target);
+        switch (report.spatial->verdict) {
+        case SpatialClickabilityVerdict::Verified:
+            return pass();
+        case SpatialClickabilityVerdict::ProvenUnreachable:
+            return fail("Spatial target is proven unreachable.");
+        case SpatialClickabilityVerdict::Inconclusive:
+            if (json_access::value_or(fields, "allowInconclusive", false)) {
+                report.passed = true;
+                report.message = "Spatial clickability inconclusive (allowed).";
+                return report;
+            }
+            return fail("Spatial clickability inconclusive.");
+        }
+        return fail("Unknown spatial clickability verdict.");
+    }
     case TypedPlaybackExpectationKind::Property: {
         auto property =
             PropertyId::create(json_access::value_or(fields, "propertyId", std::string{}));

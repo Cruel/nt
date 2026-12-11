@@ -47,6 +47,10 @@ public:
     }
 };
 
+nlohmann::json encode_durable_stage_address(const StageNodeAddress& address);
+std::optional<StageNodeAddress>
+decode_durable_stage_address(Decoder& d, const nlohmann::json& value, std::string_view pointer);
+
 nlohmann::json encode_value(const RuntimeValue& value);
 std::optional<RuntimeValue> decode_value(Decoder& d, const nlohmann::json& value,
                                          std::string_view pointer);
@@ -107,18 +111,19 @@ std::optional<std::optional<SavedFlowBlocker>>
 decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer);
 
 struct SavedPresentationRecords {
-    std::vector<SavedBackgroundOverride> background_overrides;
-    std::vector<SavedCameraView> camera_views;
-    std::vector<SavedActorPresentation> actors;
-    std::vector<SavedPresentationProp> props;
-    std::vector<SavedPresentationEnvironment> environments;
+    SavedStageDesiredState stage_desired;
+    SavedStageFeatureState stage_features;
+    SavedStageMotionState stage_motion;
+    SavedStageCompositionInputs stage_composition_inputs;
     std::vector<SavedMotionSelection> motion_selections;
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;
     std::vector<SavedPostprocessEffect> postprocess_effects;
+    std::vector<SavedMountedStage> desired_mounted_stages;
     std::vector<SavedMountedLayout> layouts;
     std::vector<SavedLayoutStateSlot> layout_state_slots;
     std::vector<SavedDesiredAudio> desired_audio;
+    std::vector<SavedDesiredAudioFilter> desired_audio_filters;
     std::optional<PresentedTextState> presented_text;
     std::optional<ActiveChoiceState> active_choice;
 };

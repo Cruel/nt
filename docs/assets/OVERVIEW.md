@@ -145,10 +145,8 @@ assembled tooling fixtures. Web transfers the downloaded archive directly to C++
 writes the package to Emscripten's virtual filesystem. Native path-backed ZIP sources retain one open
 archive file identity and serve all independent readers through synchronized read-at operations, so
 leases and reader factories from an older source generation cannot observe a replacement archive
-renamed onto the same pathname. The permanent
-`noveltea_production_asset_path_policy` source-policy test rejects reintroduction of those package
-copies, synchronous prepared facades, raw/path-based `AudioSystem` playback, stale thread-option
-symbols, and synchronous fallbacks in the audited production consumers.
+renamed onto the same pathname. Production consumers must not reintroduce whole-package
+copies, synchronous prepared facades or fallbacks, or raw/path-based `AudioSystem` playback.
 
 `structured_prefetch.hpp` and `engine/src/assets/structured_prefetch.cpp` own structured dependency
 resolution plus the speculative planner boundary. `StructuredAssetDependencyIndex` builds immutable
@@ -231,8 +229,7 @@ supplemental hints all enter through the compiled Flow Prediction Index, `FlowPr
 `resolve_flow_prediction()`, and `PrefetchPlanner`. Mandatory publication remains independently driven
 by `MandatoryAssetDependencyCollector`; missing prediction metadata or an empty/unsupported projection
 therefore disables or degrades prefetch only and never blocks publication or changes gameplay
-correctness. The `noveltea_speculative_prefetch_boundary_policy` source-policy test rejects
-reintroduction of the retired mixed speculative collector/bucket seam.
+correctness.
 
 Mandatory dependency descriptors are generation-scoped. If the project asset namespace advances to
 a new `AssetSourceGeneration` after a package was indexed, such as during editor-preview asset
@@ -299,11 +296,10 @@ ring while ordinary player composition retains aggregate data with event capacit
 boundary adds no editor IPC, MessageChannel command, renderer store, polling loop, or profiler UI;
 those remain future consumers of the immutable snapshot boundary.
 
-`noveltea_asset_lifecycle_boundary_policy` certifies the production seam. It rejects reintroduction
-of consumer-triggered deferred retry entry points, the removed generation-scoped texture preparation
-requirement registry, or raw publication-slot choreography outside `AssetManager` and
-`MandatoryPublicationScope`, while requiring runtime, focused preview, and the engine owner-frame to
-remain wired to the shared transaction/progress boundaries. Export-time compression, resizing, and
+Production seams must not reintroduce consumer-triggered deferred retry entry points, the removed
+generation-scoped texture preparation requirement registry, or raw publication-slot choreography
+outside `AssetManager` and `MandatoryPublicationScope`; runtime, focused preview, and the engine
+owner-frame remain wired to the shared transaction/progress boundaries. Export-time compression, resizing, and
 transcoding remain package-construction concerns upstream of this policy; runtime preparation and
 publication operate only on the resolved runtime resource and its typed consumption capabilities.
 

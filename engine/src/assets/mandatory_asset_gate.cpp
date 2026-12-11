@@ -3,6 +3,8 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 
 #include <algorithm>
@@ -349,6 +351,12 @@ StructuredAssetLeaseSet::StructuredAssetLeaseSet(
 
 std::size_t StructuredAssetLeaseSet::size() const noexcept { return m_records.size(); }
 bool StructuredAssetLeaseSet::empty() const noexcept { return m_records.empty(); }
+
+bool StructuredAssetLeaseSet::contains(const AssetCacheKey& key) const noexcept
+{
+    return std::ranges::any_of(
+        m_records, [&](const auto& record) { return record.descriptor.cache_key == key; });
+}
 
 const AssetLease<FontAsset>*
 StructuredAssetLeaseSet::find_font(const AssetCacheKey& key) const noexcept
@@ -844,6 +852,11 @@ RuntimeMandatoryPublicationTransaction::commit_on_owner(bool retain_predecessor)
             {.code = "assets.mandatory_runtime_transaction_inactive",
              .message = "Runtime mandatory publication transaction is no longer active"});
     }
+    auto residency = m_gate->validate_spatial_residency_on_owner(retain_predecessor);
+    if (!residency) {
+        rollback_on_owner();
+        return residency;
+    }
     auto committed = m_transaction->commit_on_owner(retain_predecessor);
     if (!committed) {
         m_gate->abandon_ready_transaction_on_owner();
@@ -874,7 +887,8 @@ struct MandatoryAssetGate::Impl {
     {
     }
 
-    core::DiagnosticResult<void> rebuild_index_on_owner(AssetSourceGeneration generation)
+    core::DiagnosticResult<void> rebuild_index_on_owner(AssetSourceGeneration generation,
+                                                        bool invalidate_spatial = true)
     {
         if (package == nullptr) {
             return core::DiagnosticResult<void>::failure(
@@ -884,7 +898,9 @@ struct MandatoryAssetGate::Impl {
         }
 
         auto index = StructuredAssetDependencyIndex::build(*package, active_renderer_variant,
-                                                           generation, active_locale);
+                                                           generation, active_locale, voice_locale);
+        if (invalidate_spatial)
+            published_stages.reset();
         dependency_generation = generation;
         dependency_index.emplace(index);
         collector.emplace(std::move(index));
@@ -900,6 +916,7 @@ struct MandatoryAssetGate::Impl {
             context.required_system_layouts.push_back(core::compiled::SystemLayoutRole::GameHud);
             context.required_system_layouts.push_back(
                 core::compiled::SystemLayoutRole::CommandBuilder);
+            context.required_system_layouts.push_back(core::compiled::SystemLayoutRole::Dialogue);
             context.required_system_layouts.push_back(core::compiled::SystemLayoutRole::SceneText);
             context.required_system_layouts.push_back(
                 core::compiled::SystemLayoutRole::SceneChoice);
@@ -1270,6 +1287,7 @@ struct MandatoryAssetGate::Impl {
     const core::LoadedCompiledPackage* package = nullptr;
     std::string active_renderer_variant;
     std::string active_locale;
+    std::optional<std::string> voice_locale;
     std::optional<StructuredAssetDependencyIndex> dependency_index;
     std::optional<MandatoryAssetDependencyCollector> collector;
     runtime::FlowPredictionProjection entry_prediction;
@@ -1291,7 +1309,9 @@ struct MandatoryAssetGate::Impl {
     MandatoryAssetDependencyClosure dependencies;
     PrefetchPlan adjacent_prediction_plan;
     std::optional<core::PresentationSnapshotRevision> snapshot_revision;
+    std::shared_ptr<const core::StageSnapshot> published_stages;
     std::optional<core::RuntimePresentationSnapshot> pending_snapshot;
+    std::optional<core::RuntimePresentationSnapshot> cold_predecessor;
     std::optional<core::RuntimePresentationSnapshot> latest_snapshot;
     bool transaction_active = false;
 };
@@ -1319,7 +1339,8 @@ MandatoryAssetGate& MandatoryAssetGate::operator=(MandatoryAssetGate&& other) no
 
 core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     const core::LoadedCompiledPackage& package, std::string_view active_renderer_variant,
-    AssetSourceGeneration generation, std::string_view active_locale)
+    AssetSourceGeneration generation, std::string_view active_locale,
+    std::optional<std::string_view> voice_locale)
 {
     rollback_candidate_on_owner();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
@@ -1334,6 +1355,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
 #endif
     m_impl->active_renderer_variant = std::string(active_renderer_variant);
     m_impl->active_locale = std::string(active_locale);
+    m_impl->voice_locale = voice_locale ? std::optional<std::string>{*voice_locale} : std::nullopt;
     if (generation != m_impl->assets.source_generation_on_owner()) {
         m_impl->dependency_index.reset();
         m_impl->collector.reset();
@@ -1351,6 +1373,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
         m_impl->detached_predictions.clear();
         m_impl->detached_suspended_predictions.clear();
         m_impl->prediction_context = {};
+        m_impl->published_stages.reset();
         m_impl->latest_snapshot.reset();
         m_impl->runtime_prediction_observed = false;
         m_impl->package = nullptr;
@@ -1358,8 +1381,9 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
             {.code = "assets.mandatory_gate_stale_source_generation",
              .message = "Mandatory asset dependency collection targets a stale source generation"});
     }
-    auto index = StructuredAssetDependencyIndex::build(package, m_impl->active_renderer_variant,
-                                                       generation, m_impl->active_locale);
+    auto index =
+        StructuredAssetDependencyIndex::build(package, m_impl->active_renderer_variant, generation,
+                                              m_impl->active_locale, m_impl->voice_locale);
     m_impl->package = &package;
     m_impl->dependency_generation = generation;
     m_impl->dependency_index.emplace(index);
@@ -1381,6 +1405,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     m_impl->detached_predictions.clear();
     m_impl->detached_suspended_predictions.clear();
     m_impl->prediction_context = {};
+    m_impl->published_stages.reset();
     m_impl->latest_snapshot.reset();
     m_impl->runtime_prediction_observed = false;
     return core::DiagnosticResult<void>::success();
@@ -1421,6 +1446,54 @@ core::DiagnosticResult<void> MandatoryAssetGate::set_active_locale_on_owner(std:
     return core::DiagnosticResult<void>::success();
 }
 
+core::DiagnosticResult<void>
+MandatoryAssetGate::set_voice_locale_on_owner(std::optional<std::string_view> locale)
+{
+    if (m_impl->voice_locale == locale)
+        return core::DiagnosticResult<void>::success();
+    if (!m_impl->package || m_impl->group || m_impl->transaction_active ||
+        m_impl->dependency_generation != m_impl->assets.source_generation_on_owner()) {
+        return core::DiagnosticResult<void>::failure(
+            {.code = "assets.mandatory_gate_voice_locale_not_ready",
+             .message = "Voice locale requires a settled, current compiled package"});
+    }
+    m_impl->voice_locale = locale ? std::optional<std::string>{*locale} : std::nullopt;
+    auto rebuilt = m_impl->rebuild_index_on_owner(m_impl->dependency_generation, false);
+    if (!rebuilt)
+        return rebuilt;
+
+    m_impl->entry_prediction = m_impl->predict_useful(m_impl->package->project().entrypoint(), {});
+    if (m_impl->active_scene_root)
+        m_impl->active_scene_prediction =
+            m_impl->predict_useful(*m_impl->active_scene_root, m_impl->prediction_context);
+    if (m_impl->active_dialogue_root)
+        m_impl->active_dialogue_prediction =
+            m_impl->predict_useful(*m_impl->active_dialogue_root, m_impl->prediction_context);
+    if (m_impl->resident_root)
+        m_impl->resident_prediction =
+            m_impl->predict_useful(*m_impl->resident_root, m_impl->prediction_context);
+    m_impl->rebuild_detached_predictions();
+    m_impl->adjacent_prediction_plan = {};
+    if (m_impl->latest_snapshot)
+        m_impl->append_adjacent_room_predictions(*m_impl->latest_snapshot);
+    // Voice selection changes future demand, not the current presentation or its pinned leases.
+    if (m_impl->latest_snapshot) {
+        auto plan = m_impl->speculative_plan();
+#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
+        const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
+#endif
+        auto submitted = m_impl->prefetch.replace_generation_on_owner(plan);
+#if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
+        if (const auto* report = submitted.value_if())
+            m_impl->record_prefetch_replacement_on_owner(previous_generation, *report,
+                                                         m_impl->latest_snapshot->revision);
+#else
+        (void)submitted;
+#endif
+    }
+    return core::DiagnosticResult<void>::success();
+}
+
 void MandatoryAssetGate::clear_package_on_owner() noexcept
 {
     rollback_candidate_on_owner();
@@ -1450,17 +1523,20 @@ void MandatoryAssetGate::clear_package_on_owner() noexcept
     m_impl->detached_predictions.clear();
     m_impl->detached_suspended_predictions.clear();
     m_impl->prediction_context = {};
+    m_impl->published_stages.reset();
     m_impl->latest_snapshot.reset();
     m_impl->runtime_prediction_observed = false;
     m_impl->package = nullptr;
     m_impl->active_renderer_variant.clear();
     m_impl->active_locale.clear();
+    m_impl->voice_locale.reset();
     m_impl->publication.clear_on_owner();
 }
 
-MandatoryAssetGateResult
-MandatoryAssetGate::begin_on_owner(const core::RuntimePresentationSnapshot& snapshot,
-                                   MandatoryAssetRequestGroup::Clock::time_point now) noexcept
+MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
+    const core::RuntimePresentationSnapshot& snapshot,
+    MandatoryAssetRequestGroup::Clock::time_point now,
+    const core::RuntimePresentationSnapshot* cold_predecessor) noexcept
 {
     if (!m_impl->collector) {
         return {.disposition = MandatoryAssetGateDisposition::Failed,
@@ -1498,6 +1574,25 @@ MandatoryAssetGate::begin_on_owner(const core::RuntimePresentationSnapshot& snap
     rollback_candidate_on_owner();
     m_impl->latest_snapshot = snapshot;
     m_impl->dependencies = m_impl->collector->collect(m_impl->context_for(snapshot));
+    if (cold_predecessor) {
+        // Startup can reach an operation before any predecessor has been
+        // rendered. Both exact revisions must be resident in the same
+        // candidate transaction, including source-only attachments.
+        auto source = m_impl->collector->collect(m_impl->context_for(*cold_predecessor));
+        core::append_diagnostics(m_impl->dependencies.diagnostics, std::move(source.diagnostics));
+        for (auto& descriptor : source.requests) {
+            const auto existing =
+                std::ranges::find_if(m_impl->dependencies.requests, [&](const auto& current) {
+                    return current.cache_key == descriptor.cache_key;
+                });
+            if (existing == m_impl->dependencies.requests.end()) {
+                m_impl->dependencies.requests.push_back(std::move(descriptor));
+            } else if (auto* texture = std::get_if<TextureAssetRequest>(&existing->request)) {
+                if (const auto* incoming = std::get_if<TextureAssetRequest>(&descriptor.request))
+                    texture->retain_alpha_coverage |= incoming->retain_alpha_coverage;
+            }
+        }
+    }
     if (snapshot.mode != core::PresentationRuntimeMode::Room || !snapshot.current_room ||
         !m_impl->resident_root || m_impl->resident_root->room != *snapshot.current_room) {
         m_impl->resident_root.reset();
@@ -1510,6 +1605,8 @@ MandatoryAssetGate::begin_on_owner(const core::RuntimePresentationSnapshot& snap
     }
     m_impl->snapshot_revision = snapshot.revision;
     m_impl->pending_snapshot = snapshot;
+    if (cold_predecessor)
+        m_impl->cold_predecessor = *cold_predecessor;
     m_impl->group.emplace(
         m_impl->assets, m_impl->dependencies.requests,
         MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
@@ -1533,6 +1630,7 @@ MandatoryAssetGate::poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point 
         // (notably when editor focused-preview resources advance). Those request handles belong to
         // the retired generation and must never be promoted into the next world publication.
         const auto snapshot = m_impl->pending_snapshot;
+        const auto predecessor = m_impl->cold_predecessor;
         rollback_candidate_on_owner();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
         const auto released_generation = m_impl->prefetch.active_generation_on_owner();
@@ -1556,7 +1654,7 @@ MandatoryAssetGate::poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point 
                         "Mandatory asset generation changed without a retained presentation "
                         "snapshot")}};
         }
-        return begin_on_owner(*snapshot, now);
+        return begin_on_owner(*snapshot, now, predecessor ? &*predecessor : nullptr);
     }
     m_impl->group->poll_on_owner(now);
     return gate_result(&*m_impl->group);
@@ -1578,8 +1676,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_audio_operatio
                               "Causal audio preparation requires a bound compiled package")});
     }
 
-    const auto* asset =
-        m_impl->package->project().resolve_asset(*operation.asset, m_impl->active_locale);
+    const auto* asset = m_impl->package->project().resolve_audio_asset(
+        *operation.asset, operation.purpose, m_impl->active_locale, m_impl->voice_locale);
     if (asset == nullptr) {
         return core::Result<void, core::Diagnostics>::failure({group_diagnostic(
             "assets.mandatory_audio_asset_missing",
@@ -1606,8 +1704,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_audio_operatio
     }
 
     m_impl->dependencies.requests.push_back(std::move(descriptor));
-    m_impl->group->cancel_on_owner();
-    m_impl->group.emplace(
+    // Acquire replacement subscriptions before releasing the existing group, so shared
+    // in-flight requests remain owned while the mandatory dependency set grows.
+    m_impl->group = MandatoryAssetRequestGroup(
         m_impl->assets, m_impl->dependencies.requests,
         MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
                                    .reason = AssetRequestReason::Demand,
@@ -1622,6 +1721,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     const core::PresentationOperation& operation,
     MandatoryAssetRequestGroup::Clock::time_point now) noexcept
 {
+    const auto* navigation = std::get_if<core::RoomNavigationTransitionOperation>(&operation);
+    const bool transition_material = navigation && navigation->material;
     const core::MotionOperationTarget* target = nullptr;
     const core::AnimationMotionId* motion = nullptr;
     const core::MotionPlaybackPolicy* playback = nullptr;
@@ -1638,7 +1739,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             }
         },
         operation);
-    if (target == nullptr)
+    if (transition_material)
+        common = &navigation->common;
+    if (!target && !transition_material)
         return core::Result<void, core::Diagnostics>::success();
     if (m_impl->package == nullptr || !m_impl->collector || !m_impl->latest_snapshot) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -1654,18 +1757,28 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     }
 
     auto operation_snapshot = *m_impl->latest_snapshot;
-    auto* visual = core::motion_target_visual(operation_snapshot, *target);
-    auto* animation = visual ? std::get_if<core::compiled::AnimationVisual>(visual) : nullptr;
-    if (animation == nullptr) {
+    // Resource demand for the finite operation is disposable. Modify a copy of
+    // the authoritative mounted graph, never the published snapshot or its
+    // legacy Room-resolution inputs.
+    core::compiled::AnimationVisual* animation = nullptr;
+    if (target && operation_snapshot.stages) {
+        auto stages = std::make_shared<core::StageSnapshot>(*operation_snapshot.stages);
+        animation = core::mounted_motion_visual(*stages, *target);
+        operation_snapshot.stages = std::move(stages);
+    }
+    if (target && animation == nullptr) {
         return core::Result<void, core::Diagnostics>::failure(
             {group_diagnostic("assets.mandatory_motion_target_invalid",
                               "Finite motion target does not resolve to an Animation Visual")});
     }
-    animation->motion = *motion;
-    animation->playback = *playback;
-
-    auto operation_dependencies =
-        m_impl->collector->collect(m_impl->context_for(operation_snapshot));
+    if (animation) {
+        animation->motion = *motion;
+        animation->playback = *playback;
+    }
+    auto context = m_impl->context_for(operation_snapshot);
+    if (transition_material)
+        context.transition_material = navigation->material;
+    auto operation_dependencies = m_impl->collector->collect(context);
     if (!operation_dependencies.diagnostics.empty())
         return core::Result<void, core::Diagnostics>::failure(
             std::move(operation_dependencies.diagnostics));
@@ -1687,9 +1800,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             m_impl->dependencies.requests.push_back(std::move(descriptor));
     }
 
-    if (m_impl->group)
-        m_impl->group->cancel_on_owner();
-    m_impl->group.emplace(
+    // Keep existing subscriptions alive until the expanded group has acquired its own.
+    m_impl->group = MandatoryAssetRequestGroup(
         m_impl->assets, m_impl->dependencies.requests,
         MandatoryAssetGroupOptions{.phase = core::LoadingPhase::LoadingRuntimeDemand,
                                    .reason = AssetRequestReason::Demand,
@@ -1949,11 +2061,38 @@ MandatoryAssetGate::take_ready_transaction_on_owner() noexcept
     return RuntimeMandatoryPublicationTransaction(*this, std::move(transaction));
 }
 
+core::DiagnosticResult<void>
+MandatoryAssetGate::validate_spatial_residency_on_owner(bool retain_predecessor) const
+{
+    using Result = core::DiagnosticResult<void>;
+    // The publication transaction checks source generation and reports stale candidates.
+    if (!m_impl->collector || !m_impl->pending_snapshot ||
+        m_impl->dependency_generation != m_impl->assets.source_generation_on_owner())
+        return Result::success();
+    const auto* predecessor = retain_predecessor ? m_impl->published_stages.get() : nullptr;
+    if (m_impl->cold_predecessor)
+        predecessor = m_impl->cold_predecessor->stages.get();
+    const auto residency = m_impl->collector->collect_spatial_residency(
+        m_impl->pending_snapshot->stages.get(), predecessor);
+    if (!residency.diagnostics.empty())
+        return Result::failure(residency.diagnostics.front());
+    for (const auto& request : residency.requests)
+        if (!m_impl->assets.covers_runtime_publication_lease_on_owner(request.cache_key,
+                                                                      retain_predecessor))
+            return Result::failure(
+                {.code = "assets.spatial_residency_missing",
+                 .message = "Stage publication is missing a prepared resource lease",
+                 .source_path = request.cache_key.stable_identity});
+    return Result::success();
+}
+
 void MandatoryAssetGate::commit_ready_transaction_on_owner() noexcept
 {
     if (!m_impl->transaction_active)
         return;
     m_impl->transaction_active = false;
+    m_impl->published_stages =
+        m_impl->pending_snapshot ? m_impl->pending_snapshot->stages : nullptr;
     auto speculative_plan = m_impl->speculative_plan();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     const auto previous_generation = m_impl->prefetch.active_generation_on_owner();
@@ -1969,6 +2108,7 @@ void MandatoryAssetGate::commit_ready_transaction_on_owner() noexcept
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
+    m_impl->cold_predecessor.reset();
 }
 
 void MandatoryAssetGate::abandon_ready_transaction_on_owner() noexcept
@@ -1981,6 +2121,7 @@ void MandatoryAssetGate::abandon_ready_transaction_on_owner() noexcept
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
+    m_impl->cold_predecessor.reset();
 }
 
 void MandatoryAssetGate::release_previous_publication_on_owner() noexcept
@@ -1999,6 +2140,7 @@ void MandatoryAssetGate::rollback_candidate_on_owner() noexcept
     m_impl->group.reset();
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
+    m_impl->cold_predecessor.reset();
 }
 
 void MandatoryAssetGate::cancel_on_owner() noexcept { rollback_candidate_on_owner(); }

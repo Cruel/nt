@@ -2,6 +2,7 @@
 #include "embedded_contracts.hpp"
 #include <generated/operations.hpp>
 #include "localization_operations.hpp"
+#include "source_analysis.hpp"
 
 #include <jsoncons/json.hpp>
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
@@ -100,8 +101,12 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.parameter-override",
                                                    "material.texture-override",
                                                    "scene.material-value",
+                                                   "spatial.camera-id",
+                                                   "spatial.controller",
+                                                   "spatial.activity-scope",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
+                                                   "profile.property-default",
                                                    "property.default-unique",
                                                    "property.default-value",
                                                    "property.local-unique",
@@ -383,7 +388,7 @@ UnionBranches tagged_union_branches(const Contracts& contracts, const Json& unio
     for (const auto& id : original)
         append(append, id, 0);
     bool discriminated = false;
-    for (const auto* tag : {"kind", "mode", "type", "waitKind", "ownerKind"}) {
+    for (const auto* tag : {"kind", "mode", "type", "waitKind", "ownerKind", "projection"}) {
         // Discriminators vary by authored union: Flow nodes use `type`, while
         // Gameplay Commands and Locations generally use `kind`. A tag only
         // selects a branch when every remaining alternative declares it.
@@ -422,6 +427,21 @@ UnionBranches tagged_union_branches(const Contracts& contracts, const Json& unio
     }
     // Do not drop a nested union's wrapper (and its possible transforms) for
     // a non-discriminated union. Flatten only to select actual tagged variants.
+    // Room mounts use mutually exclusive structural discriminants instead
+    // of a literal kind. Select the declared owner branch even when its
+    // nested camera or node has an invalid field.
+    if (!discriminated && result.ids.size() == 2 &&
+        value.contains("inline") != value.contains("stage")) {
+        const char* key = value.contains("inline") ? "inline" : "stage";
+        std::vector<std::string> matching;
+        for (const auto& id : result.ids) {
+            const auto& branch = unwrapped_node(contracts, id);
+            if (branch.at("type") == "object" && branch.at("children").contains(key))
+                matching.push_back(id);
+        }
+        if (matching.size() == 1)
+            return {std::move(matching), {}};
+    }
     if (!discriminated)
         result.ids = original;
     return result;
@@ -468,6 +488,42 @@ bool layout_state_matches(const Json& shape, const Json& value, unsigned int dep
         return true;
     }
     return layout_scalar_matches(type, value);
+}
+
+bool profile_lua_literal_matches(const Json& shape, const ProfileLuaLiteral& literal)
+{
+    using Kind = ProfileLuaLiteral::Kind;
+    if (literal.kind == Kind::Null)
+        return shape.contains("nullable") && shape.at("nullable") == true;
+    const auto type = shape.at("type").as<std::string>();
+    if (literal.kind == Kind::Boolean)
+        return type == "boolean";
+    if (literal.kind == Kind::String)
+        return type == "string";
+    if (literal.kind == Kind::Integer)
+        return type == "number" || type == "integer";
+    if (literal.kind == Kind::Number)
+        return type == "number";
+    if (type == "array") {
+        for (const auto& [key, value] : literal.fields)
+            if (key || !profile_lua_literal_matches(shape.at("items"), value))
+                return false;
+        return true;
+    }
+    if (type != "object")
+        return false;
+    const auto& fields = shape.at("fields");
+    std::set<std::string> present;
+    for (const auto& [key, value] : literal.fields) {
+        if (!key || !fields.contains(*key) ||
+            !profile_lua_literal_matches(fields.at(*key).at("shape"), value))
+            return false;
+        present.insert(*key);
+    }
+    for (const auto& field : fields.object_range())
+        if (field.value().at("required") == true && !present.contains(std::string(field.key())))
+            return false;
+    return true;
 }
 
 class Validator {
@@ -665,6 +721,90 @@ class Validator {
                     issue(errors, path + "/keyframes/" + std::to_string(i) + "/timeMs",
                           "semantic." + id,
                           "Hotspot motion keyframe times must be strictly increasing.");
+        } else if (id == "spatial.camera-id") {
+            if (value && value->is_object() && value->contains("camera") && value->contains("id") &&
+                value->at("id") == "inherit")
+                issue(errors, path + "/id", "semantic." + id,
+                      "Camera node ID 'inherit' is reserved for Room mount policy");
+        } else if (id == "spatial.controller") {
+            if (!value || !value->is_object())
+                return;
+            const auto check_type = [&](const Json& type, const std::string& location) {
+                for (const auto& [kind, field] : {std::pair{"enum", "values"},
+                                                  {"asset", "allowedKinds"},
+                                                  {"text-style", "allowedStyles"}}) {
+                    const auto applicable = type.at("type") == kind;
+                    bool valid = !type.contains(field) && !applicable;
+                    if (applicable && type.contains(field)) {
+                        std::set<std::string> unique;
+                        for (const auto& entry : type.at(field).array_range())
+                            unique.insert(entry.as<std::string>());
+                        valid = !unique.empty() && unique.size() == type.at(field).size();
+                    }
+                    if (!valid)
+                        issue(errors, location + "/" + field, "semantic." + id,
+                              "Type domain must be nonempty, unique and applicable.");
+                }
+            };
+            if (value->contains("escapeBehavior") &&
+                value->at("escapeBehavior") == "cancel-activity" &&
+                (!value->contains("activityContract") ||
+                 !value->at("activityContract").contains("allowCancel") ||
+                 value->at("activityContract").at("allowCancel") != true))
+                issue(errors, path + "/escapeBehavior", "semantic." + id,
+                      "Cancel-activity requires a cancellable Activity Contract.");
+            if (value->contains("activityContract")) {
+                const auto& activity = value->at("activityContract");
+                const auto base = path + "/activityContract";
+                if (activity.at("outcomes").empty())
+                    issue(errors, base + "/outcomes", "semantic." + id,
+                          "Activity requires at least one named outcome.");
+                if (activity.contains("inputs"))
+                    for (const auto& field : activity.at("inputs").object_range())
+                        check_type(field.value(), base + "/inputs/" + pointer_token(field.key()));
+                for (const auto& field : activity.at("outcomes").object_range())
+                    if (field.value().contains("payload"))
+                        check_type(field.value().at("payload"),
+                                   base + "/outcomes/" + pointer_token(field.key()) + "/payload");
+            }
+            for (const auto* key : {"dependencies", "inferredDependencies"})
+                if (value->contains(key))
+                    for (const auto& family : value->at(key).object_range()) {
+                        std::set<std::string> unique;
+                        for (const auto& entry : family.value().array_range()) {
+                            const auto identity = entry.is_string() ? entry.as<std::string>()
+                                                  : entry.contains("$ref")
+                                                      ? entry.at("$ref").at("id").as<std::string>()
+                                                      : entry.at("id").as<std::string>();
+                            if (!unique.insert(identity).second) {
+                                issue(errors, path + "/" + key + "/" + pointer_token(family.key()),
+                                      "semantic." + id, "Duplicate Controller dependency.");
+                                break;
+                            }
+                        }
+                    }
+        } else if (id == "spatial.activity-scope") {
+            if (!value || !value->is_object() || !value->contains("nodes"))
+                return;
+            bool seen = false;
+            const auto visit = [&](const auto& self, const Json& nodes,
+                                   const std::string& base) -> void {
+                for (std::size_t i = 0; i < nodes.size(); ++i) {
+                    const auto& node = nodes.at(i);
+                    const auto location = base + "/" + std::to_string(i);
+                    if (node.contains("controller") &&
+                        node.at("controller").contains("activityContract")) {
+                        if (seen || !value->contains("space"))
+                            issue(errors, location + "/controller/activityContract",
+                                  "semantic." + id,
+                                  "Only one Stage-owned node may declare an activity contract.");
+                        seen = true;
+                    }
+                    if (node.contains("children"))
+                        self(self, node.at("children"), location + "/children");
+                }
+            };
+            visit(visit, value->at("nodes"), path + "/nodes");
         } else if (id == "material.application-parameter") {
             if (!value || !value->is_object())
                 return;
@@ -701,6 +841,10 @@ class Validator {
                 !layout_state_matches(*value, value->at("defaultValue")))
                 issue(errors, path + "/defaultValue", "semantic." + id,
                       "Layout state default must match its recursive State Shape.");
+        } else if (id == "profile.property-default") {
+            if (value && value->is_object() && !value->contains("defaultValue"))
+                issue(errors, path + "/defaultValue", "semantic." + id,
+                      "Profile Property requires a defaultValue.");
         } else if (id == "property.default-unique" || id == "property.local-unique") {
             if (!value || !value->is_array())
                 return;
@@ -1200,6 +1344,40 @@ public:
 };
 } // namespace
 
+std::vector<Diagnostic> validate_profile_lua_references(std::string_view manifest_json,
+                                                        const SourceAnalysis& source)
+{
+    if (source.profile_references.empty() || manifest_json.empty())
+        return {};
+    const auto manifest = Json::parse(manifest_json);
+    std::vector<Diagnostic> diagnostics;
+    for (const auto& reference : source.profile_references) {
+        std::string code, message;
+        if (!manifest.contains(reference.collection) ||
+            !manifest.at(reference.collection).contains(reference.id)) {
+            code = "authoring.profile.lua_unknown_id";
+            message =
+                "Lua references undeclared " +
+                std::string(reference.collection == "unlocks" ? "Unlock" : "Profile Property") +
+                " '" + reference.id + "'.";
+        } else if (reference.assigned_value &&
+                   !profile_lua_literal_matches(manifest.at(reference.collection).at(reference.id),
+                                                *reference.assigned_value)) {
+            code = "authoring.profile.lua_literal_type";
+            message = "Literal assignment does not match Profile Property '" + reference.id +
+                      "' State Shape.";
+        }
+        if (!code.empty()) {
+            Diagnostic issue{"", std::move(code), std::move(message)};
+            issue.source_path = source.source_path;
+            issue.line = reference.line;
+            issue.column = reference.column;
+            diagnostics.push_back(std::move(issue));
+        }
+    }
+    return diagnostics;
+}
+
 ValidationResult validate_record(std::string_view contract, std::string_view source_json)
 {
     ValidationResult result;
@@ -1216,6 +1394,15 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
             return result;
         Value value = Json::parse(source_json);
         validator.parse(id, value, "", result.diagnostics);
+        if (contract == "WorkspaceManifest" && result.diagnostics.empty() && value &&
+            value->contains("settings") &&
+            value->at("settings").contains("dialogueLineMetaShape")) {
+            const auto& shape = value->at("settings").at("dialogueLineMetaShape");
+            if (shape.at("type") != "object" || shape.at("nullable") == true)
+                result.diagnostics.push_back(
+                    {"/settings/dialogueLineMetaShape", "dialogue.meta.shape",
+                     "Dialogue Line Meta Shape must be a non-nullable object shape."});
+        }
         if (contract == "WorkspaceTrackedEditor" && value && value->is_object() &&
             value->contains("recordMetadata") && value->at("recordMetadata").is_object()) {
             for (const auto& collection : value->at("recordMetadata").object_range()) {
@@ -1236,6 +1423,58 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
             result.effective_json = value->to_string();
     } catch (const std::exception& error) {
         result.diagnostics.push_back({"", "contract.failure", error.what()});
+    }
+    return result;
+}
+
+ValidationResult validate_dialogue_window_metadata(std::string_view normalized_record,
+                                                   std::string_view normalized_manifest)
+{
+    ValidationResult result{true};
+    try {
+        const auto manifest = Json::parse(normalized_manifest);
+        if (!manifest.contains("settings") ||
+            !manifest.at("settings").contains("dialogueLineMetaShape"))
+            return result;
+        const auto& shape = manifest.at("settings").at("dialogueLineMetaShape");
+        const auto record = Json::parse(normalized_record);
+        const auto& data = record.at("data");
+        const auto merge = [](Json target, const Json& scope) {
+            if (scope.contains("meta"))
+                for (const auto& item : scope.at("meta").object_range())
+                    target[item.key()] = item.value();
+            return target;
+        };
+        const auto dialogue = merge(Json(jsoncons::json_object_arg), data);
+        const auto validate = [&](const Json& meta, std::string path) {
+            if (!layout_state_matches(shape, meta)) {
+                result.accepted = false;
+                result.diagnostics.push_back(
+                    {std::move(path), "dialogue.meta.shape",
+                     "Inherited Dialogue Window metadata does not match dialogueLineMetaShape."});
+            }
+        };
+        const auto& blocks = data.at("blocks");
+        for (std::size_t index = 0; index < blocks.size(); ++index) {
+            const auto& block = blocks.at(index);
+            const auto path = "/data/blocks/" + std::to_string(index);
+            const auto inherited = merge(dialogue, block);
+            if (block.at("type") == "sequence") {
+                const auto& segments = block.at("segments");
+                for (std::size_t segment = 0; segment < segments.size(); ++segment) {
+                    const auto& line = segments.at(segment);
+                    if (line.at("type") == "line")
+                        validate(merge(inherited, line),
+                                 path + "/segments/" + std::to_string(segment) + "/meta");
+                }
+            } else if (block.at("type") == "choice" && data.contains("includeChoicesInWindow") &&
+                       data.at("includeChoicesInWindow") == true) {
+                validate(inherited, path + "/meta");
+            }
+        }
+    } catch (const std::exception& error) {
+        result.accepted = false;
+        result.diagnostics.push_back({"/data", "dialogue.meta.validation", error.what()});
     }
     return result;
 }
@@ -1267,6 +1506,13 @@ static ValidationResult validate_workspace_domain(std::string_view domain,
 ValidationResult validate_workspace_project_identity(std::string_view source_json)
 {
     return validate_workspace_domain("project", source_json);
+}
+
+bool workspace_manifest_has_field(std::string_view field)
+{
+    const auto& contracts = shared_contracts();
+    const auto root = contracts.document.at("roots").at("WorkspaceManifest").as<std::string>();
+    return contracts.node(root).at("children").contains(field);
 }
 
 std::string structural_reference_rules_json()
@@ -1404,11 +1650,103 @@ ValidationResult validate_workspace_export_settings(std::string_view source_json
     return result;
 }
 
+ValidationResult normalize_inline_stage_data(std::string_view inline_json)
+{
+    ValidationResult result;
+    try {
+        auto stage = Json::parse(inline_json);
+        stage.erase("id");
+        stage.insert_or_assign("kind", "stage");
+        stage.insert_or_assign("continuity", "room-local");
+        const auto& nodes = stage.at("nodes");
+        const auto has_camera = [&](const auto& self, const Json& list) -> bool {
+            for (const auto& node : list.array_range())
+                if (node.contains("camera") ||
+                    (node.contains("children") && self(self, node.at("children"))))
+                    return true;
+            return false;
+        };
+        const auto has_root = [&](std::string_view id) {
+            for (const auto& node : nodes.array_range())
+                if (node.at("id") == id)
+                    return true;
+            return false;
+        };
+        const auto fail = [&](std::string path, std::string message) {
+            result.diagnostics.push_back(
+                {std::move(path), "spatial.inline_stage_shorthand", std::move(message)});
+        };
+        const bool canvas = stage.at("space") == "canvas-2d";
+        const bool default_camera = !has_camera(has_camera, nodes) && !stage.contains("outputs");
+        if (default_camera && has_root("camera"))
+            fail("/nodes", "Inline Stage shorthand reserves the root Camera ID camera.");
+        if (stage.contains("background") && (!canvas || has_root("background")))
+            fail("/background",
+                 "Inline Stage background requires Canvas2D and a free background ID.");
+        if (!result.diagnostics.empty())
+            return result;
+        auto expanded = Json::array();
+        if (stage.contains("background")) {
+            auto background = stage.at("background");
+            background.insert_or_assign("id", "background");
+            if (!background.contains("plane"))
+                background.insert_or_assign("plane", "world-background");
+            if (!background.contains("bounds")) {
+                auto size = Json::parse("[1920,1080]");
+                for (const auto& node : nodes.array_range())
+                    if (node.contains("camera") &&
+                        node.at("camera").at("projection") == "canvas-2d") {
+                        if (node.at("camera").contains("referenceSize"))
+                            size = node.at("camera").at("referenceSize");
+                        break;
+                    }
+                auto bounds = Json::parse(R"({"x":0,"y":0})");
+                bounds.insert_or_assign("width", size.at(0));
+                bounds.insert_or_assign("height", size.at(1));
+                background.insert_or_assign("bounds", std::move(bounds));
+            }
+            expanded.push_back(std::move(background));
+        }
+        if (default_camera)
+            expanded.push_back(Json::parse(
+                canvas
+                    ? R"({"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}})"
+                    : R"({"id":"camera","transform":{"position":[0,0,4]},"camera":{"projection":"perspective-3d","fovDeg":50,"near":0.1,"far":100}})"));
+        for (const auto& node : nodes.array_range())
+            expanded.push_back(node);
+        stage.erase("background");
+        stage.insert_or_assign("nodes", std::move(expanded));
+        result.effective_json = stage.to_string();
+        result.accepted = true;
+    } catch (const std::exception& error) {
+        result.diagnostics.push_back({"", "spatial.inline_stage_shorthand", error.what()});
+    }
+    return result;
+}
+
 ValidationResult validate_room_source(std::string_view source_json)
 {
     try {
         const auto& contracts = shared_contracts();
         Json source = Json::parse(source_json);
+        if (source.is_object() && source.contains("data") && source.at("data").is_object()) {
+            const auto& data = source.at("data");
+            ValidationResult invalid;
+            for (const auto* field :
+                 {"background", "presentationSpace", "anchors", "overlays", "cast", "interactables",
+                  "fallbackInteractablePlacementId", "fallbackInteractablePlacement", "props",
+                  "environments", "placements", "hotspots"})
+                if (data.contains(field))
+                    invalid.diagnostics.push_back({"/data/" + std::string(field),
+                                                   "room.retired_spatial_field",
+                                                   "Retired Room spatial field. Declare Stage "
+                                                   "nodes and Room claims instead."});
+            if (!data.contains("stages") || !data.at("stages").is_array())
+                invalid.diagnostics.push_back({"/data/stages", "room.stage_stack_required",
+                                               "Room YAML requires an ordered Stage stack."});
+            if (!invalid.diagnostics.empty())
+                return invalid;
+        }
         if (source.is_object() && source.contains("data") && source.at("data").is_object() &&
             source.at("data").contains("kind")) {
             ValidationResult invalid;
@@ -1416,10 +1754,54 @@ ValidationResult validate_room_source(std::string_view source_json)
                                            "Room YAML must omit the inferred data.kind field."});
             return invalid;
         }
-        return validate_record("RoomsRecord",
-                               SparseSourceProjection(contracts, "rooms", "RoomsRecord", "room")
-                                   .project(source)
-                                   .to_string());
+        auto result = validate_record(
+            "RoomsRecord", SparseSourceProjection(contracts, "rooms", "RoomsRecord", "room")
+                               .project(source)
+                               .to_string());
+        if (!result.accepted)
+            return result;
+        const auto record = Json::parse(result.effective_json);
+        const auto& data = record.at("data");
+        std::set<std::string> slots;
+        if (data.contains("stages")) {
+            std::size_t index = 0;
+            for (const auto& mount : data.at("stages").array_range()) {
+                const auto path = "/data/stages/" + std::to_string(index++);
+                const bool local = mount.contains("inline");
+                const auto slot =
+                    (local ? mount.at("inline").at("id") : mount.at("slotId")).as<std::string>();
+                if (!slots.insert(slot).second)
+                    result.diagnostics.push_back({path + (local ? "/inline/id" : "/slotId"),
+                                                  "spatial.duplicate_mount",
+                                                  "Duplicate Room mount slot: " + slot});
+                if (local) {
+                    auto normalized = normalize_inline_stage_data(mount.at("inline").to_string());
+                    for (auto& diagnostic : normalized.diagnostics) {
+                        diagnostic.path = path + "/inline" + diagnostic.path;
+                        result.diagnostics.push_back(std::move(diagnostic));
+                    }
+                }
+            }
+        }
+        if (data.contains("regionBindings")) {
+            std::set<std::tuple<std::string, std::string, std::string>> seen;
+            std::size_t index = 0;
+            for (const auto& binding : data.at("regionBindings").array_range()) {
+                const auto path = "/data/regionBindings/" + std::to_string(index++);
+                const auto slot = binding.at("slotId").as<std::string>();
+                if (!slots.contains(slot) || !seen.emplace(slot, binding.at("node").to_string(),
+                                                           binding.at("regionId").as<std::string>())
+                                                  .second)
+                    result.diagnostics.push_back(
+                        {path, "spatial.invalid_region_binding",
+                         "Unknown mount or duplicate Input Region binding."});
+            }
+        }
+        if (!result.diagnostics.empty()) {
+            result.accepted = false;
+            result.effective_json.clear();
+        }
+        return result;
     } catch (const std::exception& error) {
         ValidationResult invalid;
         invalid.diagnostics.push_back({"", "source.projection", error.what()});
@@ -1480,6 +1862,19 @@ ValidationResult validate_character_source(std::string_view source_json)
 {
     return validate_sparse_record_source(source_json, "characters", "CharactersRecord",
                                          "character");
+}
+
+ValidationResult validate_spatial_source(std::string_view family, std::string_view source_json)
+{
+    if (family == "stages")
+        return validate_sparse_record_source(source_json, family, "StagesRecord", "stage");
+    if (family == "compositions")
+        return validate_sparse_record_source(source_json, family, "CompositionsRecord",
+                                             "composition");
+    if (family == "motion-tracks")
+        return validate_sparse_record_source(source_json, family, "MotionTracksRecord",
+                                             "motion-track");
+    return {};
 }
 
 ValidationResult validate_archetype_source(std::string_view source_json)
@@ -1846,6 +2241,8 @@ ValidationResult normalize_compaction_source(std::string_view family, std::strin
     }
     if (family == "rooms")
         return validate_room_source(source_json);
+    if (family == "stages" || family == "compositions" || family == "motion-tracks")
+        return validate_spatial_source(family, source_json);
     if (family == "maps")
         return validate_map_source(source_json);
     if (family == "characters")

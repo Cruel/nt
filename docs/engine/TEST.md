@@ -167,6 +167,10 @@ the native playback runner names.
 | `run-interaction`         | `invoke-interaction` | `runInteraction.verb`, `runInteraction.bindings` |
 | `save`                    | `save`               | `saveSlot.slotId`                                |
 | `load`                    | `load`               | `saveSlot.slotId`                                |
+| `rollback` / `rollforward` | same                 | optional matching payload: `steps`, `clamp`     |
+| `quick-save` / `quick-load` | same                 | none; reserved quicksave slot                    |
+| `set-profile-state`        | same                 | optional `setProfileState`: unlocks, properties, seen |
+| `set-voice-locale`         | same                 | `setVoiceLocale.locale` (string or null)          |
 | `ui-click`                | `ui-click`           | `uiClick.documentId`, `uiClick.selector`         |
 
 Dialogue and Scene choices never store list indexes. Navigation never stores a direction ordinal or
@@ -177,7 +181,51 @@ authored selector against the named visible document, and
 dispatches real RmlUi pointer input through the normal Layout-event capability path. Stable element IDs
 or explicit test-oriented attributes are preferred selector contracts. Coordinate clicks are not the
 default Test seam and are reserved for future geometry/hit-target cases where coordinates themselves
-are the behavior under test. A Test may freely mix `ui-click` with the semantic inputs above.
+are the behavior under test. The Phase 5A player-loop inputs and expectations currently require
+the graphics-free semantic runner; do not mix them with `ui-click`.
+
+### Headless player-loop tests
+
+Every execution owns an isolated in-memory player profile, settings and save slots.
+Leading profile and voice-locale steps run before game startup; subsequent ones run
+at the current semantic boundary. Profile seeds are additive for unlocks and seen
+content, and replace only the named property values. All operands must validate
+against the compiled Project before any part of a seed is committed.
+
+Rollback and rollforward default to one step and strict bounds (`clamp: false`).
+With `clamp: true`, unavailable history is a successful no-op with `stepsApplied: 0`.
+The actual applied depth is reported for both operations. Project rollback policy
+always takes precedence; ordinary tests do not capture a rollback ring unless a
+rollback/rollforward operation or availability assertion requires one. Quicksave
+uses the retained checkpoint independently of rollback policy; loading an empty
+quicksave slot fails without replacing the running session. Voice locale null
+follows the text locale; a non-null locale must be declared by the Project.
+
+The Tests editor exposes all six player-loop actions in its step palette. Rollback and
+Rollforward expose the step count and clamp policy; Quick Save and Quick Load have no
+slot operand. Profile seeding selects declared Unlocks and Properties and tracked
+content from the Project. Property values use JSON to retain scalar/array/object
+types; incomplete input is retained as Test-owned pending input. Voice locale selection
+includes the declared voice-only locales and an explicit follow-text-locale option.
+The same tracked-content selector is available for Seen expectations, including the
+separate Scene Choice Event and option IDs. All authored changes use the normal
+Test record CommandBus history and native validation boundary.
+
+The four player-loop expectations use the equality operator (`eq`):
+
+| Type | Authored payload |
+| --- | --- |
+| `expect-profile-unlocked` | `profileUnlocked: { id, unlocked }` (unlocked defaults to true) |
+| `expect-profile-property` | `profileProperty: { id, value }` |
+| `expect-seen` | `seenContent: { target, seen }` (seen defaults to true) |
+| `expect-rollback-available` | `rollbackAvailable: { canRollback, canRollforward, rollbackDepth?, rollforwardDepth? }` |
+
+Seen targets use `{ kind, recordId, itemId }` for dialogue lines, dialogue
+choices and scene text; dialogue lines and scene text may instead use `seenKey`.
+Scene choices use `{ kind: scene-choice, recordId, stepId, optionId }`.
+The allowed kinds are `dialogue-line`, `dialogue-choice`, `scene-text`, and
+`scene-choice`. The composite Scene choice identity distinguishes identical
+option IDs in separate steps.
 
 ## Semantic Expectations
 
@@ -192,6 +240,51 @@ presence/state, RuntimeUI element presence/visibility, notification/save outcome
 codes. Operators are deliberately limited to equality/inequality, presence/absence, and numeric
 comparisons where the target supports them. `ui-element` expectations address a named RuntimeUI
 document plus a selector and can distinguish an absent element from one that is present but hidden.
+
+### Spatial clickability
+
+Headless Tests can verify whether a semantic target admits a pointer in the
+settled, controller-neutral Stage stack at the Project reference resolution.
+Use an explicit expectation after any step or in `finalExpectations`:
+
+```yaml
+- id: exit-clickable
+  type: spatial-clickable
+  operator: present
+  spatialClickable:
+    targetKind: exit
+    roomId: hall
+    targetId: door
+    allowInconclusive: false
+```
+
+The target kinds are `interactable` (exact Instance ID), `room-feature` (Room ID
+and Feature ID), and `exit` (Room ID and Exit ID). For semantic
+`primary-activate` and `open-verb-menu` steps, set the step-level
+`verifyClickable: true` to evaluate the subject immediately before dispatch.
+`noveltea test run [<test-id>] --verify-spatial` applies that check to every
+such step without editing the Test records.
+
+In the Tests detail editor, select the Spatial Clickable expectation type and
+configure its target and Allow inconclusive switch. Primary activation and verb
+menu inputs expose Verify clickability before input. The playback report displays
+inconclusive and provisional verified warnings at their pre-action or expectation
+location, independently of pass/fail status; they do not enter Project Problems.
+Stage Activity Outcome steps accept the outcome ID, an optional JSON scalar payload
+and an optional JSON object of expected inputs; leave an optional field empty to omit it.
+
+The report carries a three-state spatial result: `verified` includes a
+reference-pixel witness through the shared Stage-stack picker;
+`proven-unreachable` means neutral geometry has been excluded or exhaustively
+covered; `inconclusive` means available evidence does not prove either result.
+Candidate exhaustion is never proof of occlusion. Controller-owned geometry,
+undecoded masks, and unsupported geometric coverage proofs may be inconclusive.
+Material-bearing or masked target witnesses may be provisional. The pre-action
+check fails without dispatch on proven unreachability, but warns and proceeds on
+inconclusive evidence. An explicit expectation fails on inconclusive evidence
+unless `allowInconclusive: true` is supplied. These warnings belong only to Test
+playback reports and the Test CLI, never Project validation. Use rendered
+acceptance for live Controller behavior and pixel-exact raster coverage.
 
 After every enabled authored input, native playback performs a zero-duration engine-time advance before
 accepting the next authored input. This drains deterministic runtime work without wall-clock sleeps or

@@ -6,6 +6,7 @@ export const testSourceStepPayloads: Partial<
 > = {
   'dialogue-choice': { key: 'dialogueChoice', fields: ['edgeId'] },
   'scene-choice': { key: 'sceneChoice', fields: ['optionId'] },
+  'stage-activity-outcome': { key: 'stageActivityOutcome', fields: ['outcome'] },
   navigate: { key: 'navigate', fields: ['exitId'] },
   'ui-click': { key: 'uiClick', fields: ['selector'] },
   save: { key: 'saveSlot', fields: ['slotId'] },
@@ -13,6 +14,7 @@ export const testSourceStepPayloads: Partial<
   'run-interaction': { key: 'runInteraction', fields: ['verb', 'bindings'] },
   'primary-activate': { key: 'subjectAction', fields: ['subject'] },
   'open-verb-menu': { key: 'subjectAction', fields: ['subject'] },
+  'set-voice-locale': { key: 'setVoiceLocale', fields: ['locale'] },
 };
 
 export const testSourceExpectationPayloads: Record<
@@ -30,6 +32,14 @@ export const testSourceExpectationPayloads: Record<
   'ui-element': { key: 'uiElement', fields: ['selector', 'field'] },
   event: { key: 'event', fields: ['kind'] },
   diagnostic: { key: 'diagnostic', fields: ['code'] },
+  'spatial-clickable': { key: 'spatialClickable', fields: ['targetKind', 'targetId'] },
+  'expect-rollback-available': {
+    key: 'rollbackAvailable',
+    fields: ['canRollback', 'canRollforward'],
+  },
+  'expect-profile-unlocked': { key: 'profileUnlocked', fields: ['id'] },
+  'expect-profile-property': { key: 'profileProperty', fields: ['id', 'value'] },
+  'expect-seen': { key: 'seenContent', fields: ['target'] },
 };
 
 export const testSourceComparisonOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'] as const;

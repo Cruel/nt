@@ -234,7 +234,8 @@ export class MaterialPreviewProjectResources {
     requestedMaterialIds: readonly string[],
   ): Promise<MaterialPreviewProjectSnapshot | null> {
     const materialIds = this.projectOptions.materialIds ?? requestedMaterialIds;
-    this.projectBuild ??= buildShaderMaterialProject(project);
+    const buildOptions = { certifyActiveTextPresets: true };
+    this.projectBuild ??= buildShaderMaterialProject(project, [], buildOptions);
     const initial = await this.projectBuild;
     const compilation = scopedCompilation(initial, materialIds);
     const snapshotKey = Object.keys(compilation.programs).sort().join('\u0000');
@@ -290,7 +291,9 @@ export class MaterialPreviewProjectResources {
         }
       }
       const built =
-        outputs.length > 0 ? await buildShaderMaterialProject(project, outputs) : initial;
+        outputs.length > 0
+          ? await buildShaderMaterialProject(project, outputs, buildOptions)
+          : initial;
       if (generation !== this.projectGeneration) return null;
       return { generation, project, built, outputs, compileDiagnostics, stalePrograms };
     })();
@@ -356,11 +359,13 @@ export class MaterialPreviewProjectResources {
       requiresCompiledShader: sourceProgramId !== null,
       requiresCompiledVertexShader:
         sourceProgramId !== null &&
-        (resolution.data.vertexSource !== resolution.data.preset.vertexSource ||
+        (resolution.data.role === 'active-text' ||
+          resolution.data.vertexSource !== resolution.data.preset.vertexSource ||
           resolution.data.varyingDefinition !== resolution.data.preset.varyingDefinition),
       requiresCompiledFragmentShader:
         sourceProgramId !== null &&
-        (resolution.data.fragmentSource !== resolution.data.preset.fragmentSource ||
+        (resolution.data.role === 'active-text' ||
+          resolution.data.fragmentSource !== resolution.data.preset.fragmentSource ||
           resolution.data.varyingDefinition !== resolution.data.preset.varyingDefinition),
     };
   }

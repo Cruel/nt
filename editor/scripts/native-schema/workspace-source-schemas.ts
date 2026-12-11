@@ -11,6 +11,7 @@ import {
   sourceMessageTrackingEntrySchema,
 } from '../../src/shared/project-schema/authoring-localization';
 import { traitDefinitionSchema } from '../../src/shared/project-schema/authoring-properties';
+import { authoringTypographySchema } from '../../src/shared/project-schema/authoring-typography';
 import {
   editorChaptersStateSchema,
   editorProjectStateSchema,
@@ -59,6 +60,7 @@ const localizationPolicyFragmentSchema = z
     sourceLocaleLock: localeIdSchema.nullable().default(null),
     defaultLocale: localeIdSchema,
     locales: z.record(localeIdSchema, localeDefinitionSchema),
+    audioLocales: z.array(localeIdSchema).optional(),
   })
   .strict();
 
@@ -89,6 +91,7 @@ const localizationAssetsLocaleFragmentSchema = z.record(
 export const projectWorkspaceSourceSchemas = {
   WorkspaceManifest: workspaceManifestSchema,
   WorkspaceTraitDeclarations: traitsWorkspaceSchema,
+  WorkspaceTypography: authoringTypographySchema,
   WorkspaceTrackedEditor: trackedEditorOrganizationSchema,
   WorkspaceLocalEditor: editorLocalStateSchema,
   WorkspaceLocalizationPolicy: localizationPolicyFragmentSchema,

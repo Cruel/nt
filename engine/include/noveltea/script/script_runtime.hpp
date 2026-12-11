@@ -22,11 +22,17 @@ namespace detail {
 struct ScriptRuntimeAccess;
 }
 class WallClock;
+class StageControllerContext;
 
 struct ScriptEnvironmentHandle {
     std::uint64_t value = 0;
     [[nodiscard]] explicit operator bool() const noexcept { return value != 0; }
     auto operator<=>(const ScriptEnvironmentHandle&) const = default;
+};
+
+struct ControllerCallbackResult {
+    runtime::ScriptInvocationOutcome outcome;
+    std::optional<core::ControllerCommandBatchInput> batch;
 };
 
 struct DataAssetBinding {
@@ -128,6 +134,12 @@ public:
     certify_asset_source(std::string_view logical_path) override;
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
     prepare_project_modules(const core::CompiledProject& project) override;
+    // Standalone presentation VM: admit only the module and data catalogs,
+    // without registering any gameplay bootstrap or Room hook authority.
+    [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
+    prepare_controller_modules(std::span<const core::compiled::ScriptResource> scripts,
+                               std::span<const core::compiled::AssetResource> assets,
+                               const core::compiled::Localization& localization);
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
     run_project_bootstrap() override;
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
@@ -145,6 +157,9 @@ public:
     evaluate_string(std::string_view expression, std::string_view chunk_name = "expression");
 
     [[nodiscard]] core::Result<ScriptEnvironmentHandle, ScriptError> create_environment();
+    // Controller environments own their import cache and run synchronously under a fresh budget.
+    [[nodiscard]] core::Result<ScriptEnvironmentHandle, ScriptError>
+    create_controller_environment();
     [[nodiscard]] core::Result<ScriptEnvironmentHandle, ScriptError>
     create_environment(std::span<const DataAssetBinding> data_assets);
     void synchronize_project_data_assets(const core::CompiledProject& project);
@@ -165,6 +180,15 @@ public:
     invoke_in_environment(ScriptEnvironmentHandle environment,
                           const runtime::ScriptInvocationRequest& request,
                           const runtime::RuntimeCapabilitySet& capabilities);
+    // Only clean callback completion publishes the buffered commands to the host.
+    [[nodiscard]] core::Result<ControllerCallbackResult, runtime::ScriptInvocationError>
+    invoke_controller_callback(ScriptEnvironmentHandle environment,
+                               const runtime::ScriptInvocationRequest& request,
+                               const runtime::RuntimeCapabilityIssuer& issuer,
+                               std::optional<core::ControllerCommandBatchInput> ambient_batch,
+                               const std::shared_ptr<StageControllerContext>& context = {},
+                               const core::StageSnapshot* snapshot = nullptr,
+                               const core::StageEvaluationSamples* samples = nullptr);
     [[nodiscard]] core::Result<std::string, runtime::ScriptSourceError>
     read_script_source(std::string_view logical_path) const;
 
@@ -190,6 +214,13 @@ public:
 
     void replace_runtime_capabilities(runtime::RuntimeCapabilitySet capabilities) noexcept;
     void clear_runtime_capabilities() noexcept;
+    // Private static-render lifecycle. One budget for the complete admitted
+    // initialization, including embedded RmlUi scripts and Lua threads.
+    [[nodiscard]] bool begin_static_initialization();
+    void seal_static_initialization() noexcept;
+    void record_static_initialization_failure(std::string message);
+    [[nodiscard]] std::string_view static_initialization_failure() const noexcept;
+    [[nodiscard]] bool static_initialization_active() const noexcept;
 
 private:
     friend struct detail::ScriptRuntimeAccess;
@@ -210,6 +241,10 @@ private:
                         std::optional<std::string_view> requester = std::nullopt);
     static int data_load_callback(lua_State* state);
     static int project_import_callback(lua_State* state);
+    static int controller_import_callback(lua_State* state);
+    [[nodiscard]] std::optional<ScriptError>
+    push_controller_import(lua_State* state, std::string_view module_id,
+                           std::optional<std::string_view> export_name);
     static int project_hook_register_callback(lua_State* state);
     static int managed_message_callback(lua_State* state);
     static int message_ref_callback(lua_State* state);

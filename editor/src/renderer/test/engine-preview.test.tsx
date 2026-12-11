@@ -3,7 +3,9 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { EnginePreview } from '@/components/engine-preview';
 import { EnginePreviewHost } from '@/components/engine-preview-host';
-import { useEnginePreviewHost } from '@/hooks/use-engine-preview-host';
+import { useEnginePreviewHost, type EnginePreviewSource } from '@/hooks/use-engine-preview-host';
+import { usePreviewTransport } from '@/hooks/use-preview-transport';
+import type { StageViewportEditConfig, StageViewportInput } from '../../shared/preview-protocol';
 import { PRIMARY_PREVIEW_SESSION_ID } from '@/preview/preview-manager';
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -59,6 +61,7 @@ beforeEach(() => {
   usePreferencesStore.setState({ showPreviewFpsCounter: false });
   useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
   vi.mocked(window.noveltea.getEnginePreviewSession).mockClear();
+  vi.mocked(window.noveltea.getBuiltinPreviewSession).mockClear();
   vi.mocked(window.noveltea.reloadEnginePreview).mockClear();
   vi.mocked(window.noveltea.getEnginePreviewSession).mockResolvedValue({
     url: 'http://127.0.0.1:5000/?sessionToken=test-token',
@@ -84,6 +87,72 @@ async function renderConnectedPreview() {
   const { editorPort, previewPort } = await connectRenderedPreview(iframe);
   return { iframe, editorPort, previewPort };
 }
+
+describe('built-in preview host acquisition', () => {
+  it('rejects a delayed acquisition from a replaced source', async () => {
+    type Session = Awaited<ReturnType<typeof window.noveltea.getBuiltinPreviewSession>>;
+    let complete!: (value: Session) => void;
+    vi.mocked(window.noveltea.getBuiltinPreviewSession).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const { result, rerender } = renderHook(
+      ({ source }: { source: EnginePreviewSource }) =>
+        useEnginePreviewHost({ embedded: true, source }),
+      {
+        initialProps: {
+          source: { kind: 'builtin', scene: 'viewport-demo' } as EnginePreviewSource,
+        },
+      },
+    );
+    const old = result.current.loadSession;
+    const acquisition = old();
+    const rejection = expect(acquisition).rejects.toThrow('superseded');
+    rerender({ source: { kind: 'project' } });
+    await act(async () => {
+      await result.current.loadSession();
+    });
+    const project = result.current.session;
+    complete({
+      url: 'http://localhost:5000/?sessionToken=stale',
+      origin: 'http://localhost:5000',
+      sessionToken: 'stale',
+    });
+    await rejection;
+    expect(result.current.session).toBe(project);
+    await expect(old()).rejects.toThrow('superseded');
+  });
+
+  it('does not need or acquire a Project session, including across Project changes', async () => {
+    useProjectStore.setState({ projectSessionId: null });
+    const { result } = renderHook(() =>
+      useEnginePreviewHost({
+        embedded: true,
+        source: { kind: 'builtin', scene: 'viewport-demo' },
+      }),
+    );
+    await act(async () => {
+      await result.current.loadSession();
+    });
+    const session = result.current.session;
+    const iframeKey = result.current.iframeKey;
+    expect(session).not.toBeNull();
+    expect(window.noveltea.getBuiltinPreviewSession).toHaveBeenCalledWith('viewport-demo');
+    expect(window.noveltea.getEnginePreviewSession).not.toHaveBeenCalled();
+    act(() =>
+      useProjectStore.setState({ projectSessionId: '22222222-2222-4222-8222-222222222222' }),
+    );
+    expect(result.current.session).toBe(session);
+    expect(result.current.iframeKey).toBe(iframeKey);
+    await act(async () => {
+      await result.current.loadSession(true);
+    });
+    expect(window.noveltea.reloadEnginePreview).not.toHaveBeenCalled();
+    expect(result.current.iframeKey).toBe(iframeKey + 1);
+  });
+});
 
 async function connectRenderedPreview(iframe: HTMLIFrameElement, waitForWorkspaceReady = true) {
   await waitFor(() => {
@@ -135,7 +204,407 @@ async function resolveLatest(editorPort: FakePort, previewPort: FakePort, type: 
   });
 }
 
+describe('preview player transport', () => {
+  it('correlates generation-scoped results and discards pending replies on replacement', async () => {
+    render(<iframe title="Player transport" />);
+    const iframe = screen.getByTitle('Player transport') as HTMLIFrameElement;
+    const session = {
+      url: 'http://127.0.0.1:5000/?sessionToken=test-token',
+      origin: 'http://127.0.0.1:5000',
+      sessionToken: 'test-token',
+    };
+    const { result } = renderHook(() =>
+      usePreviewTransport({
+        iframeRef: { current: iframe },
+        session,
+        onMessage: vi.fn(),
+        onReady: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    const { editorPort, previewPort } = await connectRenderedPreview(iframe, false);
+    const pendingHandle = result.current.requestPreviewPlayerHandle();
+    const handleRequest = editorPort.sent.at(-1) as {
+      requestId: string;
+      leaseId: string;
+      transportGeneration: number;
+    };
+    const handle = {
+      leaseId: handleRequest.leaseId,
+      transportGeneration: handleRequest.transportGeneration,
+      sessionGeneration: 2,
+      backendGeneration: 3,
+    };
+    previewPort.postMessage({
+      version: 1,
+      type: 'preview-player-handle-result',
+      requestId: handleRequest.requestId,
+      handle,
+    });
+    expect(await pendingHandle).toEqual(handle);
+    const rollback = {
+      enabled: true,
+      canRollback: false,
+      canRollforward: false,
+      rollbackDepth: 0,
+      rollforwardDepth: 0,
+      retainedBytes: 0,
+      memoryBudgetBytes: 1024,
+    };
+    function reply(
+      requestId: string,
+      body: Record<string, unknown>,
+      generations = { sessionGeneration: 2, backendGeneration: 3 },
+    ) {
+      previewPort.postMessage({
+        version: 1,
+        type: 'preview-player-result',
+        requestId,
+        requestHandle: handle,
+        response: {
+          schema: 'noveltea.editor.preview-player-response',
+          version: 1,
+          ...generations,
+          ok: true,
+          diagnostics: [],
+          result: body,
+        },
+      });
+    }
+    const inspect = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.rollback.inspect',
+    });
+    reply(latestRequest(editorPort, 'preview-player-request')!.requestId, rollback);
+    expect(await inspect).toEqual({ handle, rollback });
+    const malformed = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.rollback.inspect',
+    });
+    const malformedCheck = expect(malformed).rejects.toThrow('invalid player result');
+    reply(latestRequest(editorPort, 'preview-player-request')!.requestId, {
+      ...rollback,
+      retainedBytes: -1,
+    });
+    await malformedCheck;
+    const stale = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.profile.seed',
+      seen: [{ kind: 'scene-choice', recordId: 'scene', stepId: 'step', optionId: 'option' }],
+    });
+    const staleCheck = expect(stale).rejects.toMatchObject({
+      code: 'preview.runtime.stale_handle',
+    });
+    reply(
+      latestRequest(editorPort, 'preview-player-request')!.requestId,
+      {},
+      { sessionGeneration: 3, backendGeneration: 4 },
+    );
+    await staleCheck;
+    const canceled = result.current.requestPreviewPlayer(handle, {
+      type: 'preview.rollback.inspect',
+    });
+    const canceledId = latestRequest(editorPort, 'preview-player-request')!.requestId;
+    const canceledCheck = expect(canceled).rejects.toMatchObject({
+      code: 'preview.runtime.stale_handle',
+    });
+    const replacement = result.current.runtimeReset();
+    await canceledCheck;
+    reply(canceledId, rollback);
+    await resolveLatest(editorPort, previewPort, 'runtime-reset');
+    await replacement;
+    const reset = result.current.requestPreviewPlayer(handle, { type: 'preview.profile.reset' });
+    reply(
+      latestRequest(editorPort, 'preview-player-request')!.requestId,
+      {},
+      { sessionGeneration: 3, backendGeneration: 4 },
+    );
+    expect(await reset).toEqual({
+      handle: { ...handle, sessionGeneration: 3, backendGeneration: 4 },
+    });
+  });
+});
+
 describe('EnginePreview', () => {
+  it('forwards Stage input immediately after releases and revokes a failed Edit configuration', async () => {
+    render(<iframe title="Stage transport" />);
+    const iframe = screen.getByTitle('Stage transport') as HTMLIFrameElement;
+    const onMessage = vi.fn(() => false);
+    const { result } = renderHook(() =>
+      usePreviewTransport({
+        iframeRef: { current: iframe },
+        session: {
+          url: 'http://127.0.0.1:5000/?sessionToken=test-token',
+          origin: 'http://127.0.0.1:5000',
+          sessionToken: 'test-token',
+        },
+        onMessage,
+        onReady: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    const { editorPort, previewPort } = await connectRenderedPreview(iframe, false);
+    const config: StageViewportEditConfig = {
+      configurationId: 'stage-edit',
+      routeId: 'stage-lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + '1'.repeat(64),
+      nodePath: ['sprite'],
+    };
+    const configured = result.current.setStageViewportEdit(config);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await configured;
+    expect(result.current.stageInputConfiguration()).toMatchObject({ ...config, hostInput: true });
+    const release = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      phase: 'release',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      dragId: 'first',
+      position: [1, 0, 0],
+    };
+    const input: StageViewportInput = {
+      kind: 'down',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      pointerId: 1,
+      button: 0,
+      buttons: 1,
+      point: [0.5, 0.5],
+      shiftKey: false,
+    };
+    previewPort.postMessage(release);
+    result.current.sendStageInput(input);
+    expect(editorPort.sent.at(-1)).toMatchObject({ type: 'stage-viewport-input', ...input });
+    const hover: StageViewportInput = {
+      kind: 'hover',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      point: [0.4, 0.6],
+      hoverEpoch: 3,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    const sameOwner = result.current.setStageViewportEdit({ ...config, tool: 'rotate' });
+    const pendingCount = editorPort.sent.length;
+    result.current.sendStageInput(hover);
+    expect(editorPort.sent).toHaveLength(pendingCount);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await sameOwner;
+    const rejectedSameOwner = result.current.setStageViewportEdit({ ...config, tool: 'scale' });
+    const sameOwnerFailure = expect(rejectedSameOwner).rejects.toThrow('stale');
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId,
+      ok: false,
+      error: 'stale',
+    });
+    await sameOwnerFailure;
+    expect(result.current.stageInputConfiguration()).toMatchObject({
+      ...config,
+      tool: 'rotate',
+      hostInput: true,
+    });
+    // The last admitted request may differ from the snapshot visible while
+    // two same-owner replacements are outstanding.
+    const firstReplacement = result.current.setStageViewportEdit({ ...config, tool: 'scale' });
+    const firstRequest = latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId;
+    const secondReplacement = result.current.setStageViewportEdit({ ...config, tool: 'move' });
+    const secondRequest = latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId;
+    const secondFailure = expect(secondReplacement).rejects.toThrow('stale');
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: firstRequest,
+      ok: true,
+    });
+    await firstReplacement;
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: secondRequest,
+      ok: false,
+      error: 'stale',
+    });
+    await secondFailure;
+    expect(result.current.stageInputConfiguration()).toMatchObject({
+      ...config,
+      tool: 'scale',
+      hostInput: true,
+    });
+    result.current.sendStageInput(hover);
+    expect(editorPort.sent.at(-1)).toEqual({ version: 1, type: 'stage-viewport-input', ...hover });
+    const sweepStart = editorPort.sent.length;
+    for (let i = 0; i < 120; i++) {
+      const sample: StageViewportInput = {
+        ...hover,
+        hoverEpoch: 4 + i,
+        point: [i / 120, 0.5],
+      };
+      result.current.sendStageInput(sample);
+      expect(editorPort.sent.at(-1)).toEqual({
+        version: 1,
+        type: 'stage-viewport-input',
+        ...sample,
+      });
+    }
+    expect(editorPort.sent).toHaveLength(sweepStart + 120);
+    expect(window.noveltea.getEnginePreviewSession).not.toHaveBeenCalled();
+    expect(window.noveltea.reloadEnginePreview).not.toHaveBeenCalled();
+    const cursor = {
+      version: 1,
+      type: 'stage-viewport-hover',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      hoverEpoch: 3,
+      cursor: 'grab',
+    };
+    previewPort.postMessage(cursor);
+    expect(onMessage).toHaveBeenLastCalledWith(cursor);
+    onMessage.mockReturnValue(true);
+    previewPort.postMessage({ ...release, dragId: 'accepted' });
+    const sent = editorPort.sent.length;
+    result.current.sendStageInput(input);
+    expect(editorPort.sent).toHaveLength(sent + 1);
+    expect(editorPort.sent.at(-1)).toMatchObject({ type: 'stage-viewport-input', ...input });
+    const replacement = {
+      ...config,
+      configurationId: 'stage-edit-2',
+      revision: 'sha256:' + '2'.repeat(64),
+    };
+    const changed = result.current.setStageViewportEdit(replacement);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await changed;
+    result.current.sendStageInput({ ...input, configurationId: replacement.configurationId });
+    expect(editorPort.sent.at(-1)).toMatchObject({
+      type: 'stage-viewport-input',
+      ...input,
+      configurationId: replacement.configurationId,
+    });
+    const failed = result.current.setStageViewportEdit({
+      ...replacement,
+      configurationId: 'failed',
+    });
+    const rejected = expect(failed).rejects.toThrow('stale');
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: latestRequest(editorPort, 'set-stage-viewport-edit')!.requestId,
+      ok: false,
+      error: 'stale',
+    });
+    await rejected;
+    expect(result.current.stageInputConfiguration()).toBeNull();
+  });
+
+  it('revokes read-only Room mount authority on every full publication', async () => {
+    render(<iframe title="Room rebase transport" />);
+    const iframe = screen.getByTitle('Room rebase transport') as HTMLIFrameElement;
+    const { result } = renderHook(() =>
+      usePreviewTransport({
+        iframeRef: { current: iframe },
+        session: {
+          url: 'http://127.0.0.1:5000/?sessionToken=test-token',
+          origin: 'http://127.0.0.1:5000',
+          sessionToken: 'test-token',
+        },
+        onMessage: vi.fn(() => false),
+        onReady: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    const { editorPort, previewPort } = await connectRenderedPreview(iframe, false);
+    const rev1 = 'sha256:' + '1'.repeat(64);
+    const rev2 = 'sha256:' + '2'.repeat(64);
+    const rev3 = 'sha256:' + '3'.repeat(64);
+    const config: StageViewportEditConfig = {
+      configurationId: 'room-edit',
+      routeId: 'room-lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      ownerKind: 'room-preview',
+      revision: rev1,
+      nodePath: [],
+      tool: 'select',
+    };
+    const configured = result.current.setStageViewportEdit(config);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await configured;
+
+    const dummyDoc = {
+      kind: 'room-preview' as const,
+      recordId: 'hall',
+      projectInstanceId: 'project',
+      projectRevision: 1,
+      inputRevision: 'input-1',
+      revision: rev2,
+      resourceRevision: 'sha256:' + '9'.repeat(64),
+      resources: [],
+      data: {},
+    };
+    const rebased = result.current.applyFocusedEditorDocument(dummyDoc as never, 2, ['room-1']);
+    const rebaseRequestId = latestRequest(editorPort, 'apply-focused-editor-document')!.requestId;
+    previewPort.postMessage({
+      version: 1,
+      type: 'focused-document-applied',
+      requestId: rebaseRequestId,
+      hostGeneration: 1,
+      applySequence: 2,
+      result: {
+        disposition: 'applied',
+        projectInstanceId: 'project',
+        kind: 'room-preview',
+        recordId: 'hall',
+        revision: rev2,
+        resourceStageGeneration: 1,
+      },
+      diagnostics: [],
+    });
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: rebaseRequestId,
+      ok: true,
+    });
+    await rebased;
+    expect(result.current.stageInputConfiguration()).toBeNull();
+    const reconfigured = result.current.setStageViewportEdit({ ...config, revision: rev2 });
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await reconfigured;
+    const replaced = result.current.applyFocusedEditorDocument(
+      { ...dummyDoc, revision: rev3 } as never,
+      3,
+    );
+    const replaceRequestId = latestRequest(editorPort, 'apply-focused-editor-document')!.requestId;
+    previewPort.postMessage({
+      version: 1,
+      type: 'focused-document-applied',
+      requestId: replaceRequestId,
+      hostGeneration: 1,
+      applySequence: 3,
+      result: {
+        disposition: 'applied',
+        projectInstanceId: 'project',
+        kind: 'room-preview',
+        recordId: 'hall',
+        revision: rev3,
+        resourceStageGeneration: 1,
+      },
+      diagnostics: [],
+    });
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: replaceRequestId,
+      ok: true,
+    });
+    await replaced;
+    expect(result.current.stageInputConfiguration()).toBeNull();
+  });
+
   it('marks embedded visual-only hosts so the native preview starts without audio', async () => {
     const { result } = renderHook(() =>
       useEnginePreviewHost({ embedded: true, audioEnabled: false }),

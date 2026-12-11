@@ -14,6 +14,10 @@ settings:
         $ref:
           collection: layouts
           id: feature-lab-hud
+      dialogue:
+        $ref:
+          collection: layouts
+          id: feature-lab-dialogue
       pause-menu:
         $ref:
           collection: layouts
@@ -22,15 +26,6 @@ settings:
     defaultLayout: null
   interaction:
     defaultVerbMenuLayout: null
-  text:
-    defaultFont: null
-    fontStack:
-      - $ref:
-          collection: assets
-          id: dejavusans
-      - $ref:
-          collection: assets
-          id: ipag
   titleScreen:
     titleImage: null
     showProjectTitle: true
@@ -259,9 +254,31 @@ undefinedInteractionProgram:
   completion:
     kind: return
   outcome: unhandled
+unlocks:
+  vn-signal:
+    kind: ending
+profileProperties:
+  vn-visits:
+    type: integer
+    defaultValue: 0
 entrypoint:
   kind: room
   id: feature-lab-home
+sessionStages:
+  - slotId: session-overlay-witness
+    stage:
+      $ref:
+        collection: stages
+        id: session-overlay-witness
+    order: 10
+    bounds: {
+        x: 0.75,
+        "y": 0,
+        width: 0.25,
+        height: 0.25
+      }
+    visible: false
+    admitsInput: false
 inventories:
   - id: inventory
     label: Inventory

@@ -8,7 +8,7 @@ The document contains immutable gameplay definitions (Characters, Rooms, Interac
 Interactions, Scenes, Dialogues, and Maps), typed properties and variables, typed runtime resources
 (assets, layouts, and scripts), localization, runtime settings, one stable Bootstrap Module reference,
 one deterministic `saveContract`, and one Room/Scene/Dialogue entrypoint. `saveContract` uses canonical
-`sc1:<32 lowercase hex digits>` spelling and is compiler-owned; native decoding validates and retains
+`sc2:<32 lowercase hex digits>` spelling and is compiler-owned; native decoding validates and retains
 it but never recomputes or repairs it. Cross-references, including references into separately
 material data, are typed discriminated references; generic collection/id
 references, authoring collection maps, legacy Object/Action names, comments, categories, tags, and

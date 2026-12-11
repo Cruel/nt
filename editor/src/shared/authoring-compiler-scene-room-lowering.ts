@@ -10,6 +10,7 @@ import { compileGameplayCommand } from './authoring-compiler-dialogue-interactio
 import type { AuthoringProject } from './project-schema/authoring-project';
 import { parseCharacterData } from './project-schema/authoring-characters';
 import { parseRoomData } from './project-schema/authoring-rooms';
+import { compileAudioFilterMutation } from './project-schema/authoring-audio';
 import { resolveArchetypeConfiguration } from './project-schema/authoring-archetypes';
 import {
   resolvedMaterialUsesCustomShader,
@@ -35,6 +36,7 @@ import type {
   SharedInteractionDefinition,
   SharedVerbDefinition,
 } from './authoring-compiler-shared-lowering';
+import { lowerCompositionValue } from './authoring-compiler-shared-lowering';
 
 export interface ProgramLoweringDiagnostic {
   code: string;
@@ -482,6 +484,8 @@ function compileSceneStep(
       return {
         ...base,
         kind: 'show-text',
+        ...(step.seenTracking === undefined ? {} : { seenTracking: step.seenTracking }),
+        ...(step.seenKey === undefined ? {} : { seenKey: step.seenKey }),
         text: compileText(project, step.text, `/scenes/${sceneId}/data/events/@${step.id}/text`),
         speaker: characterRef(step.speaker),
         wait: step.wait,
@@ -517,6 +521,14 @@ function compileSceneStep(
         instanceId: step.instanceId,
         replacementGroup: step.replacementGroup,
       };
+    case 'audio-filter': {
+      return {
+        ...base,
+        kind: 'audio-filter' as const,
+        owner: step.owner,
+        ...compileAudioFilterMutation(step),
+      };
+    }
     case 'set-variable':
       return {
         ...base,
@@ -667,6 +679,21 @@ function compileSceneStep(
             signalId: step.signalId,
             skippable: step.skippable,
           };
+        case 'composition-signal':
+          return {
+            ...base,
+            kind: 'wait-composition-signal',
+            owner: step.owner,
+            signalId: step.signalId,
+            skippable: step.skippable,
+            target:
+              step.target.kind === 'instance'
+                ? step.target
+                : {
+                    kind: 'composition',
+                    composition: { kind: 'composition', id: step.target.composition.$ref.id },
+                  },
+          };
       }
     case 'conditional-branch':
       return {
@@ -688,6 +715,8 @@ function compileSceneStep(
           : null,
         options: step.options.map((option) => ({
           id: option.id,
+          ...(option.seenTracking === undefined ? {} : { seenTracking: option.seenTracking }),
+          ...(option.seenKey === undefined ? {} : { seenKey: option.seenKey }),
           label: compileText(
             project,
             option.label,
@@ -720,6 +749,66 @@ function compileSceneStep(
         durationMs: step.durationMs,
         waitForCompletion: step.waitForCompletion,
         skippable: step.skippable,
+      };
+    case 'mount-stage': {
+      return {
+        ...base,
+        kind: 'mount-stage',
+        owner: step.owner,
+        slotId: step.slotId,
+        stage: { kind: 'stage', id: step.stage.$ref.id },
+        ...(step.order === undefined ? {} : { order: step.order }),
+        ...(step.bounds === undefined ? {} : { bounds: step.bounds }),
+        ...(step.visible === undefined ? {} : { visible: step.visible }),
+        ...(step.admitsInput === undefined ? {} : { admitsInput: step.admitsInput }),
+        ...(step.duringModalActivity === undefined
+          ? {}
+          : {
+              duringModalActivity: step.duringModalActivity,
+            }),
+      };
+    }
+    case 'unmount-stage':
+      return { ...base, kind: 'unmount-stage', owner: step.owner, slotId: step.slotId };
+    case 'run-stage-activity':
+      return {
+        ...base,
+        kind: 'run-stage-activity',
+        stage: { kind: 'stage', id: step.stage.$ref.id },
+        ...(step.bounds === undefined ? {} : { bounds: step.bounds }),
+        inputs: Object.fromEntries(
+          Object.entries(step.inputs).map(([name, source]) => [
+            name,
+            'literal' in source
+              ? { literal: lowerCompositionValue(source.literal) }
+              : 'globalProperty' in source
+                ? {
+                    globalProperty: {
+                      kind: 'property' as const,
+                      id: source.globalProperty.$ref.id,
+                    },
+                  }
+                : source,
+          ]),
+        ),
+        outcomes: Object.fromEntries(
+          Object.entries(step.outcomes).map(([name, branch]) => [
+            name,
+            {
+              targetInstructionId: branch.targetStepId,
+              ...(branch.payloadProperty
+                ? {
+                    payloadProperty: {
+                      kind: 'property' as const,
+                      id: branch.payloadProperty.$ref.id,
+                    },
+                  }
+                : {}),
+            },
+          ]),
+        ),
+        ...(step.onCancel === undefined ? {} : { onCancel: step.onCancel }),
+        ...(step.onFault === undefined ? {} : { onFault: step.onFault }),
       };
     case 'material-parameter':
       return {
@@ -754,6 +843,73 @@ function compileSceneStep(
         order: step.order,
         clock: step.clock,
       };
+    case 'set-composition-inputs': {
+      const kinds = {
+        assets: 'asset',
+        animations: 'animation',
+        materials: 'material',
+        'motion-tracks': 'motion-track',
+      } as const;
+      return {
+        ...base,
+        kind: 'set-composition-inputs',
+        owner: step.owner,
+        target: step.target,
+        set: Object.fromEntries(
+          Object.entries(step.set).map(([name, value]) => [
+            name,
+            typeof value === 'object' && !Array.isArray(value) && '$ref' in value
+              ? { kind: kinds[value.$ref.collection], id: value.$ref.id }
+              : value,
+          ]),
+        ),
+        clear: step.clear,
+        resetAll: step.resetAll,
+      };
+    }
+    case 'stage-motion': {
+      const target = {
+        slotId: step.target.slotId,
+        address: {
+          compositionInstances: step.target.address.compositionInstances.map((segment) => [
+            ...segment,
+          ]),
+          terminal: [...step.target.address.terminal],
+        },
+      };
+      const lowerTrack = (
+        track: { kind: 'record'; track: { $ref: { id: string } } } | { kind: 'inline'; id: string },
+      ) =>
+        track.kind === 'record'
+          ? { kind: 'record' as const, id: track.track.$ref.id }
+          : { kind: 'inline' as const, id: track.id };
+      if (step.mode === 'ambient') {
+        return {
+          ...base,
+          kind: 'stage-motion',
+          owner: step.owner,
+          target,
+          mode: 'ambient',
+          action: step.action,
+          track: step.track ? lowerTrack(step.track) : null,
+          enabled: step.enabled,
+          playbackRate: step.playbackRate,
+        };
+      }
+      return {
+        ...base,
+        kind: 'stage-motion',
+        owner: step.owner,
+        target,
+        mode: 'once',
+        track: lowerTrack(step.track),
+        persistence: step.persistence,
+        await: step.await,
+        skippable: step.skippable,
+        clock: step.clock,
+        playbackRate: step.playbackRate,
+      };
+    }
     case 'transition-group':
       return {
         ...base,
@@ -918,6 +1074,7 @@ export function lowerSceneAndRoomPrograms(
             id: step.id,
             timeline: { ...step.timeline },
             completionDependencies: [...step.completionDependencies],
+            ...(step.blockRollback === undefined ? {} : { blockRollback: step.blockRollback }),
             instruction: compileSceneStep(project, scene.id, step),
           })),
       },

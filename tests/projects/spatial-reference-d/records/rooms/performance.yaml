@@ -1,0 +1,9 @@
+id: performance
+label: Text-heavy frame budget
+data:
+  displayName: Text-heavy frame budget
+  description: {markup: plain, source: {kind: inline, text: "Dense text and animated glyph Material workload."}}
+  stages:
+    - {slotId: text, stage: performance}
+  exits:
+    - {id: hall, label: Gallery, direction: north, target: hall}

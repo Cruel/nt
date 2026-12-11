@@ -81,7 +81,7 @@ if(NOT NOVELTEA_NATIVE_SCHEMA_PREGENERATED)
         message(FATAL_ERROR "Native schema generation failed (${NOVELTEA_NATIVE_SCHEMA_RESULT}):\n${NOVELTEA_NATIVE_SCHEMA_LOG}\n${NOVELTEA_NATIVE_SCHEMA_ERROR}\nInstall pinned dependencies using pnpm install --frozen-lockfile.")
     endif()
 endif()
-foreach(artifact IN ITEMS contracts.json operations.hpp project_types.hpp)
+foreach(artifact IN ITEMS contracts.json operations.hpp project_types.hpp runtime-user-settings.schema.json)
     if(NOT EXISTS "${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}/${artifact}")
         message(FATAL_ERROR "Missing native schema artifact ${artifact} in ${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}")
     endif()
@@ -109,7 +109,7 @@ target_include_directories(noveltea_project_authoring_contracts PUBLIC "${CMAKE_
 target_include_directories(noveltea_project_authoring_contracts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(noveltea_project_authoring_contracts SYSTEM PRIVATE "${noveltea_jsoncons_SOURCE_DIR}/include")
 # Keep the new parser off the engine/player graph and outside the JSON schema library.
-add_library(noveltea_project_authoring_yaml STATIC yaml_codec.cpp)
+add_library(noveltea_project_authoring_yaml STATIC yaml_codec.cpp diagnostic_location_index.cpp)
 set_target_properties(noveltea_project_authoring_yaml PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(noveltea_project_authoring_yaml PUBLIC cxx_std_20)
 target_include_directories(noveltea_project_authoring_yaml PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -132,6 +132,39 @@ if(APPLE)
 endif()
 target_compile_definitions(noveltea_project_authoring_session PUBLIC
     NOVELTEA_ENABLE_VALIDATION_COUNTERS=${NOVELTEA_VALIDATION_COUNTERS_VALUE})
+# Host-only compiler codec shared by the native CLI and certification tools.
+# The standalone Node authoring addon does not compile or link this target.
+if(TARGET noveltea_content AND TARGET noveltea_runtime)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    # Semantic lowering lives with the resident native tooling owner, which
+    # needs to validate and cache it without a CLI round trip.
+    add_library(noveltea_native_project_compiler STATIC
+        native_runtime_artifact.cpp
+        native_runtime_physical.cpp
+        native_runtime_media.cpp
+        native_runtime_materials.cpp)
+    target_compile_features(noveltea_native_project_compiler PUBLIC cxx_std_20)
+    target_include_directories(noveltea_native_project_compiler PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../editor_tool")
+    target_compile_definitions(noveltea_native_project_compiler PRIVATE
+        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    target_link_libraries(noveltea_native_project_compiler
+        PRIVATE nlohmann_json::nlohmann_json noveltea_tooling_native noveltea_project_authoring_session
+                noveltea_content noveltea_runtime noveltea_script_lua noveltea_presentation)
+    noveltea_apply_policy_warnings(noveltea_native_project_compiler)
+    add_library(noveltea_focused_preview_preparation STATIC
+        native_focused_preview_preparation.cpp native_focused_room_projection.cpp pseudo_localization.cpp)
+    target_compile_features(noveltea_focused_preview_preparation PUBLIC cxx_std_20)
+    target_compile_definitions(noveltea_focused_preview_preparation PRIVATE
+        ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+    target_link_libraries(noveltea_focused_preview_preparation
+        PUBLIC noveltea_project_authoring_session noveltea_content
+        PRIVATE nlohmann_json::nlohmann_json noveltea_native_project_compiler noveltea_tooling_native noveltea_runtime
+                noveltea_presentation)
+    noveltea_apply_policy_warnings(noveltea_focused_preview_preparation)
+endif()
 # One deterministic semantic fingerprint for all host binaries, irrespective
 # of whether the session is linked into the daemon or the Node-API addon.
 # Tracked content changes force reconfiguration; old exact-result caches miss.
@@ -162,8 +195,17 @@ foreach(input IN LISTS _ledger_native_inputs _ledger_tool_inputs _ledger_embedde
 endforeach()
 list(REMOVE_DUPLICATES NOVELTEA_NATIVE_VALIDATION_SOURCES)
 list(SORT NOVELTEA_NATIVE_VALIDATION_SOURCES)
+# Normalize host processor aliases (e.g. MSVC AMD64 vs MinGW x86_64) and omit
+# compiler ID/version so the production CLI and Electron addon share saved
+# validation evidence even when built with distinct ABI-floor toolchains.
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _noveltea_validation_arch)
+if(_noveltea_validation_arch STREQUAL "amd64")
+    set(_noveltea_validation_arch "x86_64")
+elseif(_noveltea_validation_arch STREQUAL "aarch64")
+    set(_noveltea_validation_arch "arm64")
+endif()
 set(NOVELTEA_NATIVE_VALIDATION_SOURCE_IDENTITIES
-    "${CMAKE_SYSTEM_NAME};${CMAKE_SYSTEM_PROCESSOR};${CMAKE_CXX_COMPILER_ID};${CMAKE_CXX_COMPILER_VERSION};")
+    "${CMAKE_SYSTEM_NAME};${_noveltea_validation_arch};")
 foreach(input IN LISTS NOVELTEA_NATIVE_VALIDATION_SOURCES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
     file(SHA256 "${input}" digest)
@@ -321,6 +363,10 @@ if(BUILD_TESTING)
     target_link_libraries(noveltea-semantic-graph-certify PRIVATE noveltea_project_authoring_session)
     add_test(NAME native_authoring_semantic_graph COMMAND noveltea-semantic-graph-certify
         "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_focused_stage COMMAND noveltea-semantic-graph-certify
+        --focused-stage "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/spatial-reference-a")
+    add_test(NAME native_authoring_focused_room_stage_cast COMMAND noveltea-semantic-graph-certify
+        --focused-room-stage-cast "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_project_session COMMAND noveltea-project-session-certify "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_presentation_edit COMMAND noveltea-project-session-certify
         --presentation-edit "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
@@ -332,6 +378,8 @@ if(BUILD_TESTING)
         --path-precise-room "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_patch_publication COMMAND noveltea-project-session-certify
         --patch-publication "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_stage_viewport_edit COMMAND noveltea-project-session-certify
+        --stage-viewport-edit "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_structural_records COMMAND noveltea-project-session-certify
         --structural-records "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_source_analysis COMMAND noveltea-project-session-certify
@@ -361,7 +409,7 @@ if(BUILD_TESTING)
     add_test(NAME native_authoring_clean_cache_correctness COMMAND noveltea-project-session-certify
         --clean-cache-correctness "${NOVELTEA_AUTHORING_SMALL_PROJECT}")
     add_test(NAME native_authoring_clean_cache_offline COMMAND noveltea-project-session-certify
-        --clean-cache-offline "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+        --clean-cache-offline "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/spatial-reference-a")
     add_test(NAME native_authoring_cache_writer_processes
         COMMAND "${NOVELTEA_AUTHORING_TEST_PYTHON}"
             "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_cli/cache_writer_processes.py"
@@ -381,6 +429,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME native_authoring_working_preparation COMMAND noveltea-project-session-certify
         --working-preparation "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_typography COMMAND noveltea-project-session-certify
+        --typography "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_executable(noveltea-character-archetype-certify character_archetype_certify.cpp)
     target_include_directories(noveltea-character-archetype-certify SYSTEM PRIVATE "${noveltea_jsoncons_SOURCE_DIR}/include")
     target_link_libraries(noveltea-character-archetype-certify PRIVATE noveltea_project_authoring_session)

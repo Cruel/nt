@@ -87,7 +87,8 @@ constexpr std::array<std::uint32_t, 64> sha_k = {
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 std::uint32_t rotr(std::uint32_t v, unsigned n) { return (v >> n) | (v << (32 - n)); }
 
-bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& result)
+bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& result,
+                     std::span<const std::string> compiled_features)
 {
     mz_zip_archive archive{};
     if (!mz_zip_reader_init_mem(&archive, bytes.data(), bytes.size(), 0)) {
@@ -120,10 +121,38 @@ bool verify_manifest(std::span<const std::byte> bytes, PlayerBootstrapResult& re
              "unsupported runtime package manifest");
         return false;
     }
+    if (const auto features = manifest.find("required_features"); features != manifest.end()) {
+        std::set<std::string> seen;
+        if (!features->is_array() || features->empty()) {
+            fail(result, PlayerBootstrapError::PackageContent, "/package/required_features",
+                 "package compiled features must be a nonempty array");
+            return false;
+        }
+        for (const auto& entry : *features) {
+            const auto feature = json_access::get_or<std::string>(entry, {});
+            if (feature.empty() || !seen.insert(feature).second) {
+                fail(result, PlayerBootstrapError::PackageContent, "/package/required_features",
+                     "package compiled features must be unique nonempty strings");
+                return false;
+            }
+            if (std::find(compiled_features.begin(), compiled_features.end(), feature) ==
+                compiled_features.end()) {
+                fail(result, PlayerBootstrapError::PackageContent, "/package/required_features",
+                     "player template does not support compiled feature: " + feature);
+                return false;
+            }
+        }
+    }
     return true;
 }
 
 } // namespace
+
+std::span<const std::string> player_compiled_features() noexcept
+{
+    static const std::array<std::string, 1> features{"spatial-3d"};
+    return features;
+}
 
 bool is_safe_player_relative_path(std::string_view path)
 {
@@ -420,7 +449,8 @@ PlayerBootstrapResult parse_player_config(std::string_view text)
 }
 
 PlayerBootstrapResult load_and_verify_player(const std::filesystem::path& config_path,
-                                             std::span<const std::string> supported)
+                                             std::span<const std::string> supported,
+                                             std::span<const std::string> compiled_features)
 {
     std::ifstream config_file(config_path, std::ios::binary);
     if (!config_file) {
@@ -435,7 +465,8 @@ PlayerBootstrapResult load_and_verify_player(const std::filesystem::path& config
         return parsed;
     const auto package_path = config_path.parent_path() / parsed.config.package_path;
     const auto package_bytes = read_file(package_path);
-    auto result = verify_player_config_and_package(text, package_bytes, supported);
+    auto result =
+        verify_player_config_and_package(text, package_bytes, supported, compiled_features);
     if (package_bytes.empty() && result.diagnostics.empty())
         fail(result, PlayerBootstrapError::PackageDiscovery, package_path.string(),
              "game package was not found or is empty");
@@ -445,20 +476,21 @@ PlayerBootstrapResult load_and_verify_player(const std::filesystem::path& config
     return result;
 }
 
-PlayerBootstrapResult verify_player_config_and_package(std::string_view text,
-                                                       std::span<const std::byte> package_bytes,
-                                                       std::span<const std::string> supported)
+PlayerBootstrapResult
+verify_player_config_and_package(std::string_view text, std::span<const std::byte> package_bytes,
+                                 std::span<const std::string> supported,
+                                 std::span<const std::string> compiled_features)
 {
-    auto result = verify_player_config_and_package_view(text, package_bytes, supported);
+    auto result =
+        verify_player_config_and_package_view(text, package_bytes, supported, compiled_features);
     if (result.success())
         result.package_bytes.assign(package_bytes.begin(), package_bytes.end());
     return result;
 }
 
-PlayerBootstrapResult
-verify_player_config_and_package_view(std::string_view text,
-                                      std::span<const std::byte> package_bytes,
-                                      std::span<const std::string> supported)
+PlayerBootstrapResult verify_player_config_and_package_view(
+    std::string_view text, std::span<const std::byte> package_bytes,
+    std::span<const std::string> supported, std::span<const std::string> compiled_features)
 {
     auto result = parse_player_config(text);
     if (!result.success())
@@ -480,14 +512,15 @@ verify_player_config_and_package_view(std::string_view text,
              "game package checksum does not match player config");
         return result;
     }
-    verify_manifest(package_bytes, result);
+    verify_manifest(package_bytes, result, compiled_features);
     return result;
 }
 
 PlayerBootstrapMaterializationResult
 materialize_packaged_player(const std::filesystem::path& bootstrap_root,
                             std::string_view asset_prefix, const PlayerBootstrapAssetReader& reader,
-                            std::span<const std::string> supported)
+                            std::span<const std::string> supported,
+                            std::span<const std::string> compiled_features)
 {
     PlayerBootstrapMaterializationResult output;
     auto prefix = std::string(asset_prefix);
@@ -508,7 +541,8 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
     }
     const auto package_asset = prefix + parsed.config.package_path.generic_string();
     const auto package_bytes = reader(package_asset);
-    output.bootstrap = verify_player_config_and_package(config_text, package_bytes, supported);
+    output.bootstrap =
+        verify_player_config_and_package(config_text, package_bytes, supported, compiled_features);
     if (!output.bootstrap.success())
         return output;
 
@@ -516,7 +550,7 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
     const auto final_config = final_root / "player.json";
     std::error_code final_config_error;
     if (std::filesystem::is_regular_file(final_config, final_config_error) && !final_config_error) {
-        auto existing = load_and_verify_player(final_config, supported);
+        auto existing = load_and_verify_player(final_config, supported, compiled_features);
         if (existing.success()) {
             output.bootstrap = std::move(existing);
             output.config_path = final_config;
@@ -544,7 +578,8 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
             error = std::make_error_code(std::errc::io_error);
     }
     if (!error) {
-        auto staged = load_and_verify_player(temporary_root / "player.json", supported);
+        auto staged =
+            load_and_verify_player(temporary_root / "player.json", supported, compiled_features);
         if (!staged.success()) {
             output.bootstrap = std::move(staged);
             error = std::make_error_code(std::errc::invalid_argument);
@@ -578,7 +613,7 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
             !entry.path().filename().string().starts_with(".incoming-"))
             std::filesystem::remove_all(entry.path(), error);
     }
-    output.bootstrap = load_and_verify_player(final_config, supported);
+    output.bootstrap = load_and_verify_player(final_config, supported, compiled_features);
     return output;
 }
 

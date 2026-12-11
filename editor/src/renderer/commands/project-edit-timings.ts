@@ -15,7 +15,20 @@ export type ProjectEditTimingPhase =
   | 'flush-barrier'
   | 'scoped-save'
   | 'undo-field-flush'
-  | 'undo-to-native-ack';
+  | 'undo-to-native-ack'
+  | 'stage-release-to-ack'
+  | 'native-command-proposal'
+  | 'native-command-pending-publication'
+  | 'native-command-preflight'
+  | 'native-command-ipc'
+  | 'native-command-publication'
+  | 'native-command-end-to-end'
+  | 'native-command-completion'
+  | 'stage-focused-build'
+  | 'stage-focused-apply'
+  | 'stage-focused-delta'
+  | 'stage-edit-configure'
+  | 'native-graph-refresh';
 
 export function measureProjectEdit(
   phase: ProjectEditTimingPhase,

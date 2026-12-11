@@ -2,6 +2,7 @@
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/result.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
@@ -105,6 +106,7 @@ public:
     [[nodiscard]] std::optional<std::uint16_t>
     reserve_external_pass(bool continue_view_range = false);
     void end_frame();
+    [[nodiscard]] core::Result<void, core::Diagnostics> frame_result() const;
     void set_perf_logging_enabled(bool enabled);
     void set_effect_observation(bool enabled);
     [[nodiscard]] UiEffectActivity effect_activity() const;

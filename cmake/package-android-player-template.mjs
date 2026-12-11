@@ -37,7 +37,10 @@ const stagedSystemRoot = path.join(root, 'android', 'app', 'build', 'generated',
 await stat(stagedSystemRoot).catch(() => {
   throw new Error('Build the Android player template once before packaging its staged system assets.');
 });
-await cp(stagedSystemRoot, path.join(source, 'android', 'prebuilt-system'), { recursive: true });
+await cp(stagedSystemRoot, path.join(source, 'android', 'prebuilt-system'), {
+  recursive: true,
+  filter: (entry) => !['shaders', 'editor-viewport'].includes(path.relative(stagedSystemRoot, entry).split(path.sep)[0]),
+});
 const shaderCandidates = [
   path.join(root, 'android', 'app', 'build', 'generated', 'noveltea', 'shaders'),
   path.join(root, 'build', 'prebuilt-shader-assets'),
@@ -58,7 +61,17 @@ const prebuiltShaders = await (async () => {
   }
   throw new Error('Build the Android player template once before packaging or provide build/prebuilt-shader-assets with certified essl-300 shader assets.');
 })();
-await cp(prebuiltShaders, path.join(source, 'android', 'prebuilt-shaders'), { recursive: true });
+const shaderStage = spawnSync('cmake', [
+  '-DNOVELTEA_SHADER_SET=runtime',
+  '-DNOVELTEA_SHADER_VARIANTS=essl-300',
+  `-DNOVELTEA_SHADER_ASSET_SOURCE=${prebuiltShaders}`,
+  `-DNOVELTEA_SHADER_ASSET_DESTINATION=${path.join(source, 'android', 'prebuilt-shaders')}`,
+  '-P', path.join(root, 'cmake', 'StageNovelTeaShaders.cmake'),
+], { encoding: 'utf8' });
+if (shaderStage.status !== 0) throw new Error(`Android runtime shader staging failed: ${shaderStage.stderr || shaderStage.stdout}`);
+// Packaged Android templates supply the already staged system tree to Gradle.
+await cp(path.join(source, 'android', 'prebuilt-shaders', 'shaders'),
+  path.join(source, 'android', 'prebuilt-system', 'shaders'), { recursive: true });
 await mkdir(path.join(source, 'android', 'tools'), { recursive: true });
 await cp(path.resolve(bundletoolArg), path.join(source, 'android', 'tools', 'bundletool-1.18.1.jar'));
 await chmod(path.join(source, 'android', 'gradlew'), 0o755);
@@ -83,7 +96,7 @@ const descriptor = {
   format: 'noveltea.player-template', formatVersion: 1, templateId, buildId, engineVersion: releaseTag,
   platform: 'android', architecture, abi, minimumPlatformVersion: 'Android API 24', graphicsBackends: ['opengles'], shaderVariants: ['essl-300'],
   compiledProjectFormatVersion: 1, playerRuntimeApiVersion: 1,
-  compiledFeatures: ['lua', 'rmlui', 'audio', 'save', 'android-private-copy'], capabilities: ['network.client', 'external-url', 'gamepad', 'vibration', 'microphone', 'notifications', 'billing'],
+  compiledFeatures: ['lua', 'rmlui', 'audio', 'save', 'spatial-3d', 'android-private-copy'], capabilities: ['network.client', 'external-url', 'gamepad', 'vibration', 'microphone', 'notifications', 'billing'],
   buildFlavor: flavor, playerVariant: variant === 'devtools' ? 'devtools' : 'standard', packageAccessModes: ['android-private-copy'], files: inventory, runtimeDependencies: inventory.filter((entry) => entry.role === 'notice').map((entry) => ({ path: entry.path, kind: 'notice' })),
   artifacts: { archive: `noveltea-player-template-${releaseTag}-${templateId}.${archiveExtension}`, symbols: `noveltea-player-symbols-${releaseTag}-${templateId}.zip`, sbom: 'SBOM.cdx.json', notices: 'licenses/index.json' },
   provenance: { provider: 'github-attestation', source: releaseTag }, host: { assembly: 'any', requiresToolchain: true, tools: ['java', 'android-sdk', 'bundletool'] },

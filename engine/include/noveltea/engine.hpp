@@ -19,7 +19,8 @@ class ZipAssetSource;
 
 namespace core {
 class TypedSaveSlotStore;
-}
+class PlayerProfileStorage;
+} // namespace core
 
 struct EngineConfig {
     std::filesystem::path system_asset_root;
@@ -31,6 +32,9 @@ struct EngineConfig {
     bool load_title_screen = true;
     bool enable_audio = true;
     core::TypedSaveSlotStore* save_slot_store = nullptr;
+    // Optional player-owned persistence root; editor/tooling hosts retain their
+    // isolated save store when no profile storage is supplied.
+    core::PlayerProfileStorage* profile_storage = nullptr;
 };
 
 class Engine final {

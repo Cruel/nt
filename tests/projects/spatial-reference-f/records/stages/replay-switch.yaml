@@ -1,0 +1,12 @@
+id: replay-switch
+label: Room-local replay switch
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: switch
+      composition: replay-switch
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, bounds: {x: 0.4, "y": 0.8, width: 0.2, height: 0.2}}

@@ -327,10 +327,9 @@ FlowExecutor::apply_dialogue_cues(const DialogueId& dialogue,
     return Result<void, Diagnostics>::success();
 }
 
-Result<void, Diagnostics>
-FlowExecutor::advance_dialogue_reveal(const DialogueId& dialogue,
-                                      const DialogueFramePosition& expected_position,
-                                      std::size_t next_cue, double reveal_progress)
+Result<void, Diagnostics> FlowExecutor::advance_dialogue_reveal(
+    const DialogueId& dialogue, const DialogueFramePosition& expected_position,
+    std::size_t next_cue, double reveal_progress, std::optional<std::size_t> page)
 {
     if (m_state.m_execution_fault)
         return Result<void, Diagnostics>::failure(*m_state.m_execution_fault);
@@ -347,6 +346,8 @@ FlowExecutor::advance_dialogue_reveal(const DialogueId& dialogue,
                             "Dialogue reveal progress must be finite, normalized, and monotonic"));
     frame->position.next_cue = next_cue;
     frame->position.reveal_progress = reveal_progress;
+    if (page)
+        frame->position.reveal_page = *page;
     return Result<void, Diagnostics>::success();
 }
 
@@ -399,6 +400,10 @@ Result<void, Diagnostics> FlowExecutor::choose_dialogue_option(const FlowFrameId
     if (m_state.dialogue_choice_visits(history) == std::numeric_limits<std::uint64_t>::max())
         return fail(execution_error("runtime.history_overflow",
                                     "Dialogue choice history cannot be incremented"));
+    if (dialogue->include_choices_in_window &&
+        frame->window.next_sequence == std::numeric_limits<std::uint64_t>::max())
+        return fail(execution_error("runtime.dialogue_window_overflow",
+                                    "Dialogue Window sequence cannot be incremented"));
 
     auto recorded = m_state.record_dialogue_choice(m_project, history);
     if (!recorded)
@@ -413,6 +418,30 @@ Result<void, Diagnostics> FlowExecutor::choose_dialogue_option(const FlowFrameId
             return fail(logged.error());
     }
 
+    if (dialogue->include_choices_in_window) {
+        const auto block = std::ranges::find_if(dialogue->program.blocks, [&](const auto& value) {
+            const auto* choice = std::get_if<compiled::DialogueChoiceBlock>(&value);
+            return choice && choice->id == frame->position.block;
+        });
+        const auto presentation = resolve_dialogue_window_presentation(
+            dialogue->window, block == dialogue->program.blocks.end()
+                                  ? compiled::DialogueWindowPresentation{}
+                                  : std::get<compiled::DialogueChoiceBlock>(*block).window);
+        frame->window.retain(
+            DialogueWindowEntry{.sequence = 0,
+                                .kind = DialogueWindowEntryKind::Choice,
+                                .record_id = frame->dialogue,
+                                .item_id = edge.text(),
+                                .seen_tracking = compiled_edge->seen_tracking,
+                                .seen_key = compiled_edge->seen_key,
+                                .speaker = std::nullopt,
+                                .markup = selected->markup,
+                                .raw_text = selected->label,
+                                .localized_message = selected->localized_message,
+                                .presentation_mode = *presentation.presentation_mode,
+                                .meta = presentation.meta},
+            compiled::DialogueWindowPolicy::Append, dialogue->max_window_entries);
+    }
     m_state.m_blocker.reset();
     m_state.m_active_choice.reset();
     frame->command_results.clear();

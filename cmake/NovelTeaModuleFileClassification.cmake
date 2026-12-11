@@ -13,7 +13,10 @@ set(NOVELTEA_MODULE_CLASSIFICATION_TARGETS
 )
 
 set(NOVELTEA_MODULE_FILES_noveltea_domain
+    engine/include/noveltea/core/audio_filter_parameters.hpp
     engine/include/noveltea/core/compiled_project.hpp
+    engine/include/noveltea/core/composition_contract.hpp
+    engine/include/noveltea/core/composition_value.hpp
     engine/include/noveltea/core/data_asset.hpp
     engine/include/noveltea/core/compiler_policy.hpp
     engine/include/noveltea/core/diagnostic.hpp
@@ -21,19 +24,26 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/domain_ids.hpp
     engine/include/noveltea/core/execution_primitives.hpp
     engine/include/noveltea/core/feature_state.hpp
+    engine/include/noveltea/core/feature_contract_graph.hpp
+    engine/include/noveltea/core/stage_controller_resources.hpp
     engine/include/noveltea/core/feature_view.hpp
     engine/include/noveltea/core/flow.hpp
     engine/include/noveltea/core/gameplay_pause.hpp
     engine/include/noveltea/core/gameplay_references.hpp
+    engine/include/noveltea/core/input_actions.hpp
+    engine/include/noveltea/core/input_region_mask.hpp
     engine/include/noveltea/core/layout_contracts.hpp
     engine/include/noveltea/core/layout_policies.hpp
     engine/include/noveltea/core/layout_scale_policy.hpp
     engine/include/noveltea/core/loading_progress.hpp
     engine/include/noveltea/core/message_realization.hpp
     engine/include/noveltea/core/motion_policy.hpp
+    engine/include/noveltea/core/motion_track.hpp
+    engine/include/noveltea/core/reactive_driver.hpp
     engine/include/noveltea/core/presentation_contracts.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
     engine/include/noveltea/core/property.hpp
+    engine/include/noveltea/core/player_profile.hpp
     engine/include/noveltea/core/property_resolver.hpp
     engine/include/noveltea/core/result.hpp
     engine/include/noveltea/core/rich_text.hpp
@@ -46,27 +56,47 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/runtime_value.hpp
     engine/include/noveltea/core/save_state.hpp
     engine/include/noveltea/core/session_operation_id.hpp
+    engine/include/noveltea/core/session_random.hpp
     engine/include/noveltea/core/session_state.hpp
+    engine/include/noveltea/core/spatial_math.hpp
+    engine/include/noveltea/core/spatial_region_coverage.hpp
+    engine/include/noveltea/core/spatial_stage.hpp
+    engine/include/noveltea/core/stage_controller_input.hpp
+    engine/include/noveltea/core/stage_motion.hpp
+    engine/include/noveltea/core/stage_node_key.hpp
     engine/include/noveltea/core/strong_id.hpp
     engine/include/noveltea/core/text_content.hpp
+    engine/include/noveltea/core/typography.hpp
     engine/include/noveltea/core/typed_save_slot_id.hpp
+    engine/include/noveltea/core/utf8_validation.hpp
     engine/include/noveltea/core/wait.hpp
     engine/include/noveltea/math/geometry.hpp
     engine/include/noveltea/render/material.hpp
     engine/include/noveltea/render/material_contract.hpp
     engine/include/noveltea/render/shader.hpp
     engine/src/core/compiled_project.cpp
+    engine/src/core/composition_contract.cpp
     engine/src/core/contextual_presentation.cpp
     engine/src/core/compiled_project_validation.cpp
     engine/src/core/compiled_project_validation.hpp
     engine/src/core/diagnostic.cpp
     engine/src/core/gameplay_pause.cpp
+    engine/src/core/feature_contract_graph.cpp
     engine/src/core/message_realization.cpp
+    engine/src/core/motion_track.cpp
+    engine/src/core/reactive_driver.cpp
     engine/src/core/property_resolver.cpp
+    engine/src/core/player_profile.cpp
     engine/src/core/rich_text.cpp
     engine/src/core/runtime_user_settings.cpp
     engine/src/core/save_state.cpp
     engine/src/core/session_state.cpp
+    engine/src/core/spatial_math.cpp
+    engine/src/core/spatial_region_coverage.cpp
+    engine/src/core/spatial_region_coverage_internal.hpp
+    engine/src/core/spatial_stage.cpp
+    engine/src/core/stage_motion_evaluation.cpp
+    engine/src/core/typography.cpp
     engine/src/render/material.cpp
     engine/src/render/material_contract.cpp
     engine/src/render/material_contract_registry.generated.hpp
@@ -84,8 +114,10 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/core/package_export.hpp
     engine/include/noveltea/core/shader_binary_integrity.hpp
     engine/include/noveltea/core/player_bootstrap.hpp
+    engine/include/noveltea/core/player_profile_codec.hpp
     engine/include/noveltea/core/rich_text_codec.hpp
     engine/include/noveltea/core/runtime_user_settings_codec.hpp
+    engine/include/noveltea/core/runtime_user_settings_text_codec.hpp
     engine/include/noveltea/core/save_state_codec.hpp
     engine/include/noveltea/core/save_state_text_codec.hpp
     engine/include/noveltea/render/material_codec.hpp
@@ -99,15 +131,19 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/compiled_project_codec/internal.hpp
     engine/src/core/compiled_project_codec/linker.cpp
     engine/src/core/compiled_project_codec/project_decoder.cpp
+    engine/src/core/compiled_project_codec/typography_decoder.cpp
     engine/src/core/compiled_project_codec/project_fields.cpp
     engine/src/core/compiled_project_codec/scene_decoder.cpp
     engine/src/core/compiled_project_codec/shared_values.cpp
+    engine/src/core/compiled_project_codec/spatial_decoder.cpp
     engine/src/core/compiled_project_wire.hpp
     engine/src/core/json_decoder.hpp
     engine/src/core/motion_policy_codec.hpp
+    engine/src/core/audio_filter_codec.hpp
     engine/src/core/editor_protocol.cpp
     engine/src/core/package_export.cpp
     engine/src/core/player_bootstrap.cpp
+    engine/src/core/player_profile_codec.cpp
     engine/src/core/rich_text_codec.cpp
     engine/src/core/runtime_user_settings_codec.cpp
     engine/src/core/save_state_codec.cpp
@@ -130,6 +166,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/core/runtime_shell_contracts.hpp
     engine/include/noveltea/core/shared_evaluator.hpp
     engine/include/noveltea/core/typed_save_slot_store.hpp
+    engine/include/noveltea/core/player_profile_storage.hpp
+    engine/include/noveltea/core/player_profile_repository.hpp
     engine/include/noveltea/runtime/running_game.hpp
     engine/include/noveltea/runtime/flow_prediction.hpp
     engine/include/noveltea/runtime/runtime_capabilities.hpp
@@ -140,6 +178,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/runtime/runtime_executor.hpp
     engine/include/noveltea/runtime/runtime_identity.hpp
     engine/include/noveltea/runtime/runtime_ports.hpp
+    engine/include/noveltea/runtime/runtime_profile_progression.hpp
     engine/include/noveltea/runtime/runtime_query_provider.hpp
     engine/include/noveltea/runtime/runtime_session.hpp
     engine/include/noveltea/runtime/runtime_world.hpp
@@ -154,6 +193,9 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/session_restore.cpp
     engine/src/runtime/shared_evaluator.cpp
     engine/src/runtime/typed_save_slot_store.cpp
+    engine/src/runtime/player_profile_storage.cpp
+    engine/src/runtime/player_profile_repository.cpp
+    engine/src/runtime/runtime_profile_progression.cpp
     engine/src/runtime/running_game.cpp
     engine/src/runtime/runtime_capabilities.cpp
     engine/src/runtime/runtime_checkpoint_service.cpp
@@ -177,12 +219,14 @@ set(NOVELTEA_MODULE_FILES_noveltea_presentation
     engine/include/noveltea/presentation/presentation_coordinator.hpp
     engine/include/noveltea/presentation/presentation_operation_requests.hpp
     engine/include/noveltea/presentation/room_presentation.hpp
+    engine/include/noveltea/presentation/room_stage_projection.hpp
     engine/include/noveltea/presentation/runtime_presentation.hpp
     engine/include/noveltea/presentation/runtime_layout_manager.hpp
     engine/include/noveltea/presentation/runtime_system_layouts.hpp
     engine/src/presentation/presentation_coordinator.cpp
     engine/src/presentation/presentation_operation_requests.cpp
     engine/src/presentation/room_presentation.cpp
+    engine/src/presentation/room_stage_projection.cpp
     engine/src/presentation/runtime_presentation.cpp
     engine/src/presentation/runtime_presentation_model.cpp
     engine/src/presentation/runtime_layout_manager.cpp
@@ -192,6 +236,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_presentation
 set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/include/noveltea/script/script_result.hpp
     engine/include/noveltea/script/script_runtime.hpp
+    engine/include/noveltea/script/stage_controller_context.hpp
     engine/include/noveltea/script/script_value.hpp
     engine/include/noveltea/script/wall_clock.hpp
     engine/src/script/lua/bind_wall_clock.cpp
@@ -200,6 +245,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/src/script/lua/bind_noveltea.cpp
     engine/src/script/lua/bind_runtime_capabilities.cpp
     engine/src/script/lua/bind_typed_script_host.cpp
+    engine/src/script/lua/bind_stage_controller.cpp
+    engine/src/script/lua/bind_stage_controller.hpp
     engine/src/script/lua/lua_binding_helpers.hpp
     engine/src/script/lua/script_runtime.cpp
     engine/src/script/lua/script_runtime_internal.hpp
@@ -220,10 +267,13 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/assets/asset_residency.hpp
     engine/include/noveltea/assets/asset_source.hpp
     engine/include/noveltea/assets/assets.hpp
+    engine/include/noveltea/assets/raster_coverage_index.hpp
+    engine/include/noveltea/assets/region_mask_coverage.hpp
     engine/include/noveltea/assets/resource_aliases.hpp
     engine/include/noveltea/assets/structured_prefetch.hpp
     engine/include/noveltea/assets/typed_assets.hpp
     engine/include/noveltea/audio/audio_backend.hpp
+    engine/include/noveltea/audio/audio_filter.hpp
     engine/include/noveltea/audio/audio_system.hpp
     engine/include/noveltea/audio/audio_types.hpp
     engine/include/noveltea/boundary/running_game_loader.hpp
@@ -247,7 +297,14 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/platform/window_event.hpp
     engine/include/noveltea/preview_bridge.hpp
     engine/include/noveltea/render/quad_batch.hpp
+    engine/include/noveltea/render/editor_gizmo.hpp
+    engine/include/noveltea/render/stage_surface_pass.hpp
+    engine/include/noveltea/render/material_parameter_value.hpp
+    engine/include/noveltea/render/sprite_resources.hpp
+    engine/include/noveltea/render/stage_text_resources.hpp
     engine/include/noveltea/render/rasterization_policy.hpp
+    engine/include/noveltea/render/render_surface.hpp
+    engine/include/noveltea/render/render_host_types.hpp
     engine/include/noveltea/render/renderer_backend.hpp
     engine/include/noveltea/render/resources.hpp
     engine/include/noveltea/render/texture.hpp
@@ -268,6 +325,9 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/text/text_renderer.hpp
     engine/include/noveltea/text/text_style.hpp
     engine/include/noveltea/world_presentation.hpp
+    engine/include/noveltea/stage_presentation.hpp
+    engine/include/noveltea/stage_input.hpp
+    engine/include/noveltea/stage_transition.hpp
     engine/include/noveltea/world_transition.hpp
     engine/include/noveltea/devtools_snapshot.hpp
     engine/include/noveltea/devtools_debug_report.hpp
@@ -286,6 +346,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/assets/structured_prefetch.cpp
     engine/src/assets/zip_asset_source.cpp
     engine/src/audio/audio_system.cpp
+    engine/src/audio/miniaudio/audio_filter_chain.hpp
     engine/src/audio/miniaudio/miniaudio_backend.cpp
     engine/src/boundary/running_game_loader.cpp
     engine/src/devtools/debug_ui.hpp
@@ -313,6 +374,10 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/game_host.hpp
     engine/src/host/host_input_router.cpp
     engine/src/host/host_input_router.hpp
+    engine/src/host/vn_playback_controller.hpp
+    engine/src/host/stage_controller_clock.hpp
+    engine/src/host/stage_controller_host.hpp
+    engine/src/host/stage_controller_host.cpp
     engine/src/host/host_lifecycle_contracts.hpp
     engine/src/host/layout_composition.hpp
     engine/src/host/layout_realization_contracts.hpp
@@ -331,6 +396,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/runtime_ui_host.hpp
     engine/src/host/screenshot_capture.cpp
     engine/src/host/screenshot_capture.hpp
+    engine/src/host/stage_draw_plan.hpp
     engine/src/jobs/cooperative_job_executor.cpp
     engine/src/jobs/inline_job_executor.cpp
     engine/src/jobs/sdl_thread_pool_job_executor.cpp
@@ -344,9 +410,20 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/rasterization_policy.cpp
     engine/src/render/bgfx/bgfx_material_binder.cpp
     engine/src/render/bgfx/bgfx_material_binder.hpp
-    engine/src/render/bgfx/bgfx_quad_batch.cpp
+    engine/src/render/bgfx/bgfx_geometry_submission.cpp
+    engine/src/render/bgfx/bgfx_geometry_submission.hpp
+    engine/src/render/bgfx/bgfx_world_mesh.cpp
+    engine/src/render/bgfx/bgfx_world_mesh.hpp
+    engine/src/render/bgfx/bgfx_stage_surface_executor.cpp
+    engine/src/render/bgfx/bgfx_stage_surface_executor.hpp
+    engine/src/render/bgfx/bgfx_world_composition.cpp
+    engine/src/render/bgfx/bgfx_world_composition.hpp
+    engine/src/render/bgfx/bgfx_renderer_submission.cpp
     engine/src/render/bgfx/bgfx_renderer.cpp
     engine/src/render/bgfx/bgfx_renderer_internal.hpp
+    engine/src/render/bgfx/render_surface_pool.hpp
+    engine/src/render/bgfx/render_host.hpp
+    engine/src/render/bgfx/render_host.cpp
     engine/src/render/bgfx/editor_asset_profiler_renderer_memory.cpp
     engine/src/render/bgfx/editor_asset_profiler_renderer_memory.hpp
     engine/src/render/bgfx/bgfx_screenshot_capture.cpp
@@ -359,6 +436,9 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/bgfx_typed_asset_loader.cpp
     engine/src/render/bgfx/bgfx_typed_asset_loader.hpp
     engine/src/render/bgfx/text/bgfx_text_renderer.cpp
+    engine/src/render/bgfx/text/bgfx_text_vertex_layout.hpp
+    engine/src/render/bgfx/text/bgfx_glyph_atlas.cpp
+    engine/src/render/bgfx/text/bgfx_glyph_atlas.hpp
     engine/src/runtime_audio_adapter.cpp
     engine/src/runtime_presentation_bridge.cpp
     engine/src/runtime_preview_controller.cpp
@@ -426,5 +506,14 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/web_video_texture.cpp
     engine/src/render/bgfx/web_video_texture.hpp
     engine/src/world_presentation.cpp
+    engine/src/stage_presentation.cpp
+    engine/src/stage_realizers.hpp
+    engine/src/stage_sprite_realizer.cpp
+    engine/src/stage_canvas_realizer.cpp
+    engine/src/stage_world_realizer.cpp
+    engine/src/stage_layout_surface_realizer.cpp
+    engine/src/stage_input.cpp
+    engine/src/stage_transition.cpp
+    engine/src/render/material_parameter_value.cpp
     engine/src/world_transition.cpp
 )

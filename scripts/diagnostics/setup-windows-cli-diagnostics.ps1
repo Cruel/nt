@@ -24,9 +24,9 @@ foreach ($tool in @('cdb.exe', 'gflags.exe')) {
 $env:NT_DIAGNOSTIC_CDB = "$tools/cdb.exe"
 $env:NT_DIAGNOSTIC_GFLAGS = "$tools/gflags.exe"
 $env:NT_DIAGNOSTIC_EVIDENCE = "$root/invocations"
-$env:NT_DIAGNOSTIC_REAL_RUNNER = [IO.Path]::GetFullPath('build/cli/windows/noveltea-ui-test-runner.exe')
-$env:NOVELTEA_UI_TEST_RUNNER = "$root/diagnostic-ui-runner.exe"
-$env:NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT = [IO.Path]::GetFullPath('build/cli/windows/assets/system')
+$env:NT_DIAGNOSTIC_REAL_RUNNER = [IO.Path]::GetFullPath('build/cli/windows/noveltea-engine-worker.exe')
+$env:NOVELTEA_ENGINE_WORKER = "$root/diagnostic-ui-runner.exe"
+$env:NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT = [IO.Path]::GetFullPath('build/cli/windows/assets/system')
 $env:_NT_SYMBOL_PATH = "srv*$env:RUNNER_TEMP/nt-symbol-cache*https://msdl.microsoft.com/download/symbols"
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -35,9 +35,9 @@ $probeSource = Join-Path (Get-Location) 'scripts\diagnostics\windows-debugger-pr
 foreach ($required in @($csc, $proxySource, $probeSource)) {
     if (!(Test-Path $required)) { throw "Diagnostic input is missing: $required" }
 }
-@("csc: $csc", "proxy source: $proxySource", "probe source: $probeSource", "proxy output: $env:NOVELTEA_UI_TEST_RUNNER") |
+@("csc: $csc", "proxy source: $proxySource", "probe source: $probeSource", "proxy output: $env:NOVELTEA_ENGINE_WORKER") |
     Set-Content "$root/setup/proxy-build.log"
-& $csc /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll "/out:$env:NOVELTEA_UI_TEST_RUNNER" "$proxySource" >> "$root/setup/proxy-build.log" 2>&1
+& $csc /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll "/out:$env:NOVELTEA_ENGINE_WORKER" "$proxySource" >> "$root/setup/proxy-build.log" 2>&1
 if ($LASTEXITCODE -ne 0) {
     Get-Content "$root/setup/proxy-build.log" | Write-Output
     throw 'Diagnostic proxy compilation failed; see proxy-build.log.'
@@ -58,13 +58,13 @@ try {
     $env:NT_DIAGNOSTIC_EVIDENCE = "$root/proxy-self-test"
     New-Item -ItemType Directory -Force $env:NT_DIAGNOSTIC_EVIDENCE | Out-Null
     Set-Content "$root/setup/probe-request.json" '{}' -Encoding utf8NoBOM
-    & $env:NOVELTEA_UI_TEST_RUNNER "$root/setup/probe-request.json" "$root/setup/probe-response.json"
+    & $env:NOVELTEA_ENGINE_WORKER "$root/setup/probe-request.json" "$root/setup/probe-response.json"
     if ($LASTEXITCODE -ne 0 -or !(Test-Path "$root/setup/probe-response.json")) {
         throw 'Debugger self-test failed on successful child process.'
     }
     Remove-Item "$root/setup/probe-response.json"
     $env:NT_DIAGNOSTIC_PROBE_CRASH = '1'
-    & $env:NOVELTEA_UI_TEST_RUNNER "$root/setup/probe-request.json" "$root/setup/probe-response.json"
+    & $env:NOVELTEA_ENGINE_WORKER "$root/setup/probe-request.json" "$root/setup/probe-response.json"
     if ($LASTEXITCODE -eq 0 -or (Test-Path "$root/setup/probe-response.json")) {
         throw 'Debugger self-test incorrectly admitted a response from a crashing child.'
     }
@@ -87,14 +87,14 @@ try {
 }
 
 if ($PageHeap -eq 'full') {
-    & $env:NT_DIAGNOSTIC_GFLAGS /p /enable noveltea-ui-test-runner.exe /full *> "$root/setup/pageheap.log"
+    & $env:NT_DIAGNOSTIC_GFLAGS /p /enable noveltea-engine-worker.exe /full *> "$root/setup/pageheap.log"
 } else {
-    & $env:NT_DIAGNOSTIC_GFLAGS /p /disable noveltea-ui-test-runner.exe *> "$root/setup/pageheap.log"
+    & $env:NT_DIAGNOSTIC_GFLAGS /p /disable noveltea-engine-worker.exe *> "$root/setup/pageheap.log"
 }
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure runner page heap.' }
 & $env:NT_DIAGNOSTIC_GFLAGS /p >> "$root/setup/pageheap.log"
 Set-Content "$root/setup/pageheap-mode.txt" $PageHeap
 foreach ($name in @('NT_DIAGNOSTIC_CDB', 'NT_DIAGNOSTIC_GFLAGS', 'NT_DIAGNOSTIC_EVIDENCE',
-    'NT_DIAGNOSTIC_REAL_RUNNER', 'NOVELTEA_UI_TEST_RUNNER', 'NOVELTEA_UI_TEST_SYSTEM_ASSET_ROOT', '_NT_SYMBOL_PATH')) {
+    'NT_DIAGNOSTIC_REAL_RUNNER', 'NOVELTEA_ENGINE_WORKER', 'NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT', '_NT_SYMBOL_PATH')) {
     Add-Content $env:GITHUB_ENV "$name=$([Environment]::GetEnvironmentVariable($name))"
 }

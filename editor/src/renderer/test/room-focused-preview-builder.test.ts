@@ -1,15 +1,8 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
-import {
-  recordNodeKey,
-  serializeAuthoringDependencyNodeKey,
-} from '../../shared/authoring-graph-queries';
-import {
-  nativeViewRecordGraphFixture,
-  nativeViewRecordGraphSnapshotFixture,
-} from '../test-support/native-renderer-graph-fixture';
-import { projectNativeGraphForRenderer } from '../project/native-authoring-graph-projection';
-import type { AuthoringDependencyGraphSnapshot } from '../../shared/authoring-dependency-contracts';
-import { DEFAULT_PREVIEW_DISPLAY_PREFERENCE } from '../../shared/preview-display';
+import { describe, expect, it } from 'vite-plus/test';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { PSEUDO_PREVIEW_LOCALE, pseudoLocalizeText } from '../../shared/pseudo-localization';
 import { defaultArchetypeData } from '../../shared/project-schema/authoring-archetypes';
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
@@ -17,13 +10,55 @@ import {
   defaultInteractableData,
   defaultInteractableInstanceData,
 } from '../../shared/project-schema/authoring-interactables';
-import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import {
+  authoringProjectSchema,
+  createAuthoringProject,
+} from '../../shared/project-schema/authoring-project';
+import { effectivePreviewLocale } from '../../shared/preview-locale';
+import {
+  focusedRoomIdentityAndVisitSchema,
+  focusedRoomWorldDefinitionSchema,
+  focusedRoomUiDefinitionSchema,
+  focusedRoomLayoutDefinitionSchema,
+  focusedLuaAdmissionSchema,
+  focusedRoomQueryStateSchema,
+  focusedRoomCompositionDefinitionSchema,
+  roomPreviewDocumentSchema,
+} from '../../shared/project-schema/room-preview';
+import { defaultRoomData, type RoomData } from '../../shared/project-schema/authoring-rooms';
+import type {
+  RoomInlineStageMount,
+  StageNodeData,
+} from '../../shared/project-schema/authoring-spatial';
+
+function inlineMount(room: RoomData): RoomInlineStageMount {
+  const mount = room.stages?.[0];
+  if (!mount || !('inline' in mount)) throw new Error('Expected inline Stage fixture');
+  return mount;
+}
+
+function slotNode(room: RoomData, id = 'door'): StageNodeData {
+  const node = inlineMount(room).inline.nodes.find((node) => node.id === id);
+  if (!node) throw new Error('Missing Stage fixture node ' + id);
+  return node;
+}
+
+function addBackground(room: RoomData, node: Omit<StageNodeData, 'id'>) {
+  inlineMount(room).inline.background = {
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    ...node,
+  };
+}
 import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
-import { buildFocusedRoomPreview } from '../preview/room-focused-preview-builder';
+import { defaultVariableData } from '../../shared/project-schema/authoring-variables';
+import { defaultScriptModuleData } from '../../shared/project-schema/authoring-script-modules';
+import {
+  nativeFocusedWitness,
+  prepareDetachedFocusedFixture,
+} from '../test-support/native-focused-document-fixture';
 import { testTranslation } from './fixtures/localization-workflow';
 
 function fixture() {
@@ -33,24 +68,31 @@ function fixture() {
     markup: 'plain',
     source: { kind: 'localized', key: 'room.bedroom.description' },
   };
-  room.placements = [
+  room.stages = [
     {
-      id: 'door',
-      bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
-      presentation: {
-        label: { markup: 'plain', source: { kind: 'inline', text: 'Door' } },
-        layout: null,
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'door', bounds: { x: 192, y: 216, width: 576, height: 432 } },
+          { id: 'actor-anchor', transform: { position: [480, 648, 0] }, painterOrder: 1 },
+        ],
       },
-    },
-  ];
-  room.interactables = [
-    {
-      id: 'key',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
-      condition: { kind: 'always' },
-      placementId: 'door',
-      visible: true,
-      order: 0,
+      slotClaims: [
+        {
+          node: ['door'],
+          placementId: 'door',
+          label: { markup: 'plain', source: { kind: 'inline', text: 'Door' } },
+          occupants: [
+            {
+              id: 'key',
+              interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
+              condition: { kind: 'always' },
+              visible: true,
+            },
+          ],
+        },
+      ],
     },
   ];
   project.rooms.bedroom = { id: 'bedroom', label: 'Bedroom record', data: room };
@@ -76,23 +118,582 @@ function fixture() {
   return project;
 }
 
-async function build(project = fixture(), override?: AuthoringDependencyGraphSnapshot) {
-  const graph = nativeViewRecordGraphFixture(project);
-  return buildFocusedRoomPreview({
-    project,
-    projectSessionId: '11111111-1111-4111-8111-111111111111',
-    roomId: 'bedroom',
-    inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-    graph: override ?? {
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      graphRevision: 1,
-      graph,
-    },
-    sourceAnalysis: [],
-    activeShaderVariant: 'glsl-330',
-  });
+async function build(project = fixture()) {
+  const result = prepareDetachedFocusedFixture(project, 'room', 'bedroom');
+  return { ...result, data: roomPreviewDocumentSchema.parse(result.data) };
 }
+
+const nativeRoomWitness = nativeFocusedWitness;
+function nativeRoomProjection(project: ReturnType<typeof fixture>, layoutDocuments?: unknown[]) {
+  const normalized = authoringProjectSchema.parse(project);
+  const result = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+    input: JSON.stringify({
+      project: normalized,
+      roomId: 'bedroom',
+      locale: effectivePreviewLocale(normalized),
+      layoutDocuments,
+    }),
+    encoding: 'utf8',
+  });
+  expect(result.status, result.stderr).toBe(0);
+  const reply = JSON.parse(result.stdout);
+  return {
+    room: focusedRoomIdentityAndVisitSchema.parse(reply.room),
+    world: focusedRoomWorldDefinitionSchema.parse(reply.world),
+    ui: focusedRoomUiDefinitionSchema.parse(reply.ui),
+    animationIds: reply.animationIds,
+    conditionVariableIds: reply.conditionVariableIds,
+    layouts:
+      reply.layouts === undefined
+        ? undefined
+        : focusedRoomLayoutDefinitionSchema.array().parse(reply.layouts),
+  };
+}
+
+describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection', () => {
+  it.each(['fr', PSEUDO_PREVIEW_LOCALE])('lowers managed Room Lua Messages in %s', (locale) => {
+    const project = fixture();
+    const id = '11111111-1111-4111-8111-111111111111';
+    project.localization.messages[id] = {
+      kind: 'named',
+      key: 'ui.preview-message',
+      source: 'Preview message',
+    };
+    project.localization.locales.fr = { supported: true, parentLocale: null, fontStack: null };
+    project.localization.translations.fr = { [id]: testTranslation('Message aperçu') };
+    project.rooms.bedroom!.data.description = {
+      markup: 'plain',
+      source: { kind: 'lua-expression', source: 'return Text.msg("ui.preview-message")' },
+    };
+    const witness = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+      input: JSON.stringify({
+        project: authoringProjectSchema.parse(project),
+        roomId: 'bedroom',
+        locale,
+        managedLua: true,
+      }),
+      encoding: 'utf8',
+    });
+    expect(witness.status, witness.stderr).toBe(0);
+    const source = focusedRoomUiDefinitionSchema.parse(JSON.parse(witness.stdout).ui).description
+      .source;
+    expect(source.kind).toBe('lua-expression');
+    if (source.kind !== 'lua-expression') throw new Error('Expected managed Lua.');
+    expect(source.source).toContain('local Text=setmetatable');
+    expect(source.source).toContain('Text.__message(');
+    expect(source.source).toContain(
+      locale === 'fr' ? 'Message aperçu' : pseudoLocalizeText('Preview message').text,
+    );
+    expect(source.source).not.toContain('ui.preview-message');
+    expect(source.source).not.toContain('Preview message');
+  });
+
+  it.skipIf(!process.env.NOVELTEA_FFMPEG)(
+    'prepares a complete inline Canvas Stage Room with composition and video resources',
+    () => {
+      const result = spawnSync(
+        path.resolve(nativeRoomWitness!),
+        [
+          '--room-document-witness',
+          path.resolve('../tests/projects/feature-lab'),
+          'world-composition',
+          'en',
+        ],
+        { encoding: 'utf8', timeout: 120_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const reply = JSON.parse(result.stdout);
+      const document = roomPreviewDocumentSchema.parse(reply.data);
+      expect(document.spatial.mounts).toHaveLength(1);
+      expect(document.composition?.exportName).toBe('compose_world_lab');
+      expect(document.composition?.source.kind).toBe('inline');
+      if (document.composition?.source.kind === 'inline') {
+        expect(document.composition.source.text).toContain('__nt_factories["notice-board"]');
+        expect(document.composition.source.text).not.toContain(
+          '__nt_factories["notice-board-hooks"]',
+        );
+      }
+      expect(document.luaAdmission.variableIds).toContain('world-composition-enabled');
+      expect(document.luaAdmission.compositionDraftCharacterIds).toEqual([]);
+      expect(document.spatial.animations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'opaque-color-loop',
+            motions: expect.arrayContaining([
+              expect.objectContaining({ frames: expect.arrayContaining([expect.any(Object)]) }),
+            ]),
+          }),
+        ]),
+      );
+      expect(reply.resources).toContainEqual(
+        expect.objectContaining({ sourceKind: 'prepared-media', kind: 'video' }),
+      );
+      expect(document.layouts.some((layout) => layout.mount.kind === 'room-placement')).toBe(true);
+    },
+    120_000,
+  );
+  it('admits only scoped literal queries and uses the selected compose source', () => {
+    const project = fixture();
+    for (const id of [
+      'read-flag',
+      'condition-flag',
+      'unrelated-flag',
+      'comment-flag',
+      'explicit-flag',
+    ]) {
+      project.variables[id] = { id, label: id, data: defaultVariableData() };
+    }
+    const room = project.rooms.bedroom!.data;
+    room.description = {
+      markup: 'plain',
+      source: {
+        kind: 'lua-expression',
+        source: 'local key = "explicit-" .. "flag"; return tostring(Game.prop(key))',
+        additionalDependencies: {
+          targets: [{ kind: 'record', collection: 'variables', id: 'explicit-flag' }],
+        },
+      },
+    };
+    inlineMount(room).slotClaims![0]!.occupants![0]!.condition = {
+      kind: 'variable-comparison',
+      variable: { $ref: { collection: 'variables', id: 'condition-flag' } },
+      operator: 'truthy',
+    };
+    inlineMount(room).inline.cast = [
+      {
+        id: 'actor',
+        character: { $ref: { collection: 'characters', id: 'alice' } },
+        condition: { kind: 'always' },
+        node: ['actor-anchor'],
+        visible: true,
+      },
+    ];
+    const script = (id: string, source: string) => ({
+      id,
+      label: id,
+      data: { ...defaultScriptModuleData(), source: { kind: 'inline-lua' as const, source } },
+    });
+    project.scripts.bootstrap = script(
+      'bootstrap',
+      "hooks.register('room', 'resolve', '*', 'fallback', 'compose')",
+    );
+    project.scripts.fallback = script(
+      'fallback',
+      "return {compose=function() Game.prop('unrelated-flag') end}",
+    );
+    project.scripts.compose = script(
+      'compose',
+      "-- Game.prop('comment-flag')\n" +
+        "return {compose=function(_, presentation) local v=Game.prop('read-flag'); " +
+        "presentation.set_character_visible('alice', v); " +
+        "local s='unrelated-flag'; end}",
+    );
+    room.scriptHooks = [
+      {
+        hook: 'resolve',
+        handler: { module: { $ref: { collection: 'scripts', id: 'compose' } }, export: 'compose' },
+      },
+    ];
+    project.interactables.key!.defaultProperties = [
+      {
+        id: 'heat',
+        label: 'Heat',
+        type: 'number',
+        nullable: false,
+        defaultValue: 0.25,
+      },
+    ];
+    project.interactableInstances.key!.localProperties = [
+      {
+        id: 'heat',
+        label: 'Heat',
+        type: 'number',
+        nullable: false,
+        value: 0.75,
+      },
+    ];
+    project.interactableInstances.key!.materialApplication = {
+      material: { $ref: { collection: 'materials', id: 'specialized' } },
+      parameters: { u_heat: { type: 'float', source: { kind: 'property', property: 'heat' } } },
+      textures: {},
+    };
+    const result = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+      input: JSON.stringify({
+        project: authoringProjectSchema.parse(project),
+        roomId: 'bedroom',
+        locale: 'en',
+        execution: true,
+        sources: {},
+      }),
+      encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const reply = JSON.parse(result.stdout);
+    const admission = focusedLuaAdmissionSchema.parse(reply.luaAdmission);
+    const state = focusedRoomQueryStateSchema.parse(reply.queryState);
+    expect(focusedRoomCompositionDefinitionSchema.parse(reply.composition).moduleId).toBe(
+      'compose',
+    );
+    expect(admission.variableIds).toEqual(['explicit-flag', 'read-flag']);
+    expect(state.variables.map((v) => v.id)).toEqual([
+      'condition-flag',
+      'explicit-flag',
+      'read-flag',
+    ]);
+    expect(admission.compositionDraftCharacterIds).toEqual(['alice']);
+    expect(admission.definitions).toEqual([
+      { collection: 'characters', id: 'alice' },
+      { collection: 'interactables', id: 'key' },
+    ]);
+    expect(state.properties).toEqual([
+      {
+        ownerKind: 'interactable',
+        ownerId: 'key',
+        propertyId: 'heat',
+        result: { kind: 'value', value: 0.75 },
+      },
+    ]);
+  });
+
+  it('admits queries from reachable external RML templates and typed local identities only', () => {
+    const project = fixture();
+    for (const id of ['template-read', 'script-read', 'unused-template-read', 'undeclared-read']) {
+      project.variables[id] = { id, label: id, data: defaultVariableData() };
+    }
+    project.characters.alice!.localProperties = [
+      { id: 'trust', label: 'Trust', type: 'number', nullable: false, value: 7 },
+      { id: 'secret', label: 'Secret', type: 'number', nullable: false, value: 11 },
+    ];
+    const asset = (id: string) => ({
+      id,
+      label: id,
+      data: {
+        kind: 'text' as const,
+        source: { type: 'project-file' as const, path: `assets/ui/${id}.rml` },
+        aliases: [],
+        imageMetadata: null,
+        attachments: [],
+      },
+    });
+    for (const id of ['document', 'shell', 'nested', 'unused']) project.assets[id] = asset(id);
+    const ref = (id: string) => ({ $ref: { collection: 'assets' as const, id } });
+    const overlay = defaultLayoutData('Overlay', 'document');
+    overlay.target = 'room-overlay';
+    overlay.rml = { sourceMode: 'asset', sourceText: '', sourceAsset: ref('document') };
+    overlay.dependencies.templates = [ref('shell'), ref('nested'), ref('unused')];
+    overlay.dependencies.scripts = ['scripts/overlay.lua'];
+    project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
+        layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
+        condition: { kind: 'always' },
+        order: 3,
+      },
+    });
+    const sources = {
+      'assets/ui/document.rml':
+        '<rml><head><link type="text/template" href="project:/assets/ui/shell.rml"/></head><body template="shell" /></rml>',
+      'assets/ui/shell.rml':
+        '<template name="shell"><head><link type="text/template" href="nested.rml"/></head><body/></template>',
+      'assets/ui/nested.rml':
+        '<template name="nested"><head><script src="project:/scripts/overlay.lua"/></head><body><button onclick="Game.prop(\'template-read\')" /></body></template>',
+      'assets/ui/unused.rml':
+        '<template name="unused"><body><button onclick="Game.prop(\'unused-template-read\')" /></body></template>',
+      'scripts/overlay.lua':
+        'local actor = assert(noveltea.project.character("alice")); local trust = actor:prop("trust"); local v = Game.prop("script-read"); local other = noveltea.project.character("alice"); other = nil; other:prop("secret"); local note = "undeclared-read"',
+    };
+    const witness = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+      input: JSON.stringify({
+        project: authoringProjectSchema.parse(project),
+        roomId: 'bedroom',
+        locale: 'en',
+        execution: true,
+        sources,
+      }),
+      encoding: 'utf8',
+    });
+    expect(witness.status, witness.stderr).toBe(0);
+    const reply = JSON.parse(witness.stdout);
+    expect(reply.executableRmlLayouts).toEqual(['overlay']);
+    const admission = focusedLuaAdmissionSchema.parse(reply.luaAdmission);
+    expect(admission.variableIds).toEqual(['script-read', 'template-read']);
+    expect(admission.properties).toEqual([
+      { ownerKind: 'character', ownerId: 'alice', propertyId: 'trust' },
+    ]);
+    expect(focusedRoomQueryStateSchema.parse(reply.queryState).properties).toEqual([
+      {
+        ownerKind: 'character',
+        ownerId: 'alice',
+        propertyId: 'trust',
+        result: { kind: 'value', value: 7 },
+      },
+    ]);
+  });
+
+  it.each(['spatial-reference-a', 'spatial-reference-b'])(
+    'prepares a complete native interactive Room document for %s',
+    (fixtureName) => {
+      const result = spawnSync(
+        path.resolve(nativeRoomWitness!),
+        [
+          '--room-document-witness',
+          path.resolve('../tests/projects', fixtureName),
+          'hall',
+          PSEUDO_PREVIEW_LOCALE,
+        ],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const reply = JSON.parse(result.stdout);
+      const room = roomPreviewDocumentSchema.parse(reply.data);
+      expect(reply.kind).toBe('room-preview');
+      expect(room.room.displayName).toBe(pseudoLocalizeText('Room hall').text);
+      expect(room.spatial?.mounts.length).toBeGreaterThan(0);
+      expect(room.layouts[0]?.source.kind).toBe('builtin-game-hud');
+      expect(reply.data).not.toHaveProperty('staticProject');
+    },
+    60_000,
+  );
+  it.each(['en', 'fr-CA', PSEUDO_PREVIEW_LOCALE])(
+    'matches native Room semantic projection and full host document in %s',
+    async (locale) => {
+      const project = fixture();
+      project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
+      project.localization.locales['fr-CA'] = {
+        supported: true,
+        parentLocale: 'fr',
+        fontStack: null,
+      };
+      project.localization.translations.fr = {
+        '018f4f8c-9b5d-7ae2-9b36-4c8af613f040': testTranslation('Une chambre calme.'),
+      };
+      project.editor.previewLocale = locale;
+      const prepared = await build(project);
+      const native = nativeRoomProjection(project);
+      expect(native.room).toEqual(prepared.data.room);
+      expect(native.world).toEqual(prepared.data.world);
+      expect(native.ui).toEqual(prepared.data.ui);
+    },
+  );
+
+  it('resolves the effective Archetype and keeps condition Variables distinct from Lua admission', async () => {
+    const project = fixture();
+    const inherited = structuredClone(project.rooms.bedroom!.data);
+    inherited.displayName = 'Inherited Bedroom';
+    slotNode(inherited).bounds = { x: 768, y: 324, width: 384, height: 270 };
+    project.archetypes['room-base'] = {
+      id: 'room-base',
+      label: 'Room Base',
+      data: {
+        ...defaultArchetypeData('room'),
+        overrides: {
+          '/data/displayName': inherited.displayName,
+          '/data/stages': inherited.stages,
+        },
+      },
+    };
+    project.rooms.bedroom!.archetype = { $ref: { collection: 'archetypes', id: 'room-base' } };
+    project.rooms.bedroom!.archetypeOverrides = {};
+    project.rooms.bedroom!.data.displayName = 'Stale local Bedroom';
+    const prepared = await build(project);
+    const native = nativeRoomProjection(project);
+    expect(native.room).toEqual(prepared.data.room);
+    expect(native.world).toEqual(prepared.data.world);
+    expect(native.ui).toEqual(prepared.data.ui);
+    expect(native.conditionVariableIds).toEqual([]);
+  });
+
+  it('projects additive Interactable Input Region geometry, including decorative regions', () => {
+    const project = fixture();
+    project.assets['key-image'] = {
+      id: 'key-image',
+      label: 'Key image',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/key.png' },
+        aliases: [],
+        imageMetadata: { width: 64, height: 32, hasAlpha: true, orientation: 1 },
+        sampling: 'nearest',
+      },
+    };
+    const key = defaultInteractableData('Key');
+    key.presentation.visual = {
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'key-image' } },
+    };
+    key.presentation.inputRegions = [];
+    const bounds = { x: 0, y: 0, width: 1, height: 1 };
+    const polygon = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 0, y: 1 },
+    ];
+    key.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('Key'),
+        id: 'decorative',
+        target: { kind: 'none' },
+        highlight: { kind: 'none' },
+        shape: { kind: 'rect', bounds },
+        polygon,
+        alphaMask: { $ref: { collection: 'assets', id: 'key-image' } },
+        maskMode: 'indexed',
+        maskIndex: 4,
+        hitTolerance: 6,
+      },
+    ];
+    project.interactables.key!.data = key;
+    const native = nativeRoomProjection(project);
+    expect(native.world.inputRegions).toEqual([
+      expect.objectContaining({
+        ownerKind: 'interactable',
+        ownerId: 'key',
+        occurrenceId: 'key',
+        hotspotId: 'decorative',
+        target: { kind: 'none' },
+        inputRegion: {
+          shape: { kind: 'rect', bounds, motionTracks: [] },
+          polygon,
+          alphaMask: 'key-image',
+          maskMode: 'indexed',
+          maskIndex: 4,
+          hitTolerance: 6,
+        },
+      }),
+    ]);
+  });
+
+  it('projects Room mounts from the prepared Layout catalog without leaking standalone sample state', async () => {
+    const project = fixture();
+    const overlay = defaultLayoutData('Overlay', 'document');
+    overlay.target = 'room-overlay';
+    overlay.rml.sourceText =
+      '<rml><head></head><body><nt-tr>Open <em>door</em>.</nt-tr></body></rml>';
+    overlay.lua.sourceText = 'return {}';
+    overlay.script.enabled = true;
+    project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
+        layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
+        condition: { kind: 'always' },
+        order: 3,
+      },
+    });
+    project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
+    const prepared = await build(project);
+    const layout = prepareDetachedFocusedFixture(project, 'layout', 'overlay');
+    const native = nativeRoomProjection(project, [layout.data]);
+    expect(native.layouts).toEqual(prepared.data.layouts);
+    expect(native.layouts?.[1]).not.toHaveProperty('sampleState');
+  });
+
+  it.each([
+    ['world-composition', 1, 3, 3],
+    ['hotspots-and-cursors', 0, 2, 7],
+  ] as const)(
+    'projects the real Feature Lab %s Room from native source admission',
+    (roomId, cast, occurrences, hotspots) => {
+      const result = spawnSync(
+        path.resolve(nativeRoomWitness!),
+        ['--room-semantics-witness', path.resolve('../tests/projects/feature-lab'), roomId, 'en'],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const reply = JSON.parse(result.stdout);
+      const world = focusedRoomWorldDefinitionSchema.parse(reply.world);
+      expect(world.cast).toHaveLength(cast);
+      expect(world.interactables).toHaveLength(occurrences);
+      expect(world.inputRegions).toHaveLength(hotspots);
+      expect(reply.animationIds).toEqual(
+        roomId === 'hotspots-and-cursors' ? ['alpha-occupancy-loop', 'custom-board-loop'] : [],
+      );
+      expect(reply.layoutMounts[0].instanceId).toBe('game-hud');
+      expect(focusedRoomIdentityAndVisitSchema.parse(reply.room).roomId).toBe(roomId);
+      expect(focusedRoomUiDefinitionSchema.safeParse(reply.ui).success).toBe(true);
+    },
+    60_000,
+  );
+});
+
+it.skipIf(!nativeRoomWitness)(
+  'builds explicit Room stacks without losing mount slots or Room metadata',
+  async () => {
+    const project = fixture();
+    const room = defaultRoomData('Bedroom');
+    project.assets.shared = {
+      id: 'shared',
+      label: 'Shared image',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/shared.png' },
+        aliases: [],
+        imageMetadata: { width: 64, height: 64, hasAlpha: true, orientation: 1 },
+      },
+    };
+    room.stages = [
+      { slotId: 'back', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
+      { slotId: 'middle', stage: { $ref: { collection: 'stages', id: 'world' } } },
+      { slotId: 'front', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
+    ];
+    project.stages.canvas = {
+      id: 'canvas',
+      label: 'Canvas',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+          {
+            id: 'sprite',
+            bounds: { x: 0, y: 0, width: 64, height: 64 },
+            visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'shared' } } },
+            inputRegion: { shape: 'bounds', sampleVisualAlpha: true },
+          },
+        ],
+      },
+    };
+    project.stages.world = {
+      id: 'world',
+      label: 'World',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'camera', camera: { projection: 'perspective-3d' } }],
+      },
+    };
+    project.rooms.bedroom = { ...project.rooms.bedroom!, data: room };
+    const buildDocument = () => build(project);
+    const stacked = await buildDocument();
+    expect(stacked.kind).toBe('room-preview');
+    expect(stacked.resources.filter((entry) => entry.resourceId === 'asset:shared')).toEqual([
+      expect.objectContaining({
+        retainAlphaCoverage: true,
+      }),
+    ]);
+    expect(stacked.data).toMatchObject({
+      room: { roomId: 'bedroom', displayName: 'Bedroom' },
+      spatial: {
+        stages: [{ id: 'canvas' }, { id: 'world' }],
+        mounts: [
+          { slotId: 'back', stageId: 'canvas' },
+          { slotId: 'middle', stageId: 'world' },
+          { slotId: 'front', stageId: 'canvas' },
+        ],
+      },
+    });
+    room.stages = [];
+    project.stages = {};
+    expect((await buildDocument()).data.spatial).toMatchObject({ stages: [], mounts: [] });
+    delete (room as Partial<typeof room>).stages;
+    await expect(buildDocument()).rejects.toThrow();
+  },
+);
 
 function fixtureWithRoomMaterial() {
   const project = fixture();
@@ -101,102 +702,56 @@ function fixtureWithRoomMaterial() {
     label: 'Room Material',
     data: defaultMaterialData('Room Material', 'engine-2d'),
   };
-  project.rooms.bedroom!.data.background.materialApplication = emptyMaterialApplication('room');
+  addBackground(project.rooms.bedroom!.data, {
+    materialApplication: emptyMaterialApplication('room'),
+  });
   return project;
 }
 
-describe('graph-driven Room builder', () => {
-  it('keeps an unrelated Room preview and its image resources when another Room has invalid text', async () => {
-    const project = fixture();
-    const invalidRoom = defaultRoomData('Invalid room');
-    invalidRoom.description = {
-      markup: 'active-text',
-      source: { kind: 'localized', key: '' },
-    };
-    project.rooms.invalid = { id: 'invalid', label: 'Invalid room', data: invalidRoom };
-    project.assets.backdrop = {
-      id: 'backdrop',
-      label: 'Bedroom background',
-      data: {
-        kind: 'image',
-        source: { type: 'project-file', path: 'assets/images/bedroom.png' },
-        aliases: [],
-        imageMetadata: { width: 800, height: 450, hasAlpha: false, orientation: 1 },
-      },
-    };
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'backdrop' },
-    };
-    const snapshot = nativeViewRecordGraphSnapshotFixture(project);
-    const partial = projectNativeGraphForRenderer(
-      { ...snapshot.nativeGraph, complete: false, incompleteOwners: ['rooms/invalid'] },
-      'project-instance',
-      1,
-      { readOnlyScopedPreview: true },
-    );
-    const result = await build(project, partial);
-    expect(result.data.room.roomId).toBe('bedroom');
-    expect(result.resources).toEqual(
-      expect.arrayContaining([expect.objectContaining({ resourceId: 'asset:backdrop' })]),
-    );
-    expect(result.diagnostics.filter((issue) => issue.severity === 'error')).toEqual([]);
-  });
+describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
+  function physicalRoomWitness(change: (root: string) => void) {
+    const scratch = mkdtempSync(path.join(tmpdir(), 'nt-room-admission-witness-'));
+    try {
+      const root = path.join(scratch, 'project');
+      cpSync(path.resolve('../tests/projects/spatial-reference-a'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      change(root);
+      return spawnSync(
+        path.resolve(nativeRoomWitness!),
+        ['--room-document-witness', root, 'hall', 'en'],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
 
-  it('rejects an invalid Record inside the focused Room dependency closure', async () => {
-    const project = fixture();
-    const snapshot = nativeViewRecordGraphSnapshotFixture(project);
-    const partial = projectNativeGraphForRenderer(
-      { ...snapshot.nativeGraph, complete: false, incompleteOwners: ['rooms/bedroom'] },
-      'project-instance',
-      1,
-      { readOnlyScopedPreview: true },
+  it('keeps a scoped Room and its resources when an unrelated Room has invalid text', () => {
+    const reply = physicalRoomWitness((root) =>
+      writeFileSync(
+        path.join(root, 'records/rooms/unrelated-invalid.yaml'),
+        'id: unrelated-invalid\nlabel: Invalid\ndata:\n  displayName: 5\n  description: {markup: invalid}',
+      ),
     );
-    await expect(build(project, partial)).rejects.toThrow(
-      /depends on an invalid Project Record 'rooms\/bedroom'/,
-    );
+    expect(reply.status, reply.stderr).toBe(0);
+    const result = JSON.parse(reply.stdout);
+    expect(result.data.room.roomId).toBe('hall');
+    expect(result.resources).toContainEqual(expect.objectContaining({ resourceId: 'asset:red' }));
   });
-
-  it('blocks a focused Room whose Image dependency has an incomplete native owner', async () => {
-    const project = fixture();
-    project.assets.backdrop = {
-      id: 'backdrop',
-      label: 'Bedroom background',
-      data: {
-        kind: 'image',
-        source: { type: 'project-file', path: 'assets/images/bedroom.png' },
-        aliases: [],
-        imageMetadata: { width: 800, height: 450, hasAlpha: false, orientation: 1 },
-      },
-    };
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'backdrop' },
-    };
-    const room = { kind: 'record' as const, collection: 'rooms', id: 'bedroom' };
-    const asset = { kind: 'record' as const, collection: 'assets', id: 'backdrop' };
-    const snapshot = nativeViewRecordGraphSnapshotFixture(project, {
-      edges: [
-        {
-          id: 'room-background-dependency',
-          source: room,
-          target: asset,
-          sourcePath: '/rooms/bedroom/data/background/asset',
-          targetPath: '/assets/backdrop',
-          role: 'room-background',
-          facets: ['preview-visual', 'resource'],
-          targetImpactPaths: [],
-          repair: { kind: 'set-null', path: '/rooms/bedroom/data/background/asset' },
-        },
-      ],
-    });
-    const partial = projectNativeGraphForRenderer(
-      { ...snapshot.nativeGraph, complete: false, incompleteOwners: ['assets/backdrop'] },
-      'project-instance',
-      1,
-      { readOnlyScopedPreview: true },
-    );
-    await expect(build(project, partial)).rejects.toThrow(
-      /depends on an invalid Project Record 'assets\/backdrop'/,
-    );
+  it.each(['records/rooms/hall.yaml', 'records/assets/red.yaml'])(
+    'blocks a focused Room with invalid dependency %s',
+    (file) => {
+      const reply = physicalRoomWitness((root) =>
+        writeFileSync(path.join(root, file), 'data: [invalid'),
+      );
+      expect(reply.status).not.toBe(0);
+    },
+  );
+  it('fails closed when the requested Room root is absent', () => {
+    const reply = physicalRoomWitness((root) => rmSync(path.join(root, 'records/rooms/hall.yaml')));
+    expect(reply.status).not.toBe(0);
   });
 
   it('stages Character Animation layers without an Environment or Interactable reference', async () => {
@@ -234,17 +789,13 @@ describe('graph-driven Room builder', () => {
       motionId: null,
       playback: null,
     };
-    project.rooms.bedroom!.data.cast = [
+    inlineMount(project.rooms.bedroom!.data).inline.cast = [
       {
         id: 'alice',
         character: { $ref: { collection: 'characters', id: 'alice' } },
         condition: { kind: 'always' },
-        placementId: 'door',
-        poseId: null,
-        expressionId: null,
-        idleId: null,
+        node: ['actor-anchor'],
         visible: true,
-        order: 1,
       },
     ];
     const result = await build(project);
@@ -309,31 +860,27 @@ describe('graph-driven Room builder', () => {
       motionId: null,
       playback: null,
     };
-    animatedKey.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: defaultHotspotBehavior('Key'),
-    };
-    project.interactables.key!.data = animatedKey;
-    project.rooms.bedroom!.data.environments = [
+    animatedKey.presentation.inputRegions = [
       {
-        id: 'rain',
-        condition: { kind: 'always' },
-        visual: {
-          kind: 'animation',
-          animation: { $ref: { collection: 'animations', id: 'rain' } },
-          motionId: null,
-          playback: null,
-        },
-        materialApplication: emptyMaterialApplication('rain'),
-        bounds: { x: 0, y: 0, width: 1, height: 1 },
-        plane: 'world-overlay',
-        order: 2,
-        clock: 'gameplay',
-        scrollPerSecond: { x: 0, y: 0 },
-        opacity: 1,
-        visible: true,
+        ...defaultHotspotBehavior('Key'),
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
     ];
+    project.interactables.key!.data = animatedKey;
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'rain',
+      visual: {
+        kind: 'animation',
+        animation: { $ref: { collection: 'animations', id: 'rain' } },
+        motionId: null,
+        playback: null,
+      },
+      materialApplication: emptyMaterialApplication('rain'),
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      plane: 'world-overlay',
+      painterOrder: 2,
+    });
 
     const result = await build(project);
 
@@ -361,22 +908,25 @@ describe('graph-driven Room builder', () => {
       motionId: null,
       playback: null,
     });
-    expect(result.data.world.hotspots).toContainEqual(
+    expect(result.data.world.inputRegions).toContainEqual(
       expect.objectContaining({
         ownerKind: 'interactable',
         occurrenceId: 'key',
-        shape: { kind: 'alpha' },
+        inputRegion: expect.objectContaining({ sampleVisualAlpha: true }),
         sourceAssetId: null,
         sourceWidth: 64,
         sourceHeight: 32,
       }),
     );
-    expect(result.data.world.environments[0]?.visual).toEqual({
-      kind: 'animation',
-      animationId: 'rain',
-      motionId: null,
-      playback: null,
-    });
+    expect(result.data.spatial.stages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          nodes: expect.arrayContaining([
+            expect.objectContaining({ visual: expect.objectContaining({ kind: 'animation' }) }),
+          ]),
+        }),
+      ]),
+    );
     expect(result.resources).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -393,141 +943,10 @@ describe('graph-driven Room builder', () => {
     );
   });
 
-  it('canonically prepares video motions into bounded focused-preview raster resources', async () => {
-    const project = fixture();
-    project.assets.clip = {
-      id: 'clip',
-      label: 'Clip',
-      data: {
-        kind: 'video',
-        source: { type: 'project-file', path: 'assets/video/clip.mov' },
-        aliases: [],
-        imageMetadata: null,
-      },
-    };
-    project.animations.clip = {
-      id: 'clip',
-      label: 'Clip',
-      data: {
-        kind: 'animation',
-        canvas: { width: 320, height: 180 },
-        defaultMotionId: 'idle',
-        motions: [
-          {
-            id: 'idle',
-            kind: 'video',
-            video: { $ref: { collection: 'assets', id: 'clip' } },
-            sourceRange: { startMs: 250, endMs: 1250 },
-            markers: [],
-          },
-        ],
-      },
-    };
-    project.materials.clip = {
-      id: 'clip',
-      label: 'Clip Material',
-      data: defaultMaterialData('Clip Material', 'engine-2d'),
-    };
-    project.rooms.bedroom!.data.environments = [
-      {
-        id: 'clip',
-        condition: { kind: 'always' },
-        visual: {
-          kind: 'animation',
-          animation: { $ref: { collection: 'animations', id: 'clip' } },
-          motionId: null,
-          playback: null,
-        },
-        materialApplication: emptyMaterialApplication('clip'),
-        bounds: { x: 0, y: 0, width: 1, height: 1 },
-        plane: 'world-overlay',
-        order: 2,
-        clock: 'gameplay',
-        scrollPerSecond: { x: 0, y: 0 },
-        opacity: 1,
-        visible: true,
-      },
-    ];
-    vi.mocked(window.noveltea.prepareOpaqueVideo).mockResolvedValueOnce({
-      contentHash: 'a'.repeat(64),
-      hadAudio: true,
-      reducedColorPrecision: false,
-      browserVideo: {
-        sourcePath: '/project/.noveltea/build/prepared-media/a/opaque.webm',
-        projectRelativePath: '.noveltea/build/prepared-media/a/opaque.webm',
-        contentHash: 'd'.repeat(64),
-        byteSize: 13,
-        width: 320,
-        height: 180,
-      },
-      alphaWebp: {
-        sourcePath: '/project/.noveltea/build/prepared-media/a/alpha.webp',
-        projectRelativePath: '.noveltea/build/prepared-media/a/alpha.webp',
-        contentHash: 'e'.repeat(64),
-        byteSize: 11,
-        width: 320,
-        height: 180,
-      },
-      frameDurationsMs: [500, 500],
-    });
+  // The real Feature Lab video preparation above replaces the retired
+  // mocked prepareOpaqueVideo renderer adapter witness.
 
-    const result = await build(project);
-
-    expect(window.noveltea.prepareOpaqueVideo).toHaveBeenCalledWith(
-      '11111111-1111-4111-8111-111111111111',
-      expect.objectContaining({
-        animationId: 'clip',
-        motionId: 'idle',
-        assetId: 'clip',
-        sourcePath: 'assets/video/clip.mov',
-        sourceRange: { startMs: 250, endMs: 1250 },
-      }),
-    );
-    expect(result.data.world.animations).toEqual([
-      {
-        id: 'clip',
-        canvas: { width: 320, height: 180 },
-        defaultMotionId: 'idle',
-        motions: [
-          {
-            id: 'idle',
-            kind: 'sprite-sequence',
-            markers: [],
-            frames: [
-              { assetId: 'prepared-video-aaaaaaaaaaaaaaaa-stream', durationMs: 500 },
-              { assetId: 'prepared-video-aaaaaaaaaaaaaaaa-stream', durationMs: 500 },
-            ],
-          },
-        ],
-      },
-    ]);
-    expect(result.resources).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          sourceKind: 'prepared-media',
-          assetId: 'prepared-video-aaaaaaaaaaaaaaaa-stream',
-          kind: 'video',
-          width: 320,
-          height: 180,
-          fetchProjectRelativePath: '.noveltea/build/prepared-media/a/opaque.webm',
-        }),
-        expect.objectContaining({
-          sourceKind: 'prepared-media',
-          assetId: 'prepared-video-aaaaaaaaaaaaaaaa-alpha',
-          kind: 'video-alpha',
-          width: 320,
-          height: 180,
-          contentHash: `sha256:${'e'.repeat(64)}`,
-          fetchProjectRelativePath: '.noveltea/build/prepared-media/a/alpha.webp',
-        }),
-      ]),
-    );
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({ code: 'focused-room.video-audio-ignored', severity: 'warning' }),
-    );
-  });
-
-  it('uses the bounded Asset protocol for Room original-image resources', async () => {
+  it('pins the original-image resource bytes in the native manifest', async () => {
     const project = fixture();
     project.assets.background = {
       id: 'background',
@@ -540,18 +959,17 @@ describe('graph-driven Room builder', () => {
         imageMetadata: { width: 1920, height: 1080, hasAlpha: false, orientation: 1 },
       },
     };
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'background' },
-    };
+    addBackground(project.rooms.bedroom!.data, {
+      visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'background' } } },
+    });
 
     const result = await build(project);
     const resource = result.resources.find((entry) => entry.resourceId === 'asset:background');
     expect(resource).toMatchObject({
       assetId: 'background',
-      fetchUrl: 'noveltea-asset://source/session/logo',
       logicalPath: 'project:/assets/images/background.png',
-      contentHash: `sha256:${'0'.repeat(64)}`,
-      byteSize: 1,
+      contentHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      byteSize: expect.any(Number),
     });
     expect(resource).not.toHaveProperty('fetchProjectRelativePath');
   });
@@ -560,13 +978,16 @@ describe('graph-driven Room builder', () => {
     const project = fixture();
     const inheritedRoom = structuredClone(project.rooms.bedroom!.data);
     inheritedRoom.displayName = 'Inherited Bedroom';
-    inheritedRoom.placements[0]!.bounds = { x: 0.4, y: 0.3, width: 0.2, height: 0.25 };
+    slotNode(inheritedRoom).bounds = { x: 768, y: 324, width: 384, height: 270 };
     project.archetypes['room-base'] = {
       id: 'room-base',
       label: 'Room Base',
       data: {
         ...defaultArchetypeData('room'),
-        overrides: { '/data': inheritedRoom },
+        overrides: {
+          '/data/displayName': inheritedRoom.displayName,
+          '/data/stages': inheritedRoom.stages,
+        },
       },
     };
     project.rooms.bedroom!.archetype = {
@@ -578,10 +999,10 @@ describe('graph-driven Room builder', () => {
     const result = await build(project);
     expect(result.data.room.displayName).toBe('Inherited Bedroom');
     expect(result.data.world.placements[0]?.bounds).toEqual({
-      x: 0.4,
-      y: 0.3,
-      width: 0.2,
-      height: 0.25,
+      x: expect.closeTo(0.4, 6),
+      y: expect.closeTo(0.3, 6),
+      width: expect.closeTo(0.2, 6),
+      height: expect.closeTo(0.25, 6),
     });
   });
 
@@ -605,30 +1026,40 @@ describe('graph-driven Room builder', () => {
       kind: 'image',
       image: { $ref: { collection: 'assets', id: 'masha' } },
     };
-    masha.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: {
+    masha.presentation.inputRegions = [
+      {
         id: 'primary',
         label: 'Masha',
         condition: { kind: 'always' },
         inputOrder: 0,
         highlight: { kind: 'default' },
         target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
-    };
+    ];
     project.interactables.masha = { id: 'masha', label: 'Masha', data: masha };
     project.interactableInstances['masha-4'] = defaultInteractableInstanceData('masha-4', 'masha', {
       kind: 'room',
       room: { $ref: { collection: 'rooms', id: 'bedroom' } },
     });
-    project.rooms.bedroom!.data.interactables[0]!.id = 'z-key';
-    project.rooms.bedroom!.data.interactables.push({
-      id: 'masha-4',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'masha-4' } },
-      condition: { kind: 'always' },
-      placementId: 'door',
-      visible: true,
-      order: 1,
+    inlineMount(project.rooms.bedroom!.data).slotClaims![0]!.occupants![0]!.id = 'z-key';
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'masha-4-slot',
+      bounds: { x: 192, y: 216, width: 576, height: 432 },
+      painterOrder: 1,
+    });
+    inlineMount(project.rooms.bedroom!.data).slotClaims!.push({
+      node: ['masha-4-slot'],
+      placementId: 'masha-4-slot',
+      occupants: [
+        {
+          id: 'masha-4',
+          interactable: { $ref: { registry: 'interactableInstances', id: 'masha-4' } },
+          condition: { kind: 'always' },
+          visible: true,
+        },
+      ],
     });
 
     const result = await build(project);
@@ -781,17 +1212,24 @@ describe('graph-driven Room builder', () => {
         hotspotY: 3,
       },
     ];
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'pointer' },
-    };
-    project.rooms.bedroom!.data.hotspots = [
+    addBackground(project.rooms.bedroom!.data, {
+      visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'pointer' } } },
+    });
+    inlineMount(project.rooms.bedroom!.data).inline.background!.inputRegions = [
       {
         id: 'room-hotspot',
-        label: 'Room hotspot',
-        condition: { kind: 'always' },
+        shape: 'rect',
+        rect: { x: 0, y: 0, width: 480, height: 270 },
         inputOrder: 2,
-        highlight: { kind: 'default' },
-        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 0.25, height: 0.25 } },
+        highlight: { kind: 'none' },
+        cursor: { kind: 'named', id: 'tea' },
+      },
+    ];
+    project.rooms.bedroom!.data.regionBindings = [
+      {
+        slotId: 'default',
+        node: { compositionInstances: [], terminal: ['background'] },
+        regionId: 'room-hotspot',
         target: {
           kind: 'subject',
           subject: {
@@ -808,17 +1246,18 @@ describe('graph-driven Room builder', () => {
       image: { $ref: { collection: 'assets', id: 'pointer' } },
     };
     key.presentation.cursor = { kind: 'system', cursor: 'crosshair' };
-    key.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: {
+    key.presentation.inputRegions = [
+      {
         id: 'key-alpha',
         label: 'Key',
         condition: { kind: 'always' },
         inputOrder: 0,
         highlight: { kind: 'default' },
         target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
-    };
+    ];
 
     const coin = defaultInteractableData('Coin');
     coin.presentation.visual = {
@@ -826,46 +1265,51 @@ describe('graph-driven Room builder', () => {
       image: { $ref: { collection: 'assets', id: 'pointer' } },
     };
     coin.presentation.cursor = { kind: 'system', cursor: 'pointer' };
-    coin.presentation.hotspots = {
-      kind: 'custom',
-      hotspots: [
-        {
-          id: 'coin-face',
-          label: 'Coin face',
-          condition: { kind: 'always' },
-          inputOrder: 1,
-          highlight: { kind: 'none' },
-          cursor: { kind: 'none' },
-          target: { kind: 'owner' },
-          shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-        },
-      ],
-    };
+    coin.presentation.inputRegions = [
+      {
+        id: 'coin-face',
+        label: 'Coin face',
+        condition: { kind: 'always' },
+        inputOrder: 1,
+        highlight: { kind: 'none' },
+        cursor: { kind: 'none' },
+        target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+      },
+    ];
     project.interactables.coin = { id: 'coin', label: 'Coin', data: coin };
     project.interactableInstances.coin = defaultInteractableInstanceData('coin', 'coin', {
       kind: 'room',
       room: { $ref: { collection: 'rooms', id: 'bedroom' } },
     });
-    project.rooms.bedroom!.data.interactables.push({
-      id: 'coin',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'coin' } },
-      condition: { kind: 'always' },
-      placementId: 'door',
-      visible: true,
-      order: 1,
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'coin-slot',
+      bounds: { x: 192, y: 216, width: 576, height: 432 },
+      painterOrder: 1,
+    });
+    inlineMount(project.rooms.bedroom!.data).slotClaims!.push({
+      node: ['coin-slot'],
+      placementId: 'coin-slot',
+      occupants: [
+        {
+          id: 'coin',
+          interactable: { $ref: { registry: 'interactableInstances', id: 'coin' } },
+          condition: { kind: 'always' },
+          visible: true,
+        },
+      ],
     });
 
     const result = await build(project);
 
     expect(result.data.cursors.hotspotCursor).toBe('tea');
-    expect(result.data.world.hotspots).toEqual(
+    expect(result.data.world.inputRegions).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ ownerKind: 'room', hotspotId: 'room-hotspot', cursor: 'tea' }),
         expect.objectContaining({
           ownerKind: 'interactable',
           ownerId: 'key',
           hotspotId: 'key-alpha',
-          shape: { kind: 'alpha' },
+          inputRegion: expect.objectContaining({ sampleVisualAlpha: true }),
           cursor: 'crosshair',
         }),
         expect.objectContaining({
@@ -941,15 +1385,16 @@ describe('graph-driven Room builder', () => {
     overlay.rml.sourceText =
       '<rml><head></head><body><nt-tr>Open <em>door</em>.</nt-tr></body></rml>';
     project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
-    project.rooms.bedroom!.data.overlays = [
-      {
-        id: 'status',
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
         layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
         condition: { kind: 'always' },
-        visible: true,
         order: 3,
       },
-    ];
+    });
     project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
 
     const result = await build(project);
@@ -1001,7 +1446,7 @@ describe('graph-driven Room builder', () => {
       recordLabel: 'Bedroom record',
       displayName: 'Bedroom',
     });
-    expect(result.data.world.persistentCharacters).toEqual([]);
+    expect(result.data.world).not.toHaveProperty('persistentCharacters');
     expect(result.data.world.interactables.map((item) => item.interactableId)).toEqual(['key']);
     expect(result.data.ui.description).toEqual({
       markup: 'plain',
@@ -1010,7 +1455,12 @@ describe('graph-driven Room builder', () => {
     expect(result.data.world.placements).toEqual([
       {
         id: 'door',
-        bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+        bounds: {
+          x: expect.closeTo(0.1, 6),
+          y: expect.closeTo(0.2, 6),
+          width: expect.closeTo(0.3, 6),
+          height: expect.closeTo(0.4, 6),
+        },
         layoutOrder: null,
         label: { markup: 'plain', source: { kind: 'resolved', text: 'Door' } },
         layoutId: null,
@@ -1036,15 +1486,16 @@ describe('graph-driven Room builder', () => {
     const overlay = defaultLayoutData('Overlay', 'document');
     overlay.target = 'room-overlay';
     project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
-    project.rooms.bedroom!.data.overlays = [
-      {
-        id: 'status',
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
         layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
         condition: { kind: 'always' },
-        visible: true,
         order: 3,
       },
-    ];
+    });
 
     const result = await build(project);
     const mounted = result.data.layouts.find((layout) => layout.layoutId === 'overlay');
@@ -1070,11 +1521,10 @@ describe('graph-driven Room builder', () => {
     const layout = defaultLayoutData('Placement Layout', 'document');
     layout.target = 'room-overlay';
     project.layouts.placement = { id: 'placement', label: 'Placement Layout', data: layout };
-    const placement = project.rooms.bedroom!.data.placements[0]!;
-    placement.presentation = {
-      label: placement.presentation.label,
+    slotNode(project.rooms.bedroom!.data).canvasLayout = {
+      mode: 'bounds',
       layout: { $ref: { collection: 'layouts', id: 'placement' } },
-      layoutOrder: 2048,
+      order: 2048,
     };
 
     const result = await build(project);
@@ -1106,7 +1556,7 @@ describe('graph-driven Room builder', () => {
     hall.description = { markup: 'plain', source: { kind: 'inline', text: 'Target-only text' } };
     project.rooms.hall = { id: 'hall', label: 'Hall', data: hall };
     const bedroom = defaultRoomData('Bedroom');
-    bedroom.placements = structuredClone(project.rooms.bedroom!.data.placements);
+    bedroom.stages = structuredClone(project.rooms.bedroom!.data.stages);
     bedroom.exits = [
       {
         id: 'hall-exit',
@@ -1121,29 +1571,6 @@ describe('graph-driven Room builder', () => {
     const result = await build(project);
     expect(result.data.ui.exits[0]).toMatchObject({ targetRoomId: 'hall', label: 'Hall' });
     expect(JSON.stringify(result.data)).not.toContain('Target-only text');
-  });
-
-  it('fails closed when the current graph omits the requested Room root', async () => {
-    const project = fixture();
-    const graph = nativeViewRecordGraphFixture(project);
-    const nodesByKey = new Map(graph.nodesByKey);
-    nodesByKey.delete(serializeAuthoringDependencyNodeKey(recordNodeKey('rooms', 'bedroom')));
-    await expect(
-      buildFocusedRoomPreview({
-        project,
-        projectSessionId: '11111111-1111-4111-8111-111111111111',
-        roomId: 'bedroom',
-        inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-        graph: {
-          projectInstanceId: 'project-instance',
-          projectRevision: 1,
-          graphRevision: 1,
-          graph: { ...graph, nodesByKey },
-        },
-        sourceAnalysis: [],
-        activeShaderVariant: 'glsl-330',
-      }),
-    ).rejects.toThrow(/absent from the current dependency graph snapshot/);
   });
 
   it('projects preset-backed Materials without project Shader-record resources', async () => {

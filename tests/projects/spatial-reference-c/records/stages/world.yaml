@@ -1,0 +1,36 @@
+id: world
+label: World backdrop
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {
+          position: [
+            0,
+            0,
+            6
+          ]
+        }
+      camera: {
+          projection: perspective-3d,
+          fovDeg: 50,
+          near: 0.1,
+          far: 100
+        }
+    - id: backdrop
+      transform: {
+          position: [
+            0,
+            -1,
+            0
+          ]
+        }
+      mesh: {
+          primitive: plane,
+          size: [
+            2,
+            1,
+            1
+          ],
+          texture: red
+        }

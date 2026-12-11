@@ -1,5 +1,8 @@
 #include "internal.hpp"
+#include "noveltea/core/rich_text.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
+#include <set>
 #include <unordered_map>
 
 namespace noveltea::core::save_state_codec {
@@ -522,14 +525,40 @@ bool valid_scene_position(const compiled::SceneDefinition& scene,
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, SceneStepReady>)
                 return true;
-            else if constexpr (std::is_same_v<T, SceneInstructionCompletionPosition>)
-                return position.next_step &&
-                       (!item.next_step || has_scene_step(scene, *item.next_step));
-            else if constexpr (std::is_same_v<T, SceneAutosavePendingPosition>)
+            else if constexpr (std::is_same_v<T, SceneInstructionCompletionPosition>) {
+                if (!position.next_step ||
+                    (item.next_step && !has_scene_step(scene, *item.next_step)))
+                    return false;
+                if (item.semantic_wait) {
+                    if (const auto* target =
+                            std::get_if<SceneCompositionSignalWaitTarget>(&*item.semantic_wait)) {
+                        const auto found = std::ranges::find_if(
+                            scene.program.instructions, [&](const auto& instruction) {
+                                const auto* wait =
+                                    std::get_if<compiled::WaitCompositionSignalInstruction>(
+                                        &instruction);
+                                return wait && wait->id == *position.next_step &&
+                                       wait->owner == target->owner &&
+                                       wait->target == target->target &&
+                                       wait->signal == target->signal;
+                            });
+                        return found != scene.program.instructions.end();
+                    }
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, SceneAutosavePendingPosition>)
                 return position.next_step == item.completed_step &&
                        (!item.next_step || has_scene_step(scene, *item.next_step));
             else if constexpr (std::is_same_v<T, SceneChoiceSelectionPosition>)
                 return position.next_step && scene_choice(scene, *position.next_step) != nullptr;
+            else if constexpr (std::is_same_v<T, SceneActivityPreEntryPosition>)
+                return position.next_step &&
+                       std::ranges::any_of(
+                           scene.program.instructions, [&](const auto& instruction) {
+                               const auto* activity =
+                                   std::get_if<compiled::RunStageActivityInstruction>(&instruction);
+                               return activity && activity->id == *position.next_step;
+                           });
             else {
                 const auto* choice =
                     position.next_step ? scene_choice(scene, *position.next_step) : nullptr;
@@ -627,7 +656,9 @@ bool valid_dialogue_position(const compiled::DialogueDefinition& dialogue,
           std::visit([&position](const auto& item) { return item.from_block_id != position.block; },
                      *edge))) ||
         !std::isfinite(position.reveal_progress) || position.reveal_progress < 0.0 ||
-        position.reveal_progress > 1.0)
+        position.reveal_progress > 1.0 ||
+        (position.stage != DialogueFramePosition::Stage::ApplySegmentEffects &&
+         position.reveal_page != 0))
         return false;
     switch (position.stage) {
     case DialogueFramePosition::Stage::EnterBlock:
@@ -722,9 +753,55 @@ bool valid_dialogue_presentation_state(const CompiledProject& project, const Sav
                                        const compiled::DialogueDefinition& dialogue,
                                        const SavedDialogueFrame& frame) noexcept
 {
-    if (frame.stage_slots.size() != dialogue.stage_slots.size() ||
+    if (frame.window.next_sequence == 0 || frame.window.previous_line ||
+        frame.window.entries.size() > dialogue.max_window_entries ||
+        frame.stage_slots.size() != dialogue.stage_slots.size() ||
         frame.media_slots.size() != dialogue.media_slots.size())
         return false;
+
+    std::uint64_t last_sequence = 0;
+    for (const auto& entry : frame.window.entries) {
+        if (entry.sequence <= last_sequence || entry.sequence >= frame.window.next_sequence ||
+            entry.record_id != frame.dialogue || entry.presentation_mode.empty() ||
+            entry.markup > TextMarkup::ActiveText ||
+            (entry.speaker && !resolved_character(project, save, *entry.speaker)))
+            return false;
+        last_sequence = entry.sequence;
+        if (entry.kind == DialogueWindowEntryKind::Line) {
+            const auto id = DialogueSegmentId::create(entry.item_id);
+            const compiled::DialogueLineSegment* line = nullptr;
+            if (id)
+                for (const auto& block : dialogue.program.blocks) {
+                    const auto* segment = dialogue_segment(block, *id.value_if());
+                    if (segment)
+                        line = std::get_if<compiled::DialogueLineSegment>(segment);
+                    if (line)
+                        break;
+                }
+            if (!line || line->seen_tracking != entry.seen_tracking ||
+                line->seen_key != entry.seen_key)
+                return false;
+        } else if (entry.kind == DialogueWindowEntryKind::Choice) {
+            const auto id = DialogueEdgeId::create(entry.item_id);
+            const auto* edge = id ? dialogue_edge(dialogue, *id.value_if()) : nullptr;
+            const auto* choice = edge ? std::get_if<compiled::DialogueChoiceEdge>(edge) : nullptr;
+            if (!dialogue.include_choices_in_window || !choice || entry.speaker ||
+                choice->seen_tracking != entry.seen_tracking || choice->seen_key != entry.seen_key)
+                return false;
+        } else
+            return false;
+        if (project.settings().dialogue_line_meta_shape &&
+            !persistable_value_matches(*project.settings().dialogue_line_meta_shape,
+                                       PersistableValue{entry.meta}))
+            return false;
+        if (entry.localized_message) {
+            const MessageRealizer realizer(project.localization());
+            if (!realizer.realize({entry.localized_message->message_id,
+                                   project.localization().source_locale,
+                                   entry.localized_message->arguments, entry.markup}))
+                return false;
+        }
+    }
 
     std::unordered_set<DialogueStageSlotId> stage_ids;
     for (const auto& state : frame.stage_slots) {
@@ -995,11 +1072,45 @@ bool valid_saved_owner(const CompiledProject& project, const SaveState& save,
                        resolved_room(project, save, value.room).has_value();
             } else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>) {
                 return resolved_room(project, save, value.room).has_value();
+            } else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>) {
+                const auto* spatial = project.spatial();
+                return spatial && save.active_room_visit &&
+                       find_continuous_room_mount(*spatial, save.active_room_visit->room,
+                                                  value.stage);
             } else {
                 return true;
             }
         },
         owner);
+}
+
+bool valid_saved_stage_key(const CompiledProject& project, const SaveState& save,
+                           const SavedStageNodeKey& key)
+{
+    if (!valid_saved_owner(project, save, key.owner))
+        return false;
+    if (const auto* continuous = std::get_if<SavedContinuousStagePresentationOwner>(&key.owner)) {
+        const auto* spatial = project.spatial();
+        return spatial &&
+               valid_continuous_stage_node(
+                   *spatial,
+                   {{ContinuousStagePresentationOwner{continuous->stage}, key.slot}, key.address});
+    }
+    if (const auto* room = std::get_if<SavedCurrentRoomPresentationOwner>(&key.owner)) {
+        const auto* spatial = project.spatial();
+        if (spatial) {
+            const auto configuration = resolved_room(project, save, room->room);
+            const auto* mounts = room_configuration_mounts(
+                *spatial, room->room, configuration ? &*configuration : nullptr);
+            if (mounts) {
+                const auto mount = std::ranges::find(*mounts, key.slot, &RoomStageMount::slot);
+                if (mount != mounts->end() &&
+                    find_configured_continuous_mount(*spatial, mounts, mount->stage))
+                    return false; // Room aliases are not durable continuous ownership.
+            }
+        }
+    }
+    return true;
 }
 
 std::string saved_owner_key(const SavedPresentationOwner& owner)
@@ -1017,6 +1128,8 @@ std::string saved_owner_key(const SavedPresentationOwner& owner)
                 return std::string("current-room:") + value.room.text();
             else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>)
                 return std::string("room:") + value.room.text();
+            else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>)
+                return std::string("continuous-stage:") + value.stage.text();
             else
                 return std::string("session");
         },
@@ -1101,17 +1214,25 @@ std::string saved_material_occurrence_key(const SavedMaterialOccurrence& occurre
                 return std::string{"material"};
             else if constexpr (std::is_same_v<T, SavedInteractableDefinitionMaterialOccurrence>)
                 return std::string{"interactable-definition:"} + value.definition.text();
-            else if constexpr (std::is_same_v<T, SavedBackgroundMaterialOccurrence>)
-                return std::string{"background"};
-            else if constexpr (std::is_same_v<T, SavedActorMaterialOccurrence>)
-                return std::string{"actor:"} + saved_actor_key_text(value.key) + ":" +
-                       value.layer.text();
-            else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
+            else if constexpr (std::is_same_v<T, StageNodeMaterialOccurrence>) {
+                std::string key = "stage-node:" + value.slot.text();
+                const auto append = [&](const StageNodePath& path) {
+                    key.push_back('/');
+                    key += std::to_string(path.size());
+                    for (const auto& node : path) {
+                        key.push_back(':');
+                        key += std::to_string(node.text().size());
+                        key.push_back(':');
+                        key += node.text();
+                    }
+                };
+                for (const auto& path : value.address.composition_instances)
+                    append(path);
+                key += "/terminal";
+                append(value.address.terminal);
+                return key;
+            } else if constexpr (std::is_same_v<T, SavedInteractableMaterialOccurrence>)
                 return std::string{"interactable:"} + value.interactable.text();
-            else if constexpr (std::is_same_v<T, SavedPropMaterialOccurrence>)
-                return std::string{"prop:"} + value.instance.text();
-            else if constexpr (std::is_same_v<T, SavedEnvironmentMaterialOccurrence>)
-                return std::string{"environment:"} + value.instance.text();
             else if constexpr (std::is_same_v<T, SavedLayoutMaterialOccurrence>)
                 return std::string{"layout:"} + saved_mount_key_text(value.key) + ":" +
                        value.material.text();
@@ -1469,7 +1590,8 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                         std::get_if<SavedScenePresentationOwner>(&audio.owner);
                     return scene_owner &&
                            std::ranges::any_of(
-                               save.actors, [&](const SavedActorPresentation& actor) {
+                               stage_features<SavedActorPresentation>(save.stage_features),
+                               [&](const SavedActorPresentation& actor) {
                                    const auto* key = std::get_if<SavedSceneActorKey>(&actor.key);
                                    return key && key->owner == *scene_owner &&
                                           key->slot == source.slot;
@@ -1800,10 +1922,35 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 room_location->room != item.dynamic_room_occurrence->room) {
                 error("save_codec.invalid_interactable_occurrence",
                       "Dynamic Interactable occurrence must belong to the semantic Room Location.");
+            } else if (const auto* drop = std::get_if<StageRootDropPlacement>(
+                           &item.dynamic_room_occurrence->placement)) {
+                const auto* spatial = project.spatial();
+                bool valid_mount = false;
+                if (spatial) {
+                    const auto configuration = resolved_room(project, save, room_location->room);
+                    const auto* mounts = room_configuration_mounts(
+                        *spatial, room_location->room, configuration ? &*configuration : nullptr);
+                    if (mounts)
+                        valid_mount = std::ranges::any_of(*mounts, [&](const auto& mount) {
+                            return normalize_configured_room_mount(
+                                       *spatial, RoomPresentationOwner{room_location->room},
+                                       mount) == drop->mount_key;
+                        });
+                }
+                const auto& p = drop->stage_position;
+                const auto& q = drop->stage_rotation;
+                const double norm =
+                    double{q.x} * q.x + double{q.y} * q.y + double{q.z} * q.z + double{q.w} * q.w;
+                if (!valid_mount || !std::isfinite(p.x) || !std::isfinite(p.y) ||
+                    !std::isfinite(p.z) || !std::isfinite(norm) || std::abs(norm - 1) > 1e-4 ||
+                    !std::isfinite(drop->scale) || drop->scale <= 0 || !std::isfinite(drop->zpos))
+                    error("save_codec.invalid_interactable_occurrence",
+                          "Invalid committed Stage-root Drop placement.");
             } else {
                 auto room = resolved_room(project, save, item.dynamic_room_occurrence->room);
                 if (!room || std::ranges::none_of(room->placements, [&](const auto& placement) {
-                        return placement.id == item.dynamic_room_occurrence->placement;
+                        return placement.id ==
+                               std::get<RoomPlacementId>(item.dynamic_room_occurrence->placement);
                     }))
                     error("save_codec.invalid_interactable_occurrence",
                           "Dynamic Interactable occurrence references a missing Room placement.");
@@ -2268,8 +2415,74 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         for (const auto& frame : detached.flow_stack)
             require_active_provenance(frame);
 
+    for (const auto& [key, value] : save.stage_desired) {
+        if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
+            !valid_stage_transform_override(value) || value == TransformOverride{})
+            error("save_codec.invalid_presentation_record",
+                  "Stage Node override has a stale owner, invalid address, or invalid transform.");
+    }
+
+    for (const auto& [key, feature] : save.stage_features) {
+        if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
+            key != saved_stage_feature_key(feature))
+            error("save_codec.invalid_presentation_record",
+                  "Stage feature has a stale owner or mismatched durable node key.");
+    }
+
+    for (const auto& [key, motion] : save.stage_motion) {
+        if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
+            !valid_stage_node_motion(motion)) {
+            error("save_codec.invalid_presentation_record",
+                  "Stage motion override has a stale owner, invalid address, or invalid binding.");
+            continue;
+        }
+        if (const auto* bound = std::get_if<BoundStageNodeMotion>(&motion);
+            bound && bound->track.kind == MotionTrackRefKind::Record) {
+            const auto* spatial = project.spatial();
+            if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
+                error("save_codec.invalid_presentation_record",
+                      "Stage motion override references a missing standalone Motion Track.");
+        }
+    }
+
+    for (const auto& [key, inputs] : save.stage_composition_inputs) {
+        const auto room = std::visit(
+            [&](const auto& owner) -> std::optional<RoomId> {
+                using T = std::decay_t<decltype(owner)>;
+                if constexpr (std::is_same_v<T, SavedCurrentRoomPresentationOwner> ||
+                              std::is_same_v<T, SavedRoomPresentationOwner>)
+                    return owner.room;
+                else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>)
+                    return save.active_room_visit ? std::optional{save.active_room_visit->room}
+                                                  : std::nullopt;
+                else if constexpr (std::is_same_v<T, SavedScenePresentationOwner>) {
+                    if (const auto* scene = project.find_scene(owner.scene))
+                        if (const auto* staged =
+                                std::get_if<compiled::StagedRoomSceneStage>(&scene->stage))
+                            return staged->room;
+                }
+                return std::nullopt;
+            },
+            key.owner);
+        auto slot = key.slot;
+        if (const auto* continuous =
+                std::get_if<SavedContinuousStagePresentationOwner>(&key.owner)) {
+            const auto* spatial = project.spatial();
+            const auto* mount = spatial && room
+                                    ? find_continuous_room_mount(*spatial, *room, continuous->stage)
+                                    : nullptr;
+            if (mount)
+                slot = mount->slot;
+        }
+        if (inputs.empty() || !valid_saved_stage_key(project, save, key) || !room ||
+            !validate_composition_mount_inputs(project, *room, slot, key.address, inputs))
+            error("save_codec.invalid_presentation_record",
+                  "Composition input overrides have a stale owner, invalid mount, or "
+                  "value outside the declared contract.");
+    }
+
     std::unordered_set<std::string> background_owners;
-    for (const auto& background : save.background_overrides) {
+    for (const auto& background : stage_features<SavedBackgroundOverride>(save.stage_features)) {
         if (!background_owners.insert(saved_owner_key(background.owner)).second)
             error("save_codec.duplicate_presentation_record",
                   "Background override owner appears more than once.");
@@ -2280,7 +2493,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> camera_owners;
-    for (const auto& camera : save.camera_views) {
+    for (const auto& camera : stage_features<SavedCameraView>(save.stage_features)) {
         if (!camera_owners.insert(saved_owner_key(camera.owner)).second)
             error("save_codec.duplicate_presentation_record",
                   "Camera View owner appears more than once.");
@@ -2293,7 +2506,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> actor_keys;
-    for (const auto& actor : save.actors) {
+    for (const auto& actor : stage_features<SavedActorPresentation>(save.stage_features)) {
         if (!actor_keys.insert(saved_actor_key_text(actor.key) + "|" + saved_owner_key(actor.owner))
                  .second)
             error("save_codec.duplicate_presentation_record",
@@ -2304,7 +2517,7 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> prop_ids;
-    for (const auto& prop : save.presentation_props) {
+    for (const auto& prop : stage_features<SavedPresentationProp>(save.stage_features)) {
         if (!prop_ids.insert(prop.instance.text() + "|" + saved_owner_key(prop.owner)).second)
             error("save_codec.duplicate_presentation_record",
                   "Presentation prop identity appears more than once.");
@@ -2314,7 +2527,8 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     }
 
     std::unordered_set<std::string> environment_ids;
-    for (const auto& environment : save.presentation_environments) {
+    for (const auto& environment :
+         stage_features<SavedPresentationEnvironment>(save.stage_features)) {
         if (!environment_ids
                  .insert(environment.instance.text() + "|" + saved_owner_key(environment.owner))
                  .second)
@@ -2409,6 +2623,21 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         error("save_codec.invalid_presentation_record",
               "Postprocess Effect stack exceeds the bounded per-scope limit.");
 
+    std::set<std::pair<SavedPresentationOwner, StageMountSlotId>> mounted_stage_keys;
+    for (const auto& mount : save.desired_mounted_stages) {
+        if (!mounted_stage_keys.emplace(mount.owner, mount.slot).second)
+            error("save_codec.duplicate_presentation_record",
+                  "Mounted Stage identity appears more than once.");
+        const auto* spatial = project.spatial();
+        if (!valid_saved_owner(project, save, mount.owner) ||
+            std::holds_alternative<SavedDialoguePresentationOwner>(mount.owner) ||
+            std::holds_alternative<SavedContinuousStagePresentationOwner>(mount.owner) ||
+            !spatial || !valid_dynamic_stage_target(*spatial, mount.stage) ||
+            mount.during_modal_activity > StageDuringModalActivity::Visible ||
+            (mount.bounds && !valid_stage_mount_bounds(*mount.bounds)))
+            error("save_codec.invalid_presentation_record",
+                  "Mounted Stage has an invalid owner, target, or bounds.");
+    }
     std::unordered_set<std::string> layout_keys;
     for (const auto& layout : save.mounted_layouts) {
         if (!layout_keys
@@ -2449,9 +2678,45 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "Desired audio has an invalid owner, bus, Asset, volume, or fade policy.");
     }
 
+    std::set<std::tuple<SavedPresentationOwner, SavedAudioFilterTarget, AudioFilterKind>>
+        audio_filter_keys;
+    const auto valid_filter_owner = [&](const SavedPresentationOwner& owner) {
+        return !std::holds_alternative<SavedContinuousStagePresentationOwner>(owner) &&
+               valid_saved_owner(project, save, owner);
+    };
+    for (const auto& filter : save.desired_audio_filters) {
+        if (!audio_filter_keys.emplace(filter.owner, filter.target, filter.kind).second)
+            error("save_codec.duplicate_presentation_record",
+                  "Desired Audio Filter identity appears more than once.");
+        const bool valid_target = std::visit(
+            [&](const auto& target) {
+                using T = std::decay_t<decltype(target)>;
+                if constexpr (std::is_same_v<T, AudioFilterBusTarget>)
+                    return filterable_audio_purpose(target.purpose);
+                else
+                    return valid_filter_owner(target.instance_owner);
+            },
+            filter.target);
+        if (!valid_filter_owner(filter.owner) || !valid_target ||
+            !valid_audio_filter_parameters(filter.kind, filter.params))
+            error("save_codec.invalid_presentation_record",
+                  "Desired Audio Filter has an invalid owner, target, kind, or parameters.");
+    }
+
     if (!valid_presented_text(project, save, save.presented_text))
         error("save_codec.invalid_presentation_record",
               "Presented text has a stale speaker or invalid markup mode.");
+    if (save.presented_text && !save.flow_stack.empty()) {
+        if (const auto* dialogue = std::get_if<SavedDialogueFrame>(&save.flow_stack.back());
+            dialogue && dialogue->position.reveal_page != 0) {
+            const auto pages = save.presented_text->markup == TextMarkup::Plain
+                                   ? std::size_t{0}
+                                   : parse_rich_text(save.presented_text->text).page_breaks.size();
+            if (dialogue->position.reveal_page > pages)
+                error("save_codec.invalid_dialogue_reveal_page",
+                      "Dialogue reveal page is outside the saved presented text.");
+        }
+    }
     if (!valid_active_choice(project, save.active_choice))
         error("save_codec.invalid_presentation_record",
               "Active choice has stale or incoherent authored references.");

@@ -5,6 +5,7 @@
 #include "host/game_host.hpp"
 
 #include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/renderer.hpp"
@@ -12,6 +13,7 @@
 #include "noveltea/surface.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <compare>
 #include <functional>
@@ -57,6 +59,18 @@ struct PreviewPresentationFastForwardResult {
     core::Diagnostics diagnostics;
 };
 
+struct PreviewRollbackStatus {
+    bool enabled = false;
+    std::size_t rollback_depth = 0;
+    std::size_t rollforward_depth = 0;
+    std::size_t retained_bytes = 0;
+    std::size_t memory_budget_bytes = 0;
+};
+
+struct PreviewPlayerReply {
+    std::optional<PreviewRollbackStatus> rollback;
+};
+
 class PreviewHost final {
 public:
     struct Dependencies {
@@ -68,7 +82,8 @@ public:
         ShaderMaterialProject& shader_materials;
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver* world_resources = nullptr;
-        WorldPresentationBackend* world = nullptr;
+        StagePresentationBackend* stage = nullptr;
+        decltype(FocusedPreviewPresenter::Dependencies::admit_stage) admit_stage;
         AudioSystem& audio_backend;
         LayoutRealizer& layout_realizer;
         std::function<bool(GameHostLoadRequest)> load_game;
@@ -89,6 +104,12 @@ public:
             prepare_focused_environment;
         std::function<void()> world_presentation_changed;
         bool& preview_running;
+        StagePresentationBackend::Admission admit_live_stage;
+        std::function<void(const script::ScriptDebugMessage&)> controller_debug_sink;
+        std::function<core::DiagnosticResult<void>()> enable_controller_audio;
+        std::function<void(std::string)> controller_trace_sink;
+        std::function<core::Result<void, core::Diagnostics>(std::optional<std::string>)>
+            set_voice_locale;
     };
 
     explicit PreviewHost(Dependencies dependencies) noexcept;
@@ -104,6 +125,8 @@ public:
     [[nodiscard]] PreviewRuntimeHandle runtime_handle() const noexcept;
     [[nodiscard]] bool accepts(PreviewRuntimeHandle handle) const noexcept;
     [[nodiscard]] bool dispatch(PreviewRuntimeHandle handle, core::RuntimeInputMessage input);
+    [[nodiscard]] core::Result<PreviewPlayerReply, core::Diagnostics>
+    player_request(const core::editor::PreviewPlayerRequest& request);
     [[nodiscard]] bool dispatch(core::RuntimeInputMessage input);
 
     [[nodiscard]] bool continue_dialogue();
@@ -149,12 +172,69 @@ public:
     [[nodiscard]] bool apply_editor_document(core::editor::TypedEditorPreviewDocument document);
     [[nodiscard]] bool
     apply_focused_editor_document(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] bool
+    begin_tracked_focused_apply(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] std::optional<core::editor::FocusedApplyResult>
+    poll_focused_apply(std::string_view request_id, std::uint64_t apply_sequence);
+    [[nodiscard]] bool
+    apply_stage_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+    [[nodiscard]] bool
+    set_focused_preview_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
+    [[nodiscard]] bool
+    set_focused_controller_mode(const core::editor::FocusedControllerRequest& request)
+    {
+        return m_focused_presenter->set_controller_mode(request);
+    }
+    [[nodiscard]] bool realize_focused_controller_preview(const core::RuntimeClockUpdate& clock)
+    {
+        return m_focused_presenter->realize_controller_preview(clock);
+    }
+    [[nodiscard]] auto focused_controller_mode() const noexcept
+    {
+        return m_focused_presenter->controller_mode();
+    }
+    [[nodiscard]] bool focused_controller_playing() const noexcept
+    {
+        return m_focused_presenter->controller_playing();
+    }
+    [[nodiscard]] auto inspect_focused_controller(core::StageOccurrenceId occurrence) const noexcept
+    {
+        return m_focused_presenter->inspect_controller(occurrence);
+    }
+    [[nodiscard]] bool route_focused_controller_key(core::StageControllerKey key, bool down)
+    {
+        return m_focused_presenter->route_controller_key(key, down);
+    }
+    [[nodiscard]] bool
+    route_focused_controller_pointer(const WorldPointerEvent& event,
+                                     const std::optional<core::SpatialHitResult>& hit)
+    {
+        return m_focused_presenter->route_controller_pointer(event, hit);
+    }
+    void update_focused_controller_pointer(std::optional<Vec2> pointer)
+    {
+        m_focused_presenter->update_controller_pointer(pointer);
+    }
+    void clear_focused_controller_input() noexcept
+    {
+        m_focused_presenter->clear_controller_input();
+    }
+    void reset_focused_controller_preview() { m_focused_presenter->reset_controller_preview(); }
     void update_focused_preview();
     void clear_focused_preview() noexcept;
     void route_focused_runtime_input(core::RuntimeInputMessage input);
     [[nodiscard]] const FocusedContentOwnerState& focused_content_owner() const noexcept
     {
         return m_focused_presenter->committed_owner();
+    }
+    [[nodiscard]] const auto& focused_hotspot_focus() const noexcept
+    {
+        return m_focused_presenter->committed_hotspot_focus();
+    }
+    [[nodiscard]] const core::editor::TypedFocusedRoomWorldDefinition*
+    focused_room_world() const noexcept
+    {
+        return m_focused_presenter->committed_room_world();
     }
     [[nodiscard]] bool request_screenshot(std::string path);
     [[nodiscard]] AudioVoiceHandle play_audio_sfx(const std::string& path, float volume = 1.0f,
@@ -184,10 +264,9 @@ public:
     void report_diagnostics(core::Diagnostics diagnostics);
 
 private:
-    void complete_focused_request(
-        const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
-        const core::Diagnostics& diagnostics = {},
-        const core::RoomPresentationResolution* room_resolution = nullptr) const;
+    void complete_focused_request(const core::editor::FocusedEditorDocumentRequest& request,
+                                  std::string_view status,
+                                  const core::Diagnostics& diagnostics = {});
     [[nodiscard]] bool running_game_available() const noexcept;
     void report_diagnostic(core::Diagnostic diagnostic);
     void emit_diagnostic(const core::Diagnostic& diagnostic) const;
@@ -195,9 +274,10 @@ private:
     Dependencies m_dependencies;
     AudioPreviewAdapter m_audio_preview;
     AssetWorldPresentationResourceResolver m_fallback_world_resources;
-    WorldPresentationBackend m_fallback_world;
+    StagePresentationBackend m_fallback_stage;
     core::Diagnostics m_preview_diagnostics;
     std::uint64_t m_host_generation = 1;
+    std::optional<core::editor::FocusedApplyResult> m_tracked_apply;
     std::unique_ptr<FocusedPreviewPresenter> m_focused_presenter;
 };
 

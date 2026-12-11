@@ -119,6 +119,26 @@ describe('compact schema reference', () => {
       "Every select pattern must contain an 'other' fallback case.",
     );
     expect(localizationDocumentation).toContain('Plural with nested select fallback');
+    for (const [id, examples] of [
+      [
+        'records/rooms',
+        [
+          'Inline Canvas with background, camera and Interactable slot',
+          'Mount a continuous Stage and select its camera',
+          'Bind a scenic door region to a Room Exit',
+        ],
+      ],
+      ['records/stages', ['Shared 3D Stage with two camera poses']],
+    ] as const) {
+      const document = website.documents.find((entry) => entry.id === id)!;
+      const titles = schemaDocumentationEntries(document.model).flatMap((entry) =>
+        (entry.documentation.examples ?? []).map((example) => example.title),
+      );
+      for (const title of examples) {
+        expect(files[`${id}.md`]).toContain(title);
+        expect(titles).toContain(title);
+      }
+    }
     expect(createNovelTeaCompactReferenceFiles()).toEqual(files);
   });
 
@@ -316,9 +336,11 @@ describe('compact schema reference', () => {
     expect(layouts).toContain(
       'Layout input defaultValue must match the declared type and nullability.',
     );
-    expect(layouts).toContain('Every State Shape defaultValue must recursively match');
+    expect(common).toContain('Every State Shape defaultValue must recursively match');
+    expect(layouts).toContain('LayoutStateShape');
 
     const project = files['project.md']!;
+    expect(project).toContain('LayoutStateShape');
     expect(project).toContain('worldRasterPolicy: "capped" | "native"');
     expect(project).toContain('width: integer >= 1');
     expect(project).toContain(
@@ -429,16 +451,21 @@ describe('compact schema reference', () => {
       properties: { data: { properties: Record<string, unknown>; required: string[] } };
     };
     const data = rooms.properties.data;
-    expect(data.required).toContain('presentationSpace');
+    expect(data.required).toContain('stages');
+    expect(data.properties).not.toHaveProperty('anchors');
+    expect(data.properties).not.toHaveProperty('background');
+    expect(data.properties).not.toHaveProperty('presentationSpace');
     expect(data.required).not.toContain('kind');
     expect(data.required).not.toContain('lifecycle');
     expect(data.properties).not.toHaveProperty('kind');
     expect(data.properties.lifecycle).toMatchObject({ default: expect.any(Object) });
     expect(compact['records/rooms.md']).toContain('lifecycle?: {');
     expect(compact['records/rooms.md']).toContain('condition?: Condition = "always"');
-    expect(compact['records/rooms.md']).toContain('layout: EntityId');
-    expect(compact['records/rooms.md']).toMatch(
-      /interactable: \{\s+\$ref: \{\s+registry: "interactableInstances"/,
+    expect(compact['records/rooms.md']).toContain('stage: EntityId');
+    expect(compact['records/rooms.md']).toContain('slotClaims?:');
+    expect(compact['records/rooms.md']).toContain('interactable: InteractableInstanceRef');
+    expect(compact['common.md']).toMatch(
+      /InteractableInstanceRef = \{\s+\$ref: \{\s+registry: "interactableInstances"/,
     );
 
     const variables = JSON.parse(raw['records/variables.schema.json']!) as {

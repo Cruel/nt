@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_executor.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -19,11 +20,27 @@ Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
     PresentationOperationId operation, std::optional<PresentationFlowCompletion> completion,
     bool skippable)
 {
-    const auto actor_state =
-        std::ranges::find_if(snapshot.actors, [&](const PresentationActor& candidate) {
-            return candidate.key == actor;
-        });
-    if (actor_state == snapshot.actors.end() || !actor_state->enabled || !actor_state->visible)
+    const StageCharacterBinding* actor_state = nullptr;
+    if (snapshot.stages) {
+        for (const auto& stage : snapshot.stages->stages) {
+            if (!stage_has_visible_viewport(stage))
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto found = snapshot.stages->semantic_bindings.find(node.key);
+                if (found == snapshot.stages->semantic_bindings.end())
+                    continue;
+                const auto* binding = std::get_if<StageCharacterBinding>(&found->second);
+                if (!binding || binding->actor != actor || !stage_node_visible(stage, node))
+                    continue;
+                if (actor_state)
+                    return Result<CharacterGestureOperation, Diagnostics>::failure(
+                        {diagnostic("presentation.character_gesture_actor_unavailable",
+                                    "Character Gesture requires one visible Actor occurrence")});
+                actor_state = binding;
+            }
+        }
+    }
+    if (!actor_state)
         return Result<CharacterGestureOperation, Diagnostics>::failure(
             {diagnostic("presentation.character_gesture_actor_unavailable",
                         "Character Gesture requires a visible Actor occurrence")});

@@ -1,0 +1,74 @@
+id: coverage-canvas
+label: coverage-canvas
+data:
+  displayName: coverage-canvas
+  description: {source: {kind: inline, text: Spatial coverage witnesses.}}
+  stages:
+    - slotId: coverage-canvas
+      stage: coverage-canvas
+      slotClaims:
+        - node: [controlled-slot]
+          placementId: controlled-slot
+          occupants:
+            - {id: controlled, interactable: {$ref: {registry: interactableInstances, id: controlled}}, condition: always}
+    - {slotId: coverage-overlay, stage: coverage-overlay}
+  features:
+    - {id: gap, label: gap, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: sliver, label: sliver, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: masked, label: masked, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: material, label: material, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: overlay-covered, label: overlay-covered, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: blocker, label: blocker, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  regionBindings:
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [gap]}, regionId: hit, target: {kind: owner-feature, featureId: gap}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [sliver]}, regionId: hit, target: {kind: owner-feature, featureId: sliver}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [masked]}, regionId: hit, target: {kind: owner-feature, featureId: masked}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [material]}, regionId: hit, target: {kind: owner-feature, featureId: material}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [overlay-covered]}, regionId: hit, target: {kind: owner-feature, featureId: overlay-covered}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [cover-left]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [cover-right]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [cover-top]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [cover-bottom]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [sliver-cover]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-0]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-1]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-2]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-3]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-4]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-5]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-6]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-7]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-8]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-9]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-10]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-11]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-12]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-13]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-14]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-15]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-16]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-17]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-18]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-x-19]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-0]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-1]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-2]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-3]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-4]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-5]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-6]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-7]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-8]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-9]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-10]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-11]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-12]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-13]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-14]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-15]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-16]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-17]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-18]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+    - {slotId: coverage-canvas, node: {compositionInstances: [], terminal: [band-y-19]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}
+  exits:
+    - {id: coverage-world, label: coverage-world, direction: east, target: coverage-world}

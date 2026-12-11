@@ -1,6 +1,6 @@
 #pragma once
 
-#include "noveltea/core/runtime_user_settings.hpp"
+#include "noveltea/core/runtime_user_settings_text_codec.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -15,11 +15,5 @@ encode_runtime_user_settings(const RuntimeUserSettings& settings);
 decode_runtime_user_settings(const nlohmann::json& document,
                              const compiled::AccessibilitySettings& accessibility,
                              std::string source_path = {});
-[[nodiscard]] Result<std::string, Diagnostics>
-encode_runtime_user_settings_text(const RuntimeUserSettings& settings);
-[[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
-decode_runtime_user_settings_text(std::string_view text,
-                                  const compiled::AccessibilitySettings& accessibility,
-                                  std::string source_path = {});
 
 } // namespace noveltea::core

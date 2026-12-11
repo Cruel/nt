@@ -5,6 +5,7 @@
 #include "noveltea/runtime/runtime_world.hpp"
 
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -13,6 +14,7 @@ namespace noveltea::core {
 enum class RoomPresentationResolveMode : std::uint8_t {
     ActiveVisit,
     StagedScene,
+    SharedStageParticipant,
 };
 
 class RoomPresentationResolverCore final {
@@ -32,7 +34,8 @@ public:
             const SessionState& state, const RoomVisitContext& visit,
             RoomPresentationConditionEvaluator evaluate, RoomPresentationTextResolver resolve_text,
             RoomCompositionCallback* composition = nullptr,
-            RoomPresentationResolveMode mode = RoomPresentationResolveMode::ActiveVisit) const;
+            RoomPresentationResolveMode mode = RoomPresentationResolveMode::ActiveVisit,
+            std::span<const RoomPlacementId> shared_placements = {}) const;
 };
 
 [[nodiscard]] Result<PreparedRoomNavigationTarget, Diagnostics> prepare_room_navigation_target(

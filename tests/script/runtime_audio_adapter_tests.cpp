@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -13,15 +14,18 @@
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "host/project_audio_asset_resolver.hpp"
+#include "host/vn_playback_controller.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <bit>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace noveltea;
@@ -43,7 +47,7 @@ core::PresentationOwner session_audio_owner()
     return core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
 }
 
-core::CompiledProject load_project()
+core::CompiledProject load_project(bool localized_voice = false)
 {
     const std::string path = std::string(NOVELTEA_SOURCE_DIR) +
                              "/editor/src/renderer/test/fixtures/compiled-project-golden/"
@@ -54,6 +58,21 @@ core::CompiledProject load_project()
                              std::istreambuf_iterator<char>());
     auto document = nlohmann::json::parse(source, nullptr, false);
     REQUIRE_FALSE(document.is_discarded());
+    if (localized_voice) {
+        auto& assets = document["resources"]["assets"];
+        for (auto& asset : assets) {
+            if (asset["id"] == "audio-voice") {
+                asset["localized"] = nlohmann::json::parse(R"([
+                    {"locale":"es","state":"variant","asset":{"kind":"asset","id":"audio-voice-es"}}
+                ])");
+                break;
+            }
+        }
+        assets.push_back({{"id", "audio-voice-es"},
+                          {"kind", "audio"},
+                          {"path", "assets/audio/voice-es.ogg"},
+                          {"aliases", nlohmann::json::array()}});
+    }
     auto decoded = core::decode_compiled_project(document, path);
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -136,6 +155,7 @@ public:
             return {};
         const AudioVoiceHandle voice{next_voice++};
         active[voice.id] = true;
+        paused_voices[voice.id] = desc.start_paused;
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
         last_playback = desc;
         return voice;
@@ -148,6 +168,28 @@ public:
     }
     void set_pan(AudioVoiceHandle voice, float pan) override { pans[voice.id] = pan; }
     void set_bus_volume(AudioBus, float) override {}
+    bool can_filter_bus(AudioBus bus) const noexcept override
+    {
+        return initialized && bus != AudioBus::Master && bus != AudioBus::UiSound;
+    }
+    bool prepare_voice_filter(AudioVoiceHandle voice) override
+    {
+        return !fail_filter_preparation && voice_active(voice);
+    }
+    bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
+    {
+        if (!can_filter_bus(bus) || !update.valid())
+            return false;
+        bus_filter_updates.emplace_back(bus, update);
+        return true;
+    }
+    bool set_voice_filter(AudioVoiceHandle voice, const AudioFilterUpdate& update) override
+    {
+        if (!voice_active(voice) || !update.valid())
+            return false;
+        voice_filter_updates.emplace_back(voice.id, update);
+        return true;
+    }
     void pause() override {}
     void resume() override {}
     bool voice_active(AudioVoiceHandle voice) const override
@@ -190,6 +232,9 @@ public:
     std::optional<AudioPlaybackDesc> last_playback;
     std::size_t max_active_voices = 0;
     bool fail_preparation = false;
+    bool fail_filter_preparation = false;
+    std::vector<std::pair<AudioBus, AudioFilterUpdate>> bus_filter_updates;
+    std::vector<std::pair<std::uint32_t, AudioFilterUpdate>> voice_filter_updates;
     bool seekable = true;
 };
 
@@ -201,7 +246,8 @@ public:
         m_path = std::move(path);
     }
 
-    [[nodiscard]] std::optional<std::string> resolve(const core::AssetId& asset) const override
+    [[nodiscard]] std::optional<std::string> resolve(const core::AssetId& asset,
+                                                     core::compiled::AudioPurpose) const override
     {
         if (!m_asset || *m_asset != asset)
             return std::nullopt;
@@ -338,6 +384,99 @@ TEST_CASE("runtime audio adapter executes typed playback and completes exact pen
     CHECK(failed.error().code == "runtime_audio.asset_unavailable");
 }
 
+TEST_CASE("Stage Controller SFX uses resident leases, independent pause clocks and bounded voices")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published(assets);
+    MutableAudioAssetService resolver;
+    const auto asset = core::AssetId::create("audio-voice").value();
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    const auto a = core::StageOccurrenceId::from_number(1);
+    const auto b = core::StageOccurrenceId::from_number(2);
+    using Clock = core::LayoutClockDomain;
+
+    for (std::size_t i = 0; i < RuntimeAudioAdapter::max_controller_voices; ++i)
+        REQUIRE(adapter.play_controller_sfx(a, asset, Clock::Gameplay, 0.5, -0.25));
+    const auto over = adapter.play_controller_sfx(a, asset, Clock::Gameplay, 1, 0);
+    REQUIRE_FALSE(over);
+    CHECK(over.error().code == "stage.sfx_voice_limit");
+    REQUIRE(adapter.play_controller_sfx(b, asset, Clock::UnscaledPresentation, 1, 0));
+    REQUIRE(fake->active_voice_count() == RuntimeAudioAdapter::max_controller_voices + 1);
+    const auto unscaled_voice = fake->next_voice - 1;
+    adapter.set_gameplay_paused(true);
+    CHECK(fake->paused_voices.at(1));
+    CHECK_FALSE(fake->paused_voices.at(unscaled_voice));
+    adapter.set_controller_paused(true);
+    CHECK(fake->paused_voices.at(1));
+    CHECK(fake->paused_voices.at(unscaled_voice));
+    adapter.set_controller_paused(false);
+    CHECK(fake->paused_voices.at(1));
+    CHECK_FALSE(fake->paused_voices.at(unscaled_voice));
+    CHECK(adapter.take_completions().empty());
+    CHECK(adapter.take_terminations().empty());
+    adapter.retire_controller(a);
+    CHECK(fake->active_voice_count() == 1);
+    CHECK(fake->active.at(unscaled_voice));
+    resolver.bind(asset, "project:/assets/audio/not-resident.ogg");
+    auto missing = adapter.play_controller_sfx(b, asset, Clock::UnscaledPresentation, 1, 0);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().code == "stage.sfx_asset_unavailable");
+    CHECK_FALSE(adapter.causal_preparation_pending());
+    adapter.reset();
+    CHECK(fake->active_voice_count() == 0);
+    CHECK(adapter.take_completions().empty());
+    CHECK(adapter.take_terminations().empty());
+}
+
+TEST_CASE("Detached Controller SFX cannot steal gameplay voices and freezes both clocks")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published(assets);
+    MutableAudioAssetService resolver;
+    const auto asset = core::AssetId::create("audio-voice").value();
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter gameplay(audio, resolver, assets);
+    bool admit_preview = false;
+    RuntimeAudioAdapter preview(audio, resolver, assets, "noveltea.focused.controller.sfx.",
+                                [&](const assets::AudioAssetRequest& request) {
+                                    return admit_preview ? assets.leased_audio_on_owner(request)
+                                                         : nullptr;
+                                });
+    const auto owner = core::StageOccurrenceId::from_number(1);
+    using Clock = core::LayoutClockDomain;
+    REQUIRE(gameplay.play_controller_sfx(owner, asset, Clock::Gameplay, 1, 0));
+    CHECK_FALSE(preview.play_controller_sfx(owner, asset, Clock::UnscaledPresentation, 1, 0));
+    admit_preview = true;
+    REQUIRE(preview.play_controller_sfx(owner, asset, Clock::UnscaledPresentation, 1, 0));
+    REQUIRE(preview.play_controller_sfx(owner, asset, Clock::Gameplay, 1, 0));
+    REQUIRE(fake->active_voice_count() == 3);
+    preview.set_controller_paused(true);
+    CHECK_FALSE(fake->paused_voices.at(1));
+    CHECK(fake->paused_voices.at(2));
+    CHECK(fake->paused_voices.at(3));
+    preview.set_controller_paused(false);
+    CHECK_FALSE(fake->paused_voices.at(2));
+    CHECK_FALSE(fake->paused_voices.at(3));
+    preview.retire_controller(owner);
+    CHECK(fake->active_voice_count() == 1);
+    CHECK(fake->active.at(1));
+    CHECK(preview.take_completions().empty());
+    CHECK(preview.take_terminations().empty());
+}
+
 TEST_CASE("runtime audio play operations overlap by default and channel stop ends all instances")
 {
     const auto project = load_project();
@@ -433,6 +572,8 @@ TEST_CASE("runtime audio applies semantic gain pan pause mix and owner lifetime"
                              .asset = asset,
                              .causality = core::compiled::AudioCausality::Disposable}));
     const auto ui_voice = backend_ptr->next_voice - 1;
+    REQUIRE(backend_ptr->last_playback);
+    CHECK(backend_ptr->last_playback->bus == AudioBus::UiSound);
     CHECK_FALSE(backend_ptr->paused_voices[ui_voice]);
 
     adapter.cancel_inactive_owners({});
@@ -977,6 +1118,123 @@ TEST_CASE("locale media transition rebinds pending playback preparation before d
     REQUIRE(executor.shutdown_complete());
 }
 
+TEST_CASE("voice locale selection preserves the current cue and resolves later audio by purpose",
+          "[phase5a][voice-locale][input]")
+{
+    using namespace std::chrono_literals;
+    const auto project = load_project(true);
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    const auto owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto completion = core::ScriptInvocationHandle::create(190);
+    REQUIRE(completion);
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_ptr = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    const auto asset = core::AssetId::create("audio-voice").value();
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project, "en");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+
+    core::AudioOperation cue{.id = core::AudioOperationId::from_number(190),
+                             .action = core::compiled::AudioAction::Play,
+                             .purpose = core::compiled::AudioPurpose::Voice,
+                             .audio_owner = session_audio_owner(),
+                             .asset = asset,
+                             .gain = 1.0,
+                             .completion_owner = owner,
+                             .completion = core::AudioCompletionHandle{completion.value()}};
+    REQUIRE(bridge.accept(cue));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(backend_ptr->active_voice_count() == 1);
+    backend_ptr->normalized_positions[1] = 0.42;
+    host::VnPlaybackController playback;
+    core::RuntimePlayerPreferences preferences;
+    preferences.auto_advance_delay_ms = 500;
+    preferences.auto_wait_for_voice = true;
+    host::VnPlaybackFrame frame{.context = host::VnPlaybackContext::Text,
+                                .generation = 1,
+                                .line = host::VnLineOccurrence{1, 190, "en"},
+                                .seen = true,
+                                .voice_pending = adapter.voice_operation_pending(cue.id)};
+    playback.observe(frame, preferences);
+    playback.toggle_auto();
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+
+    resolver.install(project, "en", "es");
+    preferences.voice_locale = "es";
+    playback.observe(frame, preferences);
+    CHECK(playback.auto_active());
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    CHECK(adapter.voice_operation_pending(cue.id));
+    CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::Voice) ==
+          "project:/assets/audio/voice-es.ogg");
+    CHECK(resolver.resolve(asset, core::compiled::AudioPurpose::SoundEffect) ==
+          "project:/assets/audio/voice.ogg");
+    CHECK(bridge.poll_audio().inputs.empty());
+    CHECK(backend_ptr->next_voice == 2);
+    CHECK(backend_ptr->active_voice_count() == 1);
+    CHECK(backend_ptr->normalized_positions[1] == Catch::Approx(0.42));
+    backend_ptr->finish_all();
+    CHECK_FALSE(adapter.voice_operation_pending(cue.id));
+    auto completed = bridge.poll_audio();
+    REQUIRE(completed.inputs.size() == 1);
+    CHECK(std::get<core::CompleteAudioInput>(completed.inputs.front()) ==
+          core::CompleteAudioInput{cue.id, owner, *cue.completion});
+    frame.voice_pending = adapter.voice_operation_pending(cue.id);
+    CHECK_FALSE(frame.voice_pending);
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 499ms));
+    CHECK(playback.should_continue(frame, preferences, true, 1ms));
+
+    cue.id = core::AudioOperationId::from_number(191);
+    cue.completion_owner.reset();
+    cue.completion.reset();
+    REQUIRE(bridge.accept(cue));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(adapter.voice_operation_pending(cue.id));
+    CHECK_FALSE(adapter.voice_operation_pending(core::AudioOperationId::from_number(190)));
+    published_audio.run_until_idle();
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(backend_ptr->last_request);
+    CHECK(backend_ptr->last_request->path == "project:/assets/audio/voice-es.ogg");
+    CHECK(backend_ptr->last_request->kind == AudioClipKind::Voice);
+    CHECK(backend_ptr->active_voice_count() == 1);
+    frame.line->wait = 191;
+    frame.voice_pending = adapter.voice_operation_pending(cue.id);
+    playback.observe(frame, preferences);
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    const auto retired = frame;
+    cue.id = core::AudioOperationId::from_number(192);
+    cue.purpose = core::compiled::AudioPurpose::SoundEffect;
+    REQUIRE(bridge.accept(cue));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(backend_ptr->last_playback);
+    CHECK(backend_ptr->last_playback->bus == AudioBus::Sfx);
+    CHECK(backend_ptr->active_voice_count() == 2);
+    CHECK_FALSE(adapter.voice_operation_pending(cue.id));
+    bridge.terminate(core::PresentationCancellationReason::ExplicitRequest);
+    CHECK_FALSE(adapter.voice_operation_pending(core::AudioOperationId::from_number(191)));
+    CHECK(bridge.poll_audio().inputs.empty());
+    frame.generation = 2;
+    frame.line->generation = 2;
+    frame.voice_pending = false;
+    playback.observe(frame, preferences);
+    auto stale_completed = retired;
+    stale_completed.voice_pending = false;
+    CHECK_FALSE(playback.should_continue(stale_completed, preferences, true, 1s));
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 1s));
+    CHECK_FALSE(playback.should_continue(frame, preferences, true, 499ms));
+    CHECK(playback.should_continue(frame, preferences, true, 1ms));
+}
+
 TEST_CASE("locale media replacement preserves active audio operation progress and completion")
 {
     const auto project = load_project();
@@ -1358,4 +1616,278 @@ TEST_CASE("checkpoint load reset stops audio without fabricating completion")
     CHECK(backend_ptr->active_voice_count() == 0);
     CHECK(adapter.take_completions().empty());
     CHECK(adapter.take_terminations().empty());
+}
+
+TEST_CASE("rejected deferred operation publication also fails companion accepted audio operations")
+{
+    const std::string minimal_path = std::string(NOVELTEA_SOURCE_DIR) +
+                                     "/editor/src/renderer/test/fixtures/compiled-project-golden/"
+                                     "minimal.json";
+    std::ifstream minimal_input(minimal_path);
+    REQUIRE(minimal_input.good());
+    const std::string minimal_source((std::istreambuf_iterator<char>(minimal_input)),
+                                     std::istreambuf_iterator<char>());
+    auto minimal_doc = nlohmann::json::parse(minimal_source, nullptr, false);
+    REQUIRE_FALSE(minimal_doc.is_discarded());
+    minimal_doc["resources"]["assets"].push_back({{"id", "audio-voice"},
+                                                  {"kind", "audio"},
+                                                  {"path", "assets/audio/voice.ogg"},
+                                                  {"aliases", nlohmann::json::array()}});
+    auto decoded_minimal = core::decode_compiled_project(minimal_doc, minimal_path);
+    REQUIRE(decoded_minimal);
+    const auto project = std::move(decoded_minimal).value();
+    std::vector<core::RuntimePackageFile> files{{"game", 0, std::nullopt}};
+    std::unordered_set<std::string> seen{"game"};
+    core::RuntimePackageManifest manifest{
+        .kind = core::RuntimePackageKind::Runtime,
+        .created_by = "test",
+        .project = {.name = project.identity().name, .version = project.identity().version},
+        .display =
+            core::RuntimePackageDisplay{
+                .reference_resolution = project.settings().display.reference_resolution,
+                .world_raster_policy = project.settings().display.world_raster_policy,
+                .bar_color = project.settings().display.bar_color},
+        .accessibility =
+            core::RuntimePackageAccessibility{.ui_scale = project.settings().accessibility.ui_scale,
+                                              .text_scale =
+                                                  project.settings().accessibility.text_scale},
+        .platform = std::nullopt,
+        .shader_variants = {},
+        .shader_materials = std::nullopt,
+        .entries = {{"game", 0, std::nullopt}},
+    };
+    const auto add_file = [&](std::string path) {
+        constexpr std::string_view prefix = "project:/";
+        if (path.starts_with(prefix))
+            path.erase(0, prefix.size());
+        if (!seen.insert(path).second)
+            return;
+        manifest.entries.push_back({path, 0, std::nullopt});
+        files.push_back({std::move(path), 0, std::nullopt});
+    };
+    for (const auto& asset : project.assets())
+        add_file(asset.path);
+    for (const auto& locale : project.localization().locales) {
+        if (locale.catalog_path)
+            add_file(*locale.catalog_path);
+    }
+    auto loaded = core::assemble_compiled_package(project, std::move(manifest), std::nullopt,
+                                                  std::move(files));
+    if (!loaded) {
+        for (const auto& d : loaded.error())
+            UNSCOPED_INFO(d.code + ": " + d.message);
+    }
+    REQUIRE(loaded);
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_ptr = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project);
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+
+    assets::MandatoryAssetGate gate(assets);
+    REQUIRE(gate.bind_package_on_owner(loaded.value(), "glsl-330",
+                                       assets.source_generation_on_owner(), "en"));
+    bridge.bind_mandatory_asset_gate(&gate);
+    REQUIRE(bridge.bind_snapshot_backend([](const core::RuntimePresentationSnapshot&,
+                                            const RuntimePresentationBridge::SnapshotAdmission&,
+                                            const core::CoordinatedOperationDelivery*) {
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "test.snapshot_rejected", .message = "Candidate rejected"}});
+    }));
+
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    const auto owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto blocker = std::bit_cast<core::PresentationFlowBlockerHandle>(std::uint64_t{1});
+    const auto op_id = core::PresentationOperationId::from_number(11);
+    const auto rev_source = core::PresentationSnapshotRevision::from_number(1);
+    const auto rev_target = core::PresentationSnapshotRevision::from_number(2);
+
+    core::RuntimePresentationSnapshot target_snapshot;
+    target_snapshot.revision = rev_target;
+    REQUIRE(bridge.reconcile_operation_snapshot(target_snapshot, op_id));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::SceneTransitionGroupOperation{
+        .common = {.id = op_id,
+                   .duration = std::chrono::milliseconds{100},
+                   .skippable = true,
+                   .revisions = {rev_source, rev_target}},
+        .kind = core::compiled::TransitionKind::Fade,
+        .color = "#000000",
+        .completion = core::PresentationFlowCompletion{owner, blocker}}}));
+    REQUIRE(
+        bridge.accept(core::AudioOperation{.id = core::AudioOperationId::from_number(12),
+                                           .action = core::compiled::AudioAction::Play,
+                                           .purpose = core::compiled::AudioPurpose::SoundEffect,
+                                           .audio_owner = session_audio_owner(),
+                                           .asset = core::AssetId::create("audio-voice").value(),
+                                           .gain = 1.0}));
+
+    auto rejected = bridge.flush();
+    REQUIRE(rejected.operation_publication);
+    CHECK(rejected.operation_publication->operation == op_id);
+    CHECK_FALSE(rejected.operation_publication->admitted);
+    CHECK(rejected.inputs.empty());
+    CHECK_FALSE(rejected.operation_publication->fallback_cancel_inputs.empty());
+    CHECK(backend_ptr->active_voice_count() == 0);
+
+    auto subsequent = bridge.flush();
+    CHECK(subsequent.diagnostics.empty());
+    CHECK(backend_ptr->active_voice_count() == 0);
+}
+
+TEST_CASE("Audio Filter publication admits updates only after successful candidate reconciliation")
+{
+    const auto project = load_project();
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project);
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    RuntimePresentationBridge bridge(adapter);
+    bool reject = false;
+    REQUIRE(bridge.bind_snapshot_backend([&](const core::RuntimePresentationSnapshot&,
+                                             const RuntimePresentationBridge::SnapshotAdmission&,
+                                             const core::CoordinatedOperationDelivery*) {
+        if (reject)
+            return core::Result<void, core::Diagnostics>::failure(
+                {{.code = "test.rejected", .message = "Rejected candidate"}});
+        return core::Result<void, core::Diagnostics>::success();
+    }));
+    const auto owner = session_audio_owner();
+    const auto instance = core::DesiredAudioInstanceId::create("radio").value();
+    const auto asset = core::AssetId::create("audio-voice").value();
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.active_audio_owners = {owner};
+    snapshot.desired_audio = {{.instance = instance,
+                               .owner = owner,
+                               .purpose = core::compiled::AudioPurpose::Music,
+                               .asset = asset,
+                               .fade_out = std::chrono::milliseconds{100}}};
+    snapshot.effective_audio_filters = {
+        {owner, core::AudioFilterBusTarget{core::compiled::AudioPurpose::Music},
+         core::AudioFilterKind::LowPass, core::AudioPassFilter{800.0, 2, 1.0}},
+        {owner, core::AudioFilterInstanceTarget{owner, instance}, core::AudioFilterKind::HighPass,
+         core::AudioPassFilter{200.0, 2, 1.0}}};
+    REQUIRE(bridge.reconcile_snapshot(snapshot));
+    REQUIRE(fake->bus_filter_updates.size() == 1);
+    REQUIRE(fake->voice_filter_updates.size() == 1);
+    const auto original = fake->voice_filter_updates.back().first;
+    CHECK_FALSE(fake->paused_voices.at(original));
+
+    auto candidate = snapshot;
+    candidate.revision = core::PresentationSnapshotRevision::from_number(2);
+    candidate.desired_audio.front().purpose = core::compiled::AudioPurpose::Ambience;
+    candidate.effective_audio_filters[0].params = core::AudioPassFilter{400.0, 2, 1.0};
+    candidate.effective_audio_filters[1].params = core::AudioPassFilter{600.0, 4, 1.0};
+    candidate.audio_filter_transitions = {
+        {snapshot.effective_audio_filters[0].target, core::AudioFilterKind::LowPass,
+         snapshot.effective_audio_filters[0], candidate.effective_audio_filters[0], 250}};
+    reject = true;
+    CHECK_FALSE(bridge.reconcile_snapshot(candidate));
+    CHECK(fake->active_voice_count() == 1);
+    CHECK(fake->active.at(original));
+    CHECK_FALSE(fake->paused_voices.at(original));
+    CHECK(fake->bus_filter_updates.size() == 1);
+    REQUIRE(fake->voice_filter_updates.size() == 2);
+    const auto rejected_voice = fake->voice_filter_updates.back().first;
+    CHECK(rejected_voice != original);
+    CHECK_FALSE(fake->active.at(rejected_voice));
+
+    reject = false;
+    REQUIRE(bridge.reconcile_snapshot(candidate));
+    REQUIRE(fake->bus_filter_updates.size() == 2);
+    CHECK(fake->bus_filter_updates.back().second.fade_ms == 250);
+    REQUIRE(fake->voice_filter_updates.size() == 3);
+    const auto replacement = fake->voice_filter_updates.back().first;
+    CHECK(replacement != original);
+    CHECK(replacement != rejected_voice);
+    CHECK_FALSE(fake->paused_voices.at(replacement));
+    CHECK(fake->active.at(original));
+    CHECK(fake->voice_filter_updates.back().second.parameters ==
+          candidate.effective_audio_filters[1].params);
+    audio.update(0.2f);
+    CHECK_FALSE(fake->active.at(original));
+    CHECK(fake->active.at(replacement));
+
+    auto cleared = candidate;
+    cleared.revision = core::PresentationSnapshotRevision::from_number(3);
+    cleared.effective_audio_filters.erase(cleared.effective_audio_filters.begin());
+    cleared.audio_filter_transitions = {{candidate.effective_audio_filters[0].target,
+                                         core::AudioFilterKind::LowPass,
+                                         candidate.effective_audio_filters[0], std::nullopt, 180}};
+    REQUIRE(bridge.reconcile_snapshot(cleared));
+    REQUIRE(fake->bus_filter_updates.size() == 3);
+    CHECK_FALSE(fake->bus_filter_updates.back().second.parameters);
+    CHECK(fake->bus_filter_updates.back().second.fade_ms == 180);
+    const auto bus_updates = fake->bus_filter_updates.size();
+    const auto voice_updates = fake->voice_filter_updates.size();
+    const auto idle = bridge.fast_forward_one();
+    REQUIRE(idle.diagnostics.empty());
+    CHECK(idle.disposition == core::PresentationFastForwardDisposition::Idle);
+    CHECK(fake->bus_filter_updates.size() == bus_updates);
+    CHECK(fake->voice_filter_updates.size() == voice_updates);
+
+    const auto behavior =
+        GENERATE(core::compiled::AudioSkipBehavior::Stop, core::compiled::AudioSkipBehavior::Play);
+    REQUIRE(bridge.accept(core::AudioOperation{.id = core::AudioOperationId::from_number(91),
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::SoundEffect,
+                                               .audio_owner = owner,
+                                               .asset = asset,
+                                               .skip_behavior = behavior}));
+    const auto advanced = bridge.fast_forward_one();
+    REQUIRE(advanced.diagnostics.empty());
+    const bool skippable = behavior == core::compiled::AudioSkipBehavior::Stop;
+    CHECK(advanced.disposition ==
+          (skippable ? core::PresentationFastForwardDisposition::CompletedSkippableOperation
+                     : core::PresentationFastForwardDisposition::StoppedAtNonSkippableOperation));
+    CHECK(std::ranges::any_of(fake->bus_filter_updates, [](const auto& entry) {
+              return entry.first == AudioBus::Music &&
+                     entry.second.kind == core::AudioFilterKind::LowPass &&
+                     !entry.second.parameters &&
+                     entry.second.transition == AudioFilterTransition::Snap;
+          }) == skippable);
+    if (!skippable) {
+        CHECK(fake->bus_filter_updates.size() == bus_updates);
+        CHECK(fake->voice_filter_updates.size() == voice_updates);
+    } else {
+        CHECK(fake->voice_filter_updates.size() > voice_updates);
+    }
+
+    auto skipped = cleared;
+    skipped.revision = core::PresentationSnapshotRevision::from_number(4);
+    skipped.effective_audio_filters.push_back(candidate.effective_audio_filters.front());
+    skipped.audio_filter_transitions.clear();
+    skipped.snap_audio_filters = true;
+    fake->bus_filter_updates.clear();
+    reject = true;
+    CHECK_FALSE(bridge.reconcile_snapshot(skipped));
+    CHECK(fake->bus_filter_updates.empty());
+    reject = false;
+    REQUIRE(bridge.reconcile_snapshot(skipped));
+    REQUIRE_FALSE(fake->bus_filter_updates.empty());
+    CHECK(std::ranges::all_of(fake->bus_filter_updates, [](const auto& entry) {
+        return entry.second.transition == AudioFilterTransition::Snap;
+    }));
+    CHECK(std::ranges::any_of(fake->bus_filter_updates, [](const auto& entry) {
+        return entry.first == AudioBus::Music &&
+               entry.second.kind == core::AudioFilterKind::LowPass && entry.second.parameters;
+    }));
 }

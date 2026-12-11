@@ -92,7 +92,9 @@ async function main() {
     });
     const patch = await next((event) => event.type === 'response' && event.requestId === 1);
     assert.equal(patch.result.accepted, true);
-    assert.equal(patch.result.snapshot.workingRevision, 1);
+    assert.equal(patch.result.workingRevision, 1);
+    assert.equal(patch.result.baseWorkingRevision, 0);
+    assert.deepEqual(Object.keys(patch.result.affectedSnapshots), ['project']);
     worker.postMessage({
       operation: 'patch',
       requestId: 2,
@@ -101,7 +103,8 @@ async function main() {
     });
     const stale = await next((event) => event.type === 'response' && event.requestId === 2);
     assert.equal(stale.result.accepted, false);
-    assert.equal(stale.result.snapshot.workingRevision, 1);
+    assert.equal(stale.result.workingRevision, 1);
+    assert.deepEqual(stale.result.affectedSnapshots, {});
     console.log(
       `Electron ${process.versions.electron} native worker open/delta/patch/stale-revision passed.`,
     );

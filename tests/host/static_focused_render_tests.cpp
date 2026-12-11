@@ -1,0 +1,154 @@
+#include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/runtime_presentation_model.hpp"
+#include "noveltea/runtime/runtime_executor.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include <fstream>
+
+using namespace noveltea;
+using namespace noveltea::core;
+
+namespace {
+class StaticRoomScripts final : public runtime::ScriptInvocationPort {
+public:
+    unsigned compose_calls = 0;
+    unsigned stage_calls = 0;
+    unsigned other_calls = 0;
+    std::optional<StageMountSlotId> resolved_slot;
+    Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>
+    invoke(const runtime::ScriptInvocationRequest&, const runtime::RuntimeCapabilitySet&) override
+    {
+        ++other_calls;
+        return Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>::failure(
+            {});
+    }
+    Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>
+    resume(const ScriptInvocationHandle&, const runtime::RuntimeCapabilitySet&) override
+    {
+        ++other_calls;
+        return Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>::failure(
+            {});
+    }
+    Result<runtime::ProjectHookInvocationResult, runtime::ScriptInvocationError>
+    invoke_project_hook(const runtime::ProjectHookInvocationRequest& request,
+                        const runtime::RuntimeCapabilitySet& capabilities) override
+    {
+        CHECK(capabilities.profile() == runtime::RuntimeCapabilityProfile::RoomComposition);
+        if (request.hook == runtime::ProjectHookKind::StageResolve) {
+            CHECK(compose_calls == 0);
+            CHECK((request.target == "shared" || request.target == "room:start:default"));
+            REQUIRE(request.stage_slot);
+            resolved_slot = request.stage_slot;
+            auto* draft = capabilities.room_composition_draft();
+            REQUIRE(draft);
+            REQUIRE(draft->set_stage_node_position(*request.stage_slot, "sprite", {10, 0, 0}));
+            ++stage_calls;
+            return Result<runtime::ProjectHookInvocationResult,
+                          runtime::ScriptInvocationError>::success({});
+        }
+        CHECK(request.hook == runtime::ProjectHookKind::RoomResolve);
+        if (stage_calls) {
+            auto* draft = capabilities.room_composition_draft();
+            REQUIRE(draft);
+            REQUIRE(draft->set_stage_node_position(*resolved_slot, "sprite", {20, 0, 0}));
+        }
+        ++compose_calls;
+        return Result<runtime::ProjectHookInvocationResult,
+                      runtime::ScriptInvocationError>::success({});
+    }
+    Result<void, runtime::ScriptInvocationError>
+    run_project_on_game_ready(const runtime::RuntimeCapabilitySet&) override
+    {
+        ++other_calls;
+        return Result<void, runtime::ScriptInvocationError>::failure({});
+    }
+    void cancel(const ScriptInvocationHandle&, runtime::ScriptCancellationReason) override {}
+    void invalidate_capabilities(runtime::CapabilityGeneration) noexcept override {}
+};
+
+nlohmann::json room_project()
+{
+    std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
+                        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(input.good());
+    return nlohmann::json::parse(input);
+}
+} // namespace
+
+TEST_CASE("Detached Room resolution uses initial world and compose without entering a Room",
+          "[host][static-focused-render]")
+{
+    auto document = room_project();
+    bool explicit_stage = false;
+    SECTION("inline Room Stage") { document["stages"][0]["nodes"].push_back({{"id", "sprite"}}); }
+    SECTION("authored continuous Stage")
+    {
+        explicit_stage = true;
+        document["stages"] = nlohmann::json::parse(R"([
+          {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"sprite"}]}
+        ])");
+        document["roomStageMounts"] = nlohmann::json::parse(R"({
+          "start":[{"slotId":"world","stage":{"kind":"stage","id":"shared"}}]
+        })");
+    }
+    const auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    StaticRoomScripts scripts;
+    presentation::RuntimePresentationModel model;
+    auto executor = runtime::RuntimeExecutor::create(project.value(), scripts, model);
+    REQUIRE(executor);
+    auto& runtime = *executor.value();
+    const auto room = RoomId::create("start").value();
+    const auto initial_mode = runtime.state().mode().index();
+    const auto initial_frames = runtime.state().flow_stack().size();
+    REQUIRE_FALSE(runtime.state().room_visit());
+    const RoomVisitContext visit{
+        room, std::nullopt, std::nullopt, RoomEntryCause::DirectedRoomChange, 1, 1};
+    auto resolved =
+        runtime.resolve_room_snapshot(visit, project.value().localization().default_locale);
+    REQUIRE(resolved);
+    CHECK(resolved.value().presentation.visit == visit);
+    CHECK(scripts.compose_calls == 1);
+    CHECK(scripts.stage_calls == 1);
+    CHECK(scripts.other_calls == 0);
+    CHECK_FALSE(runtime.state().room_visit());
+    CHECK(runtime.state().room_visits(room) == 0);
+    CHECK(runtime.state().mode().index() == initial_mode);
+    CHECK(runtime.state().flow_stack().size() == initial_frames);
+
+    auto draft = RoomLoweringDraftBuilder::prepare(
+        project.value(), resolved.value(),
+        build_room_presentation_visual_catalog(project.value(), runtime.world(), resolved.value()));
+    REQUIRE(draft);
+    const StageOccurrences empty;
+    const RoomStageSource source{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                                 room,
+                                 runtime.world().resolved_configuration(room),
+                                 draft.value(),
+                                 resolved.value().presentation.overlays,
+                                 {},
+                                 true,
+                                 nullptr,
+                                 nullptr,
+                                 std::nullopt,
+                                 resolved.value().presentation.stage_drafts};
+    const SpatialDefinitions authored =
+        project.value().spatial() ? *project.value().spatial() : SpatialDefinitions{};
+    auto stages =
+        RoomStageProjection::prepare(empty, project.value(), runtime.world(), {source}, authored);
+    REQUIRE(stages);
+    CHECK(stages.value().snapshot().stages.size() == 1);
+    CHECK(stages.value().snapshot().outputs.size() == 1);
+    {
+        const auto key = StageNodeKey{
+            {source.owner, StageMountSlotId::create(explicit_stage ? "world" : "default").value()},
+            {{}, {StageNodeId::create("sprite").value()}}};
+        REQUIRE(stages.value().resolve(key));
+        CHECK(stages.value().resolve(key)->authored_transform.position.x == 20);
+        CHECK(stages.value().snapshot().stages.front().key.owner == source.owner);
+    }
+    CHECK_FALSE(runtime.state().room_visit());
+}

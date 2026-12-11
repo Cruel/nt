@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -67,13 +68,16 @@ sol::object lua_value(sol::state_view lua, const core::RuntimeValue& value)
 }
 
 core::Result<core::PersistableValue, core::Diagnostics>
-persistable_value(const sol::object& object, std::unordered_set<const void*>& active_tables)
+persistable_value(const sol::object& object, std::unordered_set<const void*>& active_tables,
+                  const core::LayoutStateShape* shape = nullptr, unsigned depth = 0)
 {
     using Result = core::Result<core::PersistableValue, core::Diagnostics>;
     const auto invalid = [](std::string message) {
         return Result::failure(core::Diagnostics{core::Diagnostic{
             .code = "script_host.invalid_startup_context", .message = std::move(message)}});
     };
+    if (depth > 128)
+        return invalid("Persistable value nesting exceeds the supported depth");
     if (!object.valid() || object == sol::lua_nil)
         return Result::success(core::PersistableValue{std::monostate{}});
 
@@ -121,7 +125,20 @@ persistable_value(const sol::object& object, std::unordered_set<const void*>& ac
     std::vector<std::pair<std::size_t, core::PersistableValue>> indexed;
     core::PersistableValue::Object object_values;
     for (const auto& [key, child] : table) {
-        auto converted = persistable_value(child, active_tables);
+        const core::LayoutStateShape* child_shape = nullptr;
+        if (shape) {
+            if (shape->type == core::LayoutStateShapeType::Array && shape->items.size() == 1)
+                child_shape = &shape->items.front();
+            else if (shape->type == core::LayoutStateShapeType::Object &&
+                     key.get_type() == sol::type::string) {
+                const auto key_text = key.as<std::string>();
+                const auto field =
+                    std::ranges::find(shape->fields, key_text, &core::LayoutStateObjectField::id);
+                if (field != shape->fields.end() && field->shape.size() == 1)
+                    child_shape = &field->shape.front();
+            }
+        }
+        auto converted = persistable_value(child, active_tables, child_shape, depth + 1);
         if (!converted)
             return Result::failure(std::move(converted).error());
         if (key.get_type() == sol::type::number && key.is<std::int64_t>()) {
@@ -141,6 +158,8 @@ persistable_value(const sol::object& object, std::unordered_set<const void*>& ac
     if (has_integer_keys && has_string_keys)
         return invalid("Startup context tables cannot mix array indices and object keys");
     if (!has_integer_keys) {
+        if (!has_string_keys && shape && shape->type == core::LayoutStateShapeType::Array)
+            return Result::success(core::PersistableValue{core::PersistableValue::Array{}});
         std::sort(object_values.begin(), object_values.end(),
                   [](const auto& left, const auto& right) { return left.first < right.first; });
         return Result::success(core::PersistableValue{std::move(object_values)});
@@ -154,10 +173,11 @@ persistable_value(const sol::object& object, std::unordered_set<const void*>& ac
     return Result::success(core::PersistableValue{std::move(array)});
 }
 
-core::Result<core::PersistableValue, core::Diagnostics> persistable_value(const sol::object& object)
+core::Result<core::PersistableValue, core::Diagnostics>
+persistable_value(const sol::object& object, const core::LayoutStateShape* shape = nullptr)
 {
     std::unordered_set<const void*> active_tables;
-    return persistable_value(object, active_tables);
+    return persistable_value(object, active_tables, shape);
 }
 
 sol::object persistable_lua_value(sol::state_view lua, const core::PersistableValue& value)
@@ -738,6 +758,83 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
     noveltea["project"] = project;
 
     sol::table game_properties = lua["Game"].get_or_create<sol::table>();
+    sol::table profile = lua.create_table();
+    profile.set_function(
+        "is_unlocked", [binding](std::string id, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::UnlockId>(std::move(id));
+            if (!parsed)
+                return failure(view, parsed.error());
+            auto result =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.profile_unlocked(*parsed.value_if());
+                });
+            return result ? ObjectResult{sol::make_object(view, *result.value_if()), nil(view)}
+                          : failure(view, result.error());
+        });
+    profile.set_function("get", [binding](std::string id, sol::this_state state) -> ObjectResult {
+        sol::state_view view(state);
+        auto parsed = parse_id<core::ProfilePropertyId>(std::move(id));
+        if (!parsed)
+            return failure(view, parsed.error());
+        auto result = with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+            return caps.profile_property(*parsed.value_if());
+        });
+        return result ? ObjectResult{persistable_lua_value(view, *result.value_if()), nil(view)}
+                      : failure(view, result.error());
+    });
+    profile.set_function(
+        "unlock", [binding](std::string id, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::UnlockId>(std::move(id));
+            if (!parsed)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(parsed.error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.unlock_profile_entry(*parsed.value_if());
+                }));
+        });
+    profile.set_function(
+        "set",
+        [binding](std::string id, sol::object value, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto parsed = parse_id<core::ProfilePropertyId>(std::move(id));
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            return mutation(
+                view,
+                with_capabilities(
+                    binding, [&](const runtime::RuntimeCapabilitySet& caps) -> Result {
+                        if (!caps.can_command(runtime::RuntimeCapabilityGroup::Profile))
+                            return Result::failure(detail::invalid_argument(
+                                "runtime.capability_denied",
+                                "Profile Property write is not admitted in this script context"));
+                        auto shape = caps.profile_property_shape(*parsed.value_if());
+                        if (!shape)
+                            return Result::failure(shape.error());
+                        auto converted = persistable_value(value, shape.value_if());
+                        if (!converted)
+                            return Result::failure(converted.error());
+                        return caps.set_profile_property(*parsed.value_if(),
+                                                         std::move(*converted.value_if()));
+                    }));
+        });
+    profile.set_function(
+        "clear", [binding](std::string id, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::ProfilePropertyId>(std::move(id));
+            if (!parsed)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(parsed.error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.clear_profile_property(*parsed.value_if());
+                }));
+        });
+    noveltea["profile"] = profile;
+    game_properties["profile"] = profile;
     game_properties.set_function(
         "prop",
         [binding](std::string id,
@@ -948,6 +1045,68 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
 
     sol::table interactables = lua.create_table();
     interactables.set_function(
+        "canonical_visibility", [binding](std::string id, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto instance = parse_id<core::InteractableInstanceId>(std::move(id));
+            if (!instance)
+                return failure(view, instance.error());
+            auto observed =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.interactable_visibility(*instance.value_if());
+                });
+            if (!observed)
+                return failure(view, observed.error());
+            auto result = view.create_table();
+            result["visible"] = observed.value_if()->visible;
+            result["revision"] = observed.value_if()->revision.number();
+            return {sol::make_object(view, result), nil(view)};
+        });
+    interactables.set_function(
+        "move_offscreen",
+        [binding](std::string id, std::string room_id, std::string mount_id, sol::table node,
+                  std::uint64_t revision, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto instance = parse_id<core::InteractableInstanceId>(std::move(id));
+            auto room = parse_id<core::RoomId>(std::move(room_id));
+            auto mount = parse_id<core::StageMountSlotId>(std::move(mount_id));
+            if (!instance)
+                return mutation(view, Result::failure(instance.error()));
+            if (!room)
+                return mutation(view, Result::failure(room.error()));
+            if (!mount)
+                return mutation(view, Result::failure(mount.error()));
+            const auto token = runtime::RuntimePublicationRevision::from_number(revision);
+            if (!token || node.size() == 0 || node.size() > 128)
+                return mutation(view, Result::failure(location_error(
+                                          "Invalid visibility revision or slot path")));
+            core::StageNodePath path;
+            std::size_t count = 0;
+            for (const auto& [key, value] : node) {
+                if (!key.is<std::int64_t>() || key.as<std::int64_t>() <= 0 ||
+                    static_cast<std::uint64_t>(key.as<std::int64_t>()) > node.size() ||
+                    value.get_type() != sol::type::string)
+                    return mutation(view, Result::failure(location_error(
+                                              "Slot path must be a dense string array")));
+                ++count;
+            }
+            if (count != node.size())
+                return mutation(view, Result::failure(location_error(
+                                          "Slot path must be a dense string array")));
+            for (std::size_t i = 1; i <= count; ++i) {
+                const sol::object value = node[i];
+                auto segment = parse_id<core::StageNodeId>(value.as<std::string>());
+                if (!segment)
+                    return mutation(view, Result::failure(segment.error()));
+                path.push_back(std::move(*segment.value_if()));
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.move_interactable_offscreen(*instance.value_if(), *room.value_if(),
+                                                            *mount.value_if(), path, *token);
+                }));
+        });
+    interactables.set_function(
         "location", [binding](std::string id, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto parsed = parse_id<core::InteractableInstanceId>(std::move(id));
@@ -977,6 +1136,81 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                 view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
                     return caps.request_interactable_location(std::move(*interactable.value_if()),
                                                               std::move(*location.value_if()));
+                }));
+        });
+    interactables.set_function(
+        "drop",
+        [binding](std::string id, std::string room_id, sol::optional<sol::object> options,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto interactable = parse_id<core::InteractableInstanceId>(std::move(id));
+            auto room = parse_id<core::RoomId>(std::move(room_id));
+            if (!interactable)
+                return mutation(
+                    view, core::Result<void, core::Diagnostics>::failure(interactable.error()));
+            if (!room)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
+            std::optional<core::DropSelection> drop;
+            if (options && options->valid() && options->get_type() != sol::type::lua_nil) {
+                const auto reject = [&](std::string message) {
+                    return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                              location_error(std::move(message))));
+                };
+                if (options->get_type() != sol::type::table)
+                    return reject("Drop options require a table");
+                const auto selection = options->as<sol::table>();
+                const auto number = [](const sol::table& table,
+                                       const char* key) -> std::optional<double> {
+                    const sol::object value = table[key];
+                    if (value.get_type() != sol::type::number)
+                        return std::nullopt;
+                    const auto parsed = value.as<double>();
+                    return std::isfinite(parsed) ? std::optional{parsed} : std::nullopt;
+                };
+                const auto index = [&](const sol::table& table,
+                                       const char* key) -> std::optional<std::size_t> {
+                    const auto n = number(table, key);
+                    if (!n || *n < 0 || *n > UINT32_MAX || std::floor(*n) != *n)
+                        return std::nullopt;
+                    return static_cast<std::size_t>(*n);
+                };
+                const auto claim = index(selection, "claimIndex");
+                if (!claim)
+                    return reject("Drop requires a zero-based claimIndex");
+                drop = core::DropSelection{*claim};
+                const sol::object target = selection["target"];
+                if (target.valid() && target.get_type() != sol::type::lua_nil) {
+                    if (!target.is<sol::table>())
+                        return reject("Drop target requires a table");
+                    const auto table = target.as<sol::table>();
+                    const sol::object kind = table["kind"];
+                    if (!kind.is<std::string>())
+                        return reject("Drop target requires a kind");
+                    if (kind.as<std::string>() == "uv") {
+                        const auto u = number(table, "u"), v = number(table, "v");
+                        if (!u || !v || *u < 0 || *u > 1 || *v < 0 || *v > 1)
+                            return reject("Drop UV must be normalized");
+                        drop->target = Vec2{static_cast<float>(*u), static_cast<float>(*v)};
+                    } else if (kind.as<std::string>() == "slot") {
+                        const auto slot = index(table, "index");
+                        const auto x = number(table, "offsetX"), y = number(table, "offsetY");
+                        if (!slot || !x || !y || std::abs(*x) > std::numeric_limits<float>::max() ||
+                            std::abs(*y) > std::numeric_limits<float>::max())
+                            return reject(
+                                "Drop slot requires a zero-based index and finite offset");
+                        drop->target = core::DropSlotTarget{
+                            *slot, {static_cast<float>(*x), static_cast<float>(*y)}};
+                    } else {
+                        return reject("Unknown Drop target kind");
+                    }
+                }
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_interactable_location(
+                        std::move(*interactable.value_if()),
+                        core::compiled::RoomLocation{std::move(*room.value_if())}, true,
+                        std::move(drop));
                 }));
         });
     interactables.set_function(
@@ -1453,6 +1687,7 @@ void clear_typed_script_host(lua_State* state)
     sol::table noveltea = lua["noveltea"].get_or_create<sol::table>();
     noveltea["project"] = sol::lua_nil;
     noveltea["properties"] = sol::lua_nil;
+    noveltea["profile"] = sol::lua_nil;
     noveltea["interactables"] = sol::lua_nil;
     noveltea["characters"] = sol::lua_nil;
     noveltea["navigation"] = sol::lua_nil;
@@ -1462,6 +1697,7 @@ void clear_typed_script_host(lua_State* state)
     game["startup_context"] = sol::lua_nil;
     game["restart"] = sol::lua_nil;
     game["prop"] = sol::lua_nil;
+    game["profile"] = sol::lua_nil;
     game["set_prop"] = sol::lua_nil;
     game["unset_prop"] = sol::lua_nil;
     game["continue"] = sol::lua_nil;

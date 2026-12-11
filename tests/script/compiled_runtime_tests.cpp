@@ -3,6 +3,7 @@
 #include <noveltea/core/compiled_package_codec.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 #include <noveltea/assets/asset_manager.hpp>
 #include <noveltea/assets/asset_source.hpp>
 #include <noveltea/runtime/running_game.hpp>
@@ -480,13 +481,33 @@ TEST_CASE(
     REQUIRE(flashback.publication->gameplay_ui.scene);
     CHECK(flashback.publication->gameplay_ui.scene->scene.text() == "flashback");
     CHECK_FALSE(flashback.publication->presentation.current_room);
-    REQUIRE(flashback.publication->presentation.background);
-    REQUIRE(flashback.publication->presentation.background->asset);
-    CHECK(flashback.publication->presentation.background->asset->text() == "image-main");
-    REQUIRE(flashback.publication->presentation.background->material);
-    CHECK(flashback.publication->presentation.background->material->text() == "sprite-material");
-    CHECK(flashback.publication->presentation.background->fit ==
-          core::compiled::BackgroundFit::Contain);
+    const auto background_visual =
+        [](const core::RuntimePresentationSnapshot& snapshot) -> const core::Visual* {
+        if (!snapshot.stages)
+            return nullptr;
+        for (const auto& stage : snapshot.stages->stages) {
+            if (!core::stage_has_visible_viewport(stage))
+                continue;
+            for (const auto& node : stage.nodes) {
+                if (node.key.address.terminal.empty() ||
+                    node.key.address.terminal.front().text() != "background")
+                    continue;
+                for (const auto& attachment : node.attachments)
+                    if (const auto* visual = std::get_if<core::Visual>(&attachment);
+                        visual && visual->source)
+                        return visual;
+            }
+        }
+        return nullptr;
+    };
+    const auto* background = background_visual(flashback.publication->presentation);
+    REQUIRE(background);
+    const auto* image = std::get_if<core::compiled::ImageVisual>(&*background->source);
+    REQUIRE(image);
+    CHECK(image->image.text() == "image-main");
+    REQUIRE(background->material);
+    CHECK(background->material->material.text() == "sprite-material");
+    CHECK(background->source_uv == Rect{0, 0, 1, 1});
     CHECK(flashback.publication->gameplay_ui.can_continue);
 
     auto resumed_first = session.dispatch(core::RuntimeInputMessage{core::ContinueInput{}});
@@ -497,7 +518,7 @@ TEST_CASE(
     REQUIRE(resumed_first.publication->gameplay_ui.dialogue->segment);
     CHECK(resumed_first.publication->gameplay_ui.dialogue->segment->text() == "second-line");
     CHECK_FALSE(resumed_first.publication->presentation.current_room);
-    CHECK_FALSE(resumed_first.publication->presentation.background);
+    CHECK_FALSE(background_visual(resumed_first.publication->presentation));
     CHECK_FALSE(resumed_first.publication->gameplay_ui.can_continue);
 
     auto second_line_ready = session.dispatch(
@@ -934,7 +955,7 @@ TEST_CASE("compiled runtime certifies room placement and map text Lua")
     RuntimeFixture runtime;
 
     auto invalid_placement = fixture("scene-program");
-    invalid_placement["definitions"]["rooms"][0]["placements"][0]["presentation"]["label"] = {
+    invalid_placement["roomStageMounts"]["hall"][0]["slotClaims"][0]["label"] = {
         {"markup", "plain"},
         {"source", {{"kind", "lua-expression"}, {"source", "local ="}}},
     };

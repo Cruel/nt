@@ -178,6 +178,17 @@ bool override_allowed(std::string_view kind, std::string_view pointer)
     const auto& root = segments->front();
     if (root != "traits" && root != "defaultProperties" && root != "data")
         return false;
+    if (kind == "room" && root == "data") {
+        if (segments->size() == 1)
+            return false;
+        const auto& field = (*segments)[1];
+        for (const auto* retired :
+             {"background", "presentationSpace", "anchors", "overlays", "cast", "interactables",
+              "fallbackInteractablePlacement", "fallbackInteractablePlacementId", "props",
+              "environments", "placements", "hotspots"})
+            if (field == retired)
+                return false;
+    }
     return !(kind == "character" && root == "data" && segments->size() > 1 &&
              (*segments)[1] == "initialWorldState");
 }

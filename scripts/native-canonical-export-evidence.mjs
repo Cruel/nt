@@ -214,8 +214,8 @@ async function main() {
         check((await readFile(path.join(systemRoot, relative))).equals(await readFile(path.join(publicRoot, relative))),
           `Public engine notice differs from the player-readable copy: ${relative}`);
 
-      const runner = process.env.NOVELTEA_LICENSE_VIEWER_RUNNER;
-      check(runner, 'Native export certification requires NOVELTEA_LICENSE_VIEWER_RUNNER.');
+      const runner = process.env.NOVELTEA_ENGINE_WORKER;
+      check(runner, 'Native export certification requires NOVELTEA_ENGINE_WORKER.');
       const requestPath = path.join(temp, 'license-viewer-request.json');
       const responsePath = path.join(temp, 'license-viewer-response.json');
       // The installed native UI Test runner uses the production AssetManager,

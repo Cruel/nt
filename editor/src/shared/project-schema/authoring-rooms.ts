@@ -12,22 +12,32 @@ import {
   inlineTextContent,
   layoutRefSchema,
   materialRefSchema,
+  stageRefSchema,
+  motionTrackRefSchema,
   roomRefSchema,
   scriptRefSchema,
   textContentSchema,
+  verbRefSchema,
 } from './authoring-flow';
-import { parseLayoutData } from './authoring-layouts';
-import { materialApplicationSchema } from './authoring-material-applications';
 import { resolveMaterialData } from './authoring-materials';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { validateCondition as validateSharedCondition } from './authoring-condition-validation';
-import { hotspotCommonShape, rectHotspotShapeSchema } from './authoring-hotspots';
-import { cursorTargetSchema } from './authoring-cursor-vocabulary';
-import { featureDataSchema, roomHotspotTargetSchema } from './authoring-features';
+import {
+  featureDataSchema,
+  interactionSubjectSchema,
+  roomHotspotTargetSchema,
+} from './authoring-features';
 import { parseCharacterData } from './authoring-characters';
-import { interactableInstanceRefSchema, parseInteractableData } from './authoring-interactables';
+import { interactableInstanceRefSchema } from './authoring-interactables';
 import { resolveGameplayInstanceRecord } from './authoring-archetypes';
-import { visualSchema } from './authoring-animations';
+import {
+  normalizeInlineStage,
+  roomDropSurfaceClaimSchema,
+  roomStageEntrySchema,
+  roomStageSlotId,
+  type StageData,
+  type StageNodeData,
+} from './authoring-spatial';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -43,13 +53,20 @@ export const roomExitDirectionValues = [
   'southeast',
   'custom',
 ] as const;
-export const roomNavigationTransitionKindValues = ['cut', 'fade', 'dissolve'] as const;
-export const roomEnvironmentPlaneValues = [
-  'world-background',
-  'world-content',
-  'world-overlay',
+export const roomNavigationTransitionKindValues = [
+  'cut',
+  'fade',
+  'dissolve',
+  'material',
+  'camera-blend',
+  'camera-track',
 ] as const;
-export const roomEnvironmentClockValues = ['gameplay', 'unscaled-presentation'] as const;
+export const roomNavigationTransitionEasingValues = [
+  'linear',
+  'ease-in',
+  'ease-out',
+  'ease-in-out',
+] as const;
 
 export const roomAssetRefSchema = assetRefSchema;
 export const roomMaterialRefSchema = materialRefSchema;
@@ -58,137 +75,17 @@ export const roomCharacterRefSchema = characterRefSchema;
 export const roomInteractableRefSchema = interactableInstanceRefSchema;
 export const roomScriptRefSchema = scriptRefSchema;
 export const roomRoomRefSchema = roomRefSchema;
-export const roomNormalizedRectSchema = strict({
-  x: z.number().finite().min(0).max(1),
-  y: z.number().finite().min(0).max(1),
-  width: z.number().finite().positive().max(1),
-  height: z.number().finite().positive().max(1),
-});
-export const roomWorldPointSchema = strict({
-  x: z.number().finite(),
-  y: z.number().finite(),
-});
-export const roomWorldRectSchema = strict({
-  x: z.number().finite(),
-  y: z.number().finite(),
-  width: z.number().finite().positive(),
-  height: z.number().finite().positive(),
-});
-export const roomCameraViewSchema = strict({
-  center: roomWorldPointSchema,
-  zoom: z.number().finite().positive(),
-  rotationDegrees: z.number().finite(),
-});
-export const roomNamedCameraViewSchema = strict({
-  id: entityIdSchema,
-  view: roomCameraViewSchema,
-});
-export const roomPresentationSpaceSchema = strict({
-  size: strict({
-    width: z.number().finite().positive(),
-    height: z.number().finite().positive(),
-  }),
-  bounds: roomWorldRectSchema.nullable(),
-  edgePolicy: z.enum(['contain', 'overscan']),
-  defaultView: roomCameraViewSchema,
-  views: z.array(roomNamedCameraViewSchema),
-});
-export const roomAnchorDataSchema = strict({
-  id: entityIdSchema,
-  bounds: roomNormalizedRectSchema,
-});
 
-export const roomBackgroundDataSchema = strict({
-  asset: roomAssetRefSchema.nullable(),
-  materialApplication: materialApplicationSchema.nullable(),
-  fit: z.enum(roomBackgroundFitValues),
-  color: z.string().nullable(),
-});
 export const roomNavigationTransitionSchema = strict({
   kind: z.enum(roomNavigationTransitionKindValues),
   durationMs: z.number().int().nonnegative(),
   color: z.string().nullable(),
   skippable: z.boolean(),
-});
-export const roomOverlayDataSchema = strict({
-  id: entityIdSchema,
-  layout: roomLayoutRefSchema,
-  condition: conditionSchema,
-  visible: z.boolean(),
-  order: z.number().int().min(-2147483648).max(2147483647),
-});
-export const roomPlacementDataSchema = withSchemaDocumentation(
-  strict({
-    id: entityIdSchema,
-    bounds: roomNormalizedRectSchema,
-    presentation: z.union([
-      strict({
-        label: textContentSchema.nullable(),
-        layout: z.null(),
-      }),
-      strict({
-        label: textContentSchema.nullable(),
-        layout: roomLayoutRefSchema,
-        layoutOrder: z.number().int().min(-2147483648).max(2147483647),
-      }),
-    ]),
-  }),
-  {
-    notes: [
-      'Placement bounds are normalized to the Room presentation-space reference frame. They do not change when the Room background uses cover, contain, stretch, or center fitting.',
-    ],
-  },
-);
-export const roomCastDataSchema = strict({
-  id: entityIdSchema,
-  character: roomCharacterRefSchema,
-  condition: conditionSchema,
-  placementId: entityIdSchema,
-  profileId: entityIdSchema.nullable().optional(),
-  poseId: entityIdSchema.nullable(),
-  expressionId: entityIdSchema.nullable(),
-  appearanceId: entityIdSchema.nullable().optional(),
-  idleId: entityIdSchema.nullable().default(null),
-  visible: z.boolean(),
-  order: z.number().int().min(-2147483648).max(2147483647),
-});
-export const roomPropDataSchema = strict({
-  id: entityIdSchema,
-  condition: conditionSchema,
-  placementId: entityIdSchema,
-  asset: roomAssetRefSchema.nullable(),
-  materialApplication: materialApplicationSchema.nullable(),
-  visible: z.boolean(),
-  order: z.number().int().min(-2147483648).max(2147483647),
-});
-export const roomInteractableDataSchema = withSchemaDocumentation(
-  strict({
-    id: entityIdSchema,
-    interactable: roomInteractableRefSchema,
-    condition: conditionSchema,
-    placementId: entityIdSchema,
-    visible: z.boolean(),
-    order: z.number().int().min(-2147483648).max(2147483647),
-  }),
-  {
-    notes: [
-      'This is Room-local presentation linkage for one exact declared Interactable Instance. The referenced Instance owns Location, quantity, enabled/visible state, Traits, and Properties.',
-    ],
-    related: ['InteractableInstance', 'InteractableLocation', 'Room placement'],
-  },
-);
-export const roomEnvironmentDataSchema = strict({
-  id: entityIdSchema,
-  condition: conditionSchema,
-  visual: visualSchema.nullable(),
-  materialApplication: materialApplicationSchema,
-  bounds: roomNormalizedRectSchema,
-  plane: z.enum(roomEnvironmentPlaneValues),
-  order: z.number().int().min(-2147483648).max(2147483647),
-  clock: z.enum(roomEnvironmentClockValues),
-  scrollPerSecond: strict({ x: z.number().finite(), y: z.number().finite() }),
-  opacity: z.number().finite().min(0).max(1),
-  visible: z.boolean(),
+  resetContinuous: z.boolean().optional(),
+  material: roomMaterialRefSchema.nullable().optional(),
+  stage: stageRefSchema.nullable().optional(),
+  track: motionTrackRefSchema.nullable().optional(),
+  easing: z.enum(roomNavigationTransitionEasingValues).optional(),
 });
 export const roomScriptHookKindValues = [
   'can-enter',
@@ -199,7 +96,7 @@ export const roomScriptHookKindValues = [
   'after-enter',
   'before-leave',
   'after-leave',
-  'compose',
+  'resolve',
 ] as const;
 export const roomScriptHookMappingSchema = strict({
   hook: z.enum(roomScriptHookKindValues),
@@ -217,20 +114,6 @@ export const roomExitDataSchema = strict({
   transition: roomNavigationTransitionSchema.nullable().optional(),
   onRejected: z.array(gameplayCommandSchema),
 });
-export const roomHotspotDataSchema = withSchemaDocumentation(
-  strict({
-    ...hotspotCommonShape,
-    cursor: cursorTargetSchema.nullable().optional(),
-    shape: rectHotspotShapeSchema,
-    target: roomHotspotTargetSchema,
-  }),
-  {
-    notes: [
-      'Rect bounds are normalized to the complete Room background source image in image/UV space, not to the fitted on-screen background rectangle.',
-      "A Hotspot selects a semantic target; it does not own the target's Verb or Interaction behavior.",
-    ],
-  },
-);
 export const roomLifecycleDataSchema = withSchemaDocumentation(
   strict({
     canEnter: conditionSchema,
@@ -253,25 +136,58 @@ export const roomLifecycleDataSchema = withSchemaDocumentation(
     ],
   },
 );
+const reachabilityMatchSchema = z.union([
+  strict({ subject: interactionSubjectSchema }),
+  strict({ slotGroup: entityIdSchema }),
+  strict({ room: roomRefSchema }),
+]);
+const reachabilityRuleSchema = z.union([
+  strict({ match: reachabilityMatchSchema, mode: z.enum(['full', 'visual-only']) }),
+  strict({
+    match: reachabilityMatchSchema,
+    mode: z.literal('distant'),
+    verbs: z.array(verbRefSchema).min(1),
+  }),
+  strict({
+    match: reachabilityMatchSchema,
+    mode: z.literal('distant'),
+    approachExit: entityIdSchema,
+  }),
+]);
+export const roomRegionBindingSchema = withSchemaDocumentation(
+  roomDropSurfaceClaimSchema.extend({
+    regionId: entityIdSchema,
+    target: roomHotspotTargetSchema,
+  }),
+  {
+    notes: [
+      'The target is Room-local; the Node and Input Region are Stage-owned. An empty compositionInstances path addresses a direct Stage Node.',
+    ],
+    examples: [
+      {
+        title: 'Bind a scenic door region to a Room Exit',
+        value: {
+          slotId: 'default',
+          node: { compositionInstances: [], terminal: ['door'] },
+          regionId: 'enter',
+          target: { kind: 'exit', exitId: 'kitchen' },
+        },
+      },
+    ],
+  },
+);
 export const roomDataSchema = strict({
   kind: z.literal('room'),
+  stages: z.array(roomStageEntrySchema),
+  dropSurfaces: z.array(roomDropSurfaceClaimSchema).optional(),
+  reachability: z.array(reachabilityRuleSchema).optional(),
+  regionBindings: z.array(roomRegionBindingSchema).optional(),
   displayName: z.string(),
-  background: roomBackgroundDataSchema,
   description: textContentSchema,
-  presentationSpace: roomPresentationSpaceSchema,
-  anchors: z.array(roomAnchorDataSchema),
-  overlays: z.array(roomOverlayDataSchema),
-  cast: z.array(roomCastDataSchema),
-  props: z.array(roomPropDataSchema),
-  interactables: z.array(roomInteractableDataSchema),
-  environments: z.array(roomEnvironmentDataSchema).default([]),
   scriptHooks: z.array(roomScriptHookMappingSchema),
   lifecycle: roomLifecycleDataSchema,
   exits: z.array(roomExitDataSchema),
-  placements: z.array(roomPlacementDataSchema),
-  fallbackInteractablePlacementId: entityIdSchema.nullable().default(null),
   features: z.array(featureDataSchema),
-  hotspots: z.array(roomHotspotDataSchema),
 });
 
 export type RoomAssetRef = z.infer<typeof roomAssetRefSchema>;
@@ -279,20 +195,9 @@ export type RoomMaterialRef = z.infer<typeof roomMaterialRefSchema>;
 export type RoomLayoutRef = z.infer<typeof roomLayoutRefSchema>;
 export type RoomCharacterRef = z.infer<typeof roomCharacterRefSchema>;
 export type RoomRoomRef = z.infer<typeof roomRoomRefSchema>;
-export type RoomNormalizedRect = z.infer<typeof roomNormalizedRectSchema>;
-export type RoomCameraView = z.infer<typeof roomCameraViewSchema>;
-export type RoomPresentationSpace = z.infer<typeof roomPresentationSpaceSchema>;
-export type RoomAnchorData = z.infer<typeof roomAnchorDataSchema>;
-export type RoomOverlayData = z.infer<typeof roomOverlayDataSchema>;
-export type RoomPlacementData = z.infer<typeof roomPlacementDataSchema>;
-export type RoomCastData = z.infer<typeof roomCastDataSchema>;
-export type RoomPropData = z.infer<typeof roomPropDataSchema>;
-export type RoomInteractableData = z.infer<typeof roomInteractableDataSchema>;
-export type RoomEnvironmentData = z.infer<typeof roomEnvironmentDataSchema>;
 export type RoomNavigationTransition = z.infer<typeof roomNavigationTransitionSchema>;
 export type RoomExitData = z.infer<typeof roomExitDataSchema>;
 export type RoomData = z.infer<typeof roomDataSchema>;
-export type RoomHotspotData = z.infer<typeof roomHotspotDataSchema>;
 export type RoomFeatureData = z.infer<typeof featureDataSchema>;
 
 export interface RoomSchemaDiagnostic {
@@ -319,31 +224,45 @@ export function parseRoomData(value: unknown): RoomData | null {
   const parsed = roomDataSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
+
+/** Audio pan addresses use Room-local Anchor IDs derived from mounted Canvas nodes,
+ * not a second Room-owned geometry array. Composition instances do not contribute
+ * unqualified Anchor IDs. */
+export function roomStageAnchorIds(project: AuthoringProject, roomId: string): string[] {
+  const record = project.rooms[roomId];
+  const room =
+    record && parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
+  if (!room) return [];
+  const result = new Map<string, number>();
+  const visit = (nodes: readonly StageNodeData[]) => {
+    for (const node of nodes) {
+      if (node.composition) continue;
+      if (node.anchor && node.bounds) result.set(node.id, (result.get(node.id) ?? 0) + 1);
+      visit(node.children ?? []);
+    }
+  };
+  for (const mount of room.stages) {
+    try {
+      const stage =
+        'inline' in mount
+          ? normalizeInlineStage(mount.inline)
+          : project.stages[mount.stage.$ref.id]?.data;
+      if (stage?.space === 'canvas-2d') visit(stage.nodes);
+    } catch {
+      // Invalid Inline Stage shorthand is diagnosed by Room validation.
+    }
+  }
+  return [...result].flatMap(([id, count]) => (count === 1 ? [id] : []));
+}
 export function defaultRoomData(label = 'Room'): RoomData {
   return {
     kind: 'room',
+    stages: [{ inline: { id: 'default', space: 'canvas-2d', nodes: [] } }],
     displayName: label,
-    background: { asset: null, materialApplication: null, fit: 'cover', color: null },
     description: inlineTextContent(),
-    presentationSpace: {
-      size: { width: 1920, height: 1080 },
-      bounds: null,
-      edgePolicy: 'contain',
-      defaultView: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-      views: [],
-    },
-    anchors: [],
-    overlays: [],
-    placements: [],
-    fallbackInteractablePlacementId: null,
-    cast: [],
-    props: [],
-    interactables: [],
-    environments: [],
     scriptHooks: [],
     exits: [],
     features: [],
-    hotspots: [],
     lifecycle: {
       canEnter: { kind: 'always' },
       canLeave: { kind: 'always' },
@@ -403,7 +322,36 @@ export function validateRoomNavigationTransition(
   value: z.infer<typeof roomNavigationTransitionSchema>,
   path: string,
   diagnostics: RoomSchemaDiagnostic[],
+  project: AuthoringProject,
 ) {
+  if ((value.kind === 'material') !== Boolean(value.material))
+    diagnostics.push(
+      diagnostic(`${path}/material`, 'Only Material transitions require a Material reference.'),
+    );
+  if (
+    value.material &&
+    resolveMaterialData(project, value.material.$ref.id).data?.role !== 'transition'
+  )
+    diagnostics.push(
+      diagnostic(`${path}/material`, 'Room navigation requires a Transition Material.'),
+    );
+  const camera = value.kind === 'camera-blend' || value.kind === 'camera-track';
+  if (
+    value.stage &&
+    (!camera || project.stages?.[value.stage.$ref.id]?.data.continuity !== 'continuous')
+  )
+    diagnostics.push(diagnostic(`${path}/stage`, 'Camera navigation requires a continuous Stage.'));
+  if (camera && value.resetContinuous)
+    diagnostics.push(
+      diagnostic(`${path}/resetContinuous`, 'Camera navigation cannot reset the continuous Stage.'),
+    );
+  if (
+    (value.kind === 'camera-track') !== Boolean(value.track) ||
+    (value.track && !project['motion-tracks']?.[value.track.$ref.id])
+  )
+    diagnostics.push(
+      diagnostic(`${path}/track`, 'Camera Track navigation requires a Motion Track reference.'),
+    );
   if (value.kind !== 'cut' && value.durationMs === 0)
     diagnostics.push(
       diagnostic(`${path}/durationMs`, 'Animated transitions require a positive duration.'),
@@ -413,10 +361,20 @@ export function validateRoomNavigationTransition(
 export function compileRoomNavigationTransition(
   value: z.infer<typeof roomNavigationTransitionSchema>,
 ) {
+  const { material, stage, track, ...fields } = value;
   return {
-    ...value,
+    ...fields,
     durationMs: value.kind === 'cut' ? 0 : value.durationMs,
     color: value.kind === 'fade' ? value.color : null,
+    ...(material !== undefined
+      ? { material: material ? { kind: 'material' as const, id: material.$ref.id } : null }
+      : {}),
+    ...(stage !== undefined
+      ? { stage: stage ? { kind: 'stage' as const, id: stage.$ref.id } : null }
+      : {}),
+    ...(track !== undefined
+      ? { track: track ? { kind: 'motion-track' as const, id: track.$ref.id } : null }
+      : {}),
   };
 }
 export function validateRoomPrecommitCommands(
@@ -465,55 +423,326 @@ export function validateRoomData(
     );
   const data = parsed.data;
   const diagnostics: RoomSchemaDiagnostic[] = [];
+  const slots = new Set<string>();
+  const mountedStages = new Map<string, StageData>();
+  const claimedPlacements = new Set<string>();
+  const anchorIds = new Set<string>();
+  const claimedOccupants = new Set<string>();
+  data.stages?.forEach((mount, index) => {
+    const slot = roomStageSlotId(mount);
+    const path = `${base}/stages/${index}`;
+    if (slots.has(slot))
+      diagnostics.push(
+        diagnostic(
+          `${path}/${'inline' in mount ? 'inline/id' : 'slotId'}`,
+          `Duplicate Room mount slot: ${slot}`,
+          'error',
+          'spatial.duplicate_mount',
+        ),
+      );
+    slots.add(slot);
+    let stage: StageData | undefined;
+    if ('inline' in mount) {
+      try {
+        stage = normalizeInlineStage(mount.inline);
+        const stageCast = stage.cast ?? [];
+        uniqueIds(stageCast, `${path}/inline/cast`, 'cast', diagnostics);
+        stageCast.forEach((entry, castIndex) => {
+          const castPath = `${path}/inline/cast/${castIndex}`;
+          const character = project.characters[entry.character.$ref.id];
+          const characterData = character ? parseCharacterData(character.data) : null;
+          if (!character)
+            diagnostics.push(
+              diagnostic(
+                `${castPath}/character/$ref`,
+                `Missing character '${entry.character.$ref.id}'.`,
+              ),
+            );
+          const profileId = entry.profileId ?? characterData?.defaults.profileId ?? null;
+          const profile = characterData?.profiles.find((item) => item.id === profileId);
+          const poseId = entry.poseId ?? profile?.defaultPoseId ?? null;
+          if (entry.profileId && !profile)
+            diagnostics.push(
+              diagnostic(`${castPath}/profileId`, `Missing profile '${entry.profileId}'.`),
+            );
+          if (entry.poseId && !profile?.poses.some((item) => item.id === poseId))
+            diagnostics.push(diagnostic(`${castPath}/poseId`, `Missing pose '${entry.poseId}'.`));
+          for (const [selector, collection] of [
+            ['expressionId', 'expressions'],
+            ['appearanceId', 'appearances'],
+            ['idleId', 'idles'],
+          ] as const) {
+            const selected = entry[selector];
+            if (selected && !characterData?.[collection]?.some((item) => item.id === selected))
+              diagnostics.push(
+                diagnostic(`${castPath}/${selector}`, `Missing ${selector} '${selected}'.`),
+              );
+          }
+          validateCondition(project, entry.condition, `${castPath}/condition`, diagnostics);
+        });
+        const checkVisual = (
+          node: Pick<StageNodeData, 'visual' | 'materialApplication' | 'canvasLayout'>,
+          nodePath: string,
+        ) => {
+          if (node.canvasLayout) {
+            const id = node.canvasLayout.layout.$ref.id;
+            if (!project.layouts[id])
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/canvasLayout/layout/$ref`,
+                  `Missing Canvas Layout '${id}'.`,
+                  'error',
+                  'spatial.invalid_canvas_layout',
+                ),
+              );
+            if (node.canvasLayout.condition)
+              validateCondition(
+                project,
+                node.canvasLayout.condition,
+                `${nodePath}/canvasLayout/condition`,
+                diagnostics,
+              );
+          }
+          const visual = node.visual;
+          if (visual?.kind === 'image') {
+            const id = visual.image.$ref.id;
+            if (parseAssetData(project.assets[id]?.data)?.kind !== 'image')
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/visual/image/$ref`,
+                  `Visual must reference a valid Image Asset '${id}'.`,
+                  'error',
+                  'spatial.invalid_visual_image',
+                ),
+              );
+          } else if (visual?.kind === 'animation') {
+            const id = visual.animation.$ref.id;
+            const animation = project.animations[id];
+            if (!animation)
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/visual/animation/$ref`,
+                  `Missing or invalid Animation '${id}'.`,
+                  'error',
+                  'spatial.invalid_visual_animation',
+                ),
+              );
+            else if (
+              visual.motionId &&
+              !animation.data.motions.some((motion) => motion.id === visual.motionId)
+            )
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/visual/motionId`,
+                  `Animation '${id}' has no motion '${visual.motionId}'.`,
+                  'error',
+                  'spatial.invalid_visual_motion',
+                ),
+              );
+          }
+          if (node.materialApplication) {
+            const id = node.materialApplication.material.$ref.id;
+            if (!project.materials[id])
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/materialApplication/material/$ref`,
+                  `Missing material '${id}'.`,
+                ),
+              );
+            else if (
+              stage?.space === 'canvas-2d' &&
+              resolveMaterialData(project, id).data?.role !== 'engine-2d'
+            )
+              diagnostics.push(
+                diagnostic(
+                  `${nodePath}/materialApplication/material/$ref`,
+                  'Canvas Stage Material must use the engine-2d role.',
+                ),
+              );
+          }
+        };
+        const visit = (nodes: readonly StageNodeData[], nodePath: string) => {
+          nodes.forEach((node, i) => {
+            const current = `${nodePath}/${i}`;
+            checkVisual(node, current);
+            visit(node.children ?? [], `${current}/children`);
+          });
+        };
+        visit(mount.inline.nodes, `${path}/inline/nodes`);
+        if (mount.inline.background)
+          checkVisual(mount.inline.background, `${path}/inline/background`);
+      } catch (error) {
+        diagnostics.push(
+          diagnostic(`${path}/inline`, String(error), 'error', 'spatial.inline_stage_shorthand'),
+        );
+      }
+    } else stage = project.stages[mount.stage.$ref.id]?.data;
+    if (stage) mountedStages.set(slot, stage);
+    if (stage && mount.camera && mount.camera !== 'inherit') {
+      const countCameras = (nodes: readonly StageNodeData[]): number =>
+        nodes.reduce(
+          (count, node) =>
+            count +
+            Number(node.id === mount.camera && !!node.camera) +
+            countCameras(node.children ?? []),
+          0,
+        );
+      if (countCameras(stage.nodes) !== 1)
+        diagnostics.push(
+          diagnostic(
+            `${path}/camera`,
+            'Room mount Camera must identify a unique authored Camera in its Stage.',
+            'error',
+            'spatial.invalid_mount_camera',
+          ),
+        );
+    }
+    if (stage?.space === 'canvas-2d') {
+      const visitAnchors = (nodes: readonly StageNodeData[]) => {
+        nodes.forEach((node) => {
+          if (node.anchor) {
+            if (!node.bounds || node.composition || anchorIds.has(node.id))
+              diagnostics.push(
+                diagnostic(
+                  path,
+                  'Stage Anchor requires unique Room-local identity and Canvas bounds.',
+                  'error',
+                  'spatial.invalid_room_anchor',
+                ),
+              );
+            anchorIds.add(node.id);
+          }
+          if (!node.composition) visitAnchors(node.children ?? []);
+        });
+      };
+      visitAnchors(stage.nodes);
+    }
+    const claimedNodes = new Set<string>();
+    mount.slotClaims?.forEach((claim, claimIndex) => {
+      const claimPath = `${path}/slotClaims/${claimIndex}`;
+      const key = JSON.stringify(claim.node);
+      if (claimedPlacements.has(claim.placementId) || claimedNodes.has(key))
+        diagnostics.push(
+          diagnostic(
+            claimPath,
+            'Duplicate Room slot claim.',
+            'error',
+            'spatial.duplicate_slot_claim',
+          ),
+        );
+      claimedPlacements.add(claim.placementId);
+      claimedNodes.add(key);
+      let nodes: StageNodeData[] | undefined = stage?.nodes;
+      let node: StageNodeData | undefined;
+      for (const segment of claim.node) {
+        node = nodes?.find((candidate) => candidate.id === segment);
+        if (!node || node.composition) {
+          node = undefined;
+          break;
+        }
+        nodes = node.children;
+      }
+      if (!node || stage?.space !== 'canvas-2d' || !node.bounds)
+        diagnostics.push(
+          diagnostic(
+            claimPath,
+            'Slot claim requires a valid Stage node with Canvas bounds.',
+            'error',
+            'spatial.invalid_slot_geometry',
+          ),
+        );
+      claim.occupants?.forEach((occupant, occupantIndex) => {
+        const occupantPath = `${claimPath}/occupants/${occupantIndex}`;
+        if (claimedOccupants.has(occupant.id))
+          diagnostics.push(
+            diagnostic(
+              occupantPath,
+              'Duplicate Interactable occurrence ID.',
+              'error',
+              'spatial.duplicate_slot_occupant',
+            ),
+          );
+        claimedOccupants.add(occupant.id);
+        if (!project.interactableInstances[occupant.interactable.$ref.id])
+          diagnostics.push(
+            diagnostic(
+              `${occupantPath}/interactable`,
+              'Missing Interactable Instance.',
+              'error',
+              'spatial.invalid_slot_occupant',
+            ),
+          );
+      });
+    });
+  });
+  const boundRegions = new Set<string>();
+  const findNode = (nodes: readonly StageNodeData[] | undefined, path: readonly string[]) => {
+    let node: StageNodeData | undefined;
+    for (const segment of path) {
+      node = nodes?.find((candidate) => candidate.id === segment);
+      if (!node) return undefined;
+      nodes = node.children;
+    }
+    return node;
+  };
+  data.regionBindings?.forEach((binding, index) => {
+    const path = `${base}/regionBindings/${index}`;
+    const identity = JSON.stringify([binding.slotId, binding.node, binding.regionId]);
+    let nodes: readonly StageNodeData[] | undefined = mountedStages.get(binding.slotId)?.nodes;
+    for (const instancePath of binding.node.compositionInstances) {
+      const instance = findNode(nodes, instancePath);
+      nodes = instance?.composition
+        ? project.compositions[instance.composition.$ref.id]?.data.nodes
+        : undefined;
+    }
+    const node = findNode(nodes, binding.node.terminal);
+    const region =
+      node?.inputRegions?.find((candidate) => candidate.id === binding.regionId) ??
+      (node?.id === binding.regionId ? node.inputRegion : undefined);
+    if (
+      !slots.has(binding.slotId) ||
+      boundRegions.has(identity) ||
+      !region ||
+      region.target ||
+      region.signal
+    )
+      diagnostics.push(
+        diagnostic(
+          path,
+          'Binding requires one unique neutral mounted Input Region.',
+          'error',
+          'spatial.invalid_region_binding',
+        ),
+      );
+    boundRegions.add(identity);
+    const target = binding.target;
+    if (target.kind === 'exit' && !data.exits.some((exit) => exit.id === target.exitId))
+      diagnostics.push(
+        diagnostic(
+          `${path}/target/exitId`,
+          'Room Exit target is missing.',
+          'error',
+          'spatial.invalid_region_target',
+        ),
+      );
+    else if (
+      target.kind === 'owner-feature' &&
+      !data.features.some((feature) => feature.id === target.featureId)
+    )
+      diagnostics.push(
+        diagnostic(
+          `${path}/target/featureId`,
+          'Room Feature target is missing.',
+          'error',
+          'spatial.invalid_region_target',
+        ),
+      );
+  });
   if (
     !data.description.source ||
     (data.description.source.kind === 'inline' && !data.description.source.text.trim())
   )
     diagnostics.push(diagnostic(`${base}/description`, 'Room description is empty.', 'warning'));
-  if (data.background.asset) {
-    const asset = project.assets[data.background.asset.$ref.id];
-    if (!asset)
-      diagnostics.push(
-        diagnostic(
-          `${base}/background/asset/$ref`,
-          `Missing background asset '${data.background.asset.$ref.id}'.`,
-        ),
-      );
-    else if (parseAssetData(asset.data)?.kind !== 'image')
-      diagnostics.push(
-        diagnostic(
-          `${base}/background/asset/$ref`,
-          'Room background asset must be an image.',
-          'warning',
-        ),
-      );
-  }
-  if (data.background.materialApplication) {
-    const materialId = data.background.materialApplication.material.$ref.id;
-    const material = project.materials[materialId];
-    if (!material)
-      diagnostics.push(
-        diagnostic(
-          `${base}/background/materialApplication/material/$ref`,
-          `Missing material '${materialId}'.`,
-        ),
-      );
-    else if (resolveMaterialData(project, materialId).data?.role !== 'engine-2d')
-      diagnostics.push(
-        diagnostic(
-          `${base}/background/materialApplication/material/$ref`,
-          'Room background Material must use the engine-2d role.',
-        ),
-      );
-  }
-  uniqueIds(
-    data.presentationSpace.views,
-    `${base}/presentationSpace/views`,
-    'Camera View',
-    diagnostics,
-  );
-  uniqueIds(data.anchors, `${base}/anchors`, 'Anchor', diagnostics);
-  uniqueIds(data.overlays, `${base}/overlays`, 'overlay', diagnostics);
   uniqueIds(data.exits, `${base}/exits`, 'exit', diagnostics);
   const exitDirections = new Set<RoomExitData['direction']>();
   data.exits.forEach((exit, index) => {
@@ -526,88 +755,7 @@ export function validateRoomData(
       );
     exitDirections.add(exit.direction);
   });
-  uniqueIds(data.placements, `${base}/placements`, 'placement', diagnostics);
-  uniqueIds(data.cast, `${base}/cast`, 'cast', diagnostics);
-  uniqueIds(data.props, `${base}/props`, 'prop', diagnostics);
-  uniqueIds(data.interactables, `${base}/interactables`, 'Interactable instance', diagnostics);
-  uniqueIds(data.environments, `${base}/environments`, 'environment', diagnostics);
   uniqueIds(data.features, `${base}/features`, 'Feature', diagnostics);
-  uniqueIds(data.hotspots, `${base}/hotspots`, 'hotspot', diagnostics);
-  const namedCursorIds = new Set(project.settings.cursors.named.map((cursor) => cursor.id));
-  data.hotspots.forEach((hotspot, index) => {
-    if (hotspot.cursor?.kind === 'named' && !namedCursorIds.has(hotspot.cursor.id))
-      diagnostics.push(
-        diagnostic(
-          `${base}/hotspots/${index}/cursor`,
-          `Hotspot cursor references missing named cursor '${hotspot.cursor.id}'.`,
-        ),
-      );
-  });
-  const presentationBounds = data.presentationSpace.bounds ?? {
-    x: 0,
-    y: 0,
-    width: data.presentationSpace.size.width,
-    height: data.presentationSpace.size.height,
-  };
-  if (
-    presentationBounds.x < 0 ||
-    presentationBounds.y < 0 ||
-    presentationBounds.x + presentationBounds.width > data.presentationSpace.size.width ||
-    presentationBounds.y + presentationBounds.height > data.presentationSpace.size.height
-  )
-    diagnostics.push(
-      diagnostic(
-        `${base}/presentationSpace/bounds`,
-        'Presentation bounds must stay inside the World Presentation Space size.',
-      ),
-    );
-  const validateView = (view: RoomCameraView, path: string) => {
-    if (
-      view.center.x < presentationBounds.x ||
-      view.center.y < presentationBounds.y ||
-      view.center.x > presentationBounds.x + presentationBounds.width ||
-      view.center.y > presentationBounds.y + presentationBounds.height
-    )
-      diagnostics.push(
-        diagnostic(`${path}/center`, 'Camera View center must stay inside presentation bounds.'),
-      );
-  };
-  validateView(data.presentationSpace.defaultView, `${base}/presentationSpace/defaultView`);
-  data.presentationSpace.views.forEach((entry, index) =>
-    validateView(entry.view, `${base}/presentationSpace/views/${index}/view`),
-  );
-  const placements = new Set(data.placements.map((placement) => placement.id));
-  if (data.fallbackInteractablePlacementId && !placements.has(data.fallbackInteractablePlacementId))
-    diagnostics.push(
-      diagnostic(
-        `${base}/fallbackInteractablePlacementId`,
-        `Missing fallback Interactable placement '${data.fallbackInteractablePlacementId}'.`,
-      ),
-    );
-  data.overlays.forEach((overlay, index) => {
-    const layout = project.layouts[overlay.layout.$ref.id];
-    if (!layout)
-      diagnostics.push(
-        diagnostic(
-          `${base}/overlays/${index}/layout/$ref`,
-          `Missing layout '${overlay.layout.$ref.id}'.`,
-        ),
-      );
-    else if (!parseLayoutData(layout.data))
-      diagnostics.push(
-        diagnostic(
-          `${base}/overlays/${index}/layout/$ref`,
-          `Layout '${overlay.layout.$ref.id}' is invalid.`,
-          'warning',
-        ),
-      );
-    validateCondition(
-      project,
-      overlay.condition,
-      `${base}/overlays/${index}/condition`,
-      diagnostics,
-    );
-  });
   data.exits.forEach((exit, index) => {
     if (!project.rooms[exit.target.$ref.id])
       diagnostics.push(
@@ -622,205 +770,8 @@ export function validateRoomData(
         exit.transition,
         `${base}/exits/${index}/transition`,
         diagnostics,
+        project,
       );
-  });
-  data.placements.forEach((placement, index) => {
-    if (placement.presentation.layout && !project.layouts[placement.presentation.layout.$ref.id])
-      diagnostics.push(
-        diagnostic(
-          `${base}/placements/${index}/presentation/layout/$ref`,
-          `Missing layout '${placement.presentation.layout.$ref.id}'.`,
-        ),
-      );
-  });
-  const presentationOrders = new Map<string, Map<number, string>>();
-  const registerPresentationOrder = (plane: string, order: number, path: string) => {
-    const orders = presentationOrders.get(plane) ?? new Map<number, string>();
-    const existing = orders.get(order);
-    if (existing)
-      diagnostics.push(
-        diagnostic(
-          path,
-          `Presentation order ${order} is already used in '${plane}' by '${existing}'.`,
-          'error',
-          'room.presentation-order-duplicate',
-        ),
-      );
-    else orders.set(order, path);
-    presentationOrders.set(plane, orders);
-  };
-  data.cast.forEach((entry, index) =>
-    registerPresentationOrder('world-content', entry.order, `${base}/cast/${index}/order`),
-  );
-  data.props.forEach((entry, index) =>
-    registerPresentationOrder('world-content', entry.order, `${base}/props/${index}/order`),
-  );
-  data.interactables.forEach((entry, index) =>
-    registerPresentationOrder('world-content', entry.order, `${base}/interactables/${index}/order`),
-  );
-  data.environments.forEach((entry, index) =>
-    registerPresentationOrder(entry.plane, entry.order, `${base}/environments/${index}/order`),
-  );
-  data.overlays.forEach((entry, index) =>
-    registerPresentationOrder('world-overlay', entry.order, `${base}/overlays/${index}/order`),
-  );
-  data.placements.forEach((entry, index) => {
-    if (entry.presentation.layout)
-      registerPresentationOrder(
-        'world-overlay',
-        entry.presentation.layoutOrder,
-        `${base}/placements/${index}/presentation/layoutOrder`,
-      );
-  });
-  data.cast.forEach((entry, index) => {
-    const path = `${base}/cast/${index}`;
-    const character = project.characters[entry.character.$ref.id];
-    const characterData = character ? parseCharacterData(character.data) : null;
-    if (!character)
-      diagnostics.push(
-        diagnostic(`${path}/character/$ref`, `Missing character '${entry.character.$ref.id}'.`),
-      );
-    if (!placements.has(entry.placementId))
-      diagnostics.push(
-        diagnostic(`${path}/placementId`, `Missing placement '${entry.placementId}'.`),
-      );
-    const profileId = entry.profileId ?? characterData?.defaults.profileId ?? null;
-    const profile = characterData?.profiles.find((item) => item.id === profileId);
-    const poseId = entry.poseId ?? profile?.defaultPoseId ?? null;
-    const pose = profile?.poses.find((item) => item.id === poseId);
-    const expression = characterData?.expressions?.find((item) => item.id === entry.expressionId);
-    const appearance = characterData?.appearances?.find((item) => item.id === entry.appearanceId);
-    const idle = characterData?.idles?.find((item) => item.id === entry.idleId);
-    if (entry.profileId && !profile)
-      diagnostics.push(diagnostic(`${path}/profileId`, `Missing profile '${entry.profileId}'.`));
-    if (entry.poseId && !pose)
-      diagnostics.push(diagnostic(`${path}/poseId`, `Missing pose '${entry.poseId}'.`));
-    if (entry.expressionId && !expression)
-      diagnostics.push(
-        diagnostic(`${path}/expressionId`, `Missing expression '${entry.expressionId}'.`),
-      );
-    if (entry.idleId && !idle)
-      diagnostics.push(diagnostic(`${path}/idleId`, `Missing idle '${entry.idleId}'.`));
-    if (entry.appearanceId && !appearance)
-      diagnostics.push(
-        diagnostic(`${path}/appearanceId`, `Missing appearance '${entry.appearanceId}'.`),
-      );
-    validateCondition(project, entry.condition, `${path}/condition`, diagnostics);
-  });
-  data.props.forEach((entry, index) => {
-    const path = `${base}/props/${index}`;
-    if (!placements.has(entry.placementId))
-      diagnostics.push(
-        diagnostic(`${path}/placementId`, `Missing placement '${entry.placementId}'.`),
-      );
-    if (!entry.asset && !entry.materialApplication)
-      diagnostics.push(diagnostic(path, 'Room prop requires an asset and/or Material.'));
-    if (entry.asset && !project.assets[entry.asset.$ref.id])
-      diagnostics.push(diagnostic(`${path}/asset/$ref`, `Missing asset '${entry.asset.$ref.id}'.`));
-    if (entry.materialApplication) {
-      const materialId = entry.materialApplication.material.$ref.id;
-      if (!project.materials[materialId])
-        diagnostics.push(
-          diagnostic(
-            `${path}/materialApplication/material/$ref`,
-            `Missing material '${materialId}'.`,
-          ),
-        );
-      else if (resolveMaterialData(project, materialId).data?.role !== 'engine-2d')
-        diagnostics.push(
-          diagnostic(
-            `${path}/materialApplication/material/$ref`,
-            'Room prop Material must use the engine-2d role.',
-          ),
-        );
-    }
-    validateCondition(project, entry.condition, `${path}/condition`, diagnostics);
-  });
-  data.interactables.forEach((entry, index) => {
-    const path = `${base}/interactables/${index}`;
-    const instance = project.interactableInstances[entry.interactable.$ref.id];
-    const interactableRecord = instance
-      ? project.interactables[instance.definition.$ref.id]
-      : undefined;
-    const effectiveRecord = interactableRecord
-      ? resolveGameplayInstanceRecord(project, 'interactable', interactableRecord)
-      : null;
-    const interactable = effectiveRecord ? parseInteractableData(effectiveRecord.data) : null;
-    if (!instance)
-      diagnostics.push(
-        diagnostic(
-          `${path}/interactable/$ref`,
-          `Missing Interactable Instance '${entry.interactable.$ref.id}'.`,
-        ),
-      );
-    else if (!interactableRecord)
-      diagnostics.push(
-        diagnostic(
-          `${path}/interactable/$ref`,
-          `Interactable Instance '${entry.interactable.$ref.id}' has no valid definition.`,
-        ),
-      );
-    else if (entry.visible && interactable && !interactable.presentation.visual)
-      diagnostics.push(
-        diagnostic(
-          `${path}/interactable/$ref`,
-          `Visible Interactable '${entry.interactable.$ref.id}' has no Visual and will not render.`,
-          'warning',
-          'room.interactable.visual-missing',
-        ),
-      );
-    if (!placements.has(entry.placementId))
-      diagnostics.push(
-        diagnostic(`${path}/placementId`, `Missing placement '${entry.placementId}'.`),
-      );
-    validateCondition(project, entry.condition, `${path}/condition`, diagnostics);
-  });
-  data.environments.forEach((entry, index) => {
-    const path = `${base}/environments/${index}`;
-    if (entry.visual?.kind === 'image') {
-      const assetId = entry.visual.image.$ref.id;
-      const asset = project.assets[assetId];
-      if (!asset)
-        diagnostics.push(diagnostic(`${path}/visual/image/$ref`, `Missing asset '${assetId}'.`));
-      else if (parseAssetData(asset.data)?.kind !== 'image')
-        diagnostics.push(
-          diagnostic(`${path}/visual/image/$ref`, `Visual Asset '${assetId}' must be an image.`),
-        );
-    } else if (entry.visual?.kind === 'animation') {
-      const visual = entry.visual;
-      const animationId = visual.animation.$ref.id;
-      const animation = project.animations[animationId];
-      if (!animation)
-        diagnostics.push(
-          diagnostic(`${path}/visual/animation/$ref`, `Missing Animation '${animationId}'.`),
-        );
-      else if (
-        visual.motionId &&
-        !animation.data.motions.some((motion) => motion.id === visual.motionId)
-      )
-        diagnostics.push(
-          diagnostic(
-            `${path}/visual/motionId`,
-            `Animation '${animationId}' has no motion '${visual.motionId}'.`,
-          ),
-        );
-    }
-    const materialId = entry.materialApplication.material.$ref.id;
-    if (!project.materials[materialId])
-      diagnostics.push(
-        diagnostic(
-          `${path}/materialApplication/material/$ref`,
-          `Missing material '${materialId}'.`,
-        ),
-      );
-    else if (resolveMaterialData(project, materialId).data?.role !== 'engine-2d')
-      diagnostics.push(
-        diagnostic(
-          `${path}/materialApplication/material/$ref`,
-          'Room environment Material must use the engine-2d role.',
-        ),
-      );
-    validateCondition(project, entry.condition, `${path}/condition`, diagnostics);
   });
   const scriptHookKinds = new Set<string>();
   data.scriptHooks.forEach((mapping, index) => {

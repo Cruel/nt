@@ -2,6 +2,9 @@
 #include "native_cli_paths.hpp"
 #include "native_cli_platform_stage.hpp"
 #include "native_cli_comfyui.hpp"
+#include "native_compiled_project.hpp"
+
+#include <noveltea/core/compiled_project_codec.hpp>
 
 #include <noveltea/core/player_bootstrap.hpp>
 
@@ -1319,7 +1322,8 @@ bool valid_export_config(const Json& value)
     return true;
 }
 
-bool export_compatible(const Json& profile, const Template& item)
+bool export_compatible(const Json& profile, const Template& item,
+                       const std::set<std::string>& required_features)
 {
     if (item.status == "corrupted")
         return false;
@@ -1327,7 +1331,10 @@ bool export_compatible(const Json& profile, const Template& item)
     // however, supplies and verifies Android's explicit SDK/JDK/bundletool
     // configuration later. Do not exclude a valid installed template merely
     // because its descriptor declares those required build tools.
-    return host_compatible(profile, {item}, false);
+    return host_compatible(profile, {item}, false) &&
+           std::ranges::all_of(required_features, [&](const std::string& feature) {
+               return includes(item.descriptor.at("compiledFeatures"), feature);
+           });
 }
 
 fs::path checked_project_source(const fs::path& project_root, std::string_view relative)
@@ -1511,6 +1518,23 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
 
     if (export_tools.progress)
         export_tools.progress("resolving-template", "Resolving and verifying the player template");
+    std::set<std::string> required_features;
+    if (!project.value("stages", Json::object()).empty() ||
+        !project.value("compositions", Json::object()).empty() ||
+        !project.value("motion-tracks", Json::object()).empty()) {
+        try {
+            const auto wire = compile_native_compiled_project(
+                project, nullptr,
+                pinned_controller_source_reader(root, admitted.at("sourceRevisions")));
+            auto compiled = noveltea::core::decode_compiled_project(wire, "platform-export");
+            if (!compiled)
+                return fail("native.runtime.compiled", "/export/runtime",
+                            "Cannot admit compiled Stage requirements.", 6);
+            required_features = compiled.value_if()->required_features();
+        } catch (const std::exception& error) {
+            return fail("native.runtime.compiled", "/export/runtime", error.what(), 6);
+        }
+    }
     std::optional<Template> resolved;
     const auto installed = templates();
     if (!options.template_token.empty()) {
@@ -1518,14 +1542,14 @@ PlatformCliResult export_preflight(const std::vector<std::string>& command, cons
         if (!resolved || resolved->status == "corrupted")
             return fail("invalid-installed-template", "/template",
                         "Selected template '" + options.template_token + "' is not verified.");
-        if (!export_compatible(*profile, *resolved))
+        if (!export_compatible(*profile, *resolved, required_features))
             return fail("template-incompatible", "/template",
                         "Selected template '" + options.template_token +
                             "' is incompatible with the export profile.");
     } else {
         std::vector<Template> compatible;
         for (const auto& item : installed)
-            if (export_compatible(*profile, item))
+            if (export_compatible(*profile, item, required_features))
                 compatible.push_back(item);
         if (compatible.empty())
             return fail("template-missing", "/template",

@@ -4,22 +4,30 @@
 #include <noveltea/assets/asset_source.hpp>
 #include <noveltea/core/loading_progress.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
-#include <noveltea/core/typed_save_slot_store.hpp>
+#include <noveltea/core/player_profile_storage.hpp>
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
+#if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+#include <noveltea/core/spatial_stage.hpp>
+#include <noveltea/runtime_preview_controller.hpp>
+#endif
 #include <noveltea/platform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -31,6 +39,8 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
 extern "C" void noveltea_web_sync_persistent_fs();
+extern "C" void noveltea_web_mark_persistent_fs_dirty();
+extern "C" int noveltea_web_persistent_fs_status();
 extern "C" void noveltea_web_report_loading_progress(std::uint32_t operation, std::uint32_t phase,
                                                      std::uint32_t state, std::uint32_t completed,
                                                      std::int32_t total, std::int32_t retryable,
@@ -39,6 +49,362 @@ extern "C" void noveltea_web_report_loading_progress(std::uint32_t operation, st
 #endif
 
 namespace {
+
+#if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+struct SmokePointerEvent {
+    std::uint32_t frame;
+    std::string action;
+    int x;
+    int y;
+};
+
+struct SmokeStagePosition {
+    std::uint32_t frame;
+    std::string stage;
+    std::string node;
+    noveltea::Vec3 position;
+};
+
+struct SmokeRuntimeAction {
+    std::uint32_t frame;
+    std::string action;
+};
+
+std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const char* path,
+                                                                          std::uint32_t limit)
+{
+    std::vector<SmokeRuntimeAction> actions;
+    if (!path || !*path)
+        return actions;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokeRuntimeAction action{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> action.frame >> action.action) || row >> extra || action.frame == 0 ||
+            action.frame >= limit || (!actions.empty() && action.frame < actions.back().frame))
+            return std::nullopt;
+        if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
+            action.action != "autosave" && action.action != "load" &&
+            action.action != "load-autosave" && action.action != "continue" &&
+            action.action != "skip" && action.action != "skip-blocked" &&
+            action.action != "observe" && action.action != "observe-stages" &&
+            action.action != "observe-resources" && action.action != "capture-signal" &&
+            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
+            action.action != "record-begin" && action.action != "record-capture" &&
+            action.action != "replay-begin" && action.action != "replay-batches" &&
+            action.action != "replay-activity" && action.action != "rate-30" &&
+            action.action != "rate-120" && action.action != "replay-dialogue-advance" &&
+            !action.action.starts_with("navigate:") &&
+            !action.action.starts_with("inspect-feature:") &&
+            !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
+            !action.action.starts_with("key:"))
+            return std::nullopt;
+        actions.push_back(std::move(action));
+    }
+    return stream.eof() ? std::optional{std::move(actions)} : std::nullopt;
+}
+
+void smoke_observe(noveltea::RuntimePreviewController& preview, std::uint32_t frame)
+{
+    using namespace noveltea;
+    const auto& publication = preview.publication();
+    if (publication) {
+        const auto& room = publication->presentation.current_room;
+        const auto& scene = publication->active_scene;
+        std::fprintf(stderr, "NOVELTEA_SMOKE_OBSERVE frame=%u room=%s scene=%s next=%s\n", frame,
+                     room ? room->text().c_str() : "-", scene ? scene->scene.text().c_str() : "-",
+                     scene && scene->position.next_step ? scene->position.next_step->text().c_str()
+                                                        : "-");
+        if (const auto& dialogue = publication->gameplay_ui.dialogue)
+            std::fprintf(stderr,
+                         "NOVELTEA_SMOKE_TEXT frame=%u dialogue=%s segment=%s reveal=%.9f "
+                         "history=%zu paused=%d page=%zu\n",
+                         frame, dialogue->dialogue.text().c_str(),
+                         dialogue->segment ? dialogue->segment->text().c_str() : "-",
+                         dialogue->reveal_progress,
+                         publication->gameplay_ui.text_log.entries.size(),
+                         publication->gameplay_ui.gameplay_paused ? 1 : 0, dialogue->reveal_page);
+    }
+    for (const auto& observation : preview.observations().values) {
+        if (const auto* checkpoint =
+                std::get_if<core::CheckpointRuntimeObservation>(&observation)) {
+            std::fprintf(stderr, "NOVELTEA_SMOKE_CHECKPOINT frame=%u ready=%d distance=%llu\n",
+                         frame, checkpoint->readiness.can_capture() ? 1 : 0,
+                         static_cast<unsigned long long>(
+                             checkpoint->replay_distance.structural_generations));
+            for (const auto& issue : checkpoint->readiness.issues)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_CHECKPOINT_ISSUE frame=%u code=%s\n", frame,
+                             issue.diagnostic.code.c_str());
+        }
+    }
+    for (const auto& event : preview.events()) {
+        if (const auto* outcome = std::get_if<runtime::SaveOutcomeEvent>(&event))
+            std::fprintf(stderr, "NOVELTEA_SMOKE_SAVE frame=%u status=%u autosave=%d\n", frame,
+                         static_cast<unsigned>(outcome->outcome.status),
+                         outcome->outcome.autosave ? 1 : 0);
+        if (const auto* notice = std::get_if<runtime::NotificationEvent>(&event))
+            std::fprintf(stderr, "NOVELTEA_SMOKE_NOTICE frame=%u message=%s\n", frame,
+                         notice->message.c_str());
+    }
+}
+
+bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction& action)
+{
+    using namespace noveltea;
+    auto& preview = EngineTooling::preview(engine);
+    const auto dispatch = [&](core::RuntimeInputMessage input) {
+        return preview.dispatch(preview.runtime_handle(), std::move(input));
+    };
+    auto slot = core::TypedSaveSlotId::manual(1);
+    if (action.action.starts_with("save-slot:") || action.action.starts_with("load-slot:")) {
+        // Debug witness schedules use one-digit manual slots only.
+        const auto number = action.action.substr(10);
+        if (number.size() != 1 || number[0] < '1' || number[0] > '9')
+            return false;
+        slot = core::TypedSaveSlotId::manual(static_cast<std::uint32_t>(number[0] - '0'));
+    }
+    bool ok = true;
+    if (action.action.starts_with("key:")) {
+        const auto key = SDL_GetKeyFromName(action.action.substr(4).c_str());
+        if (key == SDLK_UNKNOWN)
+            return false;
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = key;
+        event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+        event.key.down = true;
+        ok = SDL_PushEvent(&event);
+        event.type = SDL_EVENT_KEY_UP;
+        event.key.down = false;
+        ok = SDL_PushEvent(&event) && ok;
+    } else if (action.action == "pause" || action.action == "resume")
+        ok = EngineTooling::set_smoke_gameplay_paused(engine, action.action == "pause");
+    else if (action.action == "save" || action.action == "autosave" ||
+             action.action.starts_with("save-slot:"))
+        ok = dispatch(core::SaveRuntimeInput{
+            action.action == "autosave" ? core::TypedSaveSlotId::autosave() : slot});
+    else if (action.action == "load" || action.action == "load-autosave" ||
+             action.action.starts_with("load-slot:")) {
+        const auto selected =
+            action.action == "load-autosave" ? core::TypedSaveSlotId::autosave() : slot;
+        const auto previous = preview.runtime_handle();
+        (void)dispatch(core::LoadRuntimeInput{selected});
+        // Replacement returns its own dispatch disposition. The committed
+        // generation and explicit Loaded outcome are the authoritative proof.
+        ok = preview.runtime_handle() != previous &&
+             std::ranges::any_of(preview.events(), [&](const auto& event) {
+                 const auto* saved = std::get_if<runtime::SaveOutcomeEvent>(&event);
+                 return saved && saved->outcome.slot == selected &&
+                        saved->outcome.status == core::SaveOutcomeStatus::Loaded;
+             });
+    } else if (action.action == "continue")
+        ok = preview.continue_dialogue();
+    else if (action.action == "skip")
+        ok = dispatch(core::FastForwardInput{});
+    else if (action.action == "skip-blocked")
+        ok = !dispatch(core::FastForwardInput{});
+    else if (action.action == "record-begin")
+        ok = dispatch(core::BeginPlaybackInput{});
+    else if (action.action == "record-capture")
+        ok = EngineTooling::capture_smoke_controller_recording(engine);
+    else if (action.action == "replay-begin")
+        ok = dispatch(core::ReplayPlaybackInput{});
+    else if (action.action == "replay-batches")
+        ok = EngineTooling::replay_smoke_controller_batches(engine);
+    else if (action.action == "replay-activity")
+        ok = EngineTooling::replay_smoke_activity_outcomes(engine);
+    else if (action.action == "rate-30" || action.action == "rate-120")
+        ok = EngineTooling::set_smoke_fixed_rate(engine, action.action == "rate-30" ? 30 : 120);
+    else if (action.action.starts_with("navigate:")) {
+        const auto exit = core::RoomExitId::create(action.action.substr(9));
+        ok = exit && dispatch(core::NavigateRoomInput{*exit.value_if()});
+    } else if (action.action.starts_with("inspect-feature:")) {
+        const auto target = action.action.substr(16);
+        const auto separator = target.find(':');
+        if (separator == std::string::npos)
+            return false;
+        const auto room = core::RoomId::create(target.substr(0, separator));
+        const auto feature = core::FeatureId::create(target.substr(separator + 1));
+        const auto slot_id = core::VerbSlotId::create("target");
+        ok = room && feature && slot_id &&
+             preview.run_interaction(
+                 "inspect", {{*slot_id.value_if(),
+                              core::compiled::FeatureInteractionSubject{
+                                  core::RoomFeatureRef{*room.value_if(), *feature.value_if()}}}});
+    } else if (action.action == "capture-signal")
+        EngineTooling::arm_smoke_composition_signal_capture(engine);
+    else if (action.action == "replay-signal")
+        ok = EngineTooling::replay_smoke_composition_signal(engine);
+    else if (action.action == "capture-dialogue-advance")
+        EngineTooling::arm_smoke_dialogue_advance_capture(engine);
+    else if (action.action == "replay-dialogue-advance")
+        ok = EngineTooling::replay_smoke_dialogue_advance(engine);
+    else if (action.action == "observe-resources") {
+        static std::vector<core::PresentationSnapshotRevision> revisions;
+        ok = EngineTooling::observe_smoke_stage_resources(engine, action.frame, revisions);
+    } else if (action.action == "observe-stages") {
+        const auto& publication = preview.publication();
+        if (!publication || !publication->stages)
+            return false;
+        const auto& snapshot = *publication->stages;
+        for (std::size_t index = 0; index < snapshot.stages.size(); ++index) {
+            const auto& stage = snapshot.stages[index];
+            const auto* scene_owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+            const bool continuous =
+                std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner);
+            const auto owner = scene_owner  ? "scene:" + scene_owner->scene.text()
+                               : continuous ? std::string("continuous")
+                                            : std::string("other");
+            std::fprintf(stderr, "NOVELTEA_SMOKE_MOUNT frame=%u stage=%s owner=%s viewport=%d\n",
+                         action.frame, stage.stage.text().c_str(), owner.c_str(),
+                         core::stage_has_visible_viewport(stage) ? 1 : 0);
+            const bool admits_input = std::ranges::any_of(stage.outputs, [](const auto& output) {
+                const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                return viewport && viewport->visible && viewport->admits_input;
+            });
+            std::fprintf(stderr,
+                         "NOVELTEA_SMOKE_SLOT frame=%u index=%zu slot=%s visible=%d input=%d\n",
+                         action.frame, index, stage.key.slot.text().c_str(),
+                         core::stage_has_visible_viewport(stage) ? 1 : 0, admits_input ? 1 : 0);
+            if (continuous)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE frame=%u index=%zu stage=%s\n",
+                             action.frame, index, stage.stage.text().c_str());
+            for (const auto& node : stage.nodes) {
+                if (node.parent || node.key.address.terminal.size() != 1)
+                    continue;
+                const auto desired = snapshot.desired.find(node.key);
+                const auto position =
+                    desired == snapshot.desired.end() ? std::nullopt : desired->second.position;
+                const auto& id = node.key.address.terminal.front().text();
+                const bool camera = std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+                    return output.stage == stage.key && output.camera == node.occurrence;
+                });
+                const bool visible_camera =
+                    std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+                        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                        return output.stage == stage.key && output.camera == node.occurrence &&
+                               viewport && viewport->visible;
+                    });
+                const auto effective = position.value_or(node.authored_transform.position);
+                std::fprintf(stderr,
+                             "NOVELTEA_SMOKE_SCOPE frame=%u stage=%s owner=%s node=%s "
+                             "occurrence=%llu visible=%d camera=%d position=%.9g,%.9g,%.9g\n",
+                             action.frame, stage.stage.text().c_str(), owner.c_str(), id.c_str(),
+                             static_cast<unsigned long long>(node.occurrence.number()),
+                             core::stage_node_visible(stage, node) ? 1 : 0, visible_camera ? 1 : 0,
+                             effective.x, effective.y, effective.z);
+                if (!continuous)
+                    continue;
+                std::fprintf(stderr,
+                             "NOVELTEA_SMOKE_NODE frame=%u stage=%s node=%s occurrence=%llu "
+                             "visible=%d camera=%d override=%d position=%.9g,%.9g,%.9g\n",
+                             action.frame, stage.stage.text().c_str(), id.c_str(),
+                             static_cast<unsigned long long>(node.occurrence.number()),
+                             core::stage_node_visible(stage, node) ? 1 : 0, camera ? 1 : 0,
+                             position ? 1 : 0, position ? position->x : 0,
+                             position ? position->y : 0, position ? position->z : 0);
+                const auto semantic = snapshot.semantic_bindings.find(node.key);
+                if (semantic != snapshot.semantic_bindings.end()) {
+                    if (const auto* binding =
+                            std::get_if<core::StageInteractableBinding>(&semantic->second)) {
+                        const auto& transform = node.authored_transform;
+                        std::fprintf(stderr,
+                                     "NOVELTEA_SMOKE_INTERACTABLE frame=%u stage=%s instance=%s "
+                                     "occurrence=%llu visible=%d position=%.9g,%.9g,%.9g "
+                                     "scale=%.9g,%.9g,%.9g\n",
+                                     action.frame, stage.stage.text().c_str(),
+                                     binding->interactable.text().c_str(),
+                                     static_cast<unsigned long long>(node.occurrence.number()),
+                                     core::stage_node_visible(stage, node) ? 1 : 0,
+                                     transform.position.x, transform.position.y,
+                                     transform.position.z, transform.scale.x, transform.scale.y,
+                                     transform.scale.z);
+                    }
+                }
+            }
+        }
+    }
+    smoke_observe(preview, action.frame);
+    std::fprintf(stderr, "NOVELTEA_SMOKE_ACTION frame=%u action=%s accepted=%d\n", action.frame,
+                 action.action.c_str(), ok ? 1 : 0);
+    return ok;
+}
+
+std::optional<std::vector<SmokeStagePosition>> read_smoke_stage_positions(const char* path,
+                                                                          std::uint32_t limit)
+{
+    std::vector<SmokeStagePosition> events;
+    if (!path || !*path)
+        return events;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokeStagePosition event{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> event.frame >> event.stage >> event.node >> event.position.x >>
+              event.position.y >> event.position.z) ||
+            row >> extra || event.frame == 0 || event.frame >= limit ||
+            (!events.empty() && event.frame < events.back().frame) ||
+            !std::isfinite(event.position.x) || !std::isfinite(event.position.y) ||
+            !std::isfinite(event.position.z))
+            return std::nullopt;
+        events.push_back(std::move(event));
+    }
+    return stream.eof() ? std::optional{std::move(events)} : std::nullopt;
+}
+
+// Input witnesses traverse the normal SDL queue, host input routing and
+// runtime dispatch. They must not call the picking or layout internals.
+std::optional<std::vector<SmokePointerEvent>> read_smoke_pointer_events(const char* path,
+                                                                        std::uint32_t limit)
+{
+    std::vector<SmokePointerEvent> events;
+    if (!path || !*path)
+        return events;
+    std::ifstream stream(path);
+    if (!stream)
+        return std::nullopt;
+    std::string line;
+    while (std::getline(stream, line)) {
+        SmokePointerEvent event{};
+        std::istringstream row(line);
+        std::string extra;
+        if (!(row >> event.frame >> event.action >> event.x >> event.y) || row >> extra ||
+            event.frame == 0 || event.frame >= limit ||
+            (!events.empty() && event.frame < events.back().frame) || event.x < 0 || event.y < 0 ||
+            (event.action != "move" && event.action != "down" && event.action != "up"))
+            return std::nullopt;
+        events.push_back(std::move(event));
+    }
+    return stream.eof() ? std::optional{std::move(events)} : std::nullopt;
+}
+
+bool push_smoke_pointer_event(const SmokePointerEvent& event)
+{
+    SDL_Event input{};
+    if (event.action == "move") {
+        input.type = SDL_EVENT_MOUSE_MOTION;
+        input.motion.x = static_cast<float>(event.x);
+        input.motion.y = static_cast<float>(event.y);
+    } else {
+        input.type =
+            event.action == "down" ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        input.button.button = SDL_BUTTON_LEFT;
+        input.button.down = event.action == "down";
+        input.button.clicks = 1;
+        input.button.x = static_cast<float>(event.x);
+        input.button.y = static_cast<float>(event.y);
+    }
+    return SDL_PushEvent(&input);
+}
+#endif
 
 #if !defined(SDL_PLATFORM_ANDROID)
 // Reachability depends on platform and NDEBUG; web release builds compile none of its call sites.
@@ -182,8 +548,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::uint32_t noveltea_player_retained_package_b
 }
 
 struct WebPlayerState {
+    std::unique_ptr<noveltea::core::FilesystemPlayerProfileStorage> profiles;
     std::unique_ptr<noveltea::Engine> engine;
-    std::unique_ptr<noveltea::core::TypedFilesystemSaveSlotStore> saves;
+    int last_storage_status = 0;
 };
 
 WebPlayerState* g_web_player_state = nullptr;
@@ -220,6 +587,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::int32_t noveltea_player_backbuffer_height()
 void web_main_loop(void* opaque)
 {
     auto* state = static_cast<WebPlayerState*>(opaque);
+    const auto storage_status = noveltea_web_persistent_fs_status();
+    if (storage_status != state->last_storage_status) {
+        if (storage_status < 0) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "[player.web_storage_sync_failed] Persistent writes are pending; "
+                         "browser storage has not acknowledged durability.");
+        } else if (storage_status == 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[player.web_storage_sync_completed] Browser storage acknowledged writes.");
+        }
+        state->last_storage_status = storage_status;
+    }
     if (state->engine->tick())
         return;
 
@@ -360,7 +739,11 @@ int fail_startup(const noveltea::core::PlayerBootstrapResult& result)
         const auto* category = noveltea::core::player_bootstrap_error_name(diagnostic.category);
         std::fprintf(stderr, "[player:%s] %s: %s\n", category, diagnostic.path.c_str(),
                      diagnostic.message.c_str());
-        message += "[" + std::string(category) + "] " + diagnostic.message + "\n";
+        message.push_back('[');
+        message += category;
+        message += "] ";
+        message += diagnostic.message;
+        message.push_back('\n');
     }
 #if defined(__EMSCRIPTEN__)
     if (!result.diagnostics.empty()) {
@@ -388,6 +771,7 @@ int main(int argc, char** argv)
 {
     std::filesystem::path path;
     noveltea::core::PlayerBootstrapResult bootstrap;
+    const auto compiled_features = noveltea::core::player_compiled_features();
 #if defined(SDL_PLATFORM_ANDROID)
     (void)argc;
     (void)argv;
@@ -406,7 +790,7 @@ int main(int argc, char** argv)
     }
     auto materialized = noveltea::core::materialize_packaged_player(
         app_roots / "bootstrap", "noveltea/bootstrap", read_packaged_asset,
-        supported_player_capabilities());
+        supported_player_capabilities(), compiled_features);
     bootstrap = std::move(materialized.bootstrap);
     path = std::move(materialized.config_path);
 #else
@@ -432,10 +816,11 @@ int main(int argc, char** argv)
             reinterpret_cast<const std::byte*>(g_web_package_bytes->data()),
             g_web_package_bytes->size());
         bootstrap = noveltea::core::verify_player_config_and_package_view(
-            config_text, package_span, supported_player_capabilities());
+            config_text, package_span, supported_player_capabilities(), compiled_features);
     }
 #else
-    bootstrap = noveltea::core::load_and_verify_player(path, supported_player_capabilities());
+    bootstrap = noveltea::core::load_and_verify_player(path, supported_player_capabilities(),
+                                                       compiled_features);
 #endif
 #endif
     if (!bootstrap.success())
@@ -448,7 +833,7 @@ int main(int argc, char** argv)
         return fail_startup(bootstrap);
     }
     std::error_code error;
-    for (const auto* child : {"saves", "config", "cache", "logs"})
+    for (const auto* child : {"profiles", "cache", "logs"})
         std::filesystem::create_directories(roots / child, error);
     if (error) {
         bootstrap.diagnostics.push_back(
@@ -460,7 +845,12 @@ int main(int argc, char** argv)
         << bootstrap.config.version_name << '\n';
     log.flush();
 
-    auto saves = std::make_unique<noveltea::core::TypedFilesystemSaveSlotStore>(roots / "saves");
+#if defined(__EMSCRIPTEN__)
+    auto profiles = std::make_unique<noveltea::core::FilesystemPlayerProfileStorage>(
+        roots, [] { noveltea_web_mark_persistent_fs_dirty(); });
+#else
+    auto profiles = std::make_unique<noveltea::core::FilesystemPlayerProfileStorage>(roots);
+#endif
     noveltea::PlatformConfig platform;
     platform.title = bootstrap.config.display_name.c_str();
     const bool portrait =
@@ -504,7 +894,7 @@ int main(int argc, char** argv)
     report_web_loading(noveltea::core::LoadingPhase::LoadingStartupContent,
                        noveltea::core::LoadingState::Active);
 #endif
-    engine_config.save_slot_store = saves.get();
+    engine_config.profile_storage = profiles.get();
 
     auto engine = std::make_unique<noveltea::Engine>();
     auto player_tooling = tooling_config(argc, argv);
@@ -520,6 +910,58 @@ int main(int argc, char** argv)
     if (const char* frames = std::getenv("NOVELTEA_PLAYER_SMOKE_FRAMES")) {
         player_tooling.frame_limit = static_cast<std::uint32_t>(std::strtoul(frames, nullptr, 10));
     }
+#if !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+    const char* smoke_screenshot = std::getenv("NOVELTEA_PLAYER_SMOKE_SCREENSHOT");
+    const char* smoke_pointer_path = std::getenv("NOVELTEA_PLAYER_SMOKE_POINTERS");
+    const auto smoke_pointers =
+        read_smoke_pointer_events(smoke_pointer_path, player_tooling.frame_limit);
+    const char* smoke_stage_path = std::getenv("NOVELTEA_PLAYER_SMOKE_STAGE_POSITIONS");
+    const auto smoke_positions =
+        read_smoke_stage_positions(smoke_stage_path, player_tooling.frame_limit);
+    const char* smoke_action_path = std::getenv("NOVELTEA_PLAYER_SMOKE_ACTIONS");
+    const auto smoke_actions =
+        read_smoke_runtime_actions(smoke_action_path, player_tooling.frame_limit);
+    if (!smoke_pointers || (smoke_pointer_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke pointer schedule\n");
+        return 2;
+    }
+    if (!smoke_positions || (smoke_stage_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke Stage position schedule\n");
+        return 2;
+    }
+    if (!smoke_actions || (smoke_action_path && (!smoke_screenshot || !*smoke_screenshot))) {
+        std::fprintf(stderr, "[player] invalid smoke runtime action schedule\n");
+        return 2;
+    }
+    if (smoke_screenshot && *smoke_screenshot && player_tooling.frame_limit == 0) {
+        std::fprintf(stderr, "[player] smoke screenshot requires a nonzero frame limit\n");
+        return 2;
+    }
+    if (const char* viewport = std::getenv("NOVELTEA_PLAYER_SMOKE_VIEWPORT")) {
+        std::istringstream dimensions(viewport);
+        int width = 0, height = 0;
+        char separator = 0;
+        if (!smoke_screenshot || !*smoke_screenshot ||
+            !(dimensions >> width >> separator >> height) || separator != 'x' ||
+            dimensions.peek() != std::char_traits<char>::eof() || width < 320 || height < 320 ||
+            width > 1920 || height > 1920) {
+            std::fprintf(stderr, "[player] invalid smoke viewport\n");
+            return 2;
+        }
+        platform.width = width;
+        platform.height = height;
+    }
+    if (smoke_screenshot && *smoke_screenshot) {
+        std::error_code screenshot_error;
+        if (std::filesystem::exists(smoke_screenshot, screenshot_error) || screenshot_error) {
+            std::fprintf(stderr, "[player] smoke screenshot requires a fresh output path\n");
+            return 2;
+        }
+        player_tooling.fixed_delta_seconds = 1.0 / 60.0;
+        player_tooling.enable_debug_ui = false;
+        player_tooling.fps_cap = 0;
+    }
+#endif
 #endif
     const bool initialized =
         noveltea::EngineTooling::initialize(*engine, platform, engine_config, player_tooling);
@@ -545,11 +987,103 @@ int main(int argc, char** argv)
 #if defined(__EMSCRIPTEN__)
     report_web_loading(noveltea::core::LoadingPhase::LoadingStartupContent,
                        noveltea::core::LoadingState::Completed, 1, 1);
-    auto* state = new WebPlayerState{std::move(engine), std::move(saves)};
+    auto* state = new WebPlayerState{std::move(profiles), std::move(engine)};
     g_web_player_state = state;
     emscripten_set_main_loop_arg(web_main_loop, state, 0, true);
     return 0;
 #else
+#if !defined(NDEBUG) && !defined(SDL_PLATFORM_ANDROID)
+    if (smoke_screenshot && *smoke_screenshot) {
+        std::uint32_t frame = 0;
+        std::size_t next_pointer = 0;
+        std::size_t next_position = 0;
+        std::size_t next_action = 0;
+        bool requested = false;
+        while (engine->is_running()) {
+            ++frame;
+            while (next_action < smoke_actions->size() &&
+                   (*smoke_actions)[next_action].frame == frame) {
+                if (!run_smoke_runtime_action(*engine, (*smoke_actions)[next_action++])) {
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            while (next_position < smoke_positions->size() &&
+                   (*smoke_positions)[next_position].frame == frame) {
+                const auto& sample = (*smoke_positions)[next_position++];
+                if (!noveltea::EngineTooling::queue_smoke_stage_position(
+                        *engine, sample.stage, sample.node, sample.position)) {
+                    std::fprintf(stderr, "[player] smoke Stage position rejected at frame %u\n",
+                                 frame);
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            while (next_pointer < smoke_pointers->size() &&
+                   (*smoke_pointers)[next_pointer].frame == frame) {
+                if (!push_smoke_pointer_event((*smoke_pointers)[next_pointer++])) {
+                    std::fprintf(stderr, "[player] smoke pointer injection failed\n");
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            if (!requested && frame >= player_tooling.frame_limit) {
+                requested = noveltea::EngineTooling::request_screenshot(*engine, smoke_screenshot);
+                if (!requested) {
+                    std::fprintf(stderr, "[player] smoke screenshot request was rejected\n");
+                    engine->shutdown();
+                    return 4;
+                }
+            }
+            engine->tick();
+            if (smoke_pointer_path && frame == player_tooling.frame_limit) {
+                std::fprintf(stderr, "NOVELTEA_SMOKE_CURSOR_VISIBLE=%d\n",
+                             SDL_CursorVisible() ? 1 : 0);
+#if NOVELTEA_ENABLE_DEVTOOLS
+                if (const auto trace = noveltea::EngineTooling::devtools_trace_delta(*engine, 0)) {
+                    for (const auto& record : trace.value().records) {
+                        if (!record.input || !record.input->host_x || !record.input->host_y)
+                            continue;
+                        const auto& input = *record.input;
+                        const auto& hit = input.spatial.hit;
+                        std::fprintf(stderr,
+                                     "NOVELTEA_SMOKE_INPUT event=%s frame=%llu host=%.3f,%.3f "
+                                     "ui=%d wants_pointer=%d gameplay=%d block=%s evaluated=%d "
+                                     "node=%llu region=%s consumed=%d focus=%s\n",
+                                     input.event.c_str(),
+                                     static_cast<unsigned long long>(record.last_frame),
+                                     *input.host_x, *input.host_y, input.runtime_ui_consumed,
+                                     input.runtime_ui_wants_pointer, input.gameplay_admitted,
+                                     input.gameplay_block_reason.c_str(), input.spatial.evaluated,
+                                     static_cast<unsigned long long>(hit ? hit->node.number() : 0),
+                                     hit ? hit->region.text().c_str() : "-", input.world_consumed,
+                                     input.rmlui_focus ? input.rmlui_focus->id.c_str() : "-");
+                    }
+                }
+                if (const auto console =
+                        noveltea::EngineTooling::devtools_console_delta(*engine, 0))
+                    for (const auto& record : console.value().records)
+                        if (record.category == "lua")
+                            std::fprintf(stderr, "NOVELTEA_SMOKE_LUA frame=%llu message=%s\n",
+                                         static_cast<unsigned long long>(record.frame),
+                                         record.message.c_str());
+#endif
+            }
+            if (smoke_stage_path && frame == player_tooling.frame_limit)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED=%zu\n", next_position);
+            if (smoke_action_path && frame == player_tooling.frame_limit) {
+                smoke_observe(noveltea::EngineTooling::preview(*engine), frame);
+                std::fprintf(stderr, "NOVELTEA_SMOKE_ACTIONS_EXECUTED=%zu\n", next_action);
+            }
+        }
+        engine->shutdown();
+        if (!requested || !std::filesystem::is_regular_file(smoke_screenshot, error) || error) {
+            std::fprintf(stderr, "[player] smoke screenshot was not written\n");
+            return 4;
+        }
+        return 0;
+    }
+#endif
     const int result = engine->run();
     engine->shutdown();
     return result;

@@ -73,6 +73,39 @@ function loadTimelineScene() {
 }
 
 describe('SceneEditor', () => {
+  it('edits Audio Filter parameters through the native Scene event field', async () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Opening');
+    data.events = [defaultSceneStep('audio-filter', 'Muffle music')];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const cutoff = screen.getByLabelText('Cutoff (Hz)');
+    fireEvent.change(cutoff, { target: { value: '425' } });
+    fireEvent.blur(cutoff);
+    await waitFor(() =>
+      expect(
+        (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0],
+      ).toMatchObject({ type: 'audio-filter', params: { cutoffHz: 425 } }),
+    );
+  });
+  it('authors Scene Text seen identity and rollback boundaries through native history', async () => {
+    const project = loadTimelineScene();
+    render(<SceneEditor tab={tab} />);
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), {
+      target: { value: 'opening-narration' },
+    });
+    fireEvent.click(screen.getByRole('switch', { name: 'Block rollback' }));
+    const current = () =>
+      (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0];
+    await waitFor(() =>
+      expect(current()).toMatchObject({ seenKey: 'opening-narration', blockRollback: true }),
+    );
+    fireEvent.change(screen.getByLabelText('Seen key (optional)'), { target: { value: '' } });
+    await waitFor(() => expect(current()).not.toHaveProperty('seenKey'));
+    expect(current()).toMatchObject({ id: 'opening-text', blockRollback: true });
+  });
+
   it('rebases sibling Event edits and reorder across a held native acknowledgment', async () => {
     const project = loadTimelineScene();
     const held = holdFirstNativeProjectPatch();
@@ -166,25 +199,24 @@ describe('SceneEditor', () => {
     const project = loadTimelineScene();
     const native = admitNativeRendererCommandFixture(project);
     const actualPatch = window.noveltea.nativeProjectPatch;
-    vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(async () => ({
-      accepted: false,
-      error: 'Native rejected Scene identity',
-      snapshot: {
-        workingRevision: 0,
-        diskSourceRevision: `sha256:${'0'.repeat(64)}`,
-        source: project,
-        normalized: project,
-        dirtyPatches: [],
-        dirty: false,
-        valid: true,
-        diagnostics: [],
-        inventory: [],
-        recordSnapshots: {},
-      },
-      affectedRecords: [],
-      diagnosticsAdded: [],
-      diagnosticsRemoved: [],
-    }));
+    vi.spyOn(window.noveltea, 'nativeProjectPatch').mockImplementationOnce(
+      async (_id, revision) => ({
+        accepted: false,
+        error: 'Native rejected Scene identity',
+        baseWorkingRevision: revision,
+        workingRevision: revision,
+        affectedSnapshots: {},
+        dirtyOwnerUpdates: {},
+        projectDirty: false,
+        projectValid: true,
+        diagnosticsGeneration: 0,
+        projectDiagnostics: [],
+        graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
+        affectedRecords: [],
+        diagnosticsAdded: [],
+        diagnosticsRemoved: [],
+      }),
+    );
     render(<SceneEditor tab={tab} />);
     const id = screen.getByLabelText('Event ID');
     fireEvent.change(id, { target: { value: 'renamed' } });
@@ -269,16 +301,15 @@ describe('SceneEditor', () => {
         return {
           accepted: false,
           error: 'Scene patch rejected',
-          snapshot: {
-            workingRevision: 0,
-            diskSourceRevision: `sha256:${'0'.repeat(64)}`,
-            source: project,
-            normalized: project,
-            dirty: false,
-            valid: true,
-            diagnostics: [],
-            inventory: [],
-          },
+          baseWorkingRevision: args[1],
+          workingRevision: args[1],
+          affectedSnapshots: {},
+          dirtyOwnerUpdates: {},
+          projectDirty: false,
+          projectValid: true,
+          diagnosticsGeneration: 0,
+          projectDiagnostics: [],
+          graphProof: { graphGeneration: null, graphComplete: false, incompleteOwners: [] },
           affectedRecords: [],
           diagnosticsAdded: [],
           diagnosticsRemoved: [],
@@ -308,6 +339,65 @@ describe('SceneEditor', () => {
     });
     expect(rejected).toHaveBeenCalledTimes(2);
   });
+  it('edits a contract-driven Activity input and optional bounds through the Scene command boundary', async () => {
+    const project = createAuthoringProject();
+    project.scripts.controller = {
+      id: 'controller',
+      label: 'Controller script',
+      data: { kind: 'script-module', source: { kind: 'inline-lua', source: 'return {}' } },
+    };
+    project.stages.activity = {
+      id: 'activity',
+      label: 'Activity Stage',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'controller',
+            controller: {
+              script: { $ref: { collection: 'scripts', id: 'controller' } },
+              activityContract: {
+                inputs: { enabled: { type: 'boolean' } },
+                outcomes: { complete: { payload: { type: 'boolean' } } },
+                allowCancel: true,
+              },
+            },
+          },
+        ],
+      },
+    };
+    const data = defaultSceneData('Opening');
+    const activity = defaultSceneStep('run-stage-activity');
+    activity.stage = { $ref: { collection: 'stages', id: 'activity' } };
+    activity.inputs = { enabled: { literal: false } };
+    activity.outcomes = { complete: { targetStepId: 'after' } };
+    activity.onCancel = 'after';
+    data.events = [activity, { ...defaultSceneStep('wait'), id: 'after' }];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    expect(screen.getByText('complete outcome branch')).toBeInTheDocument();
+    expect(screen.getByText('Cancel branch')).toBeInTheDocument();
+    expect(screen.getByText('Fault branch')).toBeInTheDocument();
+    const read = () =>
+      (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0];
+    fireEvent.click(screen.getByRole('checkbox', { name: 'enabled' }));
+    await waitFor(() => expect(read()).toMatchObject({ inputs: { enabled: { literal: true } } }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Custom viewport bounds' }));
+    await waitFor(() =>
+      expect(read()).toMatchObject({ bounds: { x: 0, y: 0, width: 1, height: 1 } }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(read()).not.toHaveProperty('bounds');
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(read()).toMatchObject({ bounds: { width: 1, height: 1 } });
+  });
+
   it('renders strict scene data and keeps selection out of project data', async () => {
     const project = createAuthoringProject();
     project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };

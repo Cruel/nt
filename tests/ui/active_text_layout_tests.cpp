@@ -1,4 +1,5 @@
 #include <noveltea/active_text_layout.hpp>
+#include <noveltea/active_text_playback.hpp>
 #include <noveltea/assets/asset_manager.hpp>
 #include <noveltea/text/text.hpp>
 
@@ -49,6 +50,48 @@ TEST_CASE("ActiveTextLayout reveals UTF-8 glyphs without splitting codepoints")
     CHECK(layout.glyphs[2].text == "f");
 }
 
+TEST_CASE("ActiveTextLayout respects hard stops and formatting inside potential ligatures")
+{
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets");
+    text::TextEngine engine(assets);
+    REQUIRE(engine.register_font_family(FontFamilyDesc{
+        .alias = "test-ligature", .regular = FontDesc{"lab:/fonts/DejaVuSans.ttf"}}));
+    ActiveTextLayoutOptions options{.bounds = {0, 0, 400, 100},
+                                    .default_font_alias = "test-ligature",
+                                    .reveal_progress = 0.75f,
+                                    .source_range_reveal = true};
+    const auto shape = [&](const StyledText& text) { return engine.layout_text(text); };
+    for (const auto* text : {"ffi[wait]B", "ffi[pause 1s lock]B"}) {
+        const auto document = parse_rich_text(text);
+        ActiveTextPlaybackInput input{.body_key = "ligature-beat",
+                                      .glyph_count = 4,
+                                      .pacing = make_active_text_pacing_plan(document)};
+        auto playback = update_active_text_playback({}, input);
+        input.click = true;
+        playback = update_active_text_playback(playback, input);
+        REQUIRE((playback.locked || playback.inline_wait));
+        CHECK(playback.reveal_progress == Catch::Approx(0.75f));
+        options.reveal_progress = playback.reveal_progress;
+        const auto layout = build_active_text_layout(document, options, shape);
+        REQUIRE(layout.used_shaped_layout);
+        REQUIRE(layout.glyphs.size() == 1);
+        CHECK(layout.glyphs.front().source_byte_end == 3);
+        CHECK(layout.glyphs.front().glyph_reveal_progress == 1.0f);
+    }
+    options.reveal_progress = 1.0f;
+    const auto colored =
+        build_active_text_layout(parse_rich_text("f[color=#ff0000]fi[/color]"), options, shape);
+    REQUIRE(colored.glyphs.size() >= 2);
+    CHECK(colored.glyphs.front().source_byte_end == 1);
+    CHECK(colored.glyphs.back().color == Color::from_rgba8(255, 0, 0));
+    const auto linked =
+        build_active_text_layout(parse_rich_text("f[obj=key]fi[/obj]"), options, shape);
+    REQUIRE(linked.object_spans.size() == 1);
+    CHECK(linked.object_spans.front().object_id == "key");
+    CHECK_FALSE(linked.object_spans.front().rects.empty());
+}
+
 TEST_CASE("ActiveTextLayout can map rich text metadata onto shaped glyph positions")
 {
     auto assets = make_assets();
@@ -56,7 +99,7 @@ TEST_CASE("ActiveTextLayout can map rich text metadata onto shaped glyph positio
     const FontHandle font = engine.load_font(FontDesc{"system:/fonts/LiberationSans.ttf"});
     REQUIRE(font);
 
-    const auto doc = parse_rich_text("Look [[Key|key-object]] now");
+    const auto doc = parse_rich_text("Look [obj=key-object]Key[/obj] now");
     const ActiveTextLayoutOptions options{.bounds = {10.0f, 20.0f, 400.0f, 100.0f},
                                           .default_text_size = 20.0f};
     const auto visible = active_text_visible_text(doc, options);
@@ -79,9 +122,110 @@ TEST_CASE("ActiveTextLayout can map rich text metadata onto shaped glyph positio
     CHECK(layout.object_at({rect.x + 1.0f, rect.y + 1.0f}) == "key-object");
 }
 
+TEST_CASE("ActiveTextLayout reveals logical clusters atomically in visual bidi order")
+{
+    const auto doc = parse_rich_text("abc");
+    TextLayout shaped;
+    shaped.bounds = {0, 0, 200, 100};
+    TextLine line;
+    line.baseline = 20;
+    ShapedRun run;
+    run.direction = TextDirection::RightToLeft;
+    // Two glyphs share the first source cluster, which spans two characters.
+    run.glyphs = {
+        PositionedGlyph{.glyph_id = 3, .source_byte_begin = 2, .source_byte_end = 3},
+        PositionedGlyph{.glyph_id = 2, .source_byte_begin = 0, .source_byte_end = 2},
+        PositionedGlyph{.glyph_id = 1, .source_byte_begin = 0, .source_byte_end = 2},
+    };
+    line.visual_runs.push_back(run);
+    shaped.lines.push_back(line);
+    ActiveTextLayoutOptions options;
+    options.reveal_progress = 0.25f;
+    auto layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 2);
+    for (const auto& glyph : layout.glyphs) {
+        CHECK(glyph.cluster_index == 0);
+        CHECK(glyph.normalized_cluster_index == 0.0f);
+        CHECK(glyph.glyph_reveal_progress == Catch::Approx(0.5f));
+    }
+    options.reveal_progress = 1.0f;
+    layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 3);
+    CHECK(layout.glyphs.front().cluster_index == 1);
+    CHECK(layout.glyphs.front().normalized_cluster_index == 1.0f);
+    CHECK(layout.glyphs.front().glyph_reveal_progress == 1.0f);
+
+    options.reveal_feather_glyphs = 2.0f;
+    options.reveal_progress = 0.5f;
+    layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 3);
+    for (const auto& glyph : layout.glyphs)
+        CHECK(glyph.glyph_reveal_progress ==
+              Catch::Approx(glyph.cluster_index == 0 ? 0.75f : 0.25f));
+    options.reveal_progress = 0.0f;
+    CHECK(build_active_text_layout(doc, options, shaped).glyphs.empty());
+    options.reveal_progress = 1.0f;
+    layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 3);
+    for (const auto& glyph : layout.glyphs)
+        CHECK(glyph.glyph_reveal_progress == 1.0f);
+}
+
+TEST_CASE(
+    "ActiveTextLayout preserves HarfBuzz ligatures and combining clusters in mixed direction text")
+{
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets");
+    text::TextEngine engine(assets);
+    const auto font = engine.load_font(FontDesc{"lab:/fonts/DejaVuSans.ttf"});
+    REQUIRE(font);
+    const std::string body = "ffi e\xCC\x81 \xD8\xA8\xD9\x8E\xD8\xA8";
+    const auto document = parse_rich_text(body);
+    ActiveTextLayoutOptions options{.bounds = {0, 0, 400, 100}};
+    const auto shaped = engine.layout_text(make_shaping_text(font, body, options.bounds));
+    const auto full = build_active_text_layout(document, options, shaped);
+    REQUIRE_FALSE(full.glyphs.empty());
+    bool ligature = false;
+    bool combining = false;
+    bool visual_reordering = false;
+    std::size_t cluster_count = 0;
+    for (std::size_t i = 0; i < full.glyphs.size(); ++i) {
+        const auto& glyph = full.glyphs[i];
+        ligature |= glyph.source_byte_begin == 0 && glyph.source_byte_end == 3;
+        combining |= glyph.source_byte_begin == 4 && glyph.source_byte_end == 7;
+        if (i > 0)
+            visual_reordering |= full.glyphs[i - 1].cluster_index > glyph.cluster_index;
+        cluster_count = std::max(cluster_count, glyph.cluster_index + 1);
+    }
+    CHECK(ligature);
+    CHECK(combining);
+    CHECK(visual_reordering);
+    REQUIRE(cluster_count > 1);
+    for (std::size_t k = 0; k < cluster_count; ++k) {
+        options.reveal_progress = (static_cast<float>(k) + 0.5f) / cluster_count;
+        const auto partial = build_active_text_layout(document, options, shaped);
+        for (const auto& glyph : full.glyphs) {
+            const auto found = std::find_if(
+                partial.glyphs.begin(), partial.glyphs.end(), [&](const auto& candidate) {
+                    return candidate.cluster_index == glyph.cluster_index;
+                });
+            if (glyph.cluster_index > k) {
+                CHECK(found == partial.glyphs.end());
+            } else {
+                REQUIRE(found != partial.glyphs.end());
+                CHECK(found->glyph_reveal_progress ==
+                      Catch::Approx(glyph.cluster_index == k ? 0.5f : 1.0f));
+            }
+        }
+        for (const auto& glyph : partial.glyphs)
+            CHECK(glyph.glyph_reveal_progress ==
+                  Catch::Approx(glyph.cluster_index == k ? 0.5f : 1.0f));
+    }
+}
+
 TEST_CASE("ActiveTextLayout uses default color for uncolored rich text")
 {
-    const auto doc = parse_rich_text("default [c=#336699]colored[/c]");
+    const auto doc = parse_rich_text("default [color=#336699]colored[/color]");
     const auto layout = build_active_text_layout(
         doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f},
                                      .default_color = Color::from_rgba8(10, 20, 30)});
@@ -132,7 +276,7 @@ TEST_CASE("ActiveTextLayout shapes explicit size tags with matching advances")
     const FontHandle font = engine.load_font(FontDesc{"system:/fonts/LiberationSans.ttf"});
     REQUIRE(font);
 
-    const auto doc = parse_rich_text("a [s=40]large[/s] z");
+    const auto doc = parse_rich_text("a [size=40]large[/size] z");
     const ActiveTextLayoutOptions options{.bounds = {0.0f, 0.0f, 600.0f, 120.0f},
                                           .default_text_size = 17.0f};
     const auto layout = build_active_text_layout(
@@ -236,7 +380,7 @@ TEST_CASE("ActiveTextLayout styled sizes affect final wrapping before reveal")
     const FontHandle font = engine.load_font(FontDesc{"system:/fonts/LiberationSans.ttf"});
     REQUIRE(font);
 
-    const auto doc = parse_rich_text("aa [s=48]wide[/s] tail");
+    const auto doc = parse_rich_text("aa [size=48]wide[/size] tail");
     const ActiveTextLayoutOptions full_options{
         .bounds = {0.0f, 0.0f, 95.0f, 220.0f}, .default_text_size = 17.0f, .reveal_progress = 1.0f};
     const ActiveTextLayoutOptions partial_options{
@@ -265,7 +409,7 @@ TEST_CASE("ActiveTextLayout object hit rectangles survive styled span boundaries
     const FontHandle font = engine.load_font(FontDesc{"system:/fonts/LiberationSans.ttf"});
     REQUIRE(font);
 
-    const auto doc = parse_rich_text("Look [[B[s=42]ig[/s]|big-object]] now");
+    const auto doc = parse_rich_text("Look [obj=big-object]B[size=42]ig[/size][/obj] now");
     const ActiveTextLayoutOptions options{.bounds = {10.0f, 20.0f, 120.0f, 180.0f},
                                           .default_text_size = 18.0f};
     const auto layout = build_active_text_layout(
@@ -285,7 +429,7 @@ TEST_CASE("ActiveTextLayout object hit rectangles survive styled span boundaries
 
 TEST_CASE("ActiveTextLayout preserves run style object and material metadata")
 {
-    const auto doc = parse_rich_text("[mat id=ui_glow][[Key|key-object]][/mat]");
+    const auto doc = parse_rich_text("[fx=ui_glow][obj=key-object]Key[/obj][/fx]");
 
     const auto layout = build_active_text_layout(
         doc, ActiveTextLayoutOptions{.bounds = {10.0f, 20.0f, 400.0f, 100.0f}});
@@ -300,8 +444,8 @@ TEST_CASE("ActiveTextLayout preserves run style object and material metadata")
 
 TEST_CASE("ActiveTextLayout preserves font alias size and style metadata")
 {
-    const auto doc = parse_rich_text(
-        "[font id=body][s=30][b][i][u][strike]Styled[/strike][/u][/i][/b][/s][/font]");
+    const auto doc =
+        parse_rich_text("[font=body][size=30][b][i][u][s]Styled[/s][/u][/i][/b][/size][/font]");
 
     const auto layout = build_active_text_layout(
         doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f}});
@@ -335,48 +479,24 @@ TEST_CASE("ActiveTextLayout carries rich text synthetic style bits into shaped g
     CHECK((layout.glyphs.front().shaped_glyph.synthetic_font_style & TextFontItalic) != 0);
 }
 
-TEST_CASE("ActiveTextLayout maps colors alpha and deterministic effects")
+TEST_CASE("ActiveTextLayout carries Material and color without CPU displacement")
 {
-    const auto doc = parse_rich_text("[c=#336699][a1 e=s t=1]ab[/a1][/c]");
-
-    const auto a = build_active_text_layout(
-        doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f}, .time_seconds = 0.25});
-    const auto b = build_active_text_layout(
-        doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f}, .time_seconds = 0.25});
-    const auto c = build_active_text_layout(
-        doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f}, .time_seconds = 0.5});
-
-    REQUIRE(a.glyphs.size() == 2);
-    CHECK(a.glyphs[0].color.r == Catch::Approx(0x33 / 255.0f));
-    CHECK(a.glyphs[0].color.g == Catch::Approx(0x66 / 255.0f));
-    CHECK(a.glyphs[0].color.b == Catch::Approx(0x99 / 255.0f));
-    CHECK(a.glyphs[0].alpha == Catch::Approx(1.0f));
-    CHECK(a.glyphs[1].offset.x == Catch::Approx(b.glyphs[1].offset.x));
-    CHECK(a.glyphs[1].offset.y == Catch::Approx(b.glyphs[1].offset.y));
-    CHECK(a.glyphs[1].offset.x != Catch::Approx(c.glyphs[1].offset.x));
-}
-
-TEST_CASE("ActiveTextLayout carries effect metadata without changing layout advances")
-{
-    const auto plain_doc = parse_rich_text("ab");
-    const auto effect_doc = parse_rich_text("[a1 e=p f=linear t=1 v=0.5]a[/a1][a1 e=g s=1]b[/a1]");
+    const auto doc = parse_rich_text("[color=#336699][fx=shake]ab[/fx][/color]");
     const ActiveTextLayoutOptions options{
-        .bounds = {0.0f, 0.0f, 400.0f, 100.0f}, .default_text_size = 20.0f, .time_seconds = 0.0};
-
-    const auto plain = build_active_text_layout(plain_doc, options);
-    const auto effect = build_active_text_layout(effect_doc, options);
-
+        .bounds = {0.0f, 0.0f, 400.0f, 100.0f}, .default_text_size = 20.0f, .time_seconds = 0.5};
+    const auto layout = build_active_text_layout(doc, options);
+    const auto plain = build_active_text_layout(parse_rich_text("ab"), options);
+    REQUIRE(layout.glyphs.size() == 2);
     REQUIRE(plain.glyphs.size() == 2);
-    REQUIRE(effect.glyphs.size() == 2);
-    CHECK(effect.glyphs[0].scale == Catch::Approx(1.5f));
-    CHECK(effect.glyphs[1].glow == Catch::Approx(0.5f));
-    CHECK(effect.glyphs[0].bounds.width == Catch::Approx(plain.glyphs[0].bounds.width));
-    CHECK(effect.glyphs[1].bounds.x == Catch::Approx(plain.glyphs[1].bounds.x));
+    CHECK(layout.glyphs[0].material_id == "shake");
+    CHECK(layout.glyphs[0].color.r == Catch::Approx(0.2f));
+    CHECK(layout.glyphs[0].bounds.width == Catch::Approx(plain.glyphs[0].bounds.width));
+    CHECK(layout.glyphs[1].bounds.x == Catch::Approx(plain.glyphs[1].bounds.x));
 }
 
 TEST_CASE("ActiveTextLayout splits local page breaks into selectable pages")
 {
-    const auto doc = parse_rich_text("First[p]Second[a1 w=1] wait[/a1]Third");
+    const auto doc = parse_rich_text("First[page]Second wait[page]Third");
 
     CHECK(active_text_page_count(doc) == 3);
 
@@ -400,7 +520,7 @@ TEST_CASE("ActiveTextLayout splits local page breaks into selectable pages")
 
 TEST_CASE("ActiveTextLayout applies playback alpha to glyph visuals")
 {
-    const auto doc = parse_rich_text("[a1 e=f f=linear t=1]a[/a1]");
+    const auto doc = parse_rich_text("[color=#ffffff80]a[/color]");
 
     const auto layout = build_active_text_layout(
         doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f},
@@ -410,12 +530,12 @@ TEST_CASE("ActiveTextLayout applies playback alpha to glyph visuals")
 
     REQUIRE(layout.glyphs.size() == 1);
     CHECK(layout.alpha == Catch::Approx(0.5f));
-    CHECK(layout.glyphs.front().alpha == Catch::Approx(0.25f));
+    CHECK(layout.glyphs.front().alpha == Catch::Approx(0.5f * 128.0f / 255.0f));
 }
 
 TEST_CASE("ActiveTextLayout hit tests object spans")
 {
-    const auto doc = parse_rich_text("Look [[Key|key-object]] now");
+    const auto doc = parse_rich_text("Look [obj=key-object]Key[/obj] now");
 
     const auto layout = build_active_text_layout(
         doc, ActiveTextLayoutOptions{.bounds = {10.0f, 20.0f, 400.0f, 100.0f},
@@ -430,7 +550,7 @@ TEST_CASE("ActiveTextLayout hit tests object spans")
 
 TEST_CASE("ActiveTextLayout preserves page break and awaiting continue state")
 {
-    const auto doc = parse_rich_text("[p=25]next");
+    const auto doc = parse_rich_text("[page 25s]next");
 
     const auto layout = build_active_text_layout(
         doc, ActiveTextLayoutOptions{.bounds = {0.0f, 0.0f, 400.0f, 100.0f}});

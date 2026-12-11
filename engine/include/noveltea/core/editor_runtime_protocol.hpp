@@ -2,7 +2,9 @@
 
 #include "noveltea/core/editor_protocol.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 
 #include <cstddef>
@@ -27,6 +29,11 @@ enum class TypedPlaybackExpectationKind : std::uint8_t {
     UiElement,
     Event,
     Diagnostic,
+    SpatialClickable,
+    RollbackAvailable,
+    ProfileUnlocked,
+    ProfileProperty,
+    Seen,
 };
 
 enum class TypedPlaybackExpectationOperator : std::uint8_t {
@@ -45,6 +52,7 @@ struct TypedPlaybackExpectation {
     TypedPlaybackExpectationKind kind = TypedPlaybackExpectationKind::CurrentRoom;
     TypedPlaybackExpectationOperator op = TypedPlaybackExpectationOperator::Equal;
     nlohmann::json fields = nlohmann::json::object();
+    std::optional<SeenContentId> seen_target = std::nullopt;
 };
 
 struct TypedPlaybackUiClickInput {
@@ -52,24 +60,35 @@ struct TypedPlaybackUiClickInput {
     std::string selector;
 };
 
-using TypedPlaybackInput = std::variant<RuntimeInputMessage, TypedPlaybackUiClickInput>;
+struct TypedPlaybackVoiceLocaleInput {
+    std::optional<std::string> locale;
+};
+
+using TypedPlaybackInput = std::variant<RuntimeInputMessage, TypedPlaybackUiClickInput,
+                                        ProfileStateSeed, TypedPlaybackVoiceLocaleInput>;
 
 struct TypedPlaybackStep {
     std::uint64_t index = 0;
     TypedPlaybackInput input;
     std::vector<TypedPlaybackExpectation> expectations;
+    bool verify_clickable = false;
+    bool rollback_clamp = false;
 };
 
 struct TypedPlaybackSpec {
     std::string id;
     std::vector<TypedPlaybackStep> steps;
     std::vector<TypedPlaybackExpectation> final_expectations;
+
+    [[nodiscard]] bool requires_rollback_capture() const noexcept;
+    [[nodiscard]] bool requires_headless_runner() const noexcept;
 };
 
 struct TypedPlaybackExpectationReport {
     std::string id;
     bool passed = false;
     std::string message;
+    std::optional<SpatialClickability> spatial = std::nullopt;
 };
 
 struct TypedPlaybackStepReport {
@@ -78,7 +97,28 @@ struct TypedPlaybackStepReport {
     std::vector<runtime::RuntimeEvent> events;
     Diagnostics diagnostics;
     std::vector<TypedPlaybackExpectationReport> expectations;
+    std::optional<SpatialClickability> pre_action_spatial = std::nullopt;
+    std::optional<std::size_t> steps_applied = std::nullopt;
 };
+
+// V1 preview player operations are separate from authored playback inputs.
+struct PreviewProfileReset {};
+struct PreviewRollbackInspect {};
+struct PreviewRollbackSetEnabled {
+    bool enabled = false;
+};
+using PreviewPlayerOperation =
+    std::variant<ProfileStateSeed, PreviewProfileReset, TypedPlaybackVoiceLocaleInput,
+                 PreviewRollbackInspect, PreviewRollbackSetEnabled>;
+struct PreviewPlayerRequest {
+    std::uint64_t session_generation = 0;
+    std::uint64_t backend_generation = 0;
+    PreviewPlayerOperation operation;
+};
+
+[[nodiscard]] Result<PreviewPlayerRequest, Diagnostics>
+decode_preview_player_request_text(std::string_view text,
+                                   const EditorRuntimeProtocolLimits& limits = {});
 
 [[nodiscard]] Result<RuntimeInputMessage, Diagnostics>
 decode_editor_runtime_input(const nlohmann::json& document,
@@ -106,9 +146,45 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
 decode_focused_editor_document_request_text(std::string_view request_text,
                                             const FocusedEditorDocumentLimits& limits = {});
 
+[[nodiscard]] Result<StageTransformDeltaRequest, Diagnostics>
+decode_stage_transform_delta_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] Result<FocusedControllerRequest, Diagnostics>
+decode_focused_controller_request_text(std::string_view request_text,
+                                       const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] std::string encode_focused_controller_state_text(
+    std::uint64_t generation, FocusedControllerMode mode,
+    std::optional<StageActivitySettlement> settlement = std::nullopt, std::string_view outcome = {},
+    const std::optional<CompositionValue>& payload = std::nullopt);
+[[nodiscard]] std::string
+encode_focused_controller_signal_text(std::uint64_t generation,
+                                      const MountedCompositionSignal& signal);
+
+[[nodiscard]] Result<FocusedPreviewSampleTimeRequest, Diagnostics>
+decode_focused_preview_sample_time_request_text(std::string_view request_text,
+                                                const FocusedEditorDocumentLimits& limits = {});
+
 [[nodiscard]] Result<TypedEditorRoomPreviewDocument, Diagnostics>
 decode_editor_room_preview_document_text(std::string_view data_text,
                                          const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_editor_stage_preview_document_text(std::string_view data_text,
+                                          const FocusedEditorDocumentLimits& limits = {},
+                                          bool composition_preview = false,
+                                          bool room_stack = false);
+
+// Host focused preparation uses the same typed Asset/Layout resource codec
+// as compiled Projects, without synthesizing gameplay programs or entrypoints.
+struct FocusedResourceCatalog {
+    std::vector<compiled::AssetResource> assets;
+    std::vector<compiled::LayoutResource> layouts;
+};
+[[nodiscard]] Result<FocusedResourceCatalog, Diagnostics>
+decode_focused_resource_catalog_text(std::string_view data_text,
+                                     const FocusedEditorDocumentLimits& limits = {});
 
 [[nodiscard]] Result<TypedPlaybackSpec, Diagnostics>
 decode_editor_playback(const nlohmann::json& document,

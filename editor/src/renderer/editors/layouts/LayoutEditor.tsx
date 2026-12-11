@@ -1,3 +1,4 @@
+import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { projectEdits } from '@/commands/project-editing';
 import { useBufferedRecordData } from '@/commands/buffered-record-data';
 import { resolveEditorPreviewSplitOrientation } from '@/components/editor-preview-layout';
@@ -11,10 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
-import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigation';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
 import { MUTATION_SURFACE_ATTRIBUTIONS, recordSaveUnitId } from '@/project/save-unit-registry';
@@ -331,16 +329,7 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
     ),
   );
 
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/layouts/${layoutId}`);
-  const validationDiagnostics = nativeDiagnostics;
-  const diagnosticItems = useMemo(
-    () =>
-      validationDiagnostics.map((item) => ({
-        ...item,
-        target: project ? resolveProjectDiagnosticTarget(project, item.path) : null,
-      })),
-    [project, validationDiagnostics],
-  );
+  const validationDiagnostics = useNativeProjectDiagnostics(`/layouts/${layoutId}`);
   const titleLayout = project ? getSystemLayoutSetting(project, 'title') : null;
   const isTitleLayout = !!layoutId && titleLayout?.$ref.id === layoutId;
   const systemLayoutCompatible = isSystemLayoutCompatible(data);
@@ -1067,16 +1056,6 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
                 />
               </div>
             </section>
-
-            {validationDiagnostics.length ? (
-              <section
-                className="space-y-2 rounded border p-3"
-                data-workbench-anchor="layout.diagnostics"
-              >
-                <h3 className="text-sm font-medium">Diagnostics</h3>
-                <DiagnosticList items={diagnosticItems.slice(0, 8)} />
-              </section>
-            ) : null}
           </aside>
         </div>
       </div>

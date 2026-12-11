@@ -3,30 +3,39 @@ label: Layer menus over the game
 localProperties: []
 data:
   displayName: Layer menus over the game
-  background:
-    asset: pilot-room-backdrop
-    color: "#151827"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#151827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
+          - id: world-button
+            transform: {position: [1382.4, 475.2, 0]}
+            bounds: {x: 0, "y": 0, width: 230.4, height: 183.6}
+            painterOrder: 1
+      slotClaims:
+        - node: [world-button]
+          placementId: world-button
+          occupants:
+            - id: world-button
+              interactable: {$ref: {registry: interactableInstances, id: input-world-button}}
+              condition: {kind: always}
   description:
     source:
       kind: inline
       text: Use the control board and real Pause / menus toolbar. Inspect world activation notifications and independent UI actions. Tab through controls and scroll to the last row.
     markup: plain
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  interactables:
-    - id: world-button
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: input-world-button
-      placementId: world-button
-      order: 1
   lifecycle:
     afterEnter:
       - id: mount
@@ -37,13 +46,3 @@ data:
       label: Leave and return from home
       direction: west
       target: world-composition
-  placements:
-    - id: world-button
-      bounds:
-        x: 0.72
-        "y": 0.44
-        width: 0.12
-        height: 0.17
-      presentation:
-        label: null
-        layout: null

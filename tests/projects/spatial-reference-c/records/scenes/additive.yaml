@@ -1,0 +1,76 @@
+id: additive
+label: Compare finite and additive motion
+data:
+  displayName: Compare finite and additive motion
+  stage: {
+      kind: staged-room,
+      room: motion-hall
+    }
+  events:
+    - id: delay
+      label: Before finite operation
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: []
+      type: wait
+      waitKind: duration
+      durationMs: 500
+      skippable: false
+    - id: combined
+      label: Synchronized finite trajectories
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        delay
+        ]
+      type: stage-motion
+      owner: invocation
+      target:
+        slotId: motion
+        address: {
+            compositionInstances: [],
+            terminal: [
+              trajectories
+            ]
+          }
+      mode: once
+      track: {
+          kind: record,
+          track: {
+            $ref: {
+              collection: motion-tracks,
+              id: finite-shift
+            }
+          }
+        }
+      persistence: commit
+      await: true
+      skippable: true
+      clock: gameplay
+      playbackRate: 1
+    - id: hold
+      label: Hold after finite operation
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        combined
+        ]
+      type: wait
+      waitKind: duration
+      durationMs: 30000
+      skippable: false
+  terminal: {
+      kind: complete-game
+    }

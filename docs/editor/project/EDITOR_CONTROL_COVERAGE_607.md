@@ -1,14 +1,134 @@
 # #607: Project-wide editor control audit and coverage gate
 
+The Stage editor introduced by #661 classifies Layers selection and
+Edit/Preview switching as local controls. Native viewport moves produce a
+disposable sample until release, then one manual-save CommandBus transform
+transaction attributed to the Stage record. Inherited Composition children
+are inspectable only. The coverage snapshot includes the Stage route and its
+lease/document callbacks; transaction and widget gesture tests exercise the
+release and cancellation boundaries.
+
+The resident Stage preview playhead is a local control (O): Live, Scrub, and
+time changes send generation-scoped preview commands, never Project patches or
+Command History entries. Stage editor tests cover the preview-only boundary.
+
+The shared Motion Track timeline extends O controls to play/pause, loop,
+zoom, row selection and preset inspection/navigation. Track structure, policies,
+keyframes and markers are S controls: one validated native CommandBus mutation
+per choice, blur/Enter or pointer release, with transient field/drag drafts
+registered for gesture cancellation. Inline edits use the Stage or Composition
+Save Unit; preset edits use the standalone Motion Track record Save Unit.
+`motion-track-timeline.test.tsx`, `stage-editor.test.tsx` and
+`composition-editor.test.tsx` cover canonical edits and owner boundaries.
+
+Composition preview space and test inputs are local controls (O), with
+numeric/vector/text drafts held until blur or Enter. Mounted Composition
+inputs use the same typed controls, but the commit is a Stage-owned semantic
+edit (S); reset removes the sparse override rather than writing a copy of the
+definition default. Composition and Stage editor tests exercise those boundaries.
+
+Composition Contract controls stage a local draft (O), registered with the
+workbench draft-dirty store. Applying that draft is one native Composition-owned
+semantic edit (S), including input declarations, defaults, signal declarations,
+and selected-node bindings and emissions. Applying a stale draft is rejected,
+and discarding it does not mutate the Project.
+
+Stage and Composition Edit share the native viewport transaction queue (S).
+Standalone gestures target only the Composition Save Unit, whereas mounted
+position/scale/pivot handles target the Stage's sparse input map. Selecting
+an exposed handle and choosing a tool are local controls (O). Preview
+space/input changes invalidate the previous gesture configuration.
+
+World3D Grid visibility and World/Local manipulation orientation (#691/#692)
+are local controls (O). They reconfigure the lease-scoped native preview
+without writing a Project field or adding Command History entries. The
+orientation selector adds one onChange callback and Grid adds one onClick;
+the existing tool callback also handles Select. The combined native
+viewport pixel and gesture certification exercises these configurations.
+#693 adds the local (O) Canvas Pivot Edit toggle to StageEditor. It changes
+the native viewport configuration only; a completed pivot drag submits one
+Stage- or standalone Composition-owned speculative CommandBus transaction (S)
+carrying both position and pivot. Both fields must be writable. Mounted
+Composition pivot-input handles and World3D retain raw pivot manipulation.
+Cancellation creates no history. The Stage editor and viewport
+pivot-edit tests cover the atomic command and wire boundaries.
+
+#694 adds local (O) snapping enable/step controls and Frame selection, with
+orientation and axis controls disabled for multi-node selection. These alter
+only the lease-scoped editor view or native gesture policy, not Project data.
+
+#733 adds the Edit Regions button for an eligible standalone Stage Visual.
+Opening Hotspot Focus is a local navigation action (O): it captures the selected
+Visual and its canonical Input Regions into a tab-owned draft without changing
+the Project. Draft edits are local (F); Apply is a Stage-owned semantic
+transaction (S), guarded by the captured origin and mask-source evidence.
+The Stage Visual Focus session and fields tests exercise the projection,
+editing and transaction boundaries.
+
+#734 adds the Stage ownership panel and neutral attachment inspector. Opening a
+referencing Room is local navigation (O). Continuity, Region and Drop Surface
+declarations are Stage-owned semantic edits (S) through the acknowledged
+native command queue. Number and ID entry remains local until blur; discrete
+choices and explicit add/remove actions commit one command. Stage editor
+tests exercise Room navigation and undo of continuity and attachment edits.
+World InputBox face and Drop Plane edge resizing uses the native viewport
+gesture queue (S), preserving other attachments and node transforms.
+
+Phase 1 spatial authoring completion adds local Stage/Composition new-node
+drafts and selection (O), with explicit root/child creation and removal (S)
+committing only the owning record's tree through the native command queue.
+Room Stage selection for a new mount and opening the referenced Stage tab are
+local controls (O); adding, removing, reordering and restoring implicit Room
+presentation are native semantic list edits (S) owned by the Room Save unit.
+Stage, Composition and Room editor tests cover those boundaries, including
+undo, and native reconciliation tests exercise physical Save/reopen.
+
+#684 distinguishes selecting an existing Room mount by its slot ID (O) from
+opening the referenced Stage (O, double-click or explicit Open button). Both
+are local selection/navigation controls, not Project or Save Unit mutations;
+the Room editor test covers repeated mounts, reorder, selection and navigation.
+The native Room viewport lease and mount-selection event are also O controls.
+They correlate native picks with the admitted revision and slot; selection and
+opening an external Stage or Composition editor never issue a Room or Stage
+Project mutation. The Room native parity test covers this boundary and revocation
+on entering Preview.
+
+#735 removes the legacy Room composition, camera collections, visibility,
+material and geometry controls. Room Stage mount selection, Edit/Preview,
+inline Stage opening/closing, extraction dialog and pending choices are local
+(O); extraction is one acknowledged cross-record semantic command (S). Camera
+selection, slot claims and occupants, group IDs (blur), conditions, ordered
+reachability rules, Drop Surface claims and neutral Input Region bindings are
+Room-owned semantic edits (S), using native CommandBus mutations. The candidate
+node, instance, region and reachability selectors remain local (O) until the
+explicit add action. Stage attachment editing owns inline changes through the
+Room Save Unit, while external Stage navigation changes no Project data.
+Interactable legacy hotspot collection controls are retired; visual selection
+and the Visual Focus editor retain their existing local/semantic boundary.
+The Room editor mount, slot-claim, reachability and region-binding tests cover
+these commands and undo; the Stage editor tests cover inline owner routing.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **57 modules and 1,296 JSX callback
+callback. The inventory currently covers **80 modules and 1,604 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,296 distinct native mutations.
+1,604 distinct native mutations. The Stage focused-document failure callback
+retires a released speculative sample; it issues no Project mutation.
+
+Phase 5A (#766) adds Dialogue Window and seen identity fields, Scene Rollback
+barriers, typed Profile declarations, Input Action bindings, Rollback settings,
+Voice locale declarations, and authored Test seed/history fields. Their accepted
+record and Project edits are native commands (S); local new-ID and JSON drafts,
+selection, invalid intermediate JSON and popover state (O) do not independently
+mutate the Project. Preview Player controls are runtime-only (O): inspect,
+seed, reset and settings commands target the admitted ephemeral preview
+generation, not an authored Save unit. Evidence is in the Dialogue, Scene,
+Project Settings, Localization, Tests editor and Preview Player controls
+regression tests, including undo/redo for accepted authored changes.
 
 The Play runtime startup recovery adds one non-content (`O`) Retry Play preparation
 button to `preview/FullGamePreviewEditor.tsx` (`onClick`: 34 → 35). It only
@@ -86,20 +206,26 @@ callbacks. `record:<collection>:<id>` is the logical Save unit unless noted.
 | --- | --- | --- | --- |
 | Asset Detail (`assets/AssetEditor`) | Sampling `/assets/<id>/data/sampling`; Asset tag chips `/editor/recordMetadata/assets/<id>/tags` | N: `useProjectField`, native `addAtPath` for optional sampling, semantic `entity.updateMetadata` for tags plus registry. Alias rename/import and deletion are separate explicit commands | N/S/F; `asset-editor.test.tsx` (500/1,000-ms tag hold) |
 | Asset Attachments (`assets/AssetAttachments`, `AssetEmbeddedMetadata`) | File paths, attachment-purpose, display names, sidecar metadata and preview | F/S: local relink/move/rename drafts; attachment purpose selection staged immediately across inspection/native acknowledgment with recoverable failure status; validated file transactions and typed attachment operations; inspection/preview is O. Do not turn a physical file or multi-asset operation into a field patch | F/S/O; `asset-attachments.test.ts`, `asset-editor.test.tsx` (500/1,000-ms purpose hold) |
-| Asset Library (`assets/AssetLibraryEditor`, `AssetPreview`) | Search/filter, tag filters, browse/selection; inline rename | O for filters, F for staged rename followed by `entity.updateMetadata`, workflow for import/generation | O/F; `asset-library-editor.test.tsx` |
+| Asset Library (`assets/AssetLibraryEditor`, `AssetPreview`) | Search/filter, tag filters, browse/selection; inline rename; drag Image Asset to Canvas viewport | O for filters and drag initiation (no mutation), F for staged rename followed by `entity.updateMetadata`, workflow for import/generation; drop commits a Stage-owned command only after native projection and revision checks | O/F; `asset-library-editor.test.tsx`, `stage-editor.test.tsx`, `stage-viewport-widget.test.ts` |
 | Archetypes (`archetypes/ArchetypeEditor`) | Kind `/archetypes/<id>/data/instanceKind`, base `/archetypes/<id>/data/base`, inherited property and override configuration | N: immediate `useProjectField` with semantic `archetype.setKind`/`archetype.setBase` that atomically clear incompatible overrides; F: explicit configuration/Property Manager Apply | N/S/F; `archetype-editor.test.tsx` (500/1,000-ms hold), `archetype-semantics.test.ts` |
 | Chapters (`project/ChaptersEditor`) | Existing chapter label and color `/editor/chapters/records/<id>/{label,color}`, chapter create/delete/assignment controls | N: `ProjectFieldInput` with `project.renameChapter`/`project.setChapterColor`; F/S: local create/assignment state until explicit structural command | N/F/S; `chapters-editor-buffering.test.tsx`, `project-chapters-operations.test.ts` |
 | Tags (`project/TagsEditor`) | Registry color `/editor/tags/records/<key>/color`; unused-tag deletion | N: shared Project field plus `project.setTagColor` (creates missing registry entries); S: explicit unused-tag remove | N/S; `tags-editor-buffering.test.tsx`, `authoring-tags.test.ts` |
 | Project Settings (`project/ProjectSettingsEditor`) | Project name, app, display, accessibility, audio, cursor, notices and individual selectors | N: narrow `/settings`, `/project`, `/entrypoint` and related owned paths via `useProjectField`/`ProjectField*`, with grouped semantic settings commands; F/S for resolution/asset/import dialogs and coordination | N/F/S; `project-settings-editor.test.tsx`, `native-field-drafts.test.tsx` |
+| Room navigation transition policy (`rooms/RoomNavigationPolicyFields`, Project Settings and Room Exit editors) | Material, continuous Stage, motion track and easing selectors; project default at `/settings/presentation/roomNavigationTransition`, per-exit override owned by the Room | S: the nested selector emits a coherent transition to its owning editor; the project default uses `project.setRoomNavigationTransition`, and an Exit uses the existing stable-ID Room Exit update. No separate Save owner or direct document writes. | S; existing project-settings transition and Room Exit editing tests; dedicated nested-selector buffering is not independently certified here. |
+| Typography (`typography/TypographyEditor`) | Font faces, defaults, fallback ordering, Text Styles, Material and locale overrides | F/S: validated local ID/field drafts and shared Select/Switch semantic commands against `/typography`, committed via the native CommandBus and scoped manual Save; O: preview-only sample, locale, style selection and playback controls. Pending/failing mutations disable effect switches and guard commits; ordinary validation findings stay in Problems. | F/S/O; `typography-editor.test.tsx` (shared select/switch, pending guard, diagnostics separation), native focused-preparation and parity witnesses |
+| Stage Text (`stages/StageTextInspector`) | Text attachment content source, Message, markup, Text Style, alignment, wrapping, reveal and bounds | F: inline text and numeric drafts commit on blur; S: shared Select changes validate the complete attachment before passing it to the Stage-owned native command, preserving exact node ownership. Disabled inspector controls cannot initiate changes. | F/S; `stage-text-inspector.test.tsx` (localized labels, rejected invalid edit, selection and disabled state), `stage-editor.test.tsx` |
+| Stage Controller (`stages/StageControllerInspector`) | Exact authored Stage/Composition node attachment, Activity declarations, explicit dependency families | S: validated attachment edits via a stable node path and native leaf patches; F: numeric/domain text committed on blur with recoverable semantic drafts via DurableStageInput, new names staged until Add; O: script quick-open | S/F/O; `stage-editor.test.tsx` |
+| Controller preview (`stages/FocusedControllerControls`, `rooms/RoomNativeViewport`) | Play/Pause/Reset, typed Activity test inputs, terminal result; timeline playback availability; Inspect and Refresh native DevTools; Room ambient Controller controls and error display | O: disposable preview state, generation-scoped native commands; inputs never patch the authored contract or gameplay; timeline scrubbing resets preview; inspection reads native host snapshots and buffers. Room controls are available only for a committed current preview generation outside mount selection; errors update local preview state, not authored fields or Save units. | O; `focused-controller-controls.test.tsx`, native Room focused-preview host and preparation regressions |
+| Stage mount and Activity authoring (`stages/StageMountFields`, `scenes/SceneStageFields`, `project/SessionStagesEditor`) | Scene Event Activity inputs/outcomes/branches, Scene mount/unmount and ordered `/sessionStages` | S: typed selectors, atomic list and slot operations through the existing Scene and Project Settings owners; F: validated slot/bounds/order text committed on blur with recoverable semantic drafts via DurableStageInput; O: contract inspection | S/F/O; `scene-editor.test.tsx`, `project-settings-editor.test.tsx` |
 | Localization (`localization/LocalizationEditor`, `localization/VirtualTranslationList`) | `/localization` named/local messages, source, translations, usage notes, per-locale target, cue offsets, reconciliation and asset variants | F: uncontrolled source/translation and named-message metadata text is mounted only for the expanded row and held until blur; S: full target, locale, promotion/merge/demotion and reference rewrite transactions, with per-path Save ownership; O: filters, row expansion, numeric-only source visibility toggle and action-menu presentation. Both named and translation queues virtualize, retaining their expanded editor while scrolled away. Pure ASCII-digit local Messages with no authored locale target are hidden by default **only in the Translations queue**; extraction, target status, and stored project content do not change. No controlled native-acknowledged textarea | F/S/O; `localization-editor.test.tsx` (250-row virtualization, compact rows, numeric filtering and expansion), `localization-message-operations.test.ts` |
 | Platform export/workflow imports (`project/PlatformExportEditor`, `ComfyUiWorkflowImportDialog`) | Profiles, source files, validation and import options | F/S: locally staged settings until explicit Apply/import/export; export writes are not Project field keystrokes | F/O; `platform-export-contracts.test.ts`, `comfyui-workflow-import-service.test.ts` |
 | Animation (`animations/AnimationEditor`, `MotionPlaybackEditor`) | `/animations/<id>` canvas/track metadata, clip values, local playback | N for scalar fields, S for stable-ID track/clip edits, O for player controls | N/S/O; `animation-editor.test.tsx` (500/1,000-ms hold) |
 | Character (`characters/CharacterEditor`) | `/characters/<id>` scalar presentation, state, location, inventory, traits | N for scalar fields; S for coherent location/state and stable-ID inventory or reference transactions | N/S; `character-editor.test.tsx` |
-| Room and nested composition (`rooms/*`) | `/rooms/<id>` metadata, exits, overlays, camera/visibility/material/condition properties and Room Composition Pane; `/interactableInstances/<id>` exact occurrences | N for ordinary text/selection; S for placement, exit IDs, instance owner moves, collections and gesture commits. `RoomSemanticInputs` / `RoomCollection*` are nested presenters, not separate Save owners | N/S/O; `room-editor.test.tsx`, `interactable-property-editors.test.tsx` |
+| Room and Stage mounts (`rooms/*`) | `/rooms/<id>` metadata, exits, Stage mounts, claims, camera selection, reachability, region bindings, inline Stage extraction; `/interactableInstances/<id>` exact occurrences | N for ordinary text; O for selection/navigation and pending choices; S for Room-owned mount and policy edits, exact Instance moves and inline Stage extraction. Nested presenters are not separate Save owners. | N/S/O; `room-editor.test.tsx`, `interactable-property-editors.test.tsx`, `stage-editor.test.tsx` |
 | Interactable (`interactables/InteractableEditor`) | `/interactables/<id>` properties and traits; exact Instance fields with owner-resolved Save units | N for ordinary fields; S/F for Property Manager, nested definitions, exact Instance and graph-sensitive changes | N/S/F; `interactable-editor.test.tsx`, `interactable-property-editors.test.tsx` |
 | Scene and shared Scene/Dialogue (`scenes/SceneEditor`, `scene-dialogue-fields`) | `/scenes/<id>` display/stage; stable-ID Event/track/terminal configuration | N for scalar/independent members; S for stable Event IDs, ordered timeline operations and referenced outcomes; O for scrub/preview | N/S/O; `scene-editor.test.tsx` and #604 audit below |
 | Dialogue (`dialogues/DialogueEditor`, `DialogueGraph`) | `/dialogues/<id>` display and stage; stable-ID block, edge, media, cue and graph properties | N for independent fields; S for stable-ID membership, linked graph changes and semantic moves; O for graph viewport | N/S/O; `dialogue-editor.test.tsx`, #604 audit below |
-| Test authoring (`tests/TestsEditor`, `TestSuiteEditor`) | `/tests/<id>` metadata, steps, assertions and run selection | N for independent fields; S for stable-ID step/expectation edits and structural test commits; O for run/diagnostics | N/S/O; `tests-editor.test.tsx`, #605 audit below |
+| Test authoring (`tests/TestsEditor`, `TestSuiteEditor`) | `/tests/<id>` metadata, steps, assertions and run selection | N for independent fields; S for stable-ID step/expectation edits and structural test commits (including spatial targets, verification switches and Activity outcomes); incomplete Activity JSON input participates in normal pending-input recovery; O for run/diagnostics and spatial report warnings | N/S/O; `tests-editor.test.tsx`, `test-playback-panel.test.tsx`, #605 audit below |
 | Interaction (`interactions/InteractionEditor`, `InteractionProgramEditor`, `SubjectSelectorEditor`) | `/interactions/<id>` typed rules, subjects and nested interaction program | N for independent values; S for typed rule/subject transitions and stable-ID arrays | N/S; `interaction-operations.test.ts`, #605 audit in the parent Save-unit documentation |
 | Verb (`verbs/VerbEditor`) | `/verbs/<id>` labels, slot and interaction bindings | N for independent values; S for slot identity/ref changes and nested collections | N/S; `authoring-verbs.test.ts`, #605 audit in the parent Save-unit documentation |
 | Layout/Map (`layouts/LayoutEditor`, `maps/MapEditor`) | `/layouts/<id>`, `/maps/<id>` scalar fields, geometry, nodes, locations | N for labels/scalars; S for stable-ID node/location changes and gestures, no positional-array native patches | N/S; `layout-editor.test.tsx`, `map-editor-buffering.test.tsx`, #606 audit below |

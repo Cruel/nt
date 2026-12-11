@@ -38,6 +38,35 @@ function addAssets(project: ReturnType<typeof createAuthoringProject>) {
 }
 
 describe('authoring project settings', () => {
+  it('accepts sparse rollback settings and enforces positive engine-capped limits', () => {
+    const project = createAuthoringProject();
+    const rollback = {
+      enabled: false,
+      maxSteps: 25,
+      memoryBudgetBytes: 1024 * 1024,
+      allowAcrossChoices: false,
+      allowAcrossRoomTransitions: false,
+      allowAcrossStageActivities: false,
+    };
+    project.settings.rollback = rollback;
+    expect(projectSettingsFromProject(project).rollback).toEqual(rollback);
+    expect(typedProjectSettingsSchema.safeParse({ rollback: { enabled: false } }).success).toBe(
+      true,
+    );
+    for (const invalid of [
+      { maxSteps: 0 },
+      { maxSteps: 1001 },
+      { maxSteps: 1.5 },
+      { memoryBudgetBytes: 0 },
+      { memoryBudgetBytes: 256 * 1024 * 1024 + 1 },
+      { enabled: 'false' },
+      { allowAcrossChoices: 1 },
+      { unknown: true },
+    ]) {
+      expect(typedProjectSettingsSchema.safeParse({ rollback: invalid }).success).toBe(false);
+    }
+  });
+
   it('authors safe Project-wide notice references without inferring Asset licenses', () => {
     const project = createAuthoringProject();
     expect(projectSettingsFromProject(project).distributionNotices).toEqual([]);
@@ -63,7 +92,7 @@ describe('authoring project settings', () => {
     const project = createAuthoringProject();
     const settings = projectSettingsFromProject(project);
     expect(settings.ui.systemLayouts).toEqual({});
-    expect(settings.text.defaultFont).toBeNull();
+    expect(project.typography).toBeUndefined();
     expect(settings.titleScreen).toMatchObject({
       showProjectTitle: true,
       showAuthor: false,
@@ -288,10 +317,6 @@ describe('authoring project settings', () => {
       data: defaultLayoutData('Main Layout'),
     };
     project.settings.ui = { systemLayouts: { title: layoutRecordRef('main') } };
-    project.settings.text = {
-      defaultFont: assetRef('main-font'),
-      fontStack: [assetRef('main-font')],
-    };
     project.settings.titleScreen = {
       titleImage: assetRef('logo'),
       showProjectTitle: true,
@@ -303,17 +328,6 @@ describe('authoring project settings', () => {
     expect(
       validateTypedProjectSettings(project).filter((diagnostic) => diagnostic.severity === 'error'),
     ).toEqual([]);
-
-    project.settings.text = {
-      defaultFont: assetRef('logo'),
-      fontStack: [assetRef('logo')],
-    };
-    expect(validateTypedProjectSettings(project)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ severity: 'error', path: '/settings/text/defaultFont/$ref' }),
-        expect.objectContaining({ severity: 'error', path: '/settings/text/fontStack/0/$ref' }),
-      ]),
-    );
   });
 
   it('rejects legacy project-scoped ComfyUI settings', () => {

@@ -120,6 +120,37 @@ struct PreparationError : std::runtime_error {
     return sha256(bytes);
 }
 
+// The compiler records missing higher-priority Project include candidates
+// as negative dependencies. They must remain absent, not be admitted or
+// packaged as physical files. A new candidate or an unsafe traversal would
+// change include resolution and invalidate the compiled output.
+void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
+                                    const std::string& relative)
+{
+    if (!relative.starts_with("shaders/") || !safe_relative(relative))
+        throw PreparationError("runtime-artifact.physical-source.unsafe", "/sourceRevisions",
+                               "Unsafe shader include candidate: '" + relative + "'.");
+    const auto stale = [&] {
+        throw PreparationError("runtime-artifact.shader-source-revision-stale", "/materials",
+                               "Shader include candidate changed while compiling: '" + relative +
+                                   "'.");
+    };
+    if (revisions.contains(relative) && revisions.at(relative) != "absent")
+        stale();
+    auto cursor = root;
+    for (const auto& part : fs::path(relative)) {
+        cursor /= part;
+        std::error_code ec;
+        const auto status = fs::symlink_status(cursor, ec);
+        if (status.type() == fs::file_type::not_found &&
+            (!ec || ec == std::errc::no_such_file_or_directory))
+            return;
+        if (ec || !fs::is_directory(status))
+            stale();
+    }
+    stale();
+}
+
 [[nodiscard]] std::string relative_source(const fs::path& root, const std::string& value)
 {
     const fs::path path{value};
@@ -358,7 +389,9 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
                 renderer_owned = sampler.value("sourceOwnership", "") == "renderer";
                 if (sampler.contains("semantic") && sampler.at("semantic").is_string() &&
                     (sampler.at("semantic") == "engine.hotspot_image" ||
-                     sampler.at("semantic") == "engine.hotspot_mask"))
+                     sampler.at("semantic") == "engine.hotspot_mask" ||
+                     sampler.at("semantic") == "engine.transition_source" ||
+                     sampler.at("semantic") == "engine.transition_target"))
                     binding = sampler.at("semantic");
                 break;
             }
@@ -428,30 +461,27 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
     }
 }
 
-void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
-                     const std::function<bool()>& cancelled)
+void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::path& root,
+                             const fs::path& cache_root, const fs::path& output_root,
+                             const std::vector<std::string>& variants,
+                             const std::function<bool()>& cancelled,
+                             const std::function<void(const std::string&)>& dependency)
 {
-    if (!artifact.contains("shaderMaterialMetadata"))
-        return;
-    auto& metadata = artifact["shaderMaterialMetadata"];
-    const auto& profile = artifact.at("profile");
-    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
     const auto& effective = admitted.at("materialEffectiveInputs");
-    std::set<std::string> packaged_sources;
-    for (const auto& entry : artifact.at("fileEntries"))
-        packaged_sources.insert(entry.at("packagePath").get<std::string>());
-    if (profile.value("compileShadersBeforeExport", true)) {
+    {
         std::vector<ShaderCompileDiagnostic> variant_errors;
         ShaderCompileOptions options;
         options.project_root = root;
-        options.output_root = root / ".noveltea/build";
-        options.cache_root = root / ".noveltea/cache";
+        options.output_root = output_root;
+        options.cache_root = cache_root;
         options.variants = shader_compile_variants_from_names(variants, &variant_errors);
         if (!variant_errors.empty() || options.variants.size() != variants.size())
             throw PreparationError("runtime-artifact.shader-compiler.failed", "/shaders",
                                    "Runtime export requests an unsupported shader variant.");
         ShaderCompilerService compiler;
         for (const auto& [material_id, value] : effective.items()) {
+            if (!metadata.at("materials").contains(material_id))
+                continue; // Export projection excluded this declaration.
             if (!value.value("custom", false))
                 continue;
             if (cancelled && cancelled())
@@ -491,26 +521,19 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                     if (!revision.identity.starts_with("project:/"))
                         continue;
                     const auto relative = revision.identity.substr(9);
+                    if (revision.content_hash == "absent") {
+                        check_absent_shader_dependency(root, admitted.at("sourceRevisions"),
+                                                       relative);
+                        continue;
+                    }
                     const auto actual =
                         check_revision(root, admitted.at("sourceRevisions"), relative);
                     if (actual != revision.content_hash)
                         throw PreparationError("runtime-artifact.shader-source-revision-stale",
                                                "/materials",
                                                "Shader source changed while compiling.");
-                    if (!profile.value("stripShaderSources", true) &&
-                        packaged_sources.insert(relative).second) {
-                        const auto source = checked_source(root, relative).generic_string();
-                        artifact["fileEntries"].push_back({{"source", source},
-                                                           {"packagePath", relative},
-                                                           {"storage", "auto"},
-                                                           {"assetId", "source:" + relative},
-                                                           {"kind", "shader-source"}});
-                        artifact["packageOptions"]["fileEntries"].push_back(
-                            {{"source", source}, {"packagePath", relative}, {"storage", "auto"}});
-                        artifact["manifestPreview"]["entryCount"] =
-                            artifact["manifestPreview"]["entryCount"].get<std::size_t>() + 1;
-                        artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
-                    }
+                    if (dependency)
+                        dependency(relative);
                 }
                 if (!fs::is_regular_file(output.output_path) ||
                     sha256(read_bytes(output.output_path, 64 * 1024 * 1024)) != output.byte_hash)
@@ -530,6 +553,38 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
                                                "Native shader compilation is incomplete.");
         }
     }
+}
+
+void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
+                     const std::function<bool()>& cancelled)
+{
+    if (!artifact.contains("shaderMaterialMetadata"))
+        return;
+    auto& metadata = artifact["shaderMaterialMetadata"];
+    const auto& profile = artifact.at("profile");
+    const auto variants = profile.at("shaderVariants").get<std::vector<std::string>>();
+    std::set<std::string> packaged_sources;
+    for (const auto& entry : artifact.at("fileEntries"))
+        packaged_sources.insert(entry.at("packagePath").get<std::string>());
+    if (profile.value("compileShadersBeforeExport", true))
+        compile_shader_metadata(
+            metadata, admitted, root, root / ".noveltea/cache", root / ".noveltea/build", variants,
+            cancelled, [&](const std::string& relative) {
+                if (profile.value("stripShaderSources", true) ||
+                    !packaged_sources.insert(relative).second)
+                    return;
+                const auto source = checked_source(root, relative).generic_string();
+                artifact["fileEntries"].push_back({{"source", source},
+                                                   {"packagePath", relative},
+                                                   {"storage", "auto"},
+                                                   {"assetId", "source:" + relative},
+                                                   {"kind", "shader-source"}});
+                artifact["packageOptions"]["fileEntries"].push_back(
+                    {{"source", source}, {"packagePath", relative}, {"storage", "auto"}});
+                artifact["manifestPreview"]["entryCount"] =
+                    artifact["manifestPreview"]["entryCount"].get<std::size_t>() + 1;
+                artifact["manifestPreview"]["assetCount"] = artifact["fileEntries"].size();
+            });
     std::set<std::string> required;
     for (const auto& [id, shader] : metadata.at("shaders").items()) {
         (void)id;
@@ -557,8 +612,16 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
             parameters.push_back({{"name", name},
                                   {"type", uniform.at("type")},
                                   {"rendererBinding", uniform.value("binding", Json(nullptr))}});
-        material_interfaces.push_back(
-            {{"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}});
+        Json interface{
+            {"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}};
+        const auto& admitted_interfaces =
+            artifact.at("compiledProject").at("resources").at("materialInterfaces");
+        const auto admitted =
+            std::find_if(admitted_interfaces.begin(), admitted_interfaces.end(),
+                         [&](const Json& candidate) { return candidate.at("id") == id; });
+        if (admitted != admitted_interfaces.end() && admitted->contains("textureAssets"))
+            interface["textureAssets"] = admitted->at("textureAssets");
+        material_interfaces.push_back(std::move(interface));
     }
     artifact["compiledProject"]["resources"]["materialInterfaces"] = std::move(material_interfaces);
     artifact["gameplayJson"] = artifact["compiledProject"].dump();
@@ -571,6 +634,20 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
         artifact["packageOptions"]["shaderAssetRoot"] = (root / ".noveltea/build").generic_string();
 }
 } // namespace
+
+void prepare_native_shader_metadata(Json& metadata, const Json& project,
+                                    const Json& effective_materials, const Json& revisions,
+                                    const fs::path& pinned_root, const fs::path& cache_root,
+                                    const fs::path& output_root,
+                                    const std::vector<std::string>& variants,
+                                    const std::function<bool()>& cancelled)
+{
+    const Json admitted{{"project", project},
+                        {"materialEffectiveInputs", effective_materials},
+                        {"sourceRevisions", revisions}};
+    compile_shader_metadata(metadata, admitted, pinned_root, cache_root, output_root, variants,
+                            cancelled, {});
+}
 
 Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted,
                                      const std::string& project_root,

@@ -1,0 +1,14 @@
+id: hall
+label: Room hall
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Room hall
+  stages:
+    - {slotId: world, stage: world}
+    - {slotId: foreground, stage: foreground}
+  features:
+    - {id: rear, label: Rear billboard, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: front, label: Front billboard, traits: [], localProperties: [], defaultProperties: [], inventories: []}

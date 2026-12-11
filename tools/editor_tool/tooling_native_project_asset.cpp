@@ -47,7 +47,8 @@ using namespace noveltea::authoring;
 
 std::string asset_content_hash(std::string_view bytes)
 {
-    return "sha256:" + noveltea::core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+    return "sha256:" +
+           noveltea::core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
 }
 
 Json failure(std::string code, std::string path, std::string reason)
@@ -517,6 +518,144 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
 }
 } // namespace
 
+namespace noveltea::tooling {
+Json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
+                               std::string_view revision);
+}
+
+Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& root,
+                                          const std::map<std::string, std::string>& revisions,
+                                          DropMaskInspectionCache* cache, std::size_t* inspections,
+                                          const std::map<std::string, std::string>* overlays,
+                                          const std::set<std::string>* deletions)
+{
+    // Coverage masks must contain positive samples. Depth maps may be entirely
+    // black, which is a valid uniform minimum scale.
+    std::map<std::string, bool> masks;
+    const auto add = [&](const Json& reference, bool coverage) {
+        const auto id = reference.at("$ref").at("id").get<std::string>();
+        masks[id] = masks[id] || coverage;
+    };
+    const auto visit = [&](const auto& self, const Json& nodes) -> void {
+        for (const auto& node : nodes) {
+            if (node.contains("dropSurface")) {
+                const auto& surface = node.at("dropSurface");
+                if (surface.contains("mask"))
+                    add(surface.at("mask"), true);
+                if (surface.contains("depthMask"))
+                    add(surface.at("depthMask").at("image"), false);
+            }
+            if (node.contains("children"))
+                self(self, node.at("children"));
+        }
+    };
+    for (const auto* collection : {"stages", "compositions"})
+        for (const auto& record : project.value(collection, Json::object()))
+            visit(visit, record.at("data").at("nodes"));
+    if (masks.empty()) {
+        if (cache)
+            cache->clear();
+        return Json::array();
+    }
+    const auto localizations =
+        project.value("localization", Json::object()).value("assets", Json::object());
+    // Close localized variants, including transitive references and shared
+    // source/depth roles. Iterate until no role changes.
+    auto previous = masks;
+    do {
+        previous = masks;
+        for (const auto& [id, coverage] : previous)
+            for (const auto& locale : localizations)
+                if (locale.contains(id) && locale.at(id).contains("asset"))
+                    add(locale.at(id).at("asset"), coverage);
+    } while (masks != previous);
+
+    Json diagnostics = Json::array();
+    const auto& assets = project.at("assets");
+    std::set<std::string> used_paths;
+    for (const auto& [id, coverage] : masks) {
+        std::string message;
+        if (!assets.contains(id) || assets.at(id).at("data").value("kind", "") != "image") {
+            message = "Drop Surface mask must reference an Image Asset.";
+        } else {
+            const auto relative =
+                assets.at(id).at("data").at("source").at("path").get<std::string>();
+            used_paths.insert(relative);
+            const auto revision = revisions.find(relative);
+            const bool overlaid = overlays && overlays->contains(relative);
+            if (revision == revisions.end() ||
+                source_revision_algorithm(revision->second) != SourceRevisionAlgorithm::Xxh3_128 ||
+                (!overlaid && deletions && deletions->contains(relative)) ||
+                !safe_import_relative(relative)) {
+                message = "Drop Surface mask has no safe pinned source revision.";
+            } else {
+                Json inspected;
+                const auto cached =
+                    cache ? cache->find(relative) : DropMaskInspectionCache::iterator{};
+                if (cache && cached != cache->end() && cached->second.first == revision->second)
+                    inspected = cached->second.second;
+                else {
+                    if (overlaid) {
+                        if (inspections)
+                            ++*inspections;
+                        inspected = noveltea::tooling::inspect_working_drop_mask(
+                            "project:/" + relative, overlays->at(relative), revision->second);
+                    } else {
+                        auto path = fs::canonical(root);
+                        bool safe = true;
+                        for (const auto& part : from_utf8(relative)) {
+                            path /= part;
+                            if (fs::is_symlink(fs::symlink_status(path))) {
+                                safe = false;
+                                break;
+                            }
+                        }
+                        if (!safe || !fs::is_regular_file(path) ||
+                            fs::file_size(path) > 256ull * 1024 * 1024) {
+                            inspected = {{"ok", false},
+                                         {"error", "Mask source is not a safe bounded file."}};
+                        } else {
+                            if (inspections)
+                                ++*inspections;
+                            const auto request = Json{
+                                {"sourcePath", utf8(path)},
+                                {"inspectDropMask", true},
+                                {"expectedSourceRevision",
+                                 revision->second}}.dump();
+                            std::vector<std::uint8_t> buffer(8192);
+                            const auto size = noveltea_tooling_image_inspect_json(
+                                reinterpret_cast<const std::uint8_t*>(request.data()),
+                                request.size(), buffer.data(), buffer.size());
+                            if (size && size <= buffer.size())
+                                inspected =
+                                    Json::parse(buffer.begin(),
+                                                buffer.begin() + static_cast<std::ptrdiff_t>(size),
+                                                nullptr, false);
+                            if (!inspected.is_object())
+                                inspected = {{"ok", false}, {"error", "Image inspection failed."}};
+                        }
+                    }
+                    if (cache && (inspected.value("ok", false) ||
+                                  inspected.value("deterministicFailure", false)))
+                        (*cache)[relative] = {revision->second, inspected};
+                }
+                if (!inspected.value("ok", false))
+                    message = inspected.value("error", "Invalid Drop Surface mask image.");
+                else if (coverage && !inspected.value("hasRegionCoverage", false))
+                    message = "Drop Surface region mask has zero valid coverage.";
+            }
+        }
+        if (!message.empty())
+            diagnostics.push_back({{"code", "spatial.drop_mask_invalid"},
+                                   {"severity", "error"},
+                                   {"path", "/assets/" + id + "/data/source/path"},
+                                   {"message", std::move(message)}});
+    }
+    if (cache)
+        std::erase_if(*cache, [&](const auto& entry) { return !used_paths.contains(entry.first); });
+    return diagnostics;
+}
+
 Json native_project_disk_safety(const fs::path& root, bool agent_sync)
 {
     try {
@@ -596,6 +735,10 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
                                                          "export",
                                                          "bootstrapModule",
                                                          "undefinedInteractionProgram",
+                                                         "sessionStages",
+                                                         "profiles",
+                                                         "unlocks",
+                                                         "profileProperties",
                                                          "entrypoint",
                                                          "inventories",
                                                          "interactableInstances"};
@@ -759,17 +902,16 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         return failure("asset.import.failed", "/assets", std::move(message));
     };
     const bool generated = request.value("action", std::string{}) == "comfyui-assets";
-    const auto& sources = generated ? request.value("generated", Json())
-                                    : request.value("paths", Json());
+    const auto& sources =
+        generated ? request.value("generated", Json()) : request.value("paths", Json());
     if (!sources.is_array() || sources.empty() || sources.size() > 128 ||
         (request.contains("dryRun") && !request.at("dryRun").is_boolean()))
         return fail("Native Asset import requires 1-128 physical source paths and a dryRun flag.");
-    if (generated && (!request.contains("workflow") || !request["workflow"].is_object() ||
-                      !request["workflow"].contains("id") ||
-                      !request["workflow"]["id"].is_string() ||
-                      !request["workflow"].contains("label") ||
-                      !request["workflow"]["label"].is_string() ||
-                      !request.contains("promptId") || !request["promptId"].is_string()))
+    if (generated &&
+        (!request.contains("workflow") || !request["workflow"].is_object() ||
+         !request["workflow"].contains("id") || !request["workflow"]["id"].is_string() ||
+         !request["workflow"].contains("label") || !request["workflow"]["label"].is_string() ||
+         !request.contains("promptId") || !request["promptId"].is_string()))
         return fail("Generated Asset publication requires a workflow identity and prompt ID.");
     const bool dry_run = request.value("dryRun", true);
     try {
@@ -818,21 +960,20 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         const bool has_assets = fs::is_directory(assets_root) && contained(real_root, assets_root);
         for (const auto& item : sources) {
             if ((generated && (!item.is_object() || !item.contains("stagedPath") ||
-                               !item["stagedPath"].is_string() ||
-                               !item.contains("outputId") || !item["outputId"].is_string() ||
-                               !item.contains("output") || !item["output"].is_object())) ||
+                               !item["stagedPath"].is_string() || !item.contains("outputId") ||
+                               !item["outputId"].is_string() || !item.contains("output") ||
+                               !item["output"].is_object())) ||
                 (!generated && !item.is_string()))
                 return fail("Asset import source paths must be UTF-8 strings.");
             const auto& metadata = generated ? item["output"] : Json::object();
-            if (generated && (!metadata.contains("format") || !metadata["format"].is_string() ||
-                              !metadata.contains("byteSize") ||
-                              !metadata["byteSize"].is_number_unsigned() ||
-                              !metadata.contains("contentHash") ||
-                              !metadata["contentHash"].is_string() ||
-                              !metadata.contains("mimeType") || !metadata["mimeType"].is_string() ||
-                              !metadata.contains("width") || metadata["width"].is_number() == false ||
-                              !metadata.contains("height") || metadata["height"].is_number() == false ||
-                              !metadata.contains("hasAlpha") || !metadata["hasAlpha"].is_boolean()))
+            if (generated &&
+                (!metadata.contains("format") || !metadata["format"].is_string() ||
+                 !metadata.contains("byteSize") || !metadata["byteSize"].is_number_unsigned() ||
+                 !metadata.contains("contentHash") || !metadata["contentHash"].is_string() ||
+                 !metadata.contains("mimeType") || !metadata["mimeType"].is_string() ||
+                 !metadata.contains("width") || metadata["width"].is_number() == false ||
+                 !metadata.contains("height") || metadata["height"].is_number() == false ||
+                 !metadata.contains("hasAlpha") || !metadata["hasAlpha"].is_boolean()))
                 return fail("Generated Asset metadata is malformed.");
             auto source = from_utf8(generated ? item["stagedPath"].get<std::string>()
                                               : item.get<std::string>());
@@ -848,10 +989,10 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 {"png", ".png"}, {"jpeg", ".jpg"}, {"webp", ".webp"}, {"gif", ".gif"}};
             if (generated && !generated_extensions.contains(generated_format))
                 return fail("Unsupported generated image format.");
-            const auto filename = generated ? slug(request["workflow"]["id"].get<std::string>() +
-                                                   "-" + timestamp()) +
-                                                  generated_extensions.at(generated_format)
-                                            : utf8(source.filename());
+            const auto filename =
+                generated ? slug(request["workflow"]["id"].get<std::string>() + "-" + timestamp()) +
+                                generated_extensions.at(generated_format)
+                          : utf8(source.filename());
             const auto classification = generated ? "image" : kind(source);
             const bool internal = !generated && has_assets && contained(assets_root, source);
             auto asset_path =
@@ -902,11 +1043,12 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             if (bytes->empty())
                 return fail("Asset import source cannot be empty: " + filename);
             const auto revision = asset_content_hash(*bytes);
-            if (generated && (metadata["byteSize"].get<std::size_t>() != bytes->size() ||
-                              metadata["contentHash"].get<std::string>() != revision ||
-                              metadata["mimeType"].get<std::string>() != mime(from_utf8(filename)) ||
-                              !image || metadata["width"] != (*image)["width"] ||
-                              metadata["height"] != (*image)["height"]))
+            if (generated &&
+                (metadata["byteSize"].get<std::size_t>() != bytes->size() ||
+                 metadata["contentHash"].get<std::string>() != revision ||
+                 metadata["mimeType"].get<std::string>() != mime(from_utf8(filename)) || !image ||
+                 metadata["width"] != (*image)["width"] ||
+                 metadata["height"] != (*image)["height"]))
                 return fail("Generated Asset bytes or image metadata changed before publication.");
             // ComfyUI's image contract reports the presence of an alpha channel,
             // including fully opaque RGBA PNGs. Native image inspection instead
@@ -947,10 +1089,10 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             const auto label = generated ? request["workflow"]["label"].get<std::string>() + " " +
                                                item["outputId"].get<std::string>()
                                          : stem;
-            const auto original = generated ? "comfyui:" +
-                                                  request["workflow"]["id"].get<std::string>() +
-                                                  ":" + request["promptId"].get<std::string>()
-                                            : utf8(source);
+            const auto original = generated
+                                      ? "comfyui:" + request["workflow"]["id"].get<std::string>() +
+                                            ":" + request["promptId"].get<std::string>()
+                                      : utf8(source);
             auto yaml = import_yaml(id, label, classification, asset_path, filename, original,
                                     revision, bytes->size(), image);
             const auto opened = open_yaml_source(yaml);
@@ -1042,8 +1184,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     !fs::is_regular_file(source) || fs::is_symlink(fs::symlink_status(source)))
                     return fail("Mixed ComfyUI filesystem staging is unsafe.");
                 const auto bytes = read_reliable(source);
-                if (!bytes ||
-                    asset_content_hash(*bytes) != item["contentHash"].get<std::string>())
+                if (!bytes || asset_content_hash(*bytes) != item["contentHash"].get<std::string>())
                     return fail("Mixed ComfyUI staged bytes changed before publication.");
                 const auto state = fs::symlink_status(destination);
                 if (state.type() != fs::file_type::not_found &&

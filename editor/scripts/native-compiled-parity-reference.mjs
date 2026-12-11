@@ -23,14 +23,14 @@ try {
   const { emptyEditorProjectState } = await server.ssrLoadModule(
     '/src/shared/project-schema/editor-project-state.ts',
   );
-  const results = input.cases.map(({ name, project }) => {
+  const results = input.cases.map(({ name, project, sourceRevisions }) => {
     // Same boundary adapter as the shipped CLI: omitted empty collections and
     // editor-only state are not a second Project reader or schema admission.
     const admitted = { ...project };
     for (const family of authoringCollectionKeys) if (!(family in admitted)) admitted[family] = {};
     if (!admitted.editor) admitted.editor = emptyEditorProjectState();
-    const result = compileAuthoringProjectValue(admitted);
-    const again = compileAuthoringProjectValue(admitted);
+    const result = compileAuthoringProjectValue(admitted, sourceRevisions);
+    const again = compileAuthoringProjectValue(admitted, sourceRevisions);
     if (JSON.stringify(result) !== JSON.stringify(again))
       throw new Error(`${name}: reference Message, wire or diagnostics are nondeterministic`);
     return {

@@ -260,12 +260,27 @@ jobs:
             -DNOVELTEA_SHADER_OUTPUT_ROOT="${{ github.workspace }}/build/generated-assets/shaders" \
             '-DNOVELTEA_SHADER_VARIANTS=glsl-330;essl-300;metal' \
             -P "${{ github.workspace }}/cmake/CompileNovelTeaShaders.cmake"
+          cmake \
+            -DNOVELTEA_ENABLE_EDITOR_VIEWPORT=ON \
+            -DNOVELTEA_SHADER_SET=editor \
+            -DNOVELTEA_SHADERC_EXECUTABLE="$SHADERC" \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="${{ github.workspace }}/build/generated-assets/editor-viewport" \
+            '-DNOVELTEA_SHADER_VARIANTS=glsl-330;essl-300;metal' \
+            -DNOVELTEA_BGFX_SHADER_INCLUDE_DIR="$BGFX_SHADER_INCLUDE" \
+            -P "${{ github.workspace }}/cmake/CompileNovelTeaShaders.cmake"
 
       - name: Upload shader assets
         uses: actions/upload-artifact@v7
         with:
           name: noveltea-shader-assets
           path: build/generated-assets/shaders
+          if-no-files-found: error
+
+      - name: Upload editor viewport shaders separately
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/generated-assets/editor-viewport
           if-no-files-found: error
 
   linux-native-build:
@@ -330,6 +345,12 @@ jobs:
         with:
           name: noveltea-shader-assets
           path: build/prebuilt-shader-assets
+
+      - name: Download editor viewport shader assets
+        uses: actions/download-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/prebuilt-shader-assets/editor-viewport
 
       - name: Download prebuilt embedded bgfx tool closure
         env:
@@ -442,6 +463,13 @@ jobs:
         uses: ./.github/actions/restore-linux-native-build
         with:
           artifact-id: ${{ needs.linux-native-build.outputs.test-build-id }}
+      - name: Stage pinned FFmpeg for CLI rendering tests
+        if: ${{ startsWith(matrix.shard, 'cli-') }}
+        run: |
+          node editor/scripts/private-media-tools.mjs build/coverage-media
+          chmod +x build/coverage-media/tools/ffmpeg/bin/ffmpeg
+          echo "NOVELTEA_FFMPEG=$GITHUB_WORKSPACE/build/coverage-media/tools/ffmpeg/bin/ffmpeg" >> "$GITHUB_ENV"
+
       - name: Run exact native CTest shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -469,7 +497,7 @@ jobs:
       - name: Feature Lab authored Tests
         env:
           NOVELTEA_FFMPEG: ${{ github.workspace }}/build/coverage-media/tools/ffmpeg/bin/ffmpeg
-          NOVELTEA_UI_TEST_RUNNER: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/native-cli/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/linux-debug/tools/editor_tool/native-cli/noveltea-engine-worker
         run: |
           xvfb-run -a build/linux-debug/tools/editor_tool/native-cli/noveltea \
             --no-daemon --project tests/projects/feature-lab --json test run \
@@ -709,7 +737,7 @@ jobs:
     name: Linux native production CLI certification
     runs-on: ubuntu-24.04
     needs: linux-cli
-    timeout-minutes: 45
+    timeout-minutes: 65
 
     steps:
       - name: Checkout
@@ -728,6 +756,8 @@ jobs:
 
       - name: Set up Linux native dependencies
         uses: ./.github/actions/setup-linux-native
+        with:
+          graphics: "true"
 
       - name: Download CLI certification shader headers
         uses: actions/download-artifact@v7
@@ -742,10 +772,32 @@ jobs:
           path: build/cli/linux
 
       - name: Restore executable bits for artifact verification
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner build/cli/linux/tools/ffmpeg/bin/ffmpeg
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
 
       - name: Verify exact Build-produced Linux CLI candidate
         run: node scripts/ci/release-candidate.mjs verify --candidate linux-host-cli-x64 --stage qualify
+
+      - name: Qualify installed Linux focused rendering without display, GPU or graphics libraries
+        run: |
+          node editor/scripts/check-native-cli-closure.mjs
+          cmake -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330 \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="$PWD/build/cli/linux/assets/system" \
+            -P cmake/CompileNovelTeaShaders.cmake
+          mkdir -p build/reports/cli-focused-rendering
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo --cpu-only \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/cpu-render.log"
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/no-graphics.json"
+
+      - name: Upload Linux focused rendering qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-linux-focused-rendering-evidence
+          path: build/reports/cli-focused-rendering
+          if-no-files-found: error
 
       - name: Build native editor production bundles
         run: pnpm -C editor exec vp pack
@@ -1119,6 +1171,12 @@ jobs:
         with:
           name: noveltea-shader-assets
           path: build/prebuilt-shader-assets
+
+      - name: Download editor viewport shader assets
+        uses: actions/download-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/prebuilt-shader-assets/editor-viewport
 
       - name: Verify devtools-off transport and build editor preview
         env:
@@ -1599,7 +1657,7 @@ jobs:
           path: build/cli/linux
 
       - name: Make NovelTea host CLI executables executable
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner build/cli/linux/tools/ffmpeg/bin/ffmpeg
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
 
       - name: Restore exact diagnostic candidate
         uses: actions/download-artifact@v7
@@ -1832,7 +1890,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          foreach ($exe in @('build/cli/windows/noveltea.exe', 'build/cli/windows/noveltea-ui-test-runner.exe')) {
+          foreach ($exe in @('build/cli/windows/noveltea.exe', 'build/cli/windows/noveltea-engine-worker.exe')) {
             $imports = & objdump -p $exe
             if ($LASTEXITCODE -ne 0) { throw "Cannot inspect Windows PE imports: $exe" }
             $unsafe = @($imports | Select-String -Pattern 'DLL Name: (libgcc_s_.*|libstdc\+\+-6|libwinpthread-1)\.dll')
@@ -1842,8 +1900,20 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          minos="$(otool -l build/cli/macos/noveltea | awk '$1 == "cmd" && $2 == "LC_BUILD_VERSION" { seen=1; next } seen && $1 == "minos" { print $2; exit }')"
-          test "$minos" = '14.0'
+          for exe in build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker; do
+            test "$(lipo -archs "$exe")" = arm64
+            minos="$(otool -l "$exe" | awk '$1 == "cmd" && $2 == "LC_BUILD_VERSION" { seen=1; next } seen && $1 == "minos" { print $2; exit }')"
+            test "$minos" = '14.0'
+          done
+          otool -L build/cli/macos/noveltea > cli-imports.txt
+          otool -L build/cli/macos/noveltea-engine-worker > worker-imports.txt
+          cat cli-imports.txt worker-imports.txt
+          # The pinned host shader tool's bgfx-vertexlayout target already links
+          # Cocoa. It is not a renderer; reject actual rendering frameworks.
+          if grep -E '/(Metal|MetalKit|OpenGL|QuartzCore|AppKit)\.framework/' cli-imports.txt; then
+            echo 'Rendering framework imported by headless CLI'; exit 1
+          fi
+          grep -E '/Metal\.framework/' worker-imports.txt
       - name: Manifest and upload actual native host CLI
         id: cli-candidate
         uses: ./.github/actions/produce-candidate
@@ -1932,7 +2002,7 @@ jobs:
       - name: Restore macOS CLI executable modes
         if: runner.os == 'macOS'
         shell: bash
-        run: chmod +x "$CLI_ROOT/noveltea" "$CLI_ROOT/noveltea-ui-test-runner" "$CLI_ROOT/tools/ffmpeg/bin/ffmpeg"
+        run: chmod +x "$CLI_ROOT/noveltea" "$CLI_ROOT/noveltea-engine-worker" "$CLI_ROOT/tools/ffmpeg/bin/ffmpeg"
       - name: Verify exact host CLI candidate before certification
         shell: bash
         run: node scripts/ci/release-candidate.mjs verify --candidate "$CLI_CANDIDATE" --stage qualify
@@ -1945,6 +2015,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm -C editor run noveltea:certify -- "${{ github.workspace }}/${{ env.CLI_EXECUTABLE }}" --cli-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke exact macOS CLI offscreen rendering
+        if: runner.os == 'macOS'
+        shell: bash
+        timeout-minutes: 2
+        run: time python3 tests/native_cli/focused_render.py --smoke --cli "$CLI_EXECUTABLE" --source-root .
       - name: Verify certified host CLI bytes remain identical
         shell: bash
         run: node scripts/ci/release-candidate.mjs verify --candidate "$CLI_CANDIDATE" --stage qualify
@@ -2395,7 +2470,7 @@ jobs:
     name: Actual production player launch (${{ matrix.platform }}-${{ matrix.variant }})
     runs-on: ${{ matrix.runner }}
     needs: [production-desktop-player-linux, production-linux-release-cli]
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -2449,7 +2524,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-ui-test-runner"
+          chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-engine-worker"
           chmod +x "${{ matrix.cli_path }}/tools/ffmpeg/bin/ffmpeg"
           chmod +x "build/package/noveltea-player-${{ matrix.platform }}-${{ matrix.arch }}-${{ matrix.variant }}/bin/noveltea-player"
       - name: Rebuild test archive from the manifest-verified, byte-identical candidate tree
@@ -2458,14 +2533,45 @@ jobs:
         run: |
           node scripts/ci/release-candidate.mjs verify --candidate ${{ matrix.cli_candidate }} --stage qualify
           node scripts/ci/materialize-candidate-template.mjs ${{ matrix.candidate }}
+      - name: Qualify downloaded release Linux CLI focused rendering
+        if: matrix.platform == 'linux' && matrix.variant == 'release'
+        run: |
+          node editor/scripts/check-native-cli-closure.mjs
+          cmake -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330 \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="$PWD/build/cli/linux/assets/system" \
+            -P cmake/CompileNovelTeaShaders.cmake
+          mkdir -p build/reports/cli-focused-rendering
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo --cpu-only \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/cpu-render.log"
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/no-graphics.json"
+      - name: Upload release Linux focused rendering qualification evidence
+        if: always() && matrix.platform == 'linux' && matrix.variant == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-release-linux-focused-rendering-evidence
+          path: build/reports/cli-focused-rendering
+          if-no-files-found: error
       - name: Provision pinned software OpenGL to test real Windows launch
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/setup-windows-software-opengl.ps1
+      - name: Smoke exact Windows CLI offscreen rendering
+        if: matrix.platform == 'windows' && matrix.variant == 'release'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $elapsed = Measure-Command {
+            python tests/native_cli/focused_render.py --smoke --cli build/cli/windows/noveltea.exe --source-root . | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Windows focused-render smoke including relocation: $($elapsed.TotalSeconds)s"
       - name: Export and launch actual Linux production player
         if: matrix.platform == 'linux'
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/linux/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/linux/noveltea-engine-worker
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
@@ -2477,7 +2583,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/windows/noveltea-ui-test-runner.exe
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/windows/noveltea-engine-worker.exe
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
         run: |
           python tests/native_cli/windows_release_smoke.py `
@@ -2489,7 +2595,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         env:
-          NOVELTEA_LICENSE_VIEWER_RUNNER: ${{ github.workspace }}/build/cli/macos/noveltea-ui-test-runner
+          NOVELTEA_ENGINE_WORKER: ${{ github.workspace }}/build/cli/macos/noveltea-engine-worker
           NOVELTEA_PLAYER_HEADLESS_ERRORS: '1'
         run: |
           python3 tests/native_cli/macos_release_smoke.py \
@@ -2614,7 +2720,7 @@ jobs:
       - name: Restore Unix executable permissions
         if: runner.os != 'Windows'
         shell: bash
-        run: chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-ui-test-runner" "${{ matrix.cli_path }}/tools/ffmpeg/bin/ffmpeg"
+        run: chmod +x "${{ matrix.cli_path }}/noveltea" "${{ matrix.cli_path }}/noveltea-engine-worker" "${{ matrix.cli_path }}/tools/ffmpeg/bin/ffmpeg"
       - name: Certify consumed native CLI source, variant, schema and bytes
         run: node scripts/ci/release-candidate.mjs verify --candidate ${{ matrix.cli_candidate }} --stage qualify
       - name: Download exact Build-generated Web editor preview
@@ -2799,7 +2905,7 @@ jobs:
           path: build/cli/linux
 
       - name: Make NovelTea host CLI executables executable
-        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-ui-test-runner build/cli/linux/tools/ffmpeg/bin/ffmpeg
+        run: chmod +x build/cli/linux/noveltea build/cli/linux/noveltea-engine-worker build/cli/linux/tools/ffmpeg/bin/ffmpeg
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6

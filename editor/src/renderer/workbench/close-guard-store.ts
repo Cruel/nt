@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import {
+  cancelSpeculativeGesture,
+  flushSpeculativeGestures,
+  hasReleasedSpeculativeGestures,
+} from '@/commands/speculative-gesture';
+import {
   useDraftDirtyStore,
   selectDraftDirtyByTabId,
   selectDraftEntriesForTab,
@@ -17,7 +22,7 @@ import {
 import { useWorkbenchStore } from './workbench-store';
 import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
 import { selectPendingSaveUnitIds, usePendingInputStore } from './pending-input-store';
-import { currentRecoveryDirtySaveUnitIds } from './project-editor-state';
+import { currentTabRecoveryDirtySaveUnitIds } from './project-editor-state';
 
 export type CloseTabsReason = 'close' | 'close-all' | 'close-others' | 'close-right';
 
@@ -76,7 +81,7 @@ export function tabCloseRequiresDirtyPrompt(
   )
     return true;
   const pendingSaveUnitIds = selectPendingSaveUnitIds(usePendingInputStore.getState());
-  const recoveryDirtySaveUnitIds = currentRecoveryDirtySaveUnitIds();
+  const recoveryDirtySaveUnitIds = currentTabRecoveryDirtySaveUnitIds();
   const dirty = getTabDirtyState(
     tab,
     project.document,
@@ -85,6 +90,7 @@ export function tabCloseRequiresDirtyPrompt(
     pendingSaveUnitIds,
     recoveryDirtySaveUnitIds,
     unresolvedNativeFieldOwners().saveUnitIds,
+    project.nativeDirtyIndex,
   );
   // Autosaved configuration remains recoverable after its tab is closed:
   // native field intents and the project-level autosave controller outlive
@@ -102,6 +108,8 @@ export function tabCloseRequiresDirtyPrompt(
   return !dirty.saveUnitId || !hasRemainingViewForSaveUnit(dirty.saveUnitId, requestedTabIds);
 }
 
+const pendingCloseFlushes = new Set<string>();
+
 export const useCloseGuardStore = create<CloseGuardStoreState>()((set, get) => ({
   pendingClose: null,
   requestCloseTabs: (groupId, tabIds, reason) => {
@@ -112,6 +120,33 @@ export const useCloseGuardStore = create<CloseGuardStoreState>()((set, get) => (
       (tabId) => !!workbench.tabsById[tabId],
     );
     if (requestedTabIds.length === 0) return;
+    const projectInstanceId = useProjectStore.getState().projectInstanceId;
+    const flushKey = JSON.stringify([projectInstanceId, groupId, [...requestedTabIds].sort()]);
+    if (pendingCloseFlushes.has(flushKey)) return;
+    const owners = new Set<string>();
+    for (const id of requestedTabIds) {
+      const resolution = resolveSaveUnitForTab(
+        workbench.tabsById[id]!,
+        useProjectStore.getState().document,
+      );
+      if (resolution.status === 'savable') owners.add(resolution.descriptor.id);
+    }
+    cancelSpeculativeGesture();
+    if (hasReleasedSpeculativeGestures(owners)) {
+      pendingCloseFlushes.add(flushKey);
+      void flushSpeculativeGestures(owners).then(
+        () => {
+          pendingCloseFlushes.delete(flushKey);
+          if (useProjectStore.getState().projectInstanceId === projectInstanceId)
+            get().requestCloseTabs(groupId, requestedTabIds, reason);
+        },
+        () => {
+          // A failed barrier must not close the tab or leave a stuck request.
+          pendingCloseFlushes.delete(flushKey);
+        },
+      );
+      return;
+    }
     const requested = new Set(requestedTabIds);
     const hasDirtyTab = requestedTabIds.some((tabId) =>
       tabCloseRequiresDirtyPrompt(tabId, requested),

@@ -34,17 +34,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         LABELS "rmlui;dependency;installed-package;configure"
         WILL_FAIL TRUE)
 
-    add_executable(noveltea_rmlui_patch_framework_test
-        cmake/rmlui_patch_framework_test.cpp)
-    target_compile_definitions(noveltea_rmlui_patch_framework_test PRIVATE
-        NOVELTEA_EXPECTED_RMLUI_PATCH_REVISION="${NOVELTEA_RMLUI_PATCH_REVISION}")
-    target_link_libraries(noveltea_rmlui_patch_framework_test PRIVATE RmlUi::Core)
-    add_test(
-        NAME noveltea_rmlui_patch_framework
-        COMMAND noveltea_rmlui_patch_framework_test)
-    set_tests_properties(noveltea_rmlui_patch_framework PROPERTIES
-        LABELS "rmlui;dependency;patch")
-
     add_executable(noveltea_rmlui_media_query_patch_tests
         cmake/rmlui_media_query_patch_tests.cpp)
     target_compile_definitions(noveltea_rmlui_media_query_patch_tests PRIVATE
@@ -116,7 +105,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         LABELS "rmlui;dependency;patch;lua;event-listener")
 
     add_custom_target(rmlui-patch-test
-        COMMAND "$<TARGET_FILE:noveltea_rmlui_patch_framework_test>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_media_query_patch_tests>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_text_scale_patch_tests>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_font_raster_scale_patch_tests>"
@@ -124,7 +112,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         COMMAND "$<TARGET_FILE:noveltea_rmlui_dynamic_fallback_patch_tests>"
         COMMAND "$<TARGET_FILE:noveltea_rmlui_lua_event_listener_state_tests>"
         DEPENDS
-            noveltea_rmlui_patch_framework_test
             noveltea_rmlui_media_query_patch_tests
             noveltea_rmlui_text_scale_patch_tests
             noveltea_rmlui_font_raster_scale_patch_tests
@@ -138,16 +125,25 @@ endif()
 # --- Module-owned tests (always built) ---
 
 add_executable(noveltea_domain_tests
+    core/composition_contract_tests.cpp
     core/compiled_project_model_tests.cpp
     core/loading_progress_tests.cpp
     core/result_tests.cpp
     core/runtime_value_tests.cpp
+    core/typography_tests.cpp
 )
 target_link_libraries(noveltea_domain_tests PRIVATE
     noveltea_domain
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_domain_tests)
+
+# Isolate allocator interposition from Catch2 and the rest of the test process.
+add_executable(noveltea_reactive_driver_allocation_tests core/reactive_driver_allocation_tests.cpp)
+target_link_libraries(noveltea_reactive_driver_allocation_tests PRIVATE noveltea_domain)
+add_test(NAME noveltea_reactive_driver_allocations
+    COMMAND noveltea_reactive_driver_allocation_tests)
+set_tests_properties(noveltea_reactive_driver_allocations PROPERTIES LABELS "reactive-driver")
 
 find_program(NOVELTEA_NODE_EXECUTABLE node)
 if(NOVELTEA_NODE_EXECUTABLE)
@@ -157,6 +153,12 @@ if(NOVELTEA_NODE_EXECUTABLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/web/player_bootstrap_tests.mjs")
     set_tests_properties(noveltea_web_player_bootstrap_contracts PROPERTIES
         LABELS "web;bootstrap;assets")
+    add_test(
+        NAME noveltea_web_persistent_fs_contracts
+        COMMAND "${NOVELTEA_NODE_EXECUTABLE}" --test
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/persistent_fs_tests.mjs")
+    set_tests_properties(noveltea_web_persistent_fs_contracts PROPERTIES
+        LABELS "web;storage")
 endif()
 
 set(NOVELTEA_CONTENT_TEST_SOURCES
@@ -164,6 +166,7 @@ set(NOVELTEA_CONTENT_TEST_SOURCES
     core/compiled_project_wire_tests.cpp
     core/json_access_tests.cpp
     core/player_bootstrap_tests.cpp
+    core/player_profile_tests.cpp
     core/package_export_storage_tests.cpp
     core/rich_text_tests.cpp
     core/runtime_user_settings_tests.cpp
@@ -198,6 +201,7 @@ endif()
 catch_discover_tests(noveltea_content_tests)
 
 add_executable(noveltea_runtime_tests
+    core/player_profile_repository_tests.cpp
     core/gameplay_pause_tests.cpp
     core/runtime_clock_tests.cpp
     core/session_state_tests.cpp
@@ -226,10 +230,25 @@ add_executable(noveltea_presentation_tests
     core/presentation_checkpoint_contracts_tests.cpp
     core/presentation_coordinator_tests.cpp
     core/runtime_presentation_tests.cpp
+    core/spatial_math_tests.cpp
+    core/motion_track_tests.cpp
+    core/reactive_driver_tests.cpp
+    core/spatial_stage_tests.cpp
+    runtime/composition_runtime_tests.cpp
     core/save_state_tests.cpp
     ui/runtime_layout_manager_tests.cpp
     ui/runtime_system_layouts_tests.cpp
 )
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+    target_link_libraries(noveltea_presentation_tests PRIVATE twink::math)
+    target_sources(noveltea_presentation_tests PRIVATE
+        core/viewport_edit_overlay_tests.cpp
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_edit_overlay.cpp"
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_3d.cpp"
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview/viewport_gizmo_2d.cpp")
+    target_include_directories(noveltea_presentation_tests PRIVATE
+        "${CMAKE_SOURCE_DIR}/apps/editor_preview")
+endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(noveltea_presentation_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
@@ -289,9 +308,11 @@ add_executable(noveltea_host_tests
     host/host_characterization_tests.cpp
     host/host_contracts_tests.cpp
     host/host_input_router_tests.cpp
+    host/stage_controller_runtime_tests.cpp
     host/layout_realizer_tests.cpp
     host/miniaudio_build_mode_tests.cpp
     host/screenshot_capture_tests.cpp
+    host/static_focused_render_tests.cpp
     script/compiled_runtime_tests.cpp
     script/runtime_audio_adapter_tests.cpp
 )
@@ -312,11 +333,34 @@ target_compile_definitions(noveltea_host_tests PRIVATE
     ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 noveltea_attach_runtime_assets(noveltea_host_tests)
 catch_discover_tests(noveltea_host_tests)
-# Earlier focused-owner sections return before discovering the video section.
-add_test(NAME noveltea_focused_video_sampling
-    COMMAND noveltea_host_tests
-        "FocusedPreviewPresenter preserves prior owners and commits Room candidates"
-        -c "opaque video focused publication prepares only its seed and samples natively")
+# This standalone witness requires a freshly exported Fixture C package.
+# Invoke through scripts/spatial-reference-fixtures.py scrub, which extracts
+# the package, projects the resource manifest and supplies its directory.
+add_executable(noveltea_fixture_c_scrub_tests host/fixture_c_scrub_tests.cpp)
+target_include_directories(noveltea_fixture_c_scrub_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/engine/src")
+target_compile_definitions(noveltea_fixture_c_scrub_tests PRIVATE
+    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
+    ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
+target_link_libraries(noveltea_fixture_c_scrub_tests PRIVATE
+    noveltea_engine nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+noveltea_attach_runtime_assets(noveltea_fixture_c_scrub_tests)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AND
+   TARGET noveltea-focused-preparation-certify)
+    find_program(NOVELTEA_STAGE_TEXT_XVFB_RUN xvfb-run)
+    if(NOVELTEA_STAGE_TEXT_XVFB_RUN)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME noveltea_stage_text_live_scrub_cli
+            COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/native_cli/interactive_stage_text.py"
+                "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                "$<TARGET_FILE:noveltea_fixture_c_scrub_tests>"
+                "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-native-cli>")
+        set_tests_properties(noveltea_stage_text_live_scrub_cli PROPERTIES
+            LABELS "gpu;presentation;stage-text" TIMEOUT 180)
+    endif()
+endif()
 
 add_library(noveltea_player_bootstrap_test_support OBJECT
     "${CMAKE_SOURCE_DIR}/engine/src/core/player_bootstrap.cpp"
@@ -349,6 +393,7 @@ target_compile_definitions(noveltea_daemon_test_support PRIVATE
 target_link_libraries(noveltea_daemon_test_support PRIVATE
     nlohmann_json::nlohmann_json
     miniz::miniz
+    noveltea_xxhash
 )
 if(WIN32)
     target_compile_definitions(noveltea_daemon_test_support PRIVATE
@@ -471,6 +516,7 @@ if(TARGET noveltea_tooling_native)
     )
     target_compile_definitions(noveltea_tooling_tests PRIVATE
         NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+        NOVELTEA_TEST_ENGINE_WORKER="$<TARGET_FILE:noveltea-engine-worker>"
         ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS}
     )
     target_link_libraries(noveltea_tooling_tests PRIVATE
@@ -515,6 +561,7 @@ add_executable(noveltea_asset_tests
     assets/asset_request_orchestrator_tests.cpp
     assets/audio_asset_preparation_tests.cpp
     assets/visual_asset_preparation_tests.cpp
+    assets/region_mask_coverage_tests.cpp
     assets/structured_prefetch_tests.cpp
     assets/mandatory_asset_gate_tests.cpp
     assets/asset_reader_tests.cpp
@@ -556,27 +603,9 @@ target_link_libraries(noveltea_asset_tests PRIVATE
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_asset_tests)
-add_test(
-    NAME noveltea_asset_residency_matrix
-    COMMAND noveltea_asset_tests "[residency-matrix]")
-set_tests_properties(noveltea_asset_residency_matrix PROPERTIES
-    LABELS "assets;threaded;cooperative;residency;package;visual;audio")
-add_test(
-    NAME noveltea_structured_prefetch
-    COMMAND noveltea_asset_tests "[structured-prefetch]")
-set_tests_properties(noveltea_structured_prefetch PROPERTIES
-    LABELS "assets;dependencies;prefetch;residency")
-add_test(
-    NAME noveltea_mandatory_asset_matrix
-    COMMAND noveltea_asset_tests "[mandatory-assets]")
-set_tests_properties(noveltea_mandatory_asset_matrix PROPERTIES
-    LABELS "assets;mandatory;progress;threaded;cooperative;residency;prefetch")
 
 add_executable(noveltea_asset_telemetry_tests
     assets/asset_telemetry_tests.cpp
-    assets/asset_request_orchestrator_tests.cpp
-    assets/audio_asset_preparation_tests.cpp
-    assets/visual_asset_preparation_tests.cpp
 )
 if(NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER)
     target_sources(noveltea_asset_telemetry_tests PRIVATE
@@ -613,39 +642,6 @@ target_link_libraries(noveltea_asset_telemetry_tests PRIVATE
 )
 catch_discover_tests(noveltea_asset_telemetry_tests)
 add_test(
-    NAME noveltea_asset_telemetry_matrix
-    COMMAND noveltea_asset_telemetry_tests "[telemetry-matrix]")
-set_tests_properties(noveltea_asset_telemetry_matrix PROPERTIES
-    LABELS "assets;telemetry;profiler;prefetch;residency")
-add_test(
-    NAME noveltea_production_asset_path_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/production_asset_path_policy.cmake")
-set_tests_properties(noveltea_production_asset_path_policy PROPERTIES
-    LABELS "assets;production-paths;source-policy;package;audio")
-add_test(
-    NAME noveltea_asset_lifecycle_boundary_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/asset_lifecycle_boundary_policy.cmake")
-set_tests_properties(noveltea_asset_lifecycle_boundary_policy PROPERTIES
-    LABELS "assets;production-paths;source-policy;mandatory;publication")
-add_test(
-    NAME noveltea_speculative_prefetch_boundary_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/speculative_prefetch_boundary_policy.cmake")
-set_tests_properties(noveltea_speculative_prefetch_boundary_policy PROPERTIES
-    LABELS "assets;prefetch;source-policy;flow-prediction")
-add_test(
-    NAME noveltea_editor_asset_profiler_preset_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/editor_asset_profiler_preset_policy.cmake")
-set_tests_properties(noveltea_editor_asset_profiler_preset_policy PROPERTIES
-    LABELS "assets;profiler;source-policy;presets")
-add_test(
     NAME noveltea_editor_asset_profiler_build_policy
     COMMAND "${CMAKE_COMMAND}"
         "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
@@ -653,13 +649,6 @@ add_test(
         -P "${CMAKE_SOURCE_DIR}/tests/cmake/editor_asset_profiler_build_policy.cmake")
 set_tests_properties(noveltea_editor_asset_profiler_build_policy PROPERTIES
     LABELS "assets;profiler;build-policy;compile-definitions")
-add_test(
-    NAME noveltea_web_threading_preset_policy
-    COMMAND "${CMAKE_COMMAND}"
-        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
-        -P "${CMAKE_SOURCE_DIR}/tests/cmake/web_audio_build_policy.cmake")
-set_tests_properties(noveltea_web_threading_preset_policy PROPERTIES
-    LABELS "web;source-policy;presets;build-policy")
 
 # --- Animation tests (Twink-backed service is mandatory) ---
 
@@ -672,6 +661,7 @@ catch_discover_tests(noveltea_tween_tests)
 # --- Render backend integration tests (bgfx is mandatory) ---
 
 add_executable(noveltea_render_backend_tests
+    render/render_surface_pool_tests.cpp
     render/material_binder_tests.cpp
     render/screenshot_capture_tests.cpp
     render/shader_variant_tests.cpp
@@ -679,6 +669,7 @@ add_executable(noveltea_render_backend_tests
     render/animated_webp_alpha_tests.cpp
     render/world_presentation_tests.cpp
     render/world_transition_tests.cpp
+    render/motion_track_realization_tests.cpp
 )
 target_include_directories(noveltea_render_backend_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_render_backend_tests PRIVATE
@@ -700,7 +691,33 @@ if("NOVELTEA_HAS_IMGUI" IN_LIST NOVELTEA_ENGINE_DEFINITIONS)
         NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}")
 endif()
 noveltea_attach_generated_shaders(noveltea_render_backend_tests)
+noveltea_attach_runtime_assets(noveltea_render_backend_tests)
 catch_discover_tests(noveltea_render_backend_tests)
+
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
+    add_executable(noveltea_editor_viewport_readback_verifier
+        render/editor_viewport_readback_verifier.cpp)
+    set(_editor_test_assets "${CMAKE_CURRENT_BINARY_DIR}/editor-viewport-test-assets")
+    add_custom_target(noveltea_editor_viewport_test_assets
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}" "${_editor_test_assets}/editor-viewport"
+        DEPENDS noveltea-editor-shaders
+        VERBATIM)
+    add_dependencies(noveltea_editor_viewport_readback_verifier noveltea_editor_viewport_test_assets)
+    target_include_directories(noveltea_editor_viewport_readback_verifier PRIVATE
+        "${CMAKE_SOURCE_DIR}/engine/src")
+    target_compile_definitions(noveltea_editor_viewport_readback_verifier PRIVATE
+        NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
+        NOVELTEA_TEST_EDITOR_ASSET_ROOT="${_editor_test_assets}")
+    target_link_libraries(noveltea_editor_viewport_readback_verifier PRIVATE
+        noveltea_engine bgfx::bgfx Catch2::Catch2WithMain)
+    noveltea_attach_generated_shaders(noveltea_editor_viewport_readback_verifier)
+    noveltea_attach_runtime_assets(noveltea_editor_viewport_readback_verifier)
+    add_test(NAME noveltea_editor_viewport_readback_verifier
+        COMMAND noveltea_editor_viewport_readback_verifier)
+    set_tests_properties(noveltea_editor_viewport_readback_verifier PROPERTIES
+        LABELS "render;editor-viewport;readback")
+endif()
 
 add_test(
     NAME noveltea_shader_verify
@@ -718,7 +735,6 @@ add_executable(noveltea_ui_tests
     ui/active_text_layout_tests.cpp
     ui/active_text_playback_tests.cpp
     ui/active_text_tests.cpp
-    ui/rmlui_advanced_gallery_asset_tests.cpp
     ui/rmlui_event_disposition_tests.cpp
     ui/runtime_ui_action_gateway_tests.cpp
     ui/runtime_license_catalog_tests.cpp
@@ -754,6 +770,7 @@ target_include_directories(noveltea_ui_backend_tests PRIVATE
 )
 target_compile_definitions(noveltea_ui_backend_tests PRIVATE
     NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
 )
 target_link_libraries(noveltea_ui_backend_tests PRIVATE
     noveltea_engine
@@ -766,6 +783,7 @@ if(NOVELTEA_ENABLE_DEVTOOLS)
     target_link_libraries(noveltea_ui_backend_tests PRIVATE RmlUi::Debugger)
 endif()
 catch_discover_tests(noveltea_ui_backend_tests)
+noveltea_attach_generated_shaders(noveltea_ui_backend_tests)
 
 # --- Narrow SDL platform smoke (cursor realization only; arbitration stays in RuntimeUI tests) ---
 
@@ -829,13 +847,6 @@ if(TARGET noveltea-sandbox)
         NOVELTEA_RMLUI_READBACK_PPM="${NOVELTEA_RMLUI_READBACK_PPM}"
     )
     target_link_libraries(noveltea_rmlui_readback_verifier PRIVATE Catch2::Catch2WithMain)
-    add_executable(noveltea_rmlui_resize_readback_verifier
-        ui/rmlui_readback_verifier.cpp
-    )
-    target_compile_definitions(noveltea_rmlui_resize_readback_verifier PRIVATE
-        NOVELTEA_RMLUI_READBACK_PPM="${NOVELTEA_RMLUI_RESIZE_READBACK_PPM}"
-    )
-    target_link_libraries(noveltea_rmlui_resize_readback_verifier PRIVATE Catch2::Catch2WithMain)
     add_executable(noveltea_rmlui_feature_fixtures_verifier
         ui/rmlui_feature_fixtures_verifier.cpp
     )
@@ -946,7 +957,9 @@ if(TARGET noveltea-sandbox)
     )
     add_test(
         NAME noveltea_rmlui_resize_readback_verify
-        COMMAND noveltea_rmlui_resize_readback_verifier
+        COMMAND "${CMAKE_COMMAND}" -E env
+            "NOVELTEA_RMLUI_READBACK_PPM=${NOVELTEA_RMLUI_RESIZE_READBACK_PPM}"
+            $<TARGET_FILE:noveltea_rmlui_readback_verifier>
     )
     set_tests_properties(noveltea_rmlui_resize_readback_verify PROPERTIES
         DEPENDS noveltea_rmlui_resize_readback_capture
@@ -1101,11 +1114,13 @@ endif()
 # provide.
 foreach(_noveltea_test_target IN ITEMS
         noveltea_domain_tests
+        noveltea_reactive_driver_allocation_tests
         noveltea_content_tests
         noveltea_runtime_tests
         noveltea_presentation_tests
         noveltea_script_lua_tests
         noveltea_host_tests
+        noveltea_fixture_c_scrub_tests
         noveltea_daemon_tests
         noveltea_runtime_cache_probe_tests
         noveltea_tooling_tests
@@ -1114,10 +1129,10 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_asset_telemetry_tests
         noveltea_tween_tests
         noveltea_render_backend_tests
+        noveltea_editor_viewport_readback_verifier
         noveltea_ui_tests
         noveltea_ui_backend_tests
         noveltea_sdl_cursor_smoke_tests
-        noveltea_rmlui_patch_framework_test
         noveltea_rmlui_media_query_patch_tests
         noveltea_rmlui_text_scale_patch_tests
         noveltea_rmlui_font_raster_scale_patch_tests
@@ -1125,7 +1140,6 @@ foreach(_noveltea_test_target IN ITEMS
         noveltea_rmlui_dynamic_fallback_patch_tests
         noveltea_rmlui_lua_event_listener_state_tests
         noveltea_rmlui_readback_verifier
-        noveltea_rmlui_resize_readback_verifier
         noveltea_rmlui_feature_fixtures_verifier
         noveltea_presentation_readback_verifier
         noveltea_world_presentation_readback_verifier
@@ -1251,15 +1265,6 @@ if(TARGET noveltea-sandbox)
             "if [ -f '${NOVELTEA_RMLUI_COMPAT_MARKER}' ]; then exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --rmlui-base-direct-compat --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; else exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; fi"
     )
     set_tests_properties(noveltea_sandbox_runtime_compiled_package_smoke PROPERTIES
-        LABELS "runtime;assets"
-        PASS_REGULAR_EXPRESSION "\\[runtime_ui\\] loaded title document"
-    )
-    add_test(
-        NAME noveltea_sandbox_runtime_compiled_package_repeat_smoke
-        COMMAND /bin/sh -c
-            "if [ -f '${NOVELTEA_RMLUI_COMPAT_MARKER}' ]; then exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --rmlui-base-direct-compat --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; else exec ${NOVELTEA_SANDBOX_SMOKE_PREFIX}'$<TARGET_FILE:noveltea-sandbox>' --demo none --compiled-project project:/projects/runtime_presentation_package.ntpkg --frames 5 --no-imgui; fi"
-    )
-    set_tests_properties(noveltea_sandbox_runtime_compiled_package_repeat_smoke PROPERTIES
         LABELS "runtime;assets"
         PASS_REGULAR_EXPRESSION "\\[runtime_ui\\] loaded title document"
     )

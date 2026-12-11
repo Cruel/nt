@@ -1,0 +1,8 @@
+id: lab-pop
+label: lab-pop
+data:
+  base:
+    kind: preset
+    preset: pop
+  parameters: {}
+  textures: {}

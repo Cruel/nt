@@ -121,23 +121,71 @@ def main():
     with tempfile.TemporaryDirectory(prefix="noveltea-compiled-parity-") as temporary:
         root = Path(temporary)
         cases = {}
-        for name in ("feature-lab", "prediction-hints", "extended-locales",
-                     "unicode-label", "ordering", "duplicate-text",
-                     "metadata-edge",
-                     "source-drift", "lua-spacing", "rml-arguments", "selector-order",
-                     "scene-control-flow",
-                     "missing-entrypoint", "invalid-asset", "invalid-message",
-                     "invalid-locale", "invalid-lua-arguments",
-                     "invalid-scene-instruction", "invalid-scene-target",
-                     "invalid-dialogue-target", "invalid-interaction-verb"):
-            if os.environ.get("NOVELTEA_PARITY_CASES") and name not in os.environ["NOVELTEA_PARITY_CASES"].split(","):
-                continue
+        requested = (set(os.environ["NOVELTEA_PARITY_CASES"].split(","))
+                     if os.environ.get("NOVELTEA_PARITY_CASES") else None)
+        if requested is not None:
+            case_names = [
+                n for n in ("feature-lab", "prediction-hints", "extended-locales",
+                            "unicode-label", "ordering", "duplicate-text",
+                            "metadata-edge",
+                            "source-drift", "lua-spacing", "rml-arguments", "selector-order",
+                            "scene-control-flow",
+                            "missing-entrypoint", "invalid-asset", "invalid-message",
+                            "invalid-locale", "invalid-lua-arguments",
+                            "invalid-scene-instruction", "invalid-scene-target",
+                            "invalid-dialogue-target", "invalid-interaction-verb")
+                if n in requested
+            ]
+        else:
+            # Combine non-overlapping valid Feature Lab edits (source-drift,
+            # rml-arguments, selector-order, scene-control-flow) into a single
+            # copy/compile witness, and reuse the admitted feature-lab payload
+            # for pure in-memory projections (prediction-hints, extended-locales).
+            case_names = [
+                "feature-lab", "prediction-hints", "extended-locales",
+                "unicode-label", "ordering", "duplicate-text",
+                "metadata-edge",
+                "feature-lab-variants", "lua-spacing",
+                "missing-entrypoint", "invalid-asset", "invalid-message",
+                "invalid-locale", "invalid-lua-arguments",
+                "invalid-scene-instruction", "invalid-scene-target",
+                "invalid-dialogue-target", "invalid-interaction-verb",
+            ]
+        invalid_feature_lab = None
+        for name in case_names:
             target = root / name
-            if name in ("feature-lab", "prediction-hints", "extended-locales",
-                        "source-drift", "lua-spacing", "rml-arguments",
-                        "selector-order", "scene-control-flow", "invalid-lua-arguments",
-                        "invalid-scene-instruction", "invalid-scene-target",
-                        "invalid-dialogue-target", "invalid-interaction-verb"):
+            if name in ("prediction-hints", "extended-locales") and "feature-lab" in cases:
+                admitted = copy.deepcopy(cases["feature-lab"])
+                if name == "prediction-hints" and admitted["ok"]:
+                    admitted["project"]["prefetchHints"] = make_prediction_hints()
+                if name == "extended-locales" and admitted["ok"]:
+                    for locale in ("bn", "en-IN", "hi", "mr", "ru", "pl", "pt-PT",
+                                   "fa", "sd", "zh-Hant", "ar-EG", "es-MX", "de-CH",
+                                   "sr-Latn", "uk"):
+                        admitted["project"]["localization"]["locales"][locale] = {
+                            "fontStack": None, "parentLocale": None, "supported": True}
+                cases[name] = admitted
+                continue
+            restore_file = None
+            if name in ("invalid-lua-arguments", "invalid-scene-instruction",
+                        "invalid-scene-target", "invalid-dialogue-target",
+                        "invalid-interaction-verb"):
+                if invalid_feature_lab is None:
+                    invalid_feature_lab = root / "feature-lab-invalid"
+                    copy_project(invalid_feature_lab)
+                target = invalid_feature_lab
+                rel_map = {
+                    "invalid-lua-arguments": "records/scenes/localized-story.yaml",
+                    "invalid-scene-instruction": "records/scenes/localized-story.yaml",
+                    "invalid-scene-target": "records/scenes/localized-story.yaml",
+                    "invalid-dialogue-target": "records/dialogues/conversation-paths.yaml",
+                    "invalid-interaction-verb": "records/interactions/use-gate-lever.yaml",
+                }
+                restore_path = target / rel_map[name]
+                restore_file = (restore_path, restore_path.read_text(encoding="utf-8"))
+            elif name in ("feature-lab", "prediction-hints", "extended-locales",
+                          "feature-lab-variants", "source-drift", "lua-spacing",
+                          "rml-arguments", "selector-order", "scene-control-flow"):
                 copy_project(target)
             else:
                 create_small(target, with_entrypoint=name != "missing-entrypoint")
@@ -183,40 +231,48 @@ def main():
                     shutil.copy2(source_file, layout / source_file.name)
                 room = target / "records/rooms/starting-room.yaml"
                 edit(room, "traits: []", "traits:\n  - map-reader")
-                edit(room, "  displayName: Room starting-room\n",
-                     "  displayName: Room starting-room\n  background:\n"
-                     "    asset: pilot-room-backdrop\n")
+                edit(room, "        nodes: []\n",
+                     "        nodes:\n"
+                     "          - id: camera\n"
+                     "            camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n"
+                     "          - id: background\n"
+                     "            plane: world-background\n"
+                     "            visual: {kind: image, image: pilot-room-backdrop}\n"
+                     "            bounds: {x: 0, \"y\": 0, width: 1920, height: 1080}\n"
+                     "            inputRegions:\n"
+                     "              - id: strip-hit\n"
+                     "                shape: rect\n"
+                     "                rect: {x: 192, \"y\": 216, width: 576, height: 216}\n"
+                     "                inputOrder: 0\n"
+                     "                highlight: {kind: default}\n")
                 with room.open("a", encoding="utf-8") as output:
                     output.write(
                         "  features:\n"
                         "    - id: strip\n      label: Status strip\n"
                         "      traits: []\n      localProperties: []\n"
                         "      defaultProperties: []\n      inventories: []\n"
-                        "  hotspots:\n"
-                        "    - id: strip-hit\n      label: Status strip\n"
-                        "      condition: always\n      inputOrder: 0\n"
-                        "      highlight:\n        kind: default\n"
-                        "      shape:\n        kind: rect\n"
-                        "        bounds:\n          x: 0.1\n          \"y\": 0.2\n"
-                        "          width: 0.3\n          height: 0.2\n"
-                        "      target:\n        kind: owner-feature\n        featureId: strip\n"
+                        "  regionBindings:\n"
+                        "    - slotId: default\n"
+                        "      node: {compositionInstances: [], terminal: [background]}\n"
+                        "      regionId: strip-hit\n"
+                        "      target: {kind: owner-feature, featureId: strip}\n"
                     )
                 edit(target / "records/maps/overview.yaml", "data: {}",
                      "data:\n  locations:\n"
                      "    - id: start\n      room: starting-room\n      regions: []")
-            if name == "source-drift":
+            if name in ("source-drift", "feature-lab-variants"):
                 edit(target / "records/scenes/localized-story.yaml",
                      "Managed letter for {name}", "Révisé 😀 letter for {name}")
             if name == "lua-spacing":
                 edit(target / "records/scenes/localized-story.yaml",
                      "Text.tr('Managed letter for {name}'",
                      "Text . tr('Managed letter for {name}'")
-            if name == "rml-arguments":
+            if name in ("rml-arguments", "feature-lab-variants"):
                 rml = target / "records/layouts/language-board/layout.rml"
                 edit(rml, "</section></body></rml>",
                      '<p><nt-tr arg-name="Ada">New message {name}</nt-tr></p>'
                      "</section></body></rml>")
-            if name == "selector-order":
+            if name in ("selector-order", "feature-lab-variants"):
                 edit(target / "records/scenes/localized-story.yaml",
                      "Text.select('sealed'",
                      "Text.select('a', {A='Upper', a='Lower', other='Open'})); "
@@ -237,7 +293,7 @@ def main():
             if name == "invalid-interaction-verb":
                 edit(target / "records/interactions/use-gate-lever.yaml",
                      "verb: use", "verb: missing-verb")
-            if name == "scene-control-flow":
+            if name in ("scene-control-flow", "feature-lab-variants"):
                 # Exercise authoring-only set-variable lowering, branch targets,
                 # disabled-step elision and timeline/event order independently of
                 # the base Feature Lab compilation corpus.
@@ -279,6 +335,8 @@ def main():
                                      .replace("kind: image", "kind: invalid-kind"))
 
             admitted = invoke(binary, str(target), "--emit-parity")
+            if restore_file is not None:
+                restore_file[0].write_text(restore_file[1], encoding="utf-8")
             if name == "prediction-hints" and admitted["ok"]:
                 # Project YAML does not currently serialize this normalized
                 # compiler field; compare both compilers using the same typed
@@ -298,7 +356,8 @@ def main():
             assert not (target / ".noveltea/cache/runtime").exists(), (
                 f"{name}: cold parity may not create or consume runtime cache")
 
-        admitted_cases = [{"name": name, "project": data["project"]}
+        admitted_cases = [{"name": name, "project": data["project"],
+                           "sourceRevisions": data.get("sourceRevisions", {})}
                           for name, data in cases.items()
                           if "project" in data and (data["ok"] or name == "missing-entrypoint")]
         required = {"feature-lab", "unicode-label", "ordering", "missing-entrypoint"}
@@ -381,7 +440,9 @@ def main():
             # or reference-provided gameplay families, must match the complete
             # canonical wire including prediction graphs and Save Contract.
             compiled = invoke(binary, "--compile-admitted-stdin",
-                              stdin=json.dumps(data["project"], ensure_ascii=False))
+                              stdin=json.dumps({"admittedProject": data["project"],
+                                                "sourceRevisions": data.get("sourceRevisions", {})},
+                                               ensure_ascii=False))
             compare(name, "compiledProject", wire, compiled)
             if name == "prediction-hints":
                 assert len(compiled["flowPrediction"]["supplementalHints"]) == 4
@@ -421,7 +482,9 @@ def main():
                 assert shared["traits"] and shared["archetypes"], name
                 assert shared["resources"]["layouts"] and \
                        shared["resources"]["materialInterfaces"], name
-                assert shared["definitions"]["rooms"][0]["hotspots"], name
+                assert wire["roomStageMounts"]["starting-room"][0]["regionBindings"], name
+                stage = next(s for s in wire["stages"] if s["id"] == "room:starting-room:default")
+                assert any(n.get("inputRegions") for n in stage["nodes"]), name
                 assert shared["definitions"]["maps"][0]["locations"], name
                 assert shared["inventories"] == [] and shared["settings"]["inventory"], name
             if name == "feature-lab":
@@ -483,8 +546,8 @@ def main():
                                if name == "extended-locales" else reference_catalogs)
             compare(name, "messages.catalogs", staged_catalogs,
                     native_messages["catalogs"])
-            if name in ("feature-lab", "source-drift", "lua-spacing", "rml-arguments",
-                        "selector-order"):
+            if name in ("feature-lab", "feature-lab-variants", "source-drift", "lua-spacing",
+                        "rml-arguments", "selector-order"):
                 # The global Message Variable is now a numeric runtime value,
                 # not an unresolved authored key or a warmed runtime-cache ref.
                 property = next(item for item in wire["properties"]
@@ -523,14 +586,14 @@ def main():
                 compare(name, "messages.layoutLua." + path,
                         layouts["language-board"]["lua"]["text"],
                         native_messages["managedSources"][path])
-                if name == "source-drift":
+                if name in ("source-drift", "feature-lab-variants"):
                     assert any("Révisé 😀 letter for {name}" == entry["value"]
                                for entry in native_messages["sourceEntries"]), name
-            if name == "rml-arguments":
+            if name in ("rml-arguments", "feature-lab-variants"):
                 assert any(entry["value"] == "New message {name}" and
                            entry.get("arguments") == [{"name": "name", "type": "printable"}]
                            for entry in native_messages["sourceEntries"]), name
-            if name == "selector-order":
+            if name in ("selector-order", "feature-lab-variants"):
                 assert any(entry.get("pattern", {}).get("nodes", [{}])[0].get("cases", [])[:2] ==
                            [{"key": "A", "node": 1}, {"key": "a", "node": 2}]
                            for entry in native_messages["sourceEntries"]), name
@@ -570,10 +633,11 @@ def main():
         assert checked >= expected_successes
         # An edited Lua literal may change its source text, but tracked source
         # identity must not silently receive a new package-local ID.
-        if "source-drift" in cases and "feature-lab" in cases:
+        drift_case = "source-drift" if "source-drift" in cases else "feature-lab-variants"
+        if drift_case in cases and "feature-lab" in cases:
             stable = "48d01321-b758-5fcd-8380-42872aef0bd1"
             assert cases["feature-lab"]["native"]["messages"]["ids"][stable] == \
-                   cases["source-drift"]["native"]["messages"]["ids"][stable]
+                   cases[drift_case]["native"]["messages"]["ids"][stable]
         # Verify mismatch reporting pinpoints the actual family and ordered index.
         assert difference(["a", "b"], ["b", "a"], "/resources/assets")[0] == "/resources/assets/0"
         print(f"Native complete Compiled Project cold parity PASSED: {checked} complete-wire cases; "

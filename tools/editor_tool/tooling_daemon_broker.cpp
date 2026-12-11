@@ -1,9 +1,11 @@
 #include "tooling_daemon_broker.hpp"
+#include "tooling_validation_result_reuse.hpp"
 #include "tooling_native_c.h"
 #include "tooling_project_authority.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/fingerprint.hpp>
 
 #include <nlohmann/json.hpp>
 #if defined(_WIN32)
@@ -489,8 +491,8 @@ Endpoint make_endpoint(const BrokerContext& context)
     // per-build production endpoint unchanged when no override is supplied.
     auto identity = endpoint.identity + "-" + user_identity;
     if (context.runtime_root_override)
-        identity += "-" + sha256_text(wide_to_utf8(context.runtime_root_override->wstring()))
-                              .substr(0, 32);
+        identity +=
+            "-" + sha256_text(wide_to_utf8(context.runtime_root_override->wstring())).substr(0, 32);
     const auto suffix = utf8_to_wide(identity);
     endpoint.pipe_name = L"\\\\.\\pipe\\NovelTea-" + suffix;
     endpoint.startup_mutex_name = L"Local\\NovelTea-Daemon-Start-" + suffix;
@@ -602,9 +604,8 @@ bool overlapped_transfer(ConnectionHandle connection, bool reading, std::uint8_t
 #endif
     const HANDLE events[] = {operation.hEvent, closing_event};
     const auto timeout = deadline ? remaining_windows_timeout(*deadline) : INFINITE;
-    const auto wait = closing_event != nullptr
-                          ? WaitForMultipleObjects(2, events, FALSE, timeout)
-                          : WaitForSingleObject(operation.hEvent, timeout);
+    const auto wait = closing_event != nullptr ? WaitForMultipleObjects(2, events, FALSE, timeout)
+                                               : WaitForSingleObject(operation.hEvent, timeout);
     if (wait != WAIT_OBJECT_0) {
         CancelIoEx(connection, &operation);
         WaitForSingleObject(operation.hEvent, INFINITE);
@@ -639,14 +640,14 @@ bool wait_for_socket(ConnectionHandle connection, short events, Clock::time_poin
 
 bool read_exact(ConnectionHandle connection, std::uint8_t* target, std::size_t size,
                 IoDeadline deadline = std::nullopt,
-               [[maybe_unused]] ConnectionCancellation closing_event = nullptr)
+                [[maybe_unused]] ConnectionCancellation closing_event = nullptr)
 {
     std::size_t offset = 0;
     while (offset < size) {
 #if defined(_WIN32)
         std::size_t read = 0;
-        if (!overlapped_transfer(connection, true, target + offset, size - offset, read,
-                                 deadline, closing_event))
+        if (!overlapped_transfer(connection, true, target + offset, size - offset, read, deadline,
+                                 closing_event))
             return false;
         offset += read;
 #else
@@ -700,15 +701,15 @@ bool write_all(ConnectionHandle connection, std::span<const std::uint8_t> bytes,
 
 bool send_payload(ConnectionHandle connection, std::string_view payload,
                   IoDeadline deadline = std::nullopt,
-               [[maybe_unused]] ConnectionCancellation closing_event = nullptr)
+                  [[maybe_unused]] ConnectionCancellation closing_event = nullptr)
 {
     const auto frame = encode_frame(payload);
     return !frame.empty() && write_all(connection, frame, deadline, closing_event);
 }
 
-std::optional<std::string> receive_payload(ConnectionHandle connection,
-                                           IoDeadline deadline = std::nullopt,
-               [[maybe_unused]] ConnectionCancellation closing_event = nullptr)
+std::optional<std::string>
+receive_payload(ConnectionHandle connection, IoDeadline deadline = std::nullopt,
+                [[maybe_unused]] ConnectionCancellation closing_event = nullptr)
 {
     std::array<std::uint8_t, 4> header{};
     if (!read_exact(connection, header.data(), header.size(), deadline, closing_event))
@@ -1379,7 +1380,7 @@ public:
             !structured_result["diagnostics"].is_array() ||
             !structured_result.contains("editorDiagnostics") ||
             !structured_result["editorDiagnostics"].is_array() ||
-            (structured_result["exitCode"] != 0 && structured_result["exitCode"] != 4))
+            !noveltea::tooling::exact_validation_result_reusable(structured_result))
             return error_json("exact validation result payload is malformed");
 #if defined(_WIN32)
         const std::filesystem::path root = utf8_to_wide(canonical_root);
@@ -1393,11 +1394,23 @@ public:
         if (!checkpoint)
             return error_json("exact validation result has no proven native Project authority");
 
+        // Simulated scheduler workers in the broker-only test binary do not
+        // execute the installed CLI or its validation inputs.
+        const auto external_revision = context_.simulate_worker_processes_for_tests
+                                           ? std::optional<std::string>("simulated-worker")
+                                           : bundled_validation_inputs_revision();
+        if (!external_revision || (!context_.simulate_worker_processes_for_tests &&
+                                   structured_result.value("externalInputsRevision",
+                                                           std::string{}) != *external_revision))
+            return error_json("Installed validation inputs changed during validation.");
         RetainedExactValidationResult retained{
             .canonical_root = canonical_root,
             .semantic_key = std::move(semantic_key),
             .authority = *checkpoint,
             .semantic_result_json = structured_result.dump(),
+            .human_renderable = structured_result.contains("humanMessage") &&
+                                structured_result.at("humanMessage").is_string(),
+            .external_inputs_revision = *external_revision,
             .revision = next_validation_revision_.fetch_add(1),
         };
         exact_validation_results_.retain(retained, now_millis());
@@ -2653,11 +2666,24 @@ private:
             record_authority_observation(*proof.observation);
         if (!proof.result)
             return std::nullopt;
+        const auto external_revision = context_.simulate_worker_processes_for_tests
+                                           ? std::optional<std::string>("simulated-worker")
+                                           : bundled_validation_inputs_revision();
+        if (!external_revision || proof.result->external_inputs_revision != *external_revision) {
+            (void)exact_validation_results_.erase_if_revision(canonical_root,
+                                                              proof.result->revision);
+            if (!active_owner)
+                (void)project_authority_.suspend(root);
+            return std::nullopt;
+        }
         // Owner eviction stops watcher coverage. The exact result remains reusable in native
         // memory, but every ownerless hit proves disk first and then returns authority to its
         // dormant state instead of leaving watcher coverage alive indefinitely.
         if (!active_owner)
             (void)project_authority_.suspend(root);
+        if (payload.value("outputMode", std::string{}) == "human" &&
+            !proof.result->human_renderable)
+            return std::nullopt;
         // This result was validated on retention and proved current above.
         // Embed its existing serialized bytes instead of materializing every
         // diagnostic only to serialize the same tree into another IPC frame.
@@ -3010,29 +3036,31 @@ private:
         // The owner has already flushed its disk ledger before the process exit.
         if (state_.load() != State::stopped) {
             const auto retained_snapshot = project_snapshots_.latest(canonical_root, now_millis());
-            const auto exact_validation = exact_validation_results_.find(canonical_root, now_millis());
+            const auto exact_validation =
+                exact_validation_results_.find(canonical_root, now_millis());
             const auto exact_validation_checkpoint =
                 exact_validation
                     ? std::optional<ProjectAuthorityCheckpoint>(exact_validation->authority)
                     : std::nullopt;
             bool retained_for_rehydration = false;
             if (exact_validation_checkpoint) {
-                // Exact validation survives owner eviction independently of portable semantic bytes.
-                // Install its native physical baseline dormant so the next validation can prove disk
-                // equality without starting QuickJS. A later owner admission restores its own retained
-                // snapshot checkpoint before rehydration.
-                retained_for_rehydration =
-                    project_authority_.restore_checkpoint_for_rehydration(*exact_validation_checkpoint);
+                // Exact validation survives owner eviction independently of portable semantic
+                // bytes. Install its native physical baseline dormant so the next validation can
+                // prove disk equality without starting QuickJS. A later owner admission restores
+                // its own retained snapshot checkpoint before rehydration.
+                retained_for_rehydration = project_authority_.restore_checkpoint_for_rehydration(
+                    *exact_validation_checkpoint);
             } else if (retained_snapshot) {
                 // Snapshot serialization is allowed to lag the live owner. Always restore the exact
-                // native baseline captured with the retained bytes before making the Project dormant;
-                // otherwise a replacement could rehydrate generation N-1 against generation N's
-                // already-advanced manifest and incorrectly observe no delta. The same rule recovers
-                // changes a crashed owner consumed after its last snapshot.
+                // native baseline captured with the retained bytes before making the Project
+                // dormant; otherwise a replacement could rehydrate generation N-1 against
+                // generation N's already-advanced manifest and incorrectly observe no delta. The
+                // same rule recovers changes a crashed owner consumed after its last snapshot.
                 const auto checkpoint = project_snapshots_.authority_checkpoint(
                     canonical_root, retained_snapshot->identity, now_millis());
                 retained_for_rehydration =
-                    checkpoint && project_authority_.restore_checkpoint_for_rehydration(*checkpoint);
+                    checkpoint &&
+                    project_authority_.restore_checkpoint_for_rehydration(*checkpoint);
             }
             if (!retained_for_rehydration) {
                 if (retained_snapshot)
@@ -3626,8 +3654,7 @@ private:
                 DWORD transferred = 0;
                 // stop_accepting cancels the registered operation; only this
                 // listener owns the handle and waits for completion before close.
-                connected = GetOverlappedResult(connection, &connect_operation,
-                                                &transferred, TRUE);
+                connected = GetOverlappedResult(connection, &connect_operation, &transferred, TRUE);
             }
             {
                 std::scoped_lock lock(listener_mutex_);
@@ -6225,10 +6252,10 @@ bool test_close_cancels_blocked_named_pipe_write()
     const auto name = std::wstring(L"\\\\.\\pipe\\NovelTea-close-test-") +
                       std::to_wstring(GetCurrentProcessId()) + L"-" +
                       std::to_wstring(GetTickCount64());
-    const auto pipe = CreateNamedPipeW(
-        name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1,
-        4096, 4096, 0, nullptr);
+    const auto pipe = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                       PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+                                           PIPE_REJECT_REMOTE_CLIENTS,
+                                       1, 4096, 4096, 0, nullptr);
     if (pipe == INVALID_HANDLE_VALUE)
         return false;
     const auto reader = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
@@ -6268,15 +6295,13 @@ bool test_close_cancels_blocked_named_pipe_write()
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // Observe the actual WriteFile(ERROR_IO_PENDING) transition; a scheduler
     // delay before the writer starts is not sufficient evidence of backpressure.
-    const auto pending = test_named_pipe_write_pending.load(std::memory_order_acquire) &&
-                         test_named_pipe_read_pending.load(std::memory_order_acquire) &&
-                         receive.wait_for(std::chrono::milliseconds(0)) ==
-                             std::future_status::timeout &&
-                         send.wait_for(std::chrono::milliseconds(0)) ==
-                             std::future_status::timeout;
+    const auto pending =
+        test_named_pipe_write_pending.load(std::memory_order_acquire) &&
+        test_named_pipe_read_pending.load(std::memory_order_acquire) &&
+        receive.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout &&
+        send.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout;
     auto close = std::async(std::launch::async, [&] { writer.close(); });
-    const auto cancelled = close.wait_for(std::chrono::seconds(3)) ==
-                           std::future_status::ready;
+    const auto cancelled = close.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
     if (!cancelled)
         CloseHandle(reader); // Ensure a broken implementation can unwind, not hang the suite.
     close.wait();
@@ -6284,8 +6309,8 @@ bool test_close_cancels_blocked_named_pipe_write()
     const auto received = receive.get();
     if (cancelled)
         CloseHandle(reader);
-    return pending && cancelled && !succeeded && !received &&
-           !writer.send("late frame") && !writer.receive();
+    return pending && cancelled && !succeeded && !received && !writer.send("late frame") &&
+           !writer.receive();
 }
 #endif
 
@@ -6671,6 +6696,7 @@ struct ExactValidationStore::Impl {
     {
         return sizeof(RetainedExactValidationResult) + result.canonical_root.size() +
                result.semantic_key.size() + result.semantic_result_json.size() +
+               result.external_inputs_revision.size() +
                authority_checkpoint_bytes(result.authority);
     }
 };
@@ -6956,6 +6982,51 @@ std::vector<std::uint8_t> encode_frame(std::string_view payload)
     return frame;
 }
 
+std::optional<std::string> bundled_validation_inputs_revision()
+{
+    // shaderc is linked into the CLI and covered by the build identity. The
+    // installed system assets, including fonts, are not. This tree is small
+    // in the distribution. Re-prove exact bytes and membership on each hit;
+    // never infer unchanged content from size and mtime alone.
+    try {
+        const auto executable = current_executable_path();
+        if (!executable)
+            return std::nullopt;
+        const auto path =
+            std::filesystem::path(std::u8string(executable->begin(), executable->end()))
+                .parent_path() /
+            "assets" / "system";
+        if (!std::filesystem::is_directory(path) || std::filesystem::is_symlink(path))
+            return std::nullopt;
+        std::map<std::string, std::string> revisions;
+        std::uintmax_t total = 0;
+        constexpr std::uintmax_t maximum_proof_bytes = 32 * 1024 * 1024;
+        for (const auto& item : std::filesystem::recursive_directory_iterator(path)) {
+            if (item.is_symlink())
+                return std::nullopt;
+            if (item.is_directory())
+                continue;
+            if (!item.is_regular_file())
+                return std::nullopt;
+            const auto size = item.file_size();
+            if (size > maximum_proof_bytes - total)
+                return std::nullopt; // Optional fast path, never a validation limit.
+            total += size;
+            std::ifstream input(item.path(), std::ios::binary);
+            std::string bytes(static_cast<std::size_t>(size), '\0');
+            if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+                input.peek() != std::char_traits<char>::eof() || item.file_size() != size)
+                return std::nullopt;
+            const auto relative = item.path().lexically_relative(path).generic_u8string();
+            revisions.emplace(std::string(relative.begin(), relative.end()),
+                              noveltea::core::xxh3_128_revision(bytes));
+        }
+        return noveltea::core::xxh3_128_revision(Json(revisions).dump());
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 std::string endpoint_identity(std::string_view build_identity,
                               std::uint32_t daemon_protocol_version)
 {
@@ -7039,27 +7110,15 @@ std::string cancellation_event_json(std::string_view request_id)
 
 } // namespace noveltea::tooling::daemon
 
-extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* request,
-                                                      std::uint64_t request_size,
-                                                      std::uint8_t* response,
-                                                      std::uint64_t response_capacity)
+namespace noveltea::tooling::daemon {
+nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
 {
-    using namespace noveltea::tooling::daemon;
-    using Json = nlohmann::json;
-    if (request == nullptr)
-        return write_response({{"ok", false}, {"error", "daemon request is missing"}}, response,
-                              response_capacity);
-    const auto parsed = Json::parse(std::string_view(reinterpret_cast<const char*>(request),
-                                                     static_cast<std::size_t>(request_size)),
-                                    nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object())
-        return write_response({{"ok", false}, {"error", "malformed daemon request JSON"}}, response,
-                              response_capacity);
+    if (!parsed.is_object())
+        return {{"ok", false}, {"error", "malformed daemon request JSON"}};
     std::string context_error;
     const auto context = parse_context(parsed, context_error);
     if (!context)
-        return write_response({{"ok", false}, {"error", std::move(context_error)}}, response,
-                              response_capacity);
+        return {{"ok", false}, {"error", std::move(context_error)}};
 
     const auto action = parsed.value("action", std::string{});
     Json result;
@@ -7171,8 +7230,7 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
             if (!before_stop.contains("pid") || !before_stop["pid"].is_number_unsigned() ||
                 before_stop["pid"].get<std::uint64_t>() == 0 ||
                 before_stop["pid"].get<std::uint64_t>() > MAXDWORD)
-                return write_response({{"ok", false}, {"error", "daemon status has no valid PID"}},
-                                      response, response_capacity);
+                return {{"ok", false}, {"error", "daemon status has no valid PID"}};
             // Acquire the process handle before requesting stop: a named pipe can disappear
             // before the broker exits, and a later PID lookup could refer to another process.
             const auto daemon_pid = static_cast<DWORD>(before_stop["pid"].get<std::uint64_t>());
@@ -7183,9 +7241,8 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
                 daemon_handle = OpenProcess(SYNCHRONIZE, FALSE, daemon_pid);
             if (daemon_pid != GetCurrentProcessId() && !daemon_handle &&
                 GetLastError() != ERROR_INVALID_PARAMETER)
-                return write_response(
-                    {{"ok", false}, {"error", "failed to open daemon process for shutdown wait"}},
-                    response, response_capacity);
+                return {{"ok", false},
+                        {"error", "failed to open daemon process for shutdown wait"}};
         }
 #endif
         result = client_request(*context, "stop", "stop");
@@ -7201,9 +7258,9 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
             if (terminated != WAIT_OBJECT_0)
                 result = {{"ok", false},
                           {"error", "daemon process did not exit after stop (pid=" +
-                                        std::to_string(daemon_process_id) + ", wait=" +
-                                        std::to_string(terminated) + ", win32=" +
-                                        std::to_string(wait_error) + ")"}};
+                                        std::to_string(daemon_process_id) +
+                                        ", wait=" + std::to_string(terminated) +
+                                        ", win32=" + std::to_string(wait_error) + ")"}};
             else {
                 const auto status = client_request(*context, "status", "stop-status");
                 if (status.value("ok", false) && !status.value("running", false))
@@ -7289,6 +7346,8 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
                     Json compact{{"success", std::move(exact["success"])},
                                  {"exitCode", std::move(exact["exitCode"])},
                                  {"diagnostics", std::move(exact["diagnostics"])}};
+                    if (exact.contains("humanMessage") && exact["humanMessage"].is_string())
+                        result["retainedValidationHumanMessage"] = std::move(exact["humanMessage"]);
                     result["retainedValidationResult"] = std::move(compact);
                     result["result"] = nullptr;
                 }
@@ -7298,5 +7357,26 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
         result = ensure_daemon(parsed, *context);
     else
         result = {{"ok", false}, {"error", "unknown daemon broker action"}};
-    return write_response(result, response, response_capacity);
+    return result;
+}
+
+} // namespace noveltea::tooling::daemon
+
+extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* request,
+                                                      std::uint64_t request_size,
+                                                      std::uint8_t* response,
+                                                      std::uint64_t response_capacity)
+{
+    using namespace noveltea::tooling::daemon;
+    using Json = nlohmann::json;
+    if (request == nullptr)
+        return write_response({{"ok", false}, {"error", "daemon request is missing"}}, response,
+                              response_capacity);
+    const auto parsed = Json::parse(std::string_view(reinterpret_cast<const char*>(request),
+                                                     static_cast<std::size_t>(request_size)),
+                                    nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object())
+        return write_response({{"ok", false}, {"error", "malformed daemon request JSON"}}, response,
+                              response_capacity);
+    return write_response(execute_daemon_request(parsed), response, response_capacity);
 }

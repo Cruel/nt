@@ -1,5 +1,6 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -36,6 +37,85 @@ find_instruction(const core::compiled::SceneDefinition& scene, const core::Scene
             return std::visit([&step](const auto& value) { return value.id == step; }, instruction);
         });
     return found == scene.program.instructions.end() ? nullptr : &*found;
+}
+
+std::optional<core::CompositionValue> activity_value(const core::RuntimeValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<core::CompositionValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                          std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                return core::CompositionValue{item};
+            return std::nullopt;
+        },
+        value);
+}
+
+std::optional<core::RuntimeValue> activity_payload(const core::CompositionValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<core::RuntimeValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                          std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                return core::RuntimeValue{item};
+            return std::nullopt;
+        },
+        value);
+}
+
+const core::StageActivityContract* activity_contract(const core::CompiledProject& project,
+                                                     const core::StageId& id)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return nullptr;
+    const auto found = spatial->stages.find(id);
+    if (found == spatial->stages.end())
+        return nullptr;
+    const auto* primary = core::find_stage_activity_controller(found->second);
+    return primary ? &*primary->activity_contract : nullptr;
+}
+
+core::Result<core::CompositionInputs, core::Diagnostics>
+resolve_activity_inputs(const core::CompiledProject& project, core::SessionState& state,
+                        const core::SceneFrame& frame,
+                        const core::compiled::RunStageActivityInstruction& instruction)
+{
+    using Result = core::Result<core::CompositionInputs, core::Diagnostics>;
+    const auto* contract = activity_contract(project, instruction.stage);
+    if (!contract || contract->inputs.size() != instruction.inputs.size())
+        return Result::failure(execution_error("execution.activity_input_mismatch",
+                                               "Activity inputs do not match its contract"));
+    core::CompositionInputs inputs;
+    core::PropertyResolver properties(project, state);
+    for (const auto& [name, source] : instruction.inputs) {
+        std::optional<core::CompositionValue> value;
+        if (const auto* literal = std::get_if<core::CompositionValue>(&source))
+            value = *literal;
+        else if (const auto* property =
+                     std::get_if<core::compiled::StageActivityGlobalInput>(&source)) {
+            auto read = properties.get_global(property->property);
+            if (!read)
+                return Result::failure(read.error());
+            if (const auto* found = std::get_if<core::RuntimeValue>(read.value_if()))
+                value = activity_value(*found);
+        } else {
+            const auto& input = std::get<core::compiled::StageActivitySceneInput>(source);
+            const auto found = std::ranges::find(frame.inputs, input.input,
+                                                 &core::compiled::SceneInputBinding::input_id);
+            if (found != frame.inputs.end())
+                value = activity_value(found->value);
+        }
+        const auto declaration = contract->inputs.find(name);
+        if (!value || declaration == contract->inputs.end() ||
+            !core::validate_composition_value(declaration->second, *value))
+            return Result::failure(execution_error("execution.activity_input_mismatch",
+                                                   "Invalid evaluated Activity input: " + name));
+        inputs.emplace(name, std::move(*value));
+    }
+    return Result::success(std::move(inputs));
 }
 
 std::optional<core::SceneStepId> next_instruction(const core::compiled::SceneDefinition& scene,
@@ -554,6 +634,10 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                 return properties.set_global(value.property, value.value);
             else if constexpr (std::is_same_v<T, core::UnsetGlobalPropertyCommand>)
                 return properties.unset_global(value.property);
+            else if constexpr (std::is_same_v<T, core::UnlockProfileEntryCommand> ||
+                               std::is_same_v<T, core::SetProfilePropertyCommand> ||
+                               std::is_same_v<T, core::ClearProfilePropertyCommand>)
+                return primitives.apply_profile(value);
             else if constexpr (std::is_same_v<T, core::SetPropertyCommand> ||
                                std::is_same_v<T, core::UnsetPropertyCommand>) {
                 auto owner = primitives.resolve_property_owner_operand(value.owner, context);
@@ -581,6 +665,9 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                         return core::Result<void, core::Diagnostics>::failure(location.error());
                     if (const auto* character =
                             std::get_if<core::CharacterId>(subject.value_if())) {
+                        if (value.room_presentation == core::RoomPresentationPolicy::Drop)
+                            return core::Result<void, core::Diagnostics>::failure(execution_error(
+                                "execution.invalid_drop_subject", "Drop requires an Interactable"));
                         if (std::holds_alternative<core::compiled::InventoryLocation>(
                                 *location.value_if()))
                             return core::Result<void, core::Diagnostics>::failure(execution_error(
@@ -601,7 +688,10 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                             *interactable, *location.value_if(),
                             value.room_presentation == core::RoomPresentationPolicy::None
                                 ? InteractableRoomPresentationPolicy::None
-                                : InteractableRoomPresentationPolicy::Resolve);
+                            : value.room_presentation == core::RoomPresentationPolicy::Drop
+                                ? InteractableRoomPresentationPolicy::Drop
+                                : InteractableRoomPresentationPolicy::Resolve,
+                            value.drop);
                 } else if constexpr (std::is_same_v<T, core::SetEnabledCommand>) {
                     if (const auto* character = std::get_if<core::CharacterId>(subject.value_if()))
                         return world.set_character_enabled(*character, value.enabled);
@@ -819,6 +909,151 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
         command.value);
 }
 
+const core::StageNode* find_stage_node_in_list(const std::vector<core::StageNode>& roots,
+                                               const core::StageNodePath& path)
+{
+    const auto* list = &roots;
+    const core::StageNode* current_node = nullptr;
+    for (const auto& segment : path) {
+        const auto found = std::ranges::find(*list, segment, &core::StageNode::id);
+        if (found == list->end())
+            return nullptr;
+        current_node = &*found;
+        list = &found->children;
+    }
+    return current_node;
+}
+
+struct ResolvedStageNodeWalk {
+    const core::StageNode* leaf = nullptr;
+    const core::Composition* owner_composition = nullptr;
+};
+
+ResolvedStageNodeWalk walk_stage_node_address(const core::SpatialDefinitions* spatial,
+                                              const core::Stage* stage,
+                                              const core::StageNodeAddress& address)
+{
+    if (!spatial || !stage)
+        return {};
+    const std::vector<core::StageNode>* scope = &stage->nodes;
+    const core::Composition* owner_comp = nullptr;
+    for (const auto& instance : address.composition_instances) {
+        const auto* host = find_stage_node_in_list(*scope, instance);
+        if (!host || !host->composition)
+            return {};
+        const auto comp = spatial->compositions.find(*host->composition);
+        if (comp == spatial->compositions.end())
+            return {};
+        owner_comp = &comp->second;
+        scope = &owner_comp->nodes;
+    }
+    return {find_stage_node_in_list(*scope, address.terminal), owner_comp};
+}
+
+// An inherited child inherits the nearest enclosing Scene's foreground stage,
+// not necessarily the active gameplay Room. In particular a nested inherited
+// Scene must never escape a staged-room or blank isolation boundary.
+const core::compiled::SceneDefinition*
+enclosing_isolated_scene(const core::CompiledProject& project, const core::SessionState& state)
+{
+    for (auto it = state.flow_stack().rbegin(); it != state.flow_stack().rend(); ++it) {
+        const auto* frame = std::get_if<core::SceneFrame>(&*it);
+        const auto* scene = frame ? project.find_scene(frame->scene) : nullptr;
+        if (scene && !std::holds_alternative<core::compiled::InheritedSceneStage>(scene->stage))
+            return scene;
+    }
+    return nullptr;
+}
+
+const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& project,
+                                                 const core::SessionState& state,
+                                                 const core::SceneFrame& frame,
+                                                 const core::PresentationOwner& owner,
+                                                 const core::StageMountSlotId& slot)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial)
+        return nullptr;
+    if (const auto* desired = state.mounted_stage({owner, slot})) {
+        const auto found = spatial->stages.find(desired->stage);
+        return found == spatial->stages.end() ? nullptr : &found->second;
+    }
+    std::optional<core::RoomId> room_id;
+    if (const auto* current = std::get_if<core::CurrentRoomPresentationOwner>(&owner)) {
+        room_id = current->room;
+    } else if (const auto* room_owner = std::get_if<core::RoomPresentationOwner>(&owner)) {
+        room_id = room_owner->room;
+    } else {
+        if (const auto* scene_def = enclosing_isolated_scene(project, state)) {
+            if (const auto* staged =
+                    std::get_if<core::compiled::StagedRoomSceneStage>(&scene_def->stage))
+                room_id = staged->room;
+            else
+                return nullptr;
+        } else {
+            if (const auto active = state.current_room_presentation_owner())
+                room_id = active->room;
+        }
+    }
+    if (room_id) {
+        const auto record =
+            std::ranges::find(state.runtime_rooms(), *room_id, &core::RuntimeRoomConfiguration::id);
+        const auto* configuration =
+            record == state.runtime_rooms().end() ? nullptr : &record->effective_configuration();
+        if (const auto* mounts =
+                core::room_configuration_mounts(*spatial, *room_id, configuration)) {
+            const auto slot_it = std::ranges::find(*mounts, slot, &core::RoomStageMount::slot);
+            if (slot_it != mounts->end()) {
+                if (const auto st = spatial->stages.find(slot_it->stage);
+                    st != spatial->stages.end())
+                    return &st->second;
+            }
+        }
+    }
+    return nullptr;
+}
+
+std::optional<core::MotionTrack> resolve_stage_motion_track(const core::SpatialDefinitions* spatial,
+                                                            const core::Stage* stage,
+                                                            const core::StageNodeAddress& address,
+                                                            const core::MotionTrackRef& ref)
+{
+    if (!spatial)
+        return std::nullopt;
+    if (ref.kind == core::MotionTrackRefKind::Record) {
+        const auto found = spatial->motion_tracks.find(ref.id);
+        return found == spatial->motion_tracks.end() ? std::nullopt : std::optional{found->second};
+    }
+    if (!stage)
+        return std::nullopt;
+    const auto walked = walk_stage_node_address(spatial, stage, address);
+    const std::vector<core::MotionTrack>* inline_tracks =
+        address.composition_instances.empty()
+            ? &stage->motion_tracks
+            : (walked.owner_composition ? &walked.owner_composition->motion_tracks : nullptr);
+    if (!inline_tracks)
+        return std::nullopt;
+    const auto found = std::ranges::find(*inline_tracks, ref.id, &core::MotionTrack::id);
+    return found == inline_tracks->end() ? std::nullopt : std::optional{*found};
+}
+
+std::optional<core::compiled::MaterialParameterValue>
+motion_value_to_material_parameter(const core::MotionValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> std::optional<core::compiled::MaterialParameterValue> {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, double> || std::is_same_v<T, std::array<double, 2>> ||
+                          std::is_same_v<T, std::array<double, 3>> ||
+                          std::is_same_v<T, std::array<double, 4>> ||
+                          std::is_same_v<T, core::compiled::MaterialColorValue>)
+                return core::compiled::MaterialParameterValue{item};
+            else
+                return std::nullopt;
+        },
+        value);
+}
+
 core::Result<std::size_t, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_batch(
     std::span<const core::GameplayCommand> commands,
     std::span<const core::InteractionSubjectBinding> interaction_bindings,
@@ -833,7 +1068,9 @@ core::Result<std::size_t, core::Diagnostics> RuntimeExecutor::apply_immediate_ga
     auto staged_state = m_state;
     core::FlowExecutor staged_flow(m_project, staged_state);
     core::SharedPrimitiveEvaluator staged_primitives(m_project, staged_state, staged_flow);
+    staged_primitives.stage_profile_from(m_primitives);
     RuntimeWorld staged_world(m_project, staged_state);
+    staged_world.bind_drop_move_source(m_world.drop_move_source());
     auto staged_results = command_results;
     for (std::size_t index = 0; index < count; ++index) {
         auto applied = apply_immediate_gameplay_command(commands[index], staged_state, staged_world,
@@ -880,23 +1117,59 @@ void RuntimeExecutor::stage_pending_presentation(
     m_pending_presentation_source_dirty = m_room_presentation_dirty;
 }
 
-void RuntimeExecutor::commit_pending_presentation() noexcept
+void RuntimeExecutor::commit_pending_presentation(bool retain_source) noexcept
 {
     m_pending_presentation_operation.reset();
+    if (retain_source)
+        return;
     m_pending_presentation_source_state.reset();
     m_pending_presentation_source_room.reset();
     m_pending_presentation_source_locale.clear();
     m_pending_presentation_source_dirty = true;
 }
 
-void RuntimeExecutor::rollback_pending_presentation() noexcept
+void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) noexcept
 {
-    if (m_pending_presentation_source_state)
+    const bool room_navigation =
+        m_pending_presentation_source_state &&
+        ((!m_pending_presentation_source_state->flow_stack().empty() &&
+          std::holds_alternative<core::RoomTransitionFrame>(
+              m_pending_presentation_source_state->flow_stack().back())) ||
+         (!m_state.flow_stack().empty() &&
+          std::holds_alternative<core::RoomTransitionFrame>(m_state.flow_stack().back())));
+    if (m_pending_presentation_source_state) {
+        ++m_presentation_rollback_serial;
+        auto preserved_flow =
+            preserve_flow_stack ? std::optional{std::move(m_state.m_flow_stack)} : std::nullopt;
         m_state = std::move(*m_pending_presentation_source_state);
+        if (preserved_flow)
+            m_state.m_flow_stack = std::move(*preserved_flow);
+        // The source was captured inside the Flow run that requested publication.
+        m_flow.end_run();
+        m_flow.abort_unpublished_navigation();
+    }
     m_room_presentation = std::move(m_pending_presentation_source_room);
     m_room_presentation_locale = std::move(m_pending_presentation_source_locale);
     m_room_presentation_dirty = m_pending_presentation_source_dirty;
+    if (room_navigation) {
+        m_gateway.clear_transient_state();
+        m_pending_audio_operations.clear();
+    }
     commit_pending_presentation();
+}
+
+void RuntimeExecutor::rollback_room_precommit() noexcept
+{
+    if (!m_room_precommit_state)
+        return;
+    ++m_presentation_rollback_serial;
+    m_state = std::move(*m_room_precommit_state);
+    m_room_precommit_state.reset();
+    m_controller_room_precommit = false;
+    m_gateway.set_controller_precommit(false);
+    m_flow.abort_unpublished_navigation();
+    m_gateway.clear_transient_state();
+    m_pending_audio_operations.clear();
 }
 
 core::Result<void, core::Diagnostics>
@@ -1175,7 +1448,7 @@ RuntimeExecutor::resolve(const core::TextSource& source, std::string_view runtim
 
 core::Result<runtime::ScriptTextResult, RuntimeExecutionError>
 RuntimeExecutor::resolve_causal_text(const core::TextSource& source,
-                                     std::string_view runtime_locale)
+                                     std::string_view runtime_locale, core::TextMarkup markup)
 {
     if (const auto* lua = std::get_if<core::LuaTextExpression>(&source)) {
         runtime::ScriptInvocationRequest request{
@@ -1185,7 +1458,8 @@ RuntimeExecutor::resolve_causal_text(const core::TextSource& source,
             .invocation = std::nullopt,
             .source_context = m_gateway.current_source_context(),
             .result_kind = runtime::ScriptInvocationResultKind::Text,
-            .asset_path = std::nullopt};
+            .asset_path = std::nullopt,
+            .text_markup = markup};
         auto result = m_scripts.invoke(request, m_expression_capabilities);
         const auto* outcome = result.value_if();
         if (outcome == nullptr)
@@ -1232,6 +1506,120 @@ core::Result<void, core::Diagnostics>
 RuntimeExecutor::cancel(const core::FlowFrameId& owner, const core::AnyFlowBlockerHandle& handle)
 {
     return m_primitives.cancel(owner, handle);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeExecutor::complete_stage_activity(const core::CompleteStageActivityInput& input)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* blocker = m_state.blocker()
+                              ? std::get_if<core::StageActivityFlowBlocker>(&*m_state.blocker())
+                              : nullptr;
+    const auto* frame = m_state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::SceneFrame>(&m_state.flow_stack().back());
+    if (input.session != m_state.presentation_session_id() || !blocker ||
+        blocker->owner != input.owner || blocker->handle != input.handle || !frame ||
+        frame->frame_id != input.owner || !frame->position.next_step ||
+        !std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate))
+        return Result::failure(
+            execution_error("execution.stale_stage_activity",
+                            "Activity completion does not match the active invocation"));
+    const auto scene = m_project.find_scene(frame->scene);
+    const auto* raw = scene ? find_instruction(*scene, *frame->position.next_step) : nullptr;
+    const auto* activity =
+        raw ? std::get_if<core::compiled::RunStageActivityInstruction>(raw) : nullptr;
+    const auto* contract = activity ? activity_contract(m_project, activity->stage) : nullptr;
+    if (!activity || !contract)
+        return Result::failure(execution_error("execution.invalid_stage_activity",
+                                               "Active Activity contract is missing"));
+    if (input.expect_inputs && *input.expect_inputs != blocker->inputs)
+        return Result::failure(
+            execution_error("execution.activity_expected_inputs",
+                            "Evaluated Activity inputs did not match expected inputs"));
+    std::optional<core::SceneStepId> target;
+    std::optional<core::PropertyId> binding;
+    std::optional<core::RuntimeValue> payload;
+    switch (input.settlement) {
+    case core::StageActivitySettlement::Finished: {
+        const auto outcome = contract->outcomes.find(input.outcome);
+        const auto branch = activity->outcomes.find(input.outcome);
+        if (outcome == contract->outcomes.end() || branch == activity->outcomes.end() ||
+            outcome->second.has_value() != input.payload.has_value() ||
+            (input.payload && !core::validate_composition_value(*outcome->second, *input.payload)))
+            return Result::failure(
+                execution_error("execution.invalid_activity_outcome",
+                                "Activity outcome or payload does not match its contract"));
+        target = branch->second.target;
+        binding = branch->second.payload_property;
+        if (input.payload)
+            payload = activity_payload(*input.payload);
+        break;
+    }
+    case core::StageActivitySettlement::Cancelled:
+        if (!contract->allow_cancel || !activity->on_cancel || input.payload ||
+            !input.outcome.empty())
+            return Result::failure(execution_error("execution.activity_cancel_not_allowed",
+                                                   "Activity does not admit cancellation"));
+        target = activity->on_cancel;
+        break;
+    case core::StageActivitySettlement::Faulted:
+        if (input.payload || !input.outcome.empty())
+            return Result::failure(
+                execution_error("execution.invalid_activity_fault",
+                                "Activity fault cannot carry an outcome or payload"));
+        target = activity->on_fault;
+        break;
+    default:
+        return Result::failure(execution_error("execution.invalid_activity_settlement",
+                                               "Unknown Activity settlement"));
+    }
+    core::PropertyResolver properties(m_project, m_state);
+    if (binding) {
+        if (!payload)
+            return Result::failure(execution_error("execution.invalid_activity_payload_binding",
+                                                   "Activity payload is not a Property value"));
+        auto valid = properties.validate_global_write(*binding, payload);
+        if (!valid)
+            return valid;
+    }
+    const auto scene_id = frame->scene;
+    const auto step = *frame->position.next_step;
+    auto resumed = m_flow.resume_blocker(input.owner, input.handle);
+    if (!resumed)
+        return resumed;
+    if (!target)
+        return m_flow.fault(execution_error("execution.stage_activity_fault",
+                                            "Primary Stage Activity controller faulted"));
+    if (binding) {
+        auto written = properties.set_global(*binding, *payload);
+        if (!written)
+            return m_flow.fault(written.error());
+    }
+    return m_flow.advance_scene(scene_id, step, {*target, core::SceneStepReady{}});
+}
+
+core::Result<void, core::Diagnostics> RuntimeExecutor::fail_stage_activity_entry()
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* frame = m_state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::SceneFrame>(&m_state.flow_stack().back());
+    if (!frame || !frame->position.next_step ||
+        !std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate) ||
+        m_state.blocker())
+        return Result::failure(
+            execution_error("execution.invalid_stage_activity",
+                            "Activity admission rollback lost its pre-entry cursor"));
+    const auto* scene = m_project.find_scene(frame->scene);
+    const auto* raw = scene ? find_instruction(*scene, *frame->position.next_step) : nullptr;
+    const auto* activity =
+        raw ? std::get_if<core::compiled::RunStageActivityInstruction>(raw) : nullptr;
+    if (!activity || !activity->on_fault)
+        return m_flow.fault(execution_error("execution.stage_activity_admission_failed",
+                                            "Stage Activity presentation admission failed"));
+    return m_flow.advance_scene(frame->scene, *frame->position.next_step,
+                                {*activity->on_fault, core::SceneStepReady{}});
 }
 
 core::Result<bool, core::Diagnostics>
@@ -1324,6 +1712,63 @@ RuntimeExecutor::consume_layout_signal_wait(const core::LayoutSignalInput& input
         input.occurrence.number() != target->occurrence || input.signal != target->signal)
         return core::Result<bool, core::Diagnostics>::success(false);
     auto completed = complete(blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
+    return completed ? core::Result<bool, core::Diagnostics>::success(true)
+                     : core::Result<bool, core::Diagnostics>::failure(completed.error());
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeExecutor::consume_composition_signal_wait(const core::MountedCompositionSignal& signal)
+{
+    return consume_composition_signal_wait(m_project, m_state, signal);
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeExecutor::consume_composition_signal_wait(const core::CompiledProject& project,
+                                                 core::SessionState& state,
+                                                 const core::MountedCompositionSignal& signal)
+{
+    const auto* blocker =
+        state.blocker() ? std::get_if<core::InputFlowBlocker>(&*state.blocker()) : nullptr;
+    const auto* frame = !state.flow_stack().empty()
+                            ? std::get_if<core::SceneFrame>(&state.flow_stack().back())
+                            : nullptr;
+    if (!blocker || !frame || blocker->owner != frame->frame_id)
+        return core::Result<bool, core::Diagnostics>::success(false);
+    const auto* completion =
+        std::get_if<core::SceneInstructionCompletionPosition>(&frame->position.substate);
+    const auto* target =
+        completion && completion->semantic_wait
+            ? std::get_if<core::SceneCompositionSignalWaitTarget>(&*completion->semantic_wait)
+            : nullptr;
+    if (!target)
+        return core::Result<bool, core::Diagnostics>::success(false);
+    auto owner = resolve_scene_presentation_owner(state, *frame, target->owner);
+    if (!owner)
+        return core::Result<bool, core::Diagnostics>::failure(owner.error());
+    auto signal_owner = *owner.value_if();
+    auto selector = target->target;
+    if (const auto* spatial = project.spatial()) {
+        if (auto* instance =
+                std::get_if<core::compiled::CompositionSignalInstanceTarget>(&selector)) {
+            const auto key =
+                core::normalize_room_stage_mount(*spatial, signal_owner, instance->slot);
+            signal_owner = key.owner;
+            instance->slot = key.slot;
+        } else if (const auto* current =
+                       std::get_if<core::CurrentRoomPresentationOwner>(&signal_owner)) {
+            if (const auto* continuous = std::get_if<core::ContinuousStagePresentationOwner>(
+                    &signal.instance.mount.owner);
+                continuous &&
+                core::find_continuous_room_mount(*spatial, current->room, continuous->stage))
+                signal_owner = *continuous;
+        }
+    }
+    if (!core::matches_composition_signal(signal, signal_owner, selector, target->signal))
+        return core::Result<bool, core::Diagnostics>::success(false);
+    RuntimeWorld world(project, state);
+    core::FlowExecutor flow(project, state, world);
+    auto completed =
+        flow.resume_blocker(blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
     return completed ? core::Result<bool, core::Diagnostics>::success(true)
                      : core::Result<bool, core::Diagnostics>::failure(completed.error());
 }
@@ -1604,6 +2049,31 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
             return fault(execution_error("execution.invalid_scene_position",
                                          "Active Scene instruction is missing"));
 
+        if (std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate)) {
+            const auto* activity =
+                std::get_if<core::compiled::RunStageActivityInstruction>(instruction);
+            if (!activity)
+                return fault(execution_error("execution.invalid_stage_activity",
+                                             "Activity pre-entry cursor is invalid"));
+            auto inputs = resolve_activity_inputs(m_project, m_state, *frame, *activity);
+            if (!inputs) {
+                if (!activity->on_fault)
+                    return fault(inputs.error());
+                if (auto failed =
+                        commit(frame->scene, step, {*activity->on_fault, core::SceneStepReady{}}))
+                    return *failed;
+                ++executed;
+                continue;
+            }
+            const core::SessionState source_state = m_state;
+            auto blocked = m_flow.block_stage_activity(std::move(inputs).value());
+            if (!blocked)
+                return fault(blocked.error());
+            stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                       m_room_presentation);
+            return core::FlowBlockedOutcome{std::move(blocked).value()};
+        }
+
         auto outcome = std::visit(
             [&, this](const auto& value) -> std::optional<core::FlowRunOutcome> {
                 using T = std::decay_t<decltype(value)>;
@@ -1624,20 +2094,26 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
                 }
 
-                if constexpr (std::is_same_v<T, core::compiled::SetBackgroundInstruction>) {
+                const auto event = std::ranges::find(scene->program.events, step,
+                                                     &core::compiled::SceneEventMetadata::id);
+                if (event != scene->program.events.end() && event->block_rollback)
+                    m_gateway.request_rollback_barrier();
+
+                if constexpr (std::is_same_v<T, core::compiled::RunStageActivityInstruction>) {
+                    if (auto failed = commit(frame->scene, step,
+                                             {step, core::SceneActivityPreEntryPosition{}}))
+                        return failed;
+                    return core::FlowActivityPreEntryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::SetBackgroundInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!resolved_owner)
                         return fault(resolved_owner.error());
                     const core::PresentationOwner owner = *resolved_owner.value_if();
                     const core::DesiredBackgroundOverride desired{owner, value.background};
-                    const auto current =
-                        std::find_if(m_state.background_overrides().begin(),
-                                     m_state.background_overrides().end(),
-                                     [&owner](const core::DesiredBackgroundOverride& candidate) {
-                                         return candidate.owner == owner;
-                                     });
-                    if (current != m_state.background_overrides().end() && *current == desired)
+                    const auto* current = core::stage_feature<core::DesiredBackgroundOverride>(
+                        m_state.stage_feature_state(), core::stage_background_key(owner));
+                    if (current && *current == desired)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
 
                     const core::SessionState source_state = m_state;
@@ -1724,6 +2200,14 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         true};
                     if (current != nullptr && *current == actor)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    if (value.transition == core::compiled::ActorTransition::Slide && current &&
+                        (current->character != actor.character ||
+                         current->profile != actor.profile || current->pose != actor.pose ||
+                         current->expression != actor.expression ||
+                         current->appearance != actor.appearance))
+                        return fault(execution_error("presentation.actor_slide_semantics_invalid",
+                                                     "Actor slide cannot change Character, "
+                                                     "Profile, Pose, Expression or Appearance"));
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
                     auto changed = m_state.set_actor(m_project, std::move(actor));
@@ -1802,7 +2286,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_gateway.request_autosave_safe_point();
                     return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::ShowTextInstruction>) {
-                    auto text = resolve_causal_text(value.text.source, runtime_locale);
+                    auto text =
+                        resolve_causal_text(value.text.source, runtime_locale, value.text.markup);
                     if (!text) {
                         if (const auto* diagnostics = std::get_if<core::Diagnostics>(&text.error()))
                             return fault(*diagnostics);
@@ -1826,6 +2311,15 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!logged)
                         return fault(logged.error());
                     if (fast_forward) {
+                        // Skip advances a reached input-waiting text instruction, even
+                        // when no separate Continue blocker was created for it.
+                        if (m_profile && std::holds_alternative<core::InputWait>(value.wait)) {
+                            auto seen = core::resolve_seen_content_id(
+                                core::SeenSceneText{frame->scene, step}, !value.seen_tracking,
+                                value.seen_key);
+                            if (seen)
+                                m_profile->credit_seen(std::move(*seen));
+                        }
                         if (value.autosave_safe_point)
                             queue_autosave(frame->scene, step);
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
@@ -1849,6 +2343,27 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (value.autosave_safe_point)
                         queue_autosave(frame->scene, step);
                     return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                } else if constexpr (std::is_same_v<T, core::compiled::AudioFilterInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    auto source_state = m_state;
+                    auto changed = m_state.apply_audio_filter_mutation(m_project, *owner.value_if(),
+                                                                       value.filter, fast_forward);
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = std::move(source_state);
+                        return advanced;
+                    }
+                    // Detached execution is published only after restoring the foreground stack.
+                    if (m_state.m_detached_flow_active ||
+                        m_state.desired_audio_filters() == source_state.desired_audio_filters())
+                        return std::nullopt;
+                    stage_pending_presentation(PendingSpatialCutOperation{},
+                                               std::move(source_state), m_room_presentation);
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::AudioCueInstruction>) {
                     const bool playing = value.action == core::compiled::AudioAction::Play ||
                                          value.action == core::compiled::AudioAction::FadeIn;
@@ -1969,6 +2484,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const core::SceneId scene_id = frame->scene;
                     core::SessionState staged_state = m_state;
                     RuntimeWorld staged_world(m_project, staged_state);
+                    staged_world.bind_drop_move_source(m_world.drop_move_source());
                     RuntimeCommandGateway staged_gateway(m_project, staged_state, staged_world,
                                                          m_gateway.generation());
                     for (const auto& operation : value.operations) {
@@ -2160,6 +2676,26 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!marked)
                         return fault(marked.error());
                     return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
+                } else if constexpr (std::is_same_v<
+                                         T, core::compiled::WaitCompositionSignalInstruction>) {
+                    if (fast_forward && value.skippable)
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    auto resolved_owner =
+                        resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!resolved_owner)
+                        return fault(resolved_owner.error());
+                    auto waiting = begin(core::WaitSpec{core::InputWait{}});
+                    if (!waiting)
+                        return fault(waiting.error());
+                    auto marked = m_flow.mark_scene_wait(
+                        frame->scene, step,
+                        core::SceneInstructionCompletionPosition{
+                            sequential, false,
+                            core::SceneSemanticWaitTarget{core::SceneCompositionSignalWaitTarget{
+                                value.owner, value.target, value.signal}}});
+                    if (!marked)
+                        return fault(marked.error());
+                    return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
                 } else if constexpr (std::is_same_v<T,
                                                     core::compiled::WaitLayoutSignalInstruction>) {
                     if (fast_forward && value.skippable)
@@ -2234,7 +2770,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     core::SceneChoiceState state{
                         frame->scene, step, std::nullopt, {}, std::nullopt};
                     if (value.prompt) {
-                        auto prompt = resolve_causal_text(value.prompt->source, runtime_locale);
+                        auto prompt = resolve_causal_text(value.prompt->source, runtime_locale,
+                                                          value.prompt->markup);
                         if (!prompt) {
                             if (const auto* diagnostics =
                                     std::get_if<core::Diagnostics>(&prompt.error()))
@@ -2267,7 +2804,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                     "Scene choice condition produced no value"));
                             enabled = *condition_value;
                         }
-                        auto label = resolve_causal_text(option.label.source, runtime_locale);
+                        auto label = resolve_causal_text(option.label.source, runtime_locale,
+                                                         option.label.markup);
                         if (!label) {
                             if (const auto* diagnostics =
                                     std::get_if<core::Diagnostics>(&label.error()))
@@ -2293,6 +2831,40 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!marked)
                         return fault(marked.error());
                     return core::FlowBlockedOutcome{*m_state.blocker()};
+                } else if constexpr (std::is_same_v<T, core::compiled::MountStageInstruction> ||
+                                     std::is_same_v<T, core::compiled::UnmountStageInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    auto changed = [&]() {
+                        if constexpr (std::is_same_v<T, core::compiled::MountStageInstruction>) {
+                            const auto& mount = value.mount;
+                            return m_state.upsert_mounted_stage(m_project,
+                                                                {{*owner.value_if(), mount.slot},
+                                                                 mount.stage,
+                                                                 mount.order,
+                                                                 mount.bounds,
+                                                                 mount.visible,
+                                                                 mount.admits_input,
+                                                                 mount.during_modal_activity});
+                        } else {
+                            return m_state.remove_mounted_stage({*owner.value_if(), value.slot});
+                        }
+                    }();
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
+                        return advanced;
+                    }
+                    if (m_state.desired_mounted_stages() == source_state.desired_mounted_stages())
+                        return std::nullopt;
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                               source_room);
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::SetLayoutInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);
@@ -2348,34 +2920,38 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const core::PresentationOwner owner = *resolved_owner.value_if();
                     const auto occurrence = std::visit(
                         [&](const auto& target)
-                            -> core::Result<core::MaterialOccurrence, core::Diagnostics> {
+                            -> core::Result<core::MaterialParameterTarget, core::Diagnostics> {
                             using Target = std::decay_t<decltype(target)>;
                             if constexpr (std::is_same_v<Target,
                                                          core::compiled::
                                                              BackgroundMaterialInstructionTarget>) {
-                                return core::Result<core::MaterialOccurrence, core::Diagnostics>::
-                                    success(core::BackgroundMaterialOccurrence{});
+                                return core::Result<
+                                    core::MaterialParameterTarget,
+                                    core::Diagnostics>::success(core::stage_background_material());
                             } else if constexpr (std::is_same_v<
                                                      Target, core::compiled::
                                                                  ActorMaterialInstructionTarget>) {
                                 auto key = scene_actor_key(*frame, value.owner, owner, target.slot);
-                                return key ? core::Result<core::MaterialOccurrence,
+                                return key ? core::Result<core::MaterialParameterTarget,
                                                           core::Diagnostics>::
-                                                 success(core::ActorMaterialOccurrence{
-                                                     *key.value_if(), target.layer})
-                                           : core::Result<core::MaterialOccurrence,
+                                                 success(core::stage_actor_material(*key.value_if(),
+                                                                                    target.layer))
+                                           : core::Result<core::MaterialParameterTarget,
                                                           core::Diagnostics>::failure(key.error());
                             } else if constexpr (std::is_same_v<
                                                      Target, core::compiled::
                                                                  LayoutMaterialInstructionTarget>) {
-                                return core::Result<core::MaterialOccurrence, core::Diagnostics>::
-                                    success(core::LayoutMaterialOccurrence{
-                                        core::MountedLayoutPresentationKey{
-                                            core::ReservedLayoutMountKey{target.slot}},
-                                        value.material});
+                                return core::Result<
+                                    core::MaterialParameterTarget,
+                                    core::Diagnostics>::success(core::LayoutMaterialOccurrence{
+                                    core::MountedLayoutPresentationKey{
+                                        core::ReservedLayoutMountKey{target.slot}},
+                                    value.material});
                             } else {
-                                return core::Result<core::MaterialOccurrence, core::Diagnostics>::
-                                    success(core::PostprocessMaterialOccurrence{target.instance});
+                                return core::Result<
+                                    core::MaterialParameterTarget,
+                                    core::Diagnostics>::success(core::PostprocessMaterialOccurrence{
+                                    target.instance});
                             }
                         },
                         value.target);
@@ -2498,6 +3074,246 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return fault(changed.error());
                     }
                     return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                } else if constexpr (std::is_same_v<
+                                         T, core::compiled::SetCompositionInputsInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto* spatial = m_project.spatial();
+                    const auto mount =
+                        spatial ? core::normalize_room_stage_mount(*spatial, *owner.value_if(),
+                                                                   value.target.slot)
+                                : core::StageMountKey{*owner.value_if(), value.target.slot};
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    const core::StageNodeKey key{mount, value.target.address};
+                    core::CompositionInputs next;
+                    if (!value.reset_all) {
+                        const auto& previous = m_state.stage_composition_inputs();
+                        if (auto it = previous.find(key); it != previous.end())
+                            next = it->second;
+                    }
+                    for (const auto& name : value.clear)
+                        next.erase(name);
+                    for (const auto& [name, input] : value.set)
+                        next.insert_or_assign(name, input);
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    auto changed =
+                        m_state.set_stage_composition_inputs(m_project, key, std::move(next));
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
+                        return advanced;
+                    }
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                               source_room);
+                    return core::FlowPresentationBoundaryOutcome{};
+                } else if constexpr (std::is_same_v<T, core::compiled::StageMotionInstruction>) {
+                    auto resolved_owner =
+                        resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!resolved_owner)
+                        return fault(resolved_owner.error());
+                    const core::PresentationOwner owner = *resolved_owner.value_if();
+                    const auto* definitions = m_project.spatial();
+                    const auto mount = definitions ? core::normalize_room_stage_mount(
+                                                         *definitions, owner, value.target.slot)
+                                                   : core::StageMountKey{owner, value.target.slot};
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    const core::StageNodeKey target_key{mount, value.target.address};
+                    if (value.mode == core::compiled::StageMotionMode::Ambient) {
+                        std::optional<core::DesiredStageNodeMotion> next_motion;
+                        if (value.action == core::compiled::StageMotionAmbientAction::Set) {
+                            if (!value.track)
+                                return fault(execution_error(
+                                    "execution.invalid_stage_motion",
+                                    "Ambient stage-motion set requires a Motion Track"));
+                            next_motion = core::BoundStageNodeMotion{*value.track, value.enabled,
+                                                                     value.playback_rate};
+                        } else if (value.action ==
+                                   core::compiled::StageMotionAmbientAction::Disable) {
+                            next_motion = core::DisabledStageNodeMotion{};
+                        }
+                        auto updated =
+                            m_state.set_stage_node_motion(m_project, target_key, next_motion);
+                        if (!updated)
+                            return fault(updated.error());
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    }
+                    if (!value.track)
+                        return fault(execution_error("execution.invalid_stage_motion",
+                                                     "Finite stage-motion requires a track"));
+                    const auto* spatial = m_project.spatial();
+                    const core::Stage* mounted_stage = find_mounted_stage_for_motion(
+                        m_project, m_state, *frame, owner, value.target.slot);
+                    auto resolved_track = resolve_stage_motion_track(
+                        spatial, mounted_stage, value.target.address, *value.track);
+                    if (!resolved_track)
+                        return fault(execution_error("motion.missing_track",
+                                                     "Stage motion track could not be resolved: " +
+                                                         value.track->id.text()));
+                    resolved_track->playback_rate = value.playback_rate;
+                    resolved_track->clock = value.clock;
+                    if (resolved_track->loop != core::MotionTrackLoop::Once)
+                        return fault(execution_error(
+                            "execution.invalid_stage_motion",
+                            "Finite stage-motion requires a once-mode Motion Track"));
+                    auto checked = core::validate_motion_track(*resolved_track);
+                    if (!checked)
+                        return fault(checked.error());
+
+                    const core::SessionState source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    if (value.persistence == core::compiled::StageMotionPersistence::Commit) {
+                        const double end_time = static_cast<double>(resolved_track->duration_ms) /
+                                                resolved_track->playback_rate;
+                        auto terminal = core::evaluate_motion_track_at(*resolved_track, end_time);
+                        if (!terminal)
+                            return fault(terminal.error());
+                        std::map<core::StageNodeAddress, core::TransformOverride> updates;
+                        for (const auto& [channel, sample] : terminal.value().channels) {
+                            core::StageNodeAddress channel_address = value.target.address;
+                            if (!channel.target.empty()) {
+                                if (value.track->kind == core::MotionTrackRefKind::Inline) {
+                                    channel_address.terminal = channel.target;
+                                } else {
+                                    channel_address.terminal.insert(channel_address.terminal.end(),
+                                                                    channel.target.begin(),
+                                                                    channel.target.end());
+                                }
+                            }
+                            if (channel.property == core::MotionProperty::MaterialParameter) {
+                                const auto walked = walk_stage_node_address(spatial, mounted_stage,
+                                                                            channel_address);
+                                std::optional<core::MaterialId> material_id;
+                                if (walked.leaf) {
+                                    if (walked.leaf->flatten_material)
+                                        material_id = walked.leaf->flatten_material->material;
+                                    else {
+                                        for (const auto& att : walked.leaf->attachments) {
+                                            if (const auto* vis = std::get_if<core::Visual>(&att);
+                                                vis && vis->material) {
+                                                material_id = vis->material->material;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                auto param_value = motion_value_to_material_parameter(sample.value);
+                                if (material_id && param_value) {
+                                    const auto mat_clock =
+                                        value.clock == core::LayoutClockDomain::Gameplay
+                                            ? core::MaterialClockPolicy::Gameplay
+                                            : core::MaterialClockPolicy::UnscaledPresentation;
+                                    auto committed_param = m_state.upsert_material_parameter(
+                                        m_project,
+                                        core::DesiredMaterialParameter{
+                                            owner, core::stage_material_occurrence(channel_address),
+                                            *material_id, channel.parameter, *param_value,
+                                            std::nullopt, mat_clock});
+                                    if (!committed_param) {
+                                        m_state = source_state;
+                                        return fault(committed_param.error());
+                                    }
+                                }
+                                continue;
+                            }
+                            if (sample.space != core::MotionSpace::Local)
+                                continue;
+                            if (channel.property != core::MotionProperty::Position &&
+                                channel.property != core::MotionProperty::Rotation &&
+                                channel.property != core::MotionProperty::Scale &&
+                                channel.property != core::MotionProperty::Pivot)
+                                continue;
+                            auto& delta = updates[channel_address];
+                            if (channel.property == core::MotionProperty::Position)
+                                delta.position = std::get<Vec3>(sample.value);
+                            else if (channel.property == core::MotionProperty::Rotation)
+                                delta.rotation = std::get<core::Quaternion>(sample.value);
+                            else if (channel.property == core::MotionProperty::Scale)
+                                delta.scale = std::get<Vec3>(sample.value);
+                            else if (channel.property == core::MotionProperty::Pivot)
+                                delta.pivot = std::get<Vec3>(sample.value);
+                        }
+                        for (const auto& [channel_address, delta] : updates) {
+                            const core::StageNodeKey channel_key{mount, channel_address};
+                            const auto existing_it =
+                                m_state.stage_desired_state().find(channel_key);
+                            core::TransformOverride committed =
+                                existing_it == m_state.stage_desired_state().end()
+                                    ? core::TransformOverride{}
+                                    : existing_it->second;
+                            if (terminal.value().blend == core::MotionBlend::Replace) {
+                                if (delta.position)
+                                    committed.position = delta.position;
+                                if (delta.rotation)
+                                    committed.rotation = delta.rotation;
+                                if (delta.scale)
+                                    committed.scale = delta.scale;
+                                if (delta.pivot)
+                                    committed.pivot = delta.pivot;
+                            } else {
+                                const auto walked = walk_stage_node_address(spatial, mounted_stage,
+                                                                            channel_address);
+                                const core::Transform authored_base =
+                                    walked.leaf ? walked.leaf->transform : core::Transform{};
+                                const auto composed = core::evaluate_transform(
+                                    authored_base, committed, {}, {}, delta, {});
+                                if (!composed) {
+                                    m_state = source_state;
+                                    return fault(execution_error(
+                                        "spatial.invalid_desired_transform",
+                                        "Committed stage-motion terminal transform is invalid"));
+                                }
+                                if (delta.position)
+                                    committed.position = composed->local.position;
+                                if (delta.rotation)
+                                    committed.rotation = composed->local.rotation;
+                                if (delta.scale)
+                                    committed.scale = composed->local.scale;
+                            }
+                            auto applied = m_state.set_stage_node_transform(m_project, channel_key,
+                                                                            std::move(committed));
+                            if (!applied) {
+                                m_state = source_state;
+                                return fault(applied.error());
+                            }
+                        }
+                    }
+                    if ((resolved_track->duration_ms == 0 || (fast_forward && value.skippable)) &&
+                        !core::motion_track_has_routable_markers(*resolved_track))
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    auto completion =
+                        advance_scene_for_presentation(frame->scene, step, sequential, value.wait);
+                    if (!completion) {
+                        m_state = source_state;
+                        return fault(completion.error());
+                    }
+                    const auto effective_ms = std::max<std::int64_t>(
+                        1, static_cast<std::int64_t>(
+                               std::llround(static_cast<double>(resolved_track->duration_ms) /
+                                            resolved_track->playback_rate)));
+                    stage_pending_presentation(
+                        PendingStageMotionOperation{
+                            core::StageNodeOperationTarget{value.target.address, mount},
+                            std::move(*resolved_track), value.track->kind, value.persistence,
+                            std::chrono::milliseconds{effective_ms}, value.skippable, value.clock,
+                            *completion.value_if()},
+                        source_state, source_room);
+                    return completion.value_if()->has_value()
+                               ? std::optional<core::FlowRunOutcome>{core::FlowBlockedOutcome{
+                                     *m_state.blocker()}}
+                               : std::optional<core::FlowRunOutcome>{
+                                     core::FlowPresentationBoundaryOutcome{}};
                 } else if constexpr (std::is_same_v<T,
                                                     core::compiled::TransitionGroupInstruction>) {
                     auto resolved_owner =
@@ -2505,9 +3321,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!resolved_owner)
                         return fault(resolved_owner.error());
                     const core::PresentationOwner owner = *resolved_owner.value_if();
-                    const core::PresentationTargetDraft source_target{
-                        m_state.background_overrides(), m_state.camera_views(), m_state.actors(),
-                        m_state.mounted_layouts()};
+                    const core::PresentationTargetDraft source_target{m_state.stage_feature_state(),
+                                                                      m_state.mounted_layouts()};
                     std::vector<core::TransitionGroupTargetMutation> mutations;
                     mutations.reserve(value.children.size());
                     for (const auto& child : value.children) {
@@ -2521,16 +3336,17 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                          TransitionGroupSetBackgroundMutation>) {
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupUpsertBackgroundTarget{
+                                        success(core::stage_node_mutation(
                                             core::DesiredBackgroundOverride{owner,
-                                                                            item.background}});
+                                                                            item.background}));
                                 } else if constexpr (
                                     std::is_same_v<
                                         C,
                                         core::compiled::TransitionGroupClearBackgroundMutation>) {
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupClearBackgroundTarget{owner});
+                                        success(core::TransitionGroupStageNodeMutation{
+                                            core::stage_background_key(owner), std::nullopt});
                                 } else if constexpr (std::is_same_v<
                                                          C, core::compiled::
                                                                 TransitionGroupActorMutation>) {
@@ -2589,7 +3405,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                         visible = false;
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupUpsertActorTarget{
+                                        success(core::stage_node_mutation(
                                             core::DesiredActorPresentation{
                                                 key,
                                                 owner,
@@ -2602,15 +3418,15 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                    : character->defaults.idle_id,
                                                 {item.position, item.offset, item.scale},
                                                 visible,
-                                                true}});
+                                                true}));
                                 } else {
                                     const core::MountedLayoutPresentationKey key =
                                         core::ReservedLayoutMountKey{item.slot};
                                     if (item.action == core::compiled::LayoutAction::Hide)
                                         return core::Result<core::TransitionGroupTargetMutation,
                                                             core::Diagnostics>::
-                                            success(core::TransitionGroupRemoveLayoutTarget{key,
-                                                                                            owner});
+                                            success(core::TransitionGroupLayoutMutation{
+                                                {key, owner}, std::nullopt});
                                     if (!item.layout)
                                         return core::Result<core::TransitionGroupTargetMutation,
                                                             core::Diagnostics>::
@@ -2639,7 +3455,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                 "TransitionGroup Layout target was not created"));
                                     return core::Result<core::TransitionGroupTargetMutation,
                                                         core::Diagnostics>::
-                                        success(core::TransitionGroupUpsertLayoutTarget{*mounted});
+                                        success(core::layout_mutation(*mounted));
                                 }
                             },
                             child);
@@ -2724,12 +3540,37 @@ core::Result<core::SceneView, core::Diagnostics> RuntimeExecutor::scene_view() c
                          .choice = std::nullopt,
                          .layouts = {},
                          .desired_audio = m_state.desired_audio()};
-    if (m_state.active_choice())
-        view.choice =
-            std::get_if<core::SceneChoiceState>(&*m_state.active_choice())
-                ? std::optional<core::SceneChoiceState>{*std::get_if<core::SceneChoiceState>(
-                      &*m_state.active_choice())}
-                : std::nullopt;
+    if (m_state.active_choice()) {
+        if (const auto* choice = std::get_if<core::SceneChoiceState>(&*m_state.active_choice())) {
+            view.choice = *choice;
+            view.choice_seen_identities.reserve(choice->options.size());
+            const core::compiled::ChoiceSceneInstruction* compiled_step = nullptr;
+            if (const auto* scene = m_project.find_scene(choice->scene)) {
+                for (const auto& instruction : scene->program.instructions) {
+                    if (const auto* step =
+                            std::get_if<core::compiled::ChoiceSceneInstruction>(&instruction);
+                        step && step->id == choice->step) {
+                        compiled_step = step;
+                        break;
+                    }
+                }
+            }
+            for (const auto& option : choice->options) {
+                std::optional<core::SeenContentId> identity;
+                if (compiled_step) {
+                    for (const auto& candidate : compiled_step->options) {
+                        if (candidate.id == option.option) {
+                            identity = core::resolve_seen_content_id(
+                                core::SeenSceneChoice{choice->scene, choice->step, option.option},
+                                !candidate.seen_tracking, candidate.seen_key);
+                            break;
+                        }
+                    }
+                }
+                view.choice_seen_identities.push_back(std::move(identity));
+            }
+        }
+    }
     for (const auto& actor : m_state.actors()) {
         const auto* scene_key = std::get_if<core::SceneActorKey>(&actor.key);
         if (scene_key != nullptr && scene_key->owner == owner)

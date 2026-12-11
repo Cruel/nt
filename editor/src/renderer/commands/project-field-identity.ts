@@ -31,6 +31,7 @@ export function fieldSaveUnitForPath(path: string): string | null {
   if (!segments.length || segments.some((segment) => /^(0|[1-9]\d*)$/u.test(segment))) return null;
   if (PROJECT_SETTINGS_OWNED_PATHS.some((root) => under(path, root)))
     return PROJECT_SETTINGS_SAVE_UNIT_ID;
+  if (under(path, '/typography')) return SAVE_UNIT_IDS.typography;
   if (
     segments[0] === 'editor' &&
     segments[1] === 'tags' &&
@@ -121,7 +122,14 @@ export function resolveExactInstanceFieldIdentity(
     if (owner !== recordSaveUnitId('rooms', roomId)) continue;
     const effective = resolveGameplayInstanceRecord(document, 'room', record);
     const data = parseRoomData(effective?.data);
-    if (data?.interactables.some((item) => item.interactable.$ref.id === segments[1])) return input;
+    if (
+      data?.stages.some((mount) =>
+        mount.slotClaims?.some((claim) =>
+          claim.occupants?.some((occupant) => occupant.interactable.$ref.id === segments[1]),
+        ),
+      )
+    )
+      return input;
   }
   throw new Error(`Exact Instance '${segments[1]}' is not editable from '${owner}'.`);
 }

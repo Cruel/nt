@@ -1,0 +1,147 @@
+#pragma once
+
+#include "host/stage_controller_clock.hpp"
+
+#include "noveltea/script/script_runtime.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
+#include "noveltea/world_presentation.hpp"
+
+namespace noveltea::host {
+
+struct StageControllerFrameResult {
+    std::vector<core::ControllerCommandBatchInput> batches;
+    std::optional<core::CompleteStageActivityInput> activity_completion;
+    core::Diagnostics diagnostics;
+    std::vector<core::MountedCompositionSignal> preview_signals;
+    std::optional<script::PreviewActivitySettlement> preview_settlement;
+    bool consumed = false;
+    [[nodiscard]] bool terminal() const noexcept
+    {
+        return activity_completion.has_value() || preview_settlement.has_value();
+    }
+};
+
+// Presentation-owned VM. Never bootstraps Project gameplay hooks or shares
+// the RmlUi global environment. Lifetime follows committed occurrences.
+class StageControllerHost final {
+public:
+    explicit StageControllerHost(std::pair<std::uint32_t, std::uint32_t>* counters = nullptr)
+        : m_counters(counters)
+    {
+    }
+    ~StageControllerHost() { reset(); }
+    [[nodiscard]] core::Result<void, script::ScriptError>
+    initialize(const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
+               std::function<void(const script::ScriptDebugMessage&)> sink = {},
+               std::function<bool(const core::AssetId&)> cursor_image_ready = {},
+               script::StageControllerTransientForest::Admission transient_admission = {},
+               script::ControllerSfx sfx = {}, script::ControllerSfxRetire retire_sfx = {});
+    [[nodiscard]] core::Result<void, script::ScriptError>
+    initialize_preview(const core::StageControllerResourceCatalog& resources,
+                       const runtime::ScriptSourcePort& sources,
+                       std::function<void(const script::ScriptDebugMessage&)> sink = {},
+                       std::function<bool(const core::AssetId&)> cursor_image_ready = {},
+                       script::StageControllerTransientForest::Admission transient_admission = {},
+                       script::ControllerSfx sfx = {}, script::ControllerSfxRetire retire_sfx = {});
+    [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
+    compose_transients(std::shared_ptr<const core::StageSnapshot> base) const;
+    void reset() noexcept;
+    void set_preview_activity(core::StageOccurrenceId owner, core::CompositionInputs inputs)
+    {
+        m_preview_activity = owner;
+        m_preview_inputs = std::move(inputs);
+    }
+    void retire_unmounted(const core::StageSnapshot& snapshot);
+    [[nodiscard]] StageControllerFrameResult advance(const core::StageSnapshot& snapshot,
+                                                     const core::RuntimeClockUpdate& clock,
+                                                     const runtime::RuntimeCapabilityIssuer& issuer,
+                                                     const core::StageEvaluationSamples& base,
+                                                     bool read_only = false);
+    [[nodiscard]] const script::ControllerSamples& samples() const noexcept { return m_samples; }
+    struct Inspection {
+        std::string_view state;
+        std::string_view fault;
+    };
+    [[nodiscard]] std::optional<Inspection> inspect(core::StageOccurrenceId owner) const noexcept;
+    [[nodiscard]] bool has_cursor_requests() const noexcept;
+    [[nodiscard]] std::optional<core::StageControllerCursorSelection>
+    cursor(const core::StageSnapshot& snapshot, Vec2 normalized_pointer,
+           const std::optional<core::SpatialHitResult>& hit) const;
+    [[nodiscard]] StageControllerFrameResult
+    route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key, bool down,
+              bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
+              const core::StageEvaluationSamples& base, bool read_only = false,
+              bool semantic_arbitrated = false, bool semantic_cancel = false);
+    [[nodiscard]] StageControllerFrameResult
+    route_action(const core::StageSnapshot& snapshot, std::string_view action, bool pressed,
+                 bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
+                 const core::StageEvaluationSamples& base, bool read_only = false);
+    void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
+                        bool gameplay_paused);
+    [[nodiscard]] StageControllerFrameResult
+    route_pointer(const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
+                  const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
+                  const runtime::RuntimeCapabilityIssuer& issuer,
+                  const core::StageEvaluationSamples& base, bool read_only = false);
+    void clear_input(bool gameplay_only = false) noexcept;
+    void set_locale(std::string_view locale);
+    // Borrowed only for the duration of a single host advance or input dispatch.
+    void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept
+    {
+        m_motion_samples = samples;
+    }
+
+private:
+    [[nodiscard]] core::Result<void, script::ScriptError> initialize_resources(
+        core::StageControllerResourceView resources, const runtime::ScriptSourcePort& sources,
+        std::function<void(const script::ScriptDebugMessage&)> sink,
+        std::function<bool(const core::AssetId&)> cursor_image_ready,
+        script::StageControllerTransientForest::Admission transient_admission,
+        script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx, bool preview);
+    struct Occurrence {
+        core::StageControllerAttachment attachment;
+        script::ScriptEnvironmentHandle environment;
+        std::shared_ptr<script::StageControllerContext> context;
+        StageControllerClock clock;
+        bool faulted = false;
+        bool mounted = false;
+        bool mutated_last_frame = false;
+        bool mutation_warning = false;
+        bool activity_settled = false;
+        std::string fault_message{};
+    };
+    [[nodiscard]] std::optional<bool>
+    invoke(Occurrence& occurrence, const core::MountedStageNode& node,
+           const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
+           const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
+           std::string_view callback, std::string_view args, StageControllerFrameResult& result);
+    void rebuild_samples(const core::StageSnapshot& snapshot);
+    void suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot);
+    struct PointerCapture {
+        core::StageOccurrenceId owner;
+        core::StageOccurrenceId target;
+        core::InputRegionId region;
+        std::uint64_t pointer_id;
+        bool touch;
+        bool primary;
+    };
+    std::optional<PointerCapture> m_capture;
+    std::optional<core::StageMountKey> m_activity_mount;
+    script::ScriptRuntime m_scripts;
+    core::StageControllerResourceView m_project;
+    bool m_preview = false;
+    std::optional<core::StageOccurrenceId> m_preview_activity;
+    core::CompositionInputs m_preview_inputs;
+    const core::StageMotionNodeSamples* m_motion_samples = nullptr;
+    std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
+    script::ControllerSamples m_samples;
+    std::function<bool(const core::AssetId&)> m_cursor_image_ready;
+    std::shared_ptr<script::StageControllerTransientForest> m_transients;
+    script::StageControllerTransientForest::Admission m_transient_admission;
+    script::ControllerSfx m_sfx;
+    script::ControllerSfxRetire m_retire_sfx;
+    // Borrowed engine-lifetime totals survive disposable Controller host replacement.
+    std::pair<std::uint32_t, std::uint32_t>* m_counters;
+};
+
+} // namespace noveltea::host

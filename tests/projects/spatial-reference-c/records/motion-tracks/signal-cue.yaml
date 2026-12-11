@@ -1,0 +1,52 @@
+id: signal-cue
+label: Finite causal marker track
+data:
+  durationMs: 1000
+  loop: once
+  markers:
+    - {
+        timeMs: 300,
+        name: first,
+        signal: {
+          name: selected,
+          payload: {
+            speed: {
+              input: speed
+            }
+          }
+        }
+      }
+    - {
+        timeMs: 700,
+        name: second,
+        signal: {
+          name: selected,
+          payload: {
+            speed: {
+              input: speed
+            }
+          }
+        }
+      }
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: position
+    frames:
+      - {
+          timeMs: 0,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 1000,
+          value: [
+            0,
+            360,
+            0
+          ]
+        }

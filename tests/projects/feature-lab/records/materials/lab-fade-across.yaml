@@ -1,0 +1,8 @@
+id: lab-fade-across
+label: lab-fade-across
+data:
+  base:
+    kind: preset
+    preset: fade-across
+  parameters: {}
+  textures: {}

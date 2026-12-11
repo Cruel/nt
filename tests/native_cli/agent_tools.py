@@ -14,6 +14,9 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     installed = root / binary.name
     shutil.copy2(binary, installed)
     env = {**os.environ, 'PATH': str(root), 'NOVELTEA_NO_DAEMON': '1'}
+    # Discovery tests must start without the CI-wide pinned media override.
+    # The cases below explicitly install either a mock override or a bundled tool.
+    env.pop('NOVELTEA_FFMPEG', None)
 
     def run(*args, environment=env, cwd=root):
         return subprocess.run([str(installed), *args], cwd=cwd, env=environment,
@@ -49,6 +52,62 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
         assert path.is_file(), name
         assert fingerprint == 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest(), name
     assert (agent / 'GUIDE.md').read_bytes() == (source / 'editor/agent-kit/GUIDE.md').read_bytes()
+    active_text = agent / 'technical/ACTIVE_TEXT.md'
+    assert active_text.read_bytes() == (source / 'editor/agent-kit/technical/ACTIVE_TEXT.md').read_bytes()
+    assert '[font=family-id]' in active_text.read_text()
+    assert 'technical/ACTIVE_TEXT.md' in (agent / 'reference/common.md').read_text()
+    assert json_cli('--version')['buildIdentity']
+
+    # A markup diagnostic must lead the agent to editable source and the
+    # installed grammar, rather than to a compiled catalog index.
+    shutil.copytree(binary.parent / 'assets/system/fonts', root / 'assets/system/fonts')
+    markup_project = root / 'markup-project'
+    shutil.copytree(source / 'tests/projects/spatial-reference-a', markup_project,
+                    ignore=shutil.ignore_patterns('.noveltea'))
+    stage = markup_project / 'records/stages/layered.yaml'
+    stage_source = stage.read_text()
+    text_node = '''    - id: bad-text
+      text:
+        content: {markup: active-text, source: {kind: inline, text: "[f=sys]Sample[/f]"}}
+        bounds: {x: 0, "y": 0, width: 400, height: 100}
+'''
+    stage.write_text(stage_source + text_node)
+    invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+    diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
+    assert diagnostic['sourceUrl'] == 'project:/records/stages/layered.yaml', diagnostic
+    assert diagnostic['path'] == '/stages/layered/data/nodes/@bad-text/text/content/source/text'
+    assert diagnostic['line'] == len(stage_source.splitlines()) + 3, diagnostic
+    assert 'technical/ACTIVE_TEXT.md' in diagnostic['message'], diagnostic
+    message_id = '17111111-1111-4111-8111-111111111111'
+    message_file = markup_project / 'i18n/messages.yaml'
+    message_source = message_file.read_text().replace('messages: {}', f'''messages:
+  {message_id}:
+    kind: named
+    key: markup.sample
+    source: "[f=sys]Sample[/f]"''')
+    message_file.write_text(message_source)
+    stage.write_text(stage_source + text_node.replace('kind: inline, text: "[f=sys]Sample[/f]"',
+                                                       'kind: localized, key: markup.sample'))
+    invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+    diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
+    assert diagnostic['sourceUrl'] == 'project:/i18n/messages.yaml', diagnostic
+    assert diagnostic['path'] == f'/localization/messages/{message_id}/source', diagnostic
+    message_file.write_text(message_source.replace('[f=sys]Sample[/f]', '[font=sys]Sample[/font]'))
+    with (markup_project / 'i18n/project.yaml').open('a') as locales:
+        locales.write('  fr:\n    supported: true\n    parentLocale: null\n    fontStack: null\n'
+                      '  fr-CA:\n    supported: true\n    parentLocale: fr\n    fontStack: null\n')
+    translation = markup_project / 'i18n/locales/fr.yaml'
+    translation.parent.mkdir(exist_ok=True)
+    translation.write_text(f'''{message_id}:
+  origin: human
+  review: needs-review
+  sourceFingerprint: fnv1a:00000000000000000000000000000000
+  text: "[f=sys]Sample[/f]"
+''')
+    invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+    diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
+    assert diagnostic['sourceUrl'] == 'project:/i18n/locales/fr.yaml', diagnostic
+    assert diagnostic['path'] == f'/localization/translations/fr/{message_id}/text', diagnostic
     assert (agent / 'concepts').is_dir()
     assert (agent / 'system-layouts/manifest.json').is_file()
     layout = json.loads((agent / 'system-layouts/manifest.json').read_text())
@@ -76,6 +135,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     assert fixed['agentBootstrapStatus'] == 'current'
     assert fixed['agentBootstrapChanged'] is True
     assert instructions.read_text().startswith('# NovelTea Project\n')
+    assert instructions.read_text().index('NOVELTEA_CLI') < instructions.read_text().index('noveltea agent sync')
     assert json_cli('--project', str(project), 'agent', 'sync', '--fix')[
         'agentBootstrapChanged'] is False
     instructions.write_text('# My title\n\n<!-- noveltea:managed-agent-bootstrap:start -->\nold\n'

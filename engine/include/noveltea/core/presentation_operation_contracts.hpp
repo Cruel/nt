@@ -1,6 +1,8 @@
 #pragma once
 
 #include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <chrono>
 #include <optional>
@@ -15,16 +17,20 @@ struct PresentationRevisionBinding {
     auto operator<=>(const PresentationRevisionBinding&) const = default;
 };
 
-struct WorldCompositionOperationTarget {
-    auto operator<=>(const WorldCompositionOperationTarget&) const = default;
+struct WholeStageOperationTarget {
+    auto operator<=>(const WholeStageOperationTarget&) const = default;
 };
 struct RoomNavigationOperationTarget {
     std::optional<RoomId> source_room;
     RoomId target_room;
     auto operator<=>(const RoomNavigationOperationTarget&) const = default;
 };
-struct BackgroundOperationTarget {
-    auto operator<=>(const BackgroundOperationTarget&) const = default;
+struct StageNodeOperationTarget {
+    StageNodeAddress address;
+    // Authored Stage operations name their mount explicitly. Room/Scene
+    // instructions are lowered relative to the foreground Stage.
+    std::optional<StageMountKey> mount = std::nullopt;
+    bool operator==(const StageNodeOperationTarget&) const = default;
 };
 struct CameraOperationTarget {
     auto operator<=>(const CameraOperationTarget&) const = default;
@@ -40,7 +46,7 @@ struct LayoutOperationTarget {
 };
 struct MaterialParameterOperationTarget {
     PresentationOwner owner;
-    MaterialOccurrence occurrence;
+    MaterialParameterTarget occurrence;
     MaterialId material;
     std::string parameter;
     bool operator==(const MaterialParameterOperationTarget&) const = default;
@@ -54,13 +60,8 @@ struct DynamicInteractableMotionOccurrence {
     InteractableInstanceId interactable;
     bool operator==(const DynamicInteractableMotionOccurrence&) const = default;
 };
-struct FallbackInteractableMotionOccurrence {
-    InteractableInstanceId interactable;
-    bool operator==(const FallbackInteractableMotionOccurrence&) const = default;
-};
 using InteractableMotionOperationOccurrence =
-    std::variant<RoomInteractableEntryId, DynamicInteractableMotionOccurrence,
-                 FallbackInteractableMotionOccurrence>;
+    std::variant<RoomInteractableEntryId, DynamicInteractableMotionOccurrence>;
 struct InteractableMotionOperationTarget {
     InteractableInstanceId interactable;
     compiled::RoomPlacementRef placement;
@@ -76,16 +77,10 @@ using MotionOperationTarget =
     std::variant<EnvironmentMotionOperationTarget, InteractableMotionOperationTarget,
                  ActorLayerMotionOperationTarget>;
 using FinitePresentationOperationTarget =
-    std::variant<WorldCompositionOperationTarget, RoomNavigationOperationTarget,
-                 BackgroundOperationTarget, CameraOperationTarget, ActorOperationTarget,
-                 LayoutOperationTarget, MaterialParameterOperationTarget, MotionOperationTarget>;
+    std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
+                 LayoutOperationTarget, MaterialParameterOperationTarget>;
 
-enum class PresentationEasing : std::uint8_t {
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-};
+using PresentationEasing = compiled::TransitionEasing;
 
 struct FinitePresentationOperationCommon {
     PresentationOperationId id;
@@ -111,6 +106,9 @@ struct RoomNavigationTransitionOperation {
     compiled::TransitionKind kind;
     std::optional<std::string> color;
     PresentationFlowCompletion completion;
+    std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
     bool operator==(const RoomNavigationTransitionOperation&) const = default;
 };
 
@@ -257,52 +255,160 @@ struct MaterialParameterTransitionOperation {
     bool operator==(const MaterialParameterTransitionOperation&) const = default;
 };
 
-using FinitePresentationOperation =
+// Unlike legacy Canvas CameraView operations, the endpoints are the
+// owning World Stage Node transforms in the bound snapshot revisions.
+struct WorldCameraPoseOperation {
+    FinitePresentationOperationCommon common;
+    StageNodeOperationTarget target;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const WorldCameraPoseOperation&) const = default;
+};
+
+struct StageMotionOperation {
+    FinitePresentationOperationCommon common;
+    StageNodeOperationTarget target;
+    MotionTrack track;
+    MotionTrackRefKind track_kind = MotionTrackRefKind::Record;
+    compiled::StageMotionPersistence persistence = compiled::StageMotionPersistence::Transient;
+    std::optional<PresentationFlowCompletion> completion;
+    bool operator==(const StageMotionOperation&) const = default;
+};
+
+// Semantic requests produced by the instruction executor. These are lowered
+// at admission; the coordinator and live backend do not retain this variant.
+using AuthoredPresentationOperation =
     std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
                  BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
                  CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
                  CameraPunchOperation, CameraFlashOperation, ActorPresentationOperation,
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
-                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation>;
+                 LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
+                 WorldCameraPoseOperation, StageMotionOperation>;
+
+struct WholeStageFiniteEffect {
+    compiled::TransitionKind kind;
+    std::optional<std::string> color;
+    std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
+    bool operator==(const WholeStageFiniteEffect&) const = default;
+};
+
+enum class StageNodeBlendKind : std::uint8_t {
+    CrossFade,
+    Slide
+};
+struct SpriteTrackPlayback {
+    CharacterAnimationClipId clip;
+    std::vector<compiled::CharacterGestureCue> cues;
+    bool operator==(const SpriteTrackPlayback&) const = default;
+};
+struct RasterMotionPlayback {
+    AnimationMotionId motion;
+    MotionPlaybackPolicy playback;
+    // Transition Motion requires this durable motion in the target revision.
+    // Play Motion instead requires the underlying Visual to be unchanged.
+    std::optional<AnimationMotionId> target_motion = std::nullopt;
+    bool operator==(const RasterMotionPlayback&) const = default;
+};
+// Both endpoints come from the owning Camera Stage Node in the named revisions.
+struct WorldCameraPoseBlend {
+    bool operator==(const WorldCameraPoseBlend&) const = default;
+};
+struct StageMotionTrackPlayback {
+    MotionTrack track;
+    MotionTrackRefKind track_kind = MotionTrackRefKind::Record;
+    compiled::StageMotionPersistence persistence = compiled::StageMotionPersistence::Transient;
+    bool operator==(const StageMotionTrackPlayback&) const = default;
+};
+struct StageNodeFiniteEffect {
+    StageNodeOperationTarget target;
+    std::variant<StageNodeBlendKind, SpriteTrackPlayback, RasterMotionPlayback,
+                 WorldCameraPoseBlend, StageMotionTrackPlayback>
+        effect;
+    bool operator==(const StageNodeFiniteEffect&) const = default;
+};
+
+struct CameraViewBlend {
+    compiled::CameraView source_view;
+    compiled::CameraView target_view;
+    bool operator==(const CameraViewBlend&) const = default;
+};
+struct CameraFocusEffect {
+    compiled::WorldPresentationRect bounds;
+    bool operator==(const CameraFocusEffect&) const = default;
+};
+struct CameraShakeEffect {
+    compiled::Vector2 amplitude;
+    double frequency_hz;
+    bool operator==(const CameraShakeEffect&) const = default;
+};
+struct CameraPunchEffect {
+    compiled::Vector2 translation;
+    double zoom_delta;
+    double rotation_degrees;
+    bool operator==(const CameraPunchEffect&) const = default;
+};
+struct CameraFlashEffect {
+    std::string color;
+    double opacity;
+    bool operator==(const CameraFlashEffect&) const = default;
+};
+struct CameraFiniteEffect {
+    std::variant<CameraViewBlend, CameraFocusEffect, CameraShakeEffect, CameraPunchEffect,
+                 CameraFlashEffect>
+        effect;
+    bool operator==(const CameraFiniteEffect&) const = default;
+};
+struct LayoutFiniteEffect {
+    LayoutOperationTarget target;
+    bool operator==(const LayoutFiniteEffect&) const = default;
+};
+struct MaterialParameterFiniteEffect {
+    MaterialParameterOperationTarget target;
+    compiled::MaterialParameterValue source_value;
+    compiled::MaterialParameterValue target_value;
+    bool operator==(const MaterialParameterFiniteEffect&) const = default;
+};
+
+// Exactly five finite operation domains. The common lifecycle, revision
+// binding, easing and clock are independent of the feature-specific sample.
+using FinitePresentationEffect =
+    std::variant<WholeStageFiniteEffect, StageNodeFiniteEffect, CameraFiniteEffect,
+                 LayoutFiniteEffect, MaterialParameterFiniteEffect>;
+struct FinitePresentationOperation {
+    FinitePresentationOperationCommon common;
+    FinitePresentationEffect effect;
+    bool operator==(const FinitePresentationOperation&) const = default;
+};
 
 struct PresentationTargetDraft {
-    std::vector<DesiredBackgroundOverride> background_overrides;
-    std::vector<DesiredCameraView> camera_views;
-    std::vector<DesiredActorPresentation> actors;
+    StageFeatureState nodes;
     std::vector<DesiredMountedLayout> layouts;
     bool operator==(const PresentationTargetDraft&) const = default;
 };
 
-struct TransitionGroupUpsertBackgroundTarget {
-    DesiredBackgroundOverride value;
+struct TransitionGroupStageNodeMutation {
+    StageNodeKey target;
+    std::optional<DesiredStageFeature> replacement;
 };
-struct TransitionGroupClearBackgroundTarget {
-    PresentationOwner owner;
-};
-struct TransitionGroupUpsertCameraTarget {
-    DesiredCameraView value;
-};
-struct TransitionGroupClearCameraTarget {
-    PresentationOwner owner;
-};
-struct TransitionGroupUpsertActorTarget {
-    DesiredActorPresentation value;
-};
-struct TransitionGroupRemoveActorTarget {
-    ActorPresentationKey key;
-    PresentationOwner owner;
-};
-struct TransitionGroupUpsertLayoutTarget {
-    DesiredMountedLayout value;
-};
-struct TransitionGroupRemoveLayoutTarget {
-    MountedLayoutPresentationKey key;
-    PresentationOwner owner;
+struct TransitionGroupLayoutMutation {
+    LayoutOperationTarget target;
+    std::optional<DesiredMountedLayout> replacement;
 };
 using TransitionGroupTargetMutation =
-    std::variant<TransitionGroupUpsertBackgroundTarget, TransitionGroupClearBackgroundTarget,
-                 TransitionGroupUpsertCameraTarget, TransitionGroupClearCameraTarget,
-                 TransitionGroupUpsertActorTarget, TransitionGroupRemoveActorTarget,
-                 TransitionGroupUpsertLayoutTarget, TransitionGroupRemoveLayoutTarget>;
+    std::variant<TransitionGroupStageNodeMutation, TransitionGroupLayoutMutation>;
+
+[[nodiscard]] inline TransitionGroupStageNodeMutation
+stage_node_mutation(DesiredStageFeature replacement)
+{
+    auto key = stage_feature_key(replacement);
+    return {std::move(key), std::move(replacement)};
+}
+[[nodiscard]] inline TransitionGroupLayoutMutation layout_mutation(DesiredMountedLayout replacement)
+{
+    LayoutOperationTarget key{replacement.key, replacement.owner};
+    return {std::move(key), std::move(replacement)};
+}
 
 } // namespace noveltea::core

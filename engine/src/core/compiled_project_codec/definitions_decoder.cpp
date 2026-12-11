@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -24,16 +25,6 @@ decode_presentation_clock(Decoder& decoder, const nlohmann::json& value, std::st
         value, pointer,
         {{"gameplay", LayoutClockDomain::Gameplay},
          {"unscaled-presentation", LayoutClockDomain::UnscaledPresentation}});
-}
-
-std::optional<PresentationPlane> decode_world_plane(Decoder& decoder, const nlohmann::json& value,
-                                                    std::string_view pointer)
-{
-    return decoder.enumeration<PresentationPlane>(
-        value, pointer,
-        {{"world-background", PresentationPlane::WorldBackground},
-         {"world-content", PresentationPlane::WorldContent},
-         {"world-overlay", PresentationPlane::WorldOverlay}});
 }
 
 std::optional<HotspotHighlight>
@@ -416,6 +407,9 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
                                             *time, *interpolation, *active, std::move(*key_bounds)};
                                     })
                               : std::nullopt;
+                      if (keyframes && keyframes->empty())
+                          decoder.error(k_code_variant, "Hotspot motion track must have keyframes.",
+                                        pointer_child(track_pointer, "keyframes"));
                       if (!motion || !keyframes || keyframes->empty())
                           return std::nullopt;
                       for (std::size_t index = 1; index < keyframes->size(); ++index)
@@ -435,11 +429,27 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
         return std::nullopt;
     return RectHotspotShape{std::move(*bounds), std::move(*tracks)};
 }
+} // namespace
+
+std::optional<CursorTarget> decode_region_cursor(Decoder& decoder, const nlohmann::json& value,
+                                                 std::string_view pointer)
+{
+    return decode_hotspot_cursor_target(decoder, value, pointer);
+}
+
+std::optional<RoomHotspotTarget>
+decode_room_region_target(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_room_hotspot_target(decoder, value, pointer);
+}
+
 std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& decoder,
                                                                      const nlohmann::json& value,
                                                                      std::string_view pointer)
 {
-    if (!decoder.object(value, pointer, {"color", "durationMs", "kind", "skippable"}))
+    if (!decoder.object(value, pointer,
+                        {"color", "durationMs", "kind", "skippable", "resetContinuous", "material",
+                         "stage", "track", "easing"}))
         return std::nullopt;
     const auto* kind_value = decoder.member(value, "kind", pointer);
     const auto* duration_value = decoder.member(value, "durationMs", pointer);
@@ -450,7 +460,10 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
             ? decoder.enumeration<TransitionKind>(*kind_value, pointer_child(pointer, "kind"),
                                                   {{"fade", TransitionKind::Fade},
                                                    {"cut", TransitionKind::Cut},
-                                                   {"dissolve", TransitionKind::Dissolve}})
+                                                   {"dissolve", TransitionKind::Dissolve},
+                                                   {"material", TransitionKind::Material},
+                                                   {"camera-blend", TransitionKind::CameraBlend},
+                                                   {"camera-track", TransitionKind::CameraTrack}})
             : std::nullopt;
     auto duration = duration_value ? decoder.unsigned_integer<std::uint64_t>(
                                          *duration_value, pointer_child(pointer, "durationMs"))
@@ -472,9 +485,71 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
                       std::string(pointer));
         return std::nullopt;
     }
-    return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable};
+    bool reset = false;
+    if (const auto it = value.find("resetContinuous"); it != value.end()) {
+        const auto parsed = decoder.boolean(*it, pointer_child(pointer, "resetContinuous"));
+        if (!parsed)
+            return std::nullopt;
+        reset = *parsed;
+    }
+    std::optional<MaterialId> material;
+    if (const auto it = value.find("material"); it != value.end() && !it->is_null()) {
+        material = decode_reference<MaterialId>(decoder, *it, pointer_child(pointer, "material"),
+                                                "material");
+        if (!material)
+            return std::nullopt;
+    }
+    if ((*kind == TransitionKind::Material) != material.has_value()) {
+        decoder.error(k_code_variant, "Only Material transitions require a Material reference.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
+    std::optional<StageId> stage;
+    if (const auto it = value.find("stage"); it != value.end() && !it->is_null()) {
+        stage = decode_reference<StageId>(decoder, *it, pointer_child(pointer, "stage"), "stage");
+        if (!stage)
+            return std::nullopt;
+    }
+    std::optional<MotionTrackId> track;
+    if (const auto it = value.find("track"); it != value.end() && !it->is_null()) {
+        track = decode_reference<MotionTrackId>(decoder, *it, pointer_child(pointer, "track"),
+                                                "motion-track");
+        if (!track)
+            return std::nullopt;
+    }
+    if ((stage && !is_room_camera_transition(*kind)) ||
+        ((*kind == TransitionKind::CameraTrack) != track.has_value()) ||
+        (is_room_camera_transition(*kind) && reset)) {
+        decoder.error(k_code_variant, "Invalid retained Camera transition fields.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
+    auto easing = std::optional{TransitionEasing::Linear};
+    if (const auto it = value.find("easing"); it != value.end())
+        easing =
+            decoder.enumeration<TransitionEasing>(*it, pointer_child(pointer, "easing"),
+                                                  {{"linear", TransitionEasing::Linear},
+                                                   {"ease-in", TransitionEasing::EaseIn},
+                                                   {"ease-out", TransitionEasing::EaseOut},
+                                                   {"ease-in-out", TransitionEasing::EaseInOut}});
+    if (!easing)
+        return std::nullopt;
+    return RoomNavigationTransition{*kind,  *duration,           std::move(color), *skippable,
+                                    reset,  std::move(material), std::move(stage), std::move(track),
+                                    *easing};
 }
-} // namespace
+
+std::optional<RectHotspotShape>
+decode_region_envelope(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_rect_hotspot_shape(decoder, value, pointer, true);
+}
+
+std::optional<HotspotHighlight>
+decode_region_highlight(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_hotspot_highlight(decoder, value, pointer);
+}
 
 std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nlohmann::json& value,
                                                     std::string_view pointer)
@@ -1611,51 +1686,82 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
         std::move(*idles),       std::move(*inventories), std::move(*initial_world)};
 }
 
+static std::optional<ReachabilityRule>
+decode_reachability_rule(Decoder& decoder, const nlohmann::json& value, const std::string& pointer)
+{
+    if (!decoder.object(value, pointer, {"match", "mode", "verbs", "approachExit"}))
+        return std::nullopt;
+    const auto* match_value = decoder.member(value, "match", pointer);
+    const auto* mode_value = decoder.member(value, "mode", pointer);
+    const auto match_path = pointer_child(pointer, "match");
+    if (!match_value || !mode_value ||
+        !decoder.object(*match_value, match_path, {"subject", "slotGroup", "room"}))
+        return std::nullopt;
+    std::optional<ReachabilityMatch> match;
+    if (match_value->size() == 1) {
+        if (const auto* subject = json_access::member(*match_value, "subject")) {
+            if (auto decoded = decode_interaction_subject(decoder, *subject,
+                                                          pointer_child(match_path, "subject")))
+                match = std::move(*decoded);
+        } else if (const auto* group = json_access::member(*match_value, "slotGroup")) {
+            if (auto decoded = decoder.string(*group, pointer_child(match_path, "slotGroup"));
+                decoded && !decoded->empty())
+                match = SlotGroupReachabilityMatch{std::move(*decoded)};
+        } else if (const auto* room = json_access::member(*match_value, "room")) {
+            if (auto decoded = decode_reference<RoomId>(decoder, *room,
+                                                        pointer_child(match_path, "room"), "room"))
+                match = std::move(*decoded);
+        }
+    }
+    if (!match) {
+        decoder.error(k_code_variant, "Reachability requires exactly one valid match.", match_path);
+        return std::nullopt;
+    }
+    auto mode = decoder.string(*mode_value, pointer_child(pointer, "mode"));
+    const auto* verbs = json_access::member(value, "verbs");
+    const auto* exit = json_access::member(value, "approachExit");
+    if (mode && *mode == "full" && !verbs && !exit)
+        return ReachabilityRule{std::move(*match), FullReachability{}};
+    if (mode && *mode == "visual-only" && !verbs && !exit)
+        return ReachabilityRule{std::move(*match), VisualOnlyReachability{}};
+    if (mode && *mode == "distant") {
+        if (verbs && !exit) {
+            auto decoded = decoder.array<VerbId>(
+                *verbs, pointer_child(pointer, "verbs"),
+                [&](const nlohmann::json& verb, const std::string& path) {
+                    return decode_reference<VerbId>(decoder, verb, path, "verb");
+                });
+            if (decoded && !decoded->empty()) {
+                decoder.duplicate_ids(*decoded, pointer_child(pointer, "verbs"),
+                                      [](const VerbId& verb) -> const VerbId& { return verb; });
+                return ReachabilityRule{std::move(*match),
+                                        DistantVerbReachability{std::move(*decoded)}};
+            }
+        } else if (exit && !verbs) {
+            if (auto decoded =
+                    decoder.id<RoomExitId>(*exit, pointer_child(pointer, "approachExit")))
+                return ReachabilityRule{std::move(*match), ApproachExitReachability{*decoded}};
+        }
+    }
+    decoder.error(k_code_variant, "Invalid Reachability mode or distant policy.", pointer);
+    return std::nullopt;
+}
+
 std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json& value,
                                           std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
-                        {"anchors",
-                         "background",
-                         "cast",
-                         "description",
-                         "displayName",
-                         "environments",
-                         "exits",
-                         "fallbackInteractablePlacementId",
-                         "features",
-                         "hotspots",
-                         "id",
-                         "interactables",
-                         "lifecycle",
-                         "overlays",
-                         "placements",
-                         "presentationSpace",
-                         "props",
-                         "properties",
-                         "propertyAssignments",
-                         "scriptHooks",
+                        {"description", "displayName", "exits", "features", "id", "lifecycle",
+                         "properties", "propertyAssignments", "reachability", "scriptHooks",
                          "traits"}))
         return std::nullopt;
     auto identity = decode_identity<RoomId>(decoder, value, pointer);
     const auto* display_value = decoder.member(value, "displayName", pointer);
     const auto* properties_value = decoder.member(value, "properties", pointer);
     const auto* description_value = decoder.member(value, "description", pointer);
-    const auto* background_value = decoder.member(value, "background", pointer);
-    const auto* presentation_space_value = decoder.member(value, "presentationSpace", pointer);
-    const auto* anchors_value = decoder.member(value, "anchors", pointer);
     const auto* lifecycle_value = decoder.member(value, "lifecycle", pointer);
-    const auto* overlays_value = decoder.member(value, "overlays", pointer);
-    const auto* placements_value = decoder.member(value, "placements", pointer);
     const auto* exits_value = decoder.member(value, "exits", pointer);
     const auto* features_value = decoder.member(value, "features", pointer);
-    const auto* hotspots_value = decoder.member(value, "hotspots", pointer);
-    const auto* cast_value = decoder.member(value, "cast", pointer);
-    const auto* interactables_value = decoder.member(value, "interactables", pointer);
-    const auto* fallback_interactable_placement_value =
-        decoder.member(value, "fallbackInteractablePlacementId", pointer);
-    const auto* props_value = decoder.member(value, "props", pointer);
-    const auto* environments_value = json_access::member(value, "environments");
     const auto* script_hooks_value = decoder.member(value, "scriptHooks", pointer);
     auto display = display_value
                        ? decode_text(decoder, *display_value, pointer_child(pointer, "displayName"))
@@ -1667,191 +1773,6 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
     auto description = description_value ? decode_text(decoder, *description_value,
                                                        pointer_child(pointer, "description"))
                                          : std::nullopt;
-    auto background = background_value ? decode_background(decoder, *background_value,
-                                                           pointer_child(pointer, "background"))
-                                       : std::nullopt;
-    std::optional<RoomPlacementId> fallback_interactable_placement;
-    bool fallback_interactable_placement_ok = fallback_interactable_placement_value != nullptr;
-    if (fallback_interactable_placement_value &&
-        !fallback_interactable_placement_value->is_null()) {
-        fallback_interactable_placement =
-            decoder.id<RoomPlacementId>(*fallback_interactable_placement_value,
-                                        pointer_child(pointer, "fallbackInteractablePlacementId"));
-        fallback_interactable_placement_ok = fallback_interactable_placement.has_value();
-    }
-    const auto decode_camera_view =
-        [&decoder](const nlohmann::json& camera,
-                   const std::string& camera_pointer) -> std::optional<CameraView> {
-        if (!decoder.object(camera, camera_pointer, {"center", "rotationDegrees", "zoom"}))
-            return std::nullopt;
-        const auto* center_value = decoder.member(camera, "center", camera_pointer);
-        const auto* zoom_value = decoder.member(camera, "zoom", camera_pointer);
-        const auto* rotation_value = decoder.member(camera, "rotationDegrees", camera_pointer);
-        auto center = center_value ? decode_vector2(decoder, *center_value,
-                                                    pointer_child(camera_pointer, "center"))
-                                   : std::nullopt;
-        auto zoom = zoom_value
-                        ? decoder.finite_number(*zoom_value, pointer_child(camera_pointer, "zoom"))
-                        : std::nullopt;
-        auto rotation =
-            rotation_value ? decoder.finite_number(*rotation_value,
-                                                   pointer_child(camera_pointer, "rotationDegrees"))
-                           : std::nullopt;
-        if (zoom && *zoom <= 0.0) {
-            decoder.error(k_code_number, "Camera zoom must be positive.",
-                          pointer_child(camera_pointer, "zoom"));
-            zoom.reset();
-        }
-        if (!center || !zoom || !rotation)
-            return std::nullopt;
-        return CameraView{std::move(*center), *zoom, *rotation};
-    };
-    std::optional<WorldPresentationSpace> presentation_space;
-    if (presentation_space_value &&
-        decoder.object(*presentation_space_value, pointer_child(pointer, "presentationSpace"),
-                       {"bounds", "defaultView", "edgePolicy", "size", "views"})) {
-        const auto presentation_pointer = pointer_child(pointer, "presentationSpace");
-        const auto* size_value =
-            decoder.member(*presentation_space_value, "size", presentation_pointer);
-        const auto* bounds_value =
-            decoder.member(*presentation_space_value, "bounds", presentation_pointer);
-        const auto* edge_policy_value =
-            decoder.member(*presentation_space_value, "edgePolicy", presentation_pointer);
-        const auto* default_view_value =
-            decoder.member(*presentation_space_value, "defaultView", presentation_pointer);
-        const auto* views_value =
-            decoder.member(*presentation_space_value, "views", presentation_pointer);
-        std::optional<Vector2> size;
-        if (size_value && decoder.object(*size_value, pointer_child(presentation_pointer, "size"),
-                                         {"height", "width"})) {
-            const auto size_pointer = pointer_child(presentation_pointer, "size");
-            const auto* width_value = decoder.member(*size_value, "width", size_pointer);
-            const auto* height_value = decoder.member(*size_value, "height", size_pointer);
-            auto width = width_value ? decoder.finite_number(*width_value,
-                                                             pointer_child(size_pointer, "width"))
-                                     : std::nullopt;
-            auto height =
-                height_value
-                    ? decoder.finite_number(*height_value, pointer_child(size_pointer, "height"))
-                    : std::nullopt;
-            if (width && *width <= 0.0) {
-                decoder.error(k_code_number, "Presentation Space width must be positive.",
-                              pointer_child(size_pointer, "width"));
-                width.reset();
-            }
-            if (height && *height <= 0.0) {
-                decoder.error(k_code_number, "Presentation Space height must be positive.",
-                              pointer_child(size_pointer, "height"));
-                height.reset();
-            }
-            if (width && height)
-                size = Vector2{*width, *height};
-        }
-        std::optional<WorldPresentationRect> bounds;
-        bool bounds_ok = bounds_value != nullptr;
-        if (bounds_value && !bounds_value->is_null() &&
-            decoder.object(*bounds_value, pointer_child(presentation_pointer, "bounds"),
-                           {"height", "width", "x", "y"})) {
-            const auto bounds_pointer = pointer_child(presentation_pointer, "bounds");
-            const auto* x_value = decoder.member(*bounds_value, "x", bounds_pointer);
-            const auto* y_value = decoder.member(*bounds_value, "y", bounds_pointer);
-            const auto* width_value = decoder.member(*bounds_value, "width", bounds_pointer);
-            const auto* height_value = decoder.member(*bounds_value, "height", bounds_pointer);
-            auto x = x_value ? decoder.finite_number(*x_value, pointer_child(bounds_pointer, "x"))
-                             : std::nullopt;
-            auto y = y_value ? decoder.finite_number(*y_value, pointer_child(bounds_pointer, "y"))
-                             : std::nullopt;
-            auto width = width_value ? decoder.finite_number(*width_value,
-                                                             pointer_child(bounds_pointer, "width"))
-                                     : std::nullopt;
-            auto height =
-                height_value
-                    ? decoder.finite_number(*height_value, pointer_child(bounds_pointer, "height"))
-                    : std::nullopt;
-            if (width && *width <= 0.0) {
-                decoder.error(k_code_number, "Presentation bounds width must be positive.",
-                              pointer_child(bounds_pointer, "width"));
-                width.reset();
-            }
-            if (height && *height <= 0.0) {
-                decoder.error(k_code_number, "Presentation bounds height must be positive.",
-                              pointer_child(bounds_pointer, "height"));
-                height.reset();
-            }
-            if (x && y && width && height)
-                bounds = WorldPresentationRect{*x, *y, *width, *height};
-            else
-                bounds_ok = false;
-        }
-        auto edge_policy =
-            edge_policy_value
-                ? decoder.enumeration<WorldPresentationEdgePolicy>(
-                      *edge_policy_value, pointer_child(presentation_pointer, "edgePolicy"),
-                      {{"contain", WorldPresentationEdgePolicy::Contain},
-                       {"overscan", WorldPresentationEdgePolicy::Overscan}})
-                : std::nullopt;
-        auto default_view =
-            default_view_value
-                ? decode_camera_view(*default_view_value,
-                                     pointer_child(presentation_pointer, "defaultView"))
-                : std::nullopt;
-        auto views =
-            views_value
-                ? decoder.array<NamedCameraView>(
-                      *views_value, pointer_child(presentation_pointer, "views"),
-                      [&](const nlohmann::json& item,
-                          const std::string& item_pointer) -> std::optional<NamedCameraView> {
-                          if (!decoder.object(item, item_pointer, {"id", "view"}))
-                              return std::nullopt;
-                          const auto* id_value = decoder.member(item, "id", item_pointer);
-                          const auto* view_value = decoder.member(item, "view", item_pointer);
-                          auto id = id_value ? decoder.id<CameraViewId>(
-                                                   *id_value, pointer_child(item_pointer, "id"))
-                                             : std::nullopt;
-                          auto view = view_value
-                                          ? decode_camera_view(*view_value,
-                                                               pointer_child(item_pointer, "view"))
-                                          : std::nullopt;
-                          if (!id || !view)
-                              return std::nullopt;
-                          return NamedCameraView{std::move(*id), std::move(*view)};
-                      })
-                : std::nullopt;
-        if (views)
-            decoder.duplicate_ids(
-                *views, pointer_child(presentation_pointer, "views"),
-                [](const NamedCameraView& view) -> const CameraViewId& { return view.id; });
-        if (size && bounds_ok && edge_policy && default_view && views)
-            presentation_space =
-                WorldPresentationSpace{std::move(*size), std::move(bounds), *edge_policy,
-                                       std::move(*default_view), std::move(*views)};
-    }
-    auto anchors =
-        anchors_value
-            ? decoder.array<RoomAnchor>(
-                  *anchors_value, pointer_child(pointer, "anchors"),
-                  [&](const nlohmann::json& item,
-                      const std::string& item_pointer) -> std::optional<RoomAnchor> {
-                      if (!decoder.object(item, item_pointer, {"bounds", "id"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(item, "id", item_pointer);
-                      const auto* bounds_value = decoder.member(item, "bounds", item_pointer);
-                      auto id = id_value ? decoder.id<RoomAnchorId>(
-                                               *id_value, pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto bounds = bounds_value
-                                        ? decode_rect(decoder, *bounds_value,
-                                                      pointer_child(item_pointer, "bounds"))
-                                        : std::nullopt;
-                      if (!id || !bounds)
-                          return std::nullopt;
-                      return RoomAnchor{std::move(*id), std::move(*bounds)};
-                  })
-            : std::nullopt;
-    if (anchors)
-        decoder.duplicate_ids(
-            *anchors, pointer_child(pointer, "anchors"),
-            [](const RoomAnchor& anchor) -> const RoomAnchorId& { return anchor.id; });
     std::optional<RoomLifecycle> lifecycle;
     if (lifecycle_value &&
         decoder.object(*lifecycle_value, pointer_child(pointer, "lifecycle"),
@@ -1921,113 +1842,6 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                                       std::move(*on_enter_rejected),
                                       std::move(*on_leave_rejected)};
     }
-    auto overlays =
-        overlays_value
-            ? decoder.array<RoomOverlay>(
-                  *overlays_value, pointer_child(pointer, "overlays"),
-                  [&](const nlohmann::json& overlay,
-                      const std::string& item_pointer) -> std::optional<RoomOverlay> {
-                      if (!decoder.object(overlay, item_pointer,
-                                          {"condition", "id", "layout", "order", "visible"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(overlay, "id", item_pointer);
-                      const auto* condition_value =
-                          decoder.member(overlay, "condition", item_pointer);
-                      const auto* visible_value = decoder.member(overlay, "visible", item_pointer);
-                      const auto* order_value = decoder.member(overlay, "order", item_pointer);
-                      const auto* layout_value = decoder.member(overlay, "layout", item_pointer);
-                      auto id = id_value ? decoder.id<RoomOverlayId>(
-                                               *id_value, pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto condition =
-                          condition_value
-                              ? decode_condition_impl(decoder, *condition_value,
-                                                      pointer_child(item_pointer, "condition"))
-                              : std::nullopt;
-                      auto visible = visible_value
-                                         ? decoder.boolean(*visible_value,
-                                                           pointer_child(item_pointer, "visible"))
-                                         : std::nullopt;
-                      auto order = order_value ? decode_order(decoder, *order_value,
-                                                              pointer_child(item_pointer, "order"))
-                                               : std::nullopt;
-                      auto layout = layout_value
-                                        ? decode_reference<LayoutId>(
-                                              decoder, *layout_value,
-                                              pointer_child(item_pointer, "layout"), "layout")
-                                        : std::nullopt;
-                      if (id && layout && condition && visible && order)
-                          return RoomOverlay{std::move(*id), std::move(*layout),
-                                             std::move(*condition), *visible, *order};
-                      return std::nullopt;
-                  })
-            : std::nullopt;
-    auto placements =
-        placements_value
-            ? decoder.array<RoomPlacement>(
-                  *placements_value, pointer_child(pointer, "placements"),
-                  [&](const nlohmann::json& placement,
-                      const std::string& item_pointer) -> std::optional<RoomPlacement> {
-                      if (!decoder.object(placement, item_pointer,
-                                          {"bounds", "id", "presentation"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(placement, "id", item_pointer);
-                      const auto* bounds_value = decoder.member(placement, "bounds", item_pointer);
-                      const auto* presentation_value =
-                          decoder.member(placement, "presentation", item_pointer);
-                      auto id = id_value ? decoder.id<RoomPlacementId>(
-                                               *id_value, pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto bounds = bounds_value
-                                        ? decode_rect(decoder, *bounds_value,
-                                                      pointer_child(item_pointer, "bounds"))
-                                        : std::nullopt;
-                      std::optional<RoomPlacementPresentation> presentation;
-                      if (presentation_value &&
-                          decoder.object(*presentation_value,
-                                         pointer_child(item_pointer, "presentation"),
-                                         {"label", "layout", "layoutOrder"})) {
-                          const auto presentation_pointer =
-                              pointer_child(item_pointer, "presentation");
-                          const auto* label_value =
-                              decoder.member(*presentation_value, "label", presentation_pointer);
-                          const auto* layout_value =
-                              decoder.member(*presentation_value, "layout", presentation_pointer);
-                          const auto* layout_order_value = decoder.member(
-                              *presentation_value, "layoutOrder", presentation_pointer);
-                          std::optional<TextContent> label;
-                          bool label_ok = label_value != nullptr;
-                          if (label_value && !label_value->is_null()) {
-                              label = decode_text(decoder, *label_value,
-                                                  pointer_child(presentation_pointer, "label"));
-                              label_ok = label.has_value();
-                          }
-                          std::optional<LayoutId> layout;
-                          bool layout_ok = layout_value != nullptr;
-                          if (layout_value && !layout_value->is_null()) {
-                              layout = decode_reference<LayoutId>(
-                                  decoder, *layout_value,
-                                  pointer_child(presentation_pointer, "layout"), "layout");
-                              layout_ok = layout.has_value();
-                          }
-                          std::optional<std::int32_t> layout_order;
-                          bool layout_order_ok = layout_order_value != nullptr;
-                          if (layout_order_value && !layout_order_value->is_null()) {
-                              layout_order =
-                                  decode_order(decoder, *layout_order_value,
-                                               pointer_child(presentation_pointer, "layoutOrder"));
-                              layout_order_ok = layout_order.has_value();
-                          }
-                          if (label_ok && layout_ok && layout_order_ok)
-                              presentation = RoomPlacementPresentation{
-                                  std::move(label), std::move(layout), layout_order};
-                      }
-                      if (id && bounds && presentation)
-                          return RoomPlacement{std::move(*id), std::move(*bounds),
-                                               std::move(*presentation)};
-                      return std::nullopt;
-                  })
-            : std::nullopt;
     auto exits =
         exits_value
             ? decoder.array<RoomExit>(
@@ -2108,391 +1922,6 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                       return decode_feature(decoder, feature, item_pointer);
                   })
             : std::nullopt;
-    auto hotspots =
-        hotspots_value
-            ? decoder.array<RoomHotspot>(
-                  *hotspots_value, pointer_child(pointer, "hotspots"),
-                  [&](const nlohmann::json& hotspot,
-                      const std::string& item_pointer) -> std::optional<RoomHotspot> {
-                      if (!decoder.object(hotspot, item_pointer,
-                                          {"condition", "cursor", "highlight", "id", "inputOrder",
-                                           "label", "shape", "target"}))
-                          return std::nullopt;
-                      auto common = decode_hotspot_common(decoder, hotspot, item_pointer);
-                      const auto* shape_value = decoder.member(hotspot, "shape", item_pointer);
-                      const auto* target_value = decoder.member(hotspot, "target", item_pointer);
-                      auto shape =
-                          shape_value
-                              ? decode_rect_hotspot_shape(decoder, *shape_value,
-                                                          pointer_child(item_pointer, "shape"))
-                              : std::nullopt;
-                      auto target =
-                          target_value
-                              ? decode_room_hotspot_target(decoder, *target_value,
-                                                           pointer_child(item_pointer, "target"))
-                              : std::nullopt;
-                      if (!common || !shape || !target)
-                          return std::nullopt;
-                      return RoomHotspot{std::move(common->id),        std::move(common->label),
-                                         std::move(common->condition), common->input_order,
-                                         std::move(common->highlight), std::move(*shape),
-                                         std::move(*target),           std::move(common->cursor)};
-                  })
-            : std::nullopt;
-    auto cast =
-        cast_value
-            ? decoder.array<RoomCastEntry>(
-                  *cast_value, pointer_child(pointer, "cast"),
-                  [&](const nlohmann::json& item,
-                      const std::string& item_pointer) -> std::optional<RoomCastEntry> {
-                      if (!decoder.object(item, item_pointer,
-                                          {"appearanceId", "character", "condition", "expressionId",
-                                           "id", "idleId", "order", "placementId", "poseId",
-                                           "profileId", "visible"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(item, "id", item_pointer);
-                      const auto* character_value = decoder.member(item, "character", item_pointer);
-                      const auto* condition_value = decoder.member(item, "condition", item_pointer);
-                      const auto* placement_value =
-                          decoder.member(item, "placementId", item_pointer);
-                      const auto* profile_value = decoder.member(item, "profileId", item_pointer);
-                      const auto* pose_value = decoder.member(item, "poseId", item_pointer);
-                      const auto* expression_value =
-                          decoder.member(item, "expressionId", item_pointer);
-                      const auto* appearance_value =
-                          decoder.member(item, "appearanceId", item_pointer);
-                      const auto* idle_value = json_access::member(item, "idleId");
-                      const auto* visible_value = decoder.member(item, "visible", item_pointer);
-                      const auto* order_value = decoder.member(item, "order", item_pointer);
-                      auto id = id_value ? decoder.id<RoomCastEntryId>(
-                                               *id_value, pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto character =
-                          character_value
-                              ? decode_reference<CharacterId>(
-                                    decoder, *character_value,
-                                    pointer_child(item_pointer, "character"), "character")
-                              : std::nullopt;
-                      auto condition =
-                          condition_value
-                              ? decode_condition_impl(decoder, *condition_value,
-                                                      pointer_child(item_pointer, "condition"))
-                              : std::nullopt;
-                      auto placement =
-                          placement_value
-                              ? decoder.id<RoomPlacementId>(
-                                    *placement_value, pointer_child(item_pointer, "placementId"))
-                              : std::nullopt;
-                      auto visible = visible_value
-                                         ? decoder.boolean(*visible_value,
-                                                           pointer_child(item_pointer, "visible"))
-                                         : std::nullopt;
-                      auto order = order_value ? decode_order(decoder, *order_value,
-                                                              pointer_child(item_pointer, "order"))
-                                               : std::nullopt;
-                      std::optional<CharacterPresentationProfileId> profile;
-                      bool profile_ok = profile_value != nullptr;
-                      if (profile_value && !profile_value->is_null()) {
-                          profile = decoder.id<CharacterPresentationProfileId>(
-                              *profile_value, pointer_child(item_pointer, "profileId"));
-                          profile_ok = profile.has_value();
-                      }
-                      std::optional<CharacterPoseId> pose;
-                      bool pose_ok = pose_value != nullptr;
-                      if (pose_value && !pose_value->is_null()) {
-                          pose = decoder.id<CharacterPoseId>(*pose_value,
-                                                             pointer_child(item_pointer, "poseId"));
-                          pose_ok = pose.has_value();
-                      }
-                      std::optional<CharacterExpressionId> expression;
-                      bool expression_ok = expression_value != nullptr;
-                      if (expression_value && !expression_value->is_null()) {
-                          expression = decoder.id<CharacterExpressionId>(
-                              *expression_value, pointer_child(item_pointer, "expressionId"));
-                          expression_ok = expression.has_value();
-                      }
-                      std::optional<CharacterAppearanceId> appearance;
-                      bool appearance_ok = appearance_value != nullptr;
-                      if (appearance_value && !appearance_value->is_null()) {
-                          appearance = decoder.id<CharacterAppearanceId>(
-                              *appearance_value, pointer_child(item_pointer, "appearanceId"));
-                          appearance_ok = appearance.has_value();
-                      }
-                      std::optional<CharacterIdleId> idle;
-                      bool idle_ok = true;
-                      if (idle_value && !idle_value->is_null()) {
-                          idle = decoder.id<CharacterIdleId>(*idle_value,
-                                                             pointer_child(item_pointer, "idleId"));
-                          idle_ok = idle.has_value();
-                      }
-                      if (id && character && condition && placement && visible && order &&
-                          profile_ok && pose_ok && expression_ok && appearance_ok && idle_ok)
-                          return RoomCastEntry{std::move(*id),
-                                               std::move(*character),
-                                               std::move(*condition),
-                                               std::move(*placement),
-                                               std::move(profile),
-                                               std::move(pose),
-                                               std::move(expression),
-                                               std::move(appearance),
-                                               std::move(idle),
-                                               *visible,
-                                               *order};
-                      return std::nullopt;
-                  })
-            : std::nullopt;
-    auto interactables =
-        interactables_value
-            ? decoder.array<RoomInteractableEntry>(
-                  *interactables_value, pointer_child(pointer, "interactables"),
-                  [&](const nlohmann::json& item,
-                      const std::string& item_pointer) -> std::optional<RoomInteractableEntry> {
-                      if (!decoder.object(item, item_pointer,
-                                          {"condition", "id", "interactable", "order",
-                                           "placementId", "visible"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(item, "id", item_pointer);
-                      const auto* interactable_value =
-                          decoder.member(item, "interactable", item_pointer);
-                      const auto* condition_value = decoder.member(item, "condition", item_pointer);
-                      const auto* placement_value =
-                          decoder.member(item, "placementId", item_pointer);
-                      const auto* visible_value = decoder.member(item, "visible", item_pointer);
-                      const auto* order_value = decoder.member(item, "order", item_pointer);
-                      auto id = id_value ? decoder.id<RoomInteractableEntryId>(
-                                               *id_value, pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto interactable =
-                          interactable_value
-                              ? decode_reference<InteractableInstanceId>(
-                                    decoder, *interactable_value,
-                                    pointer_child(item_pointer, "interactable"), "interactable")
-                              : std::nullopt;
-                      auto condition =
-                          condition_value
-                              ? decode_condition_impl(decoder, *condition_value,
-                                                      pointer_child(item_pointer, "condition"))
-                              : std::nullopt;
-                      auto placement =
-                          placement_value
-                              ? decoder.id<RoomPlacementId>(
-                                    *placement_value, pointer_child(item_pointer, "placementId"))
-                              : std::nullopt;
-                      auto visible = visible_value
-                                         ? decoder.boolean(*visible_value,
-                                                           pointer_child(item_pointer, "visible"))
-                                         : std::nullopt;
-                      auto order = order_value ? decode_order(decoder, *order_value,
-                                                              pointer_child(item_pointer, "order"))
-                                               : std::nullopt;
-                      if (id && interactable && condition && placement && visible && order)
-                          return RoomInteractableEntry{std::move(*id),
-                                                       std::move(*interactable),
-                                                       std::move(*condition),
-                                                       std::move(*placement),
-                                                       *visible,
-                                                       *order};
-                      return std::nullopt;
-                  })
-            : std::nullopt;
-    auto environments =
-        environments_value
-            ? decoder.array<RoomEnvironment>(
-                  *environments_value, pointer_child(pointer, "environments"),
-                  [&](const nlohmann::json& item,
-                      const std::string& item_pointer) -> std::optional<RoomEnvironment> {
-                      if (!decoder.object(item, item_pointer,
-                                          {"bounds", "clock", "condition", "id", "material",
-                                           "materialParameters", "materialTextures", "opacity",
-                                           "order", "plane", "scrollPerSecond", "visible",
-                                           "visual"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(item, "id", item_pointer);
-                      const auto* condition_value = decoder.member(item, "condition", item_pointer);
-                      const auto* visual_value = decoder.member(item, "visual", item_pointer);
-                      const auto* material_value = decoder.member(item, "material", item_pointer);
-                      const auto* bounds_value = decoder.member(item, "bounds", item_pointer);
-                      const auto* plane_value = decoder.member(item, "plane", item_pointer);
-                      const auto* order_value = decoder.member(item, "order", item_pointer);
-                      const auto* clock_value = decoder.member(item, "clock", item_pointer);
-                      const auto* scroll_value =
-                          decoder.member(item, "scrollPerSecond", item_pointer);
-                      const auto* opacity_value = decoder.member(item, "opacity", item_pointer);
-                      const auto* visible_value = decoder.member(item, "visible", item_pointer);
-                      auto id = id_value ? decoder.id<RoomEnvironmentId>(
-                                               *id_value, pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto condition =
-                          condition_value
-                              ? decode_condition_impl(decoder, *condition_value,
-                                                      pointer_child(item_pointer, "condition"))
-                              : std::nullopt;
-                      std::optional<Visual> visual;
-                      bool visual_ok = visual_value != nullptr;
-                      if (visual_value && !visual_value->is_null()) {
-                          visual = decode_visual(decoder, *visual_value,
-                                                 pointer_child(item_pointer, "visual"));
-                          visual_ok = visual.has_value();
-                      }
-                      std::optional<MaterialApplication> material_application;
-                      if (material_value) {
-                          nlohmann::json application{
-                              {"material", *material_value},
-                              {"parameters", json_access::member(item, "materialParameters")
-                                                 ? *json_access::member(item, "materialParameters")
-                                                 : nlohmann::json::array()},
-                              {"textures", json_access::member(item, "materialTextures")
-                                               ? *json_access::member(item, "materialTextures")
-                                               : nlohmann::json::array()},
-                          };
-                          material_application =
-                              decode_material_application(decoder, application, item_pointer);
-                      }
-                      auto bounds = bounds_value
-                                        ? decode_rect(decoder, *bounds_value,
-                                                      pointer_child(item_pointer, "bounds"))
-                                        : std::nullopt;
-                      auto plane = plane_value
-                                       ? decode_world_plane(decoder, *plane_value,
-                                                            pointer_child(item_pointer, "plane"))
-                                       : std::nullopt;
-                      auto order = order_value ? decode_order(decoder, *order_value,
-                                                              pointer_child(item_pointer, "order"))
-                                               : std::nullopt;
-                      auto clock =
-                          clock_value
-                              ? decode_presentation_clock(decoder, *clock_value,
-                                                          pointer_child(item_pointer, "clock"))
-                              : std::nullopt;
-                      auto scroll =
-                          scroll_value
-                              ? decode_vector2(decoder, *scroll_value,
-                                               pointer_child(item_pointer, "scrollPerSecond"))
-                              : std::nullopt;
-                      auto opacity =
-                          opacity_value
-                              ? decoder.finite_number(*opacity_value,
-                                                      pointer_child(item_pointer, "opacity"))
-                              : std::nullopt;
-                      if (opacity && (*opacity < 0.0 || *opacity > 1.0)) {
-                          decoder.error(k_code_number, "Environment opacity must be in [0, 1].",
-                                        pointer_child(item_pointer, "opacity"));
-                          opacity.reset();
-                      }
-                      auto visible = visible_value
-                                         ? decoder.boolean(*visible_value,
-                                                           pointer_child(item_pointer, "visible"))
-                                         : std::nullopt;
-                      if (id && condition && visual_ok && material_application && bounds && plane &&
-                          order && clock && scroll && opacity && visible)
-                          return RoomEnvironment{std::move(*id),
-                                                 std::move(*condition),
-                                                 std::move(visual),
-                                                 std::move(material_application->material),
-                                                 std::move(material_application->parameters),
-                                                 std::move(material_application->textures),
-                                                 std::move(*bounds),
-                                                 *plane,
-                                                 *order,
-                                                 *clock,
-                                                 std::move(*scroll),
-                                                 *opacity,
-                                                 *visible};
-                      return std::nullopt;
-                  })
-            : std::optional<std::vector<RoomEnvironment>>{std::in_place};
-    auto props =
-        props_value
-            ? decoder.array<RoomProp>(
-                  *props_value, pointer_child(pointer, "props"),
-                  [&](const nlohmann::json& item,
-                      const std::string& item_pointer) -> std::optional<RoomProp> {
-                      if (!decoder.object(item, item_pointer,
-                                          {"asset", "condition", "id", "material",
-                                           "materialParameters", "materialTextures", "order",
-                                           "placementId", "visible"}))
-                          return std::nullopt;
-                      const auto* id_value = decoder.member(item, "id", item_pointer);
-                      const auto* condition_value = decoder.member(item, "condition", item_pointer);
-                      const auto* placement_value =
-                          decoder.member(item, "placementId", item_pointer);
-                      const auto* asset_value = decoder.member(item, "asset", item_pointer);
-                      const auto* material_value = decoder.member(item, "material", item_pointer);
-                      const auto* visible_value = decoder.member(item, "visible", item_pointer);
-                      const auto* order_value = decoder.member(item, "order", item_pointer);
-                      auto id = id_value ? decoder.id<RoomPropId>(*id_value,
-                                                                  pointer_child(item_pointer, "id"))
-                                         : std::nullopt;
-                      auto condition =
-                          condition_value
-                              ? decode_condition_impl(decoder, *condition_value,
-                                                      pointer_child(item_pointer, "condition"))
-                              : std::nullopt;
-                      auto placement =
-                          placement_value
-                              ? decoder.id<RoomPlacementId>(
-                                    *placement_value, pointer_child(item_pointer, "placementId"))
-                              : std::nullopt;
-                      auto visible = visible_value
-                                         ? decoder.boolean(*visible_value,
-                                                           pointer_child(item_pointer, "visible"))
-                                         : std::nullopt;
-                      auto order = order_value ? decode_order(decoder, *order_value,
-                                                              pointer_child(item_pointer, "order"))
-                                               : std::nullopt;
-                      std::optional<AssetId> asset;
-                      bool asset_ok = asset_value != nullptr;
-                      if (asset_value && !asset_value->is_null()) {
-                          asset = decode_reference<AssetId>(
-                              decoder, *asset_value, pointer_child(item_pointer, "asset"), "asset");
-                          asset_ok = asset.has_value();
-                      }
-                      std::optional<MaterialId> material;
-                      std::vector<MaterialApplicationParameterOverride> material_parameters;
-                      std::vector<MaterialApplicationTextureOverride> material_textures;
-                      bool material_ok = material_value != nullptr;
-                      if (material_value && !material_value->is_null()) {
-                          nlohmann::json application{
-                              {"material", *material_value},
-                              {"parameters", json_access::member(item, "materialParameters")
-                                                 ? *json_access::member(item, "materialParameters")
-                                                 : nlohmann::json::array()},
-                              {"textures", json_access::member(item, "materialTextures")
-                                               ? *json_access::member(item, "materialTextures")
-                                               : nlohmann::json::array()},
-                          };
-                          auto decoded =
-                              decode_material_application(decoder, application, item_pointer);
-                          material_ok = decoded.has_value();
-                          if (decoded) {
-                              material = std::move(decoded->material);
-                              material_parameters = std::move(decoded->parameters);
-                              material_textures = std::move(decoded->textures);
-                          }
-                      } else if ((json_access::member(item, "materialParameters") &&
-                                  !json_access::member(item, "materialParameters")->empty()) ||
-                                 (json_access::member(item, "materialTextures") &&
-                                  !json_access::member(item, "materialTextures")->empty())) {
-                          decoder.error(
-                              k_code_variant,
-                              "Material Application overrides require a selected Material.",
-                              item_pointer);
-                          material_ok = false;
-                      }
-                      if (id && condition && placement && visible && order && asset_ok &&
-                          material_ok && (asset || material))
-                          return RoomProp{std::move(*id),
-                                          std::move(*condition),
-                                          std::move(*placement),
-                                          std::move(asset),
-                                          std::move(material),
-                                          std::move(material_parameters),
-                                          std::move(material_textures),
-                                          *visible,
-                                          *order};
-                      return std::nullopt;
-                  })
-            : std::nullopt;
     auto script_hooks =
         script_hooks_value
             ? decoder.array<RoomScriptHookMapping>(
@@ -2515,7 +1944,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                                              {"after-enter", RoomScriptHookKind::AfterEnter},
                                              {"before-leave", RoomScriptHookKind::BeforeLeave},
                                              {"after-leave", RoomScriptHookKind::AfterLeave},
-                                             {"compose", RoomScriptHookKind::Compose}})
+                                             {"resolve", RoomScriptHookKind::Resolve}})
                                       : std::nullopt;
                       if (!handler_value ||
                           !decoder.object(*handler_value, pointer_child(mapping_pointer, "handler"),
@@ -2543,14 +1972,6 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                           ScriptHookHandlerReference{std::move(*module), std::move(*export_name)}};
                   })
             : std::nullopt;
-    if (overlays)
-        decoder.duplicate_ids(
-            *overlays, pointer_child(pointer, "overlays"),
-            [](const RoomOverlay& overlay) -> const RoomOverlayId& { return overlay.id; });
-    if (placements)
-        decoder.duplicate_ids(
-            *placements, pointer_child(pointer, "placements"),
-            [](const RoomPlacement& placement) -> const RoomPlacementId& { return placement.id; });
     if (exits)
         decoder.duplicate_ids(*exits, pointer_child(pointer, "exits"),
                               [](const RoomExit& exit) -> const RoomExitId& { return exit.id; });
@@ -2559,43 +1980,23 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                               [](const FeatureDefinition& feature) -> const FeatureId& {
                                   return feature.identity.id;
                               });
-    if (hotspots)
-        decoder.duplicate_ids(
-            *hotspots, pointer_child(pointer, "hotspots"),
-            [](const RoomHotspot& hotspot) -> const HotspotId& { return hotspot.id; });
-    if (cast)
-        decoder.duplicate_ids(
-            *cast, pointer_child(pointer, "cast"),
-            [](const RoomCastEntry& entry) -> const RoomCastEntryId& { return entry.id; });
-    if (interactables)
-        decoder.duplicate_ids(
-            *interactables, pointer_child(pointer, "interactables"),
-            [](const RoomInteractableEntry& entry) -> const RoomInteractableEntryId& {
-                return entry.id;
-            });
-    if (props)
-        decoder.duplicate_ids(*props, pointer_child(pointer, "props"),
-                              [](const RoomProp& prop) -> const RoomPropId& { return prop.id; });
-    if (environments)
-        decoder.duplicate_ids(*environments, pointer_child(pointer, "environments"),
-                              [](const RoomEnvironment& environment) -> const RoomEnvironmentId& {
-                                  return environment.id;
-                              });
-    if (!identity || !display || !properties || !description || !background ||
-        !presentation_space || !anchors || !lifecycle || !overlays || !placements || !exits ||
-        !features || !hotspots || !cast || !interactables || !props || !environments ||
-        !script_hooks || !fallback_interactable_placement_ok)
+    if (!identity || !display || !properties || !description || !lifecycle || !exits || !features ||
+        !script_hooks)
         return std::nullopt;
-    return RoomDefinition{std::move(*identity),      std::move(*display),
-                          std::move(*properties),    std::move(*description),
-                          std::move(*background),    std::move(*presentation_space),
-                          std::move(*anchors),       std::move(*lifecycle),
-                          std::move(*overlays),      std::move(*cast),
-                          std::move(*interactables), std::move(fallback_interactable_placement),
-                          std::move(*props),         std::move(*environments),
-                          std::move(*script_hooks),  std::move(*placements),
-                          std::move(*exits),         std::move(*features),
-                          std::move(*hotspots)};
+    std::vector<ReachabilityRule> reachability;
+    if (const auto* rules = json_access::member(value, "reachability")) {
+        auto decoded = decoder.array<ReachabilityRule>(
+            *rules, pointer_child(pointer, "reachability"),
+            [&](const nlohmann::json& rule, const std::string& path) {
+                return decode_reachability_rule(decoder, rule, path);
+            });
+        if (!decoded)
+            return std::nullopt;
+        reachability = std::move(*decoded);
+    }
+    return RoomDefinition{std::move(*identity),    std::move(*display),   std::move(*properties),
+                          std::move(*description), std::move(*lifecycle), std::move(*script_hooks),
+                          std::move(*exits),       std::move(*features),  std::move(reachability)};
 }
 
 std::optional<MaterialParameterType>
@@ -2882,8 +2283,8 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
     std::optional<InteractablePresentation> presentation;
     if (presentation_value &&
         decoder.object(*presentation_value, pointer_child(pointer, "presentation"),
-                       {"cursor", "hotspots", "material", "materialParameters", "materialTextures",
-                        "visual"})) {
+                       {"cursor", "material", "materialParameters", "materialTextures", "visual",
+                        "inputRegions", "mesh"})) {
         const auto presentation_pointer = pointer_child(pointer, "presentation");
         const auto* material_value =
             decoder.member(*presentation_value, "material", presentation_pointer);
@@ -2900,8 +2301,6 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
         const auto cursor_entry = presentation_value->find("cursor");
         const auto* cursor_value =
             cursor_entry != presentation_value->end() ? &*cursor_entry : nullptr;
-        const auto* hotspots_value =
-            decoder.member(*presentation_value, "hotspots", presentation_pointer);
         std::optional<MaterialId> material;
         std::vector<MaterialApplicationParameterOverride> material_parameters;
         std::vector<MaterialApplicationTextureOverride> material_textures;
@@ -2942,101 +2341,167 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                                                   pointer_child(presentation_pointer, "cursor"));
             cursor_ok = cursor.has_value();
         }
-        std::optional<InteractableHotspots> hotspots;
-        if (hotspots_value && hotspots_value->is_object()) {
-            const auto hotspots_pointer = pointer_child(presentation_pointer, "hotspots");
-            const auto* kind_value = decoder.member(*hotspots_value, "kind", hotspots_pointer);
-            auto kind = kind_value
-                            ? decoder.string(*kind_value, pointer_child(hotspots_pointer, "kind"))
-                            : std::nullopt;
-            auto decode_behavior = [&](const nlohmann::json& behavior,
-                                       const std::string& behavior_pointer)
-                -> std::optional<InteractableHotspotBehavior> {
-                if (!decoder.object(behavior, behavior_pointer,
-                                    {"condition", "cursor", "highlight", "id", "inputOrder",
-                                     "label", "target"}))
-                    return std::nullopt;
-                auto common = decode_hotspot_common(decoder, behavior, behavior_pointer);
-                const auto* target_value = decoder.member(behavior, "target", behavior_pointer);
-                auto target = target_value ? decode_interactable_hotspot_target(
-                                                 decoder, *target_value,
-                                                 pointer_child(behavior_pointer, "target"))
-                                           : std::nullopt;
-                if (!common || !target)
-                    return std::nullopt;
-                return InteractableHotspotBehavior{
-                    std::move(common->id),        std::move(common->label),
-                    std::move(common->condition), common->input_order,
-                    std::move(common->highlight), std::move(*target),
-                    std::move(common->cursor)};
-            };
-            if (kind && *kind == "none" &&
-                decoder.object(*hotspots_value, hotspots_pointer, {"kind"})) {
-                hotspots = NoInteractableHotspots{};
-            } else if (kind && *kind == "visual-alpha" &&
-                       decoder.object(*hotspots_value, hotspots_pointer, {"hotspot", "kind"})) {
-                const auto* hotspot_value =
-                    decoder.member(*hotspots_value, "hotspot", hotspots_pointer);
-                auto hotspot = hotspot_value
-                                   ? decode_behavior(*hotspot_value,
-                                                     pointer_child(hotspots_pointer, "hotspot"))
-                                   : std::nullopt;
-                if (hotspot)
-                    hotspots = VisualAlphaHotspots{std::move(*hotspot)};
-            } else if (kind && *kind == "custom" &&
-                       decoder.object(*hotspots_value, hotspots_pointer, {"hotspots", "kind"})) {
-                const auto* items_value =
-                    decoder.member(*hotspots_value, "hotspots", hotspots_pointer);
-                auto items =
-                    items_value
-                        ? decoder.array<InteractableCustomHotspot>(
-                              *items_value, pointer_child(hotspots_pointer, "hotspots"),
-                              [&](const nlohmann::json& item, const std::string& item_pointer)
-                                  -> std::optional<InteractableCustomHotspot> {
-                                  if (!decoder.object(item, item_pointer,
-                                                      {"condition", "cursor", "highlight", "id",
-                                                       "inputOrder", "label", "shape", "target"}))
-                                      return std::nullopt;
-                                  auto common = decode_hotspot_common(decoder, item, item_pointer);
-                                  const auto* target_value =
-                                      decoder.member(item, "target", item_pointer);
-                                  const auto* shape_value =
-                                      decoder.member(item, "shape", item_pointer);
-                                  auto target = target_value
-                                                    ? decode_interactable_hotspot_target(
-                                                          decoder, *target_value,
-                                                          pointer_child(item_pointer, "target"))
-                                                    : std::nullopt;
-                                  auto shape = shape_value
-                                                   ? decode_rect_hotspot_shape(
-                                                         decoder, *shape_value,
-                                                         pointer_child(item_pointer, "shape"), true)
-                                                   : std::nullopt;
-                                  if (!common || !target || !shape)
-                                      return std::nullopt;
-                                  InteractableCustomHotspot result{
-                                      {std::move(common->id), std::move(common->label),
-                                       std::move(common->condition), common->input_order,
-                                       std::move(common->highlight), std::move(*target),
-                                       std::move(common->cursor)},
-                                      std::move(*shape)};
-                                  return result;
-                              })
-                        : std::nullopt;
-                if (items) {
-                    decoder.duplicate_ids(
-                        *items, pointer_child(hotspots_pointer, "hotspots"),
-                        [](const InteractableCustomHotspot& hotspot) -> const HotspotId& {
-                            return hotspot.id;
-                        });
-                    hotspots = CustomInteractableHotspots{std::move(*items)};
+        const auto decode_vec3 = [&](const nlohmann::json& raw,
+                                     const std::string& path) -> std::optional<Vec3> {
+            if (!raw.is_array() || raw.size() != 3) {
+                decoder.error(k_code_type, "Expected three finite coordinates.", path);
+                return std::nullopt;
+            }
+            const auto x = decoder.finite_number(raw[0], pointer_index(path, 0));
+            const auto y = decoder.finite_number(raw[1], pointer_index(path, 1));
+            const auto z = decoder.finite_number(raw[2], pointer_index(path, 2));
+            if (!x || !y || !z)
+                return std::nullopt;
+            const Vec3 result{static_cast<float>(*x), static_cast<float>(*y),
+                              static_cast<float>(*z)};
+            if (!std::isfinite(result.x) || !std::isfinite(result.y) || !std::isfinite(result.z)) {
+                decoder.error(k_code_variant, "Spatial coordinates exceed finite float range.",
+                              path);
+                return std::nullopt;
+            }
+            return result;
+        };
+        std::optional<InteractableMesh> mesh;
+        if (const auto value = presentation_value->find("mesh");
+            value != presentation_value->end()) {
+            const auto p = pointer_child(presentation_pointer, "mesh");
+            if (decoder.object(*value, p, {"primitive", "size", "texture", "transparent"})) {
+                const auto* primitive = decoder.member(*value, "primitive", p);
+                const auto kind =
+                    primitive ? decoder.enumeration<MeshPrimitive>(
+                                    *primitive, pointer_child(p, "primitive"),
+                                    {{"box", MeshPrimitive::Box}, {"plane", MeshPrimitive::Plane}})
+                              : std::nullopt;
+                if (kind) {
+                    mesh = InteractableMesh{*kind};
+                    if (const auto size = value->find("size"); size != value->end())
+                        if (const auto decoded = decode_vec3(*size, pointer_child(p, "size")))
+                            mesh->size = *decoded;
+                    if (const auto texture = value->find("texture"); texture != value->end())
+                        mesh->texture = decode_reference<AssetId>(
+                            decoder, *texture, pointer_child(p, "texture"), "asset");
+                    if (const auto transparent = value->find("transparent");
+                        transparent != value->end())
+                        mesh->transparent =
+                            decoder.boolean(*transparent, pointer_child(p, "transparent"))
+                                .value_or(false);
                 }
             }
         }
-        if (material_application_ok && visual_ok && cursor_ok && hotspots)
-            presentation = InteractablePresentation{
-                std::move(material), std::move(material_parameters), std::move(material_textures),
-                std::move(visual),   std::move(*hotspots),           std::move(cursor)};
+        std::vector<InteractableInputRegion> input_regions;
+        const auto* regions =
+            decoder.member(*presentation_value, "inputRegions", presentation_pointer);
+        if (regions) {
+            const auto regions_path = pointer_child(presentation_pointer, "inputRegions");
+            auto decoded = decoder.array<InteractableInputRegion>(
+                *regions, regions_path,
+                [&](const nlohmann::json& item,
+                    const std::string& p) -> std::optional<InteractableInputRegion> {
+                    if (!decoder.object(item, p,
+                                        {"condition", "cursor", "highlight", "id", "inputOrder",
+                                         "label", "target", "shape", "polygon", "alphaMask",
+                                         "alphaThreshold", "sampleVisualAlpha", "hitTolerance",
+                                         "maskMode", "maskIndex"}))
+                        return std::nullopt;
+                    auto common = decode_hotspot_common(decoder, item, p);
+                    const auto* target_value = decoder.member(item, "target", p);
+                    const auto* shape_value = decoder.member(item, "shape", p);
+                    auto target = target_value
+                                      ? decode_interactable_hotspot_target(
+                                            decoder, *target_value, pointer_child(p, "target"))
+                                      : std::nullopt;
+                    std::optional<std::variant<RectHotspotShape, InputBox>> shape;
+                    if (shape_value) {
+                        const auto path = pointer_child(p, "shape");
+                        if (shape_value->is_object() && shape_value->contains("kind") &&
+                            shape_value->at("kind") == "box") {
+                            if (decoder.object(*shape_value, path,
+                                               {"kind", "minimum", "maximum"})) {
+                                const auto* minimum = decoder.member(*shape_value, "minimum", path);
+                                const auto* maximum = decoder.member(*shape_value, "maximum", path);
+                                const auto lo =
+                                    minimum ? decode_vec3(*minimum, pointer_child(path, "minimum"))
+                                            : std::nullopt;
+                                const auto hi =
+                                    maximum ? decode_vec3(*maximum, pointer_child(path, "maximum"))
+                                            : std::nullopt;
+                                if (lo && hi)
+                                    shape = InputBox{*lo, *hi};
+                            }
+                        } else if (auto rect =
+                                       decode_rect_hotspot_shape(decoder, *shape_value, path, true))
+                            shape = std::move(*rect);
+                    }
+                    if (!common || !target || !shape)
+                        return std::nullopt;
+                    InteractableInputRegion region{{std::move(common->id), std::move(common->label),
+                                                    std::move(common->condition),
+                                                    common->input_order,
+                                                    std::move(common->highlight),
+                                                    std::move(*target), std::move(common->cursor)},
+                                                   std::move(*shape)};
+                    if (const auto points = item.find("polygon"); points != item.end()) {
+                        if (!points->is_array() || points->size() < 3 ||
+                            points->size() > max_input_region_polygon_vertices) {
+                            decoder.error(k_code_variant, "Invalid Input Region polygon size.",
+                                          pointer_child(p, "polygon"));
+                            return std::nullopt;
+                        }
+                        auto vertices = decoder.array<Vector2>(
+                            *points, pointer_child(p, "polygon"),
+                            [&](const nlohmann::json& point, const std::string& path) {
+                                return decode_vector2(decoder, point, path);
+                            });
+                        if (!vertices)
+                            return std::nullopt;
+                        region.polygon = std::move(*vertices);
+                    }
+                    if (const auto mask = item.find("alphaMask"); mask != item.end())
+                        region.alpha_mask = decode_reference<AssetId>(
+                            decoder, *mask, pointer_child(p, "alphaMask"), "asset");
+                    if (const auto threshold = item.find("alphaThreshold"); threshold != item.end())
+                        region.alpha_threshold =
+                            decoder.finite_number(*threshold, pointer_child(p, "alphaThreshold"))
+                                .value_or(-1);
+                    if (const auto tolerance = item.find("hitTolerance"); tolerance != item.end())
+                        region.hit_tolerance_px =
+                            decoder.finite_number(*tolerance, pointer_child(p, "hitTolerance"))
+                                .value_or(-1);
+                    if (const auto sample = item.find("sampleVisualAlpha"); sample != item.end())
+                        region.sample_visual_alpha =
+                            decoder.boolean(*sample, pointer_child(p, "sampleVisualAlpha"))
+                                .value_or(false);
+                    if (const auto mode = item.find("maskMode"); mode != item.end())
+                        region.mask_mode =
+                            decoder
+                                .enumeration<InputMaskMode>(
+                                    *mode, pointer_child(p, "maskMode"),
+                                    {{"alpha", InputMaskMode::Alpha},
+                                     {"alpha-or-luminance", InputMaskMode::AlphaOrLuminance},
+                                     {"indexed", InputMaskMode::Indexed}})
+                                .value_or(InputMaskMode::Alpha);
+                    if (const auto index = item.find("maskIndex"); index != item.end())
+                        region.mask_index = decoder.unsigned_integer<std::uint8_t>(
+                            *index, pointer_child(p, "maskIndex"), true);
+                    return region;
+                });
+            if (decoded) {
+                decoder.duplicate_ids(
+                    *decoded, regions_path,
+                    [](const InteractableInputRegion& region) -> const HotspotId& {
+                        return region.id;
+                    });
+                input_regions = std::move(*decoded);
+            }
+        }
+        if (material_application_ok && visual_ok && cursor_ok && regions)
+            presentation = InteractablePresentation{std::move(material),
+                                                    std::move(material_parameters),
+                                                    std::move(material_textures),
+                                                    std::move(visual),
+                                                    std::move(cursor),
+                                                    std::move(input_regions),
+                                                    std::move(mesh)};
     }
     if (features)
         decoder.duplicate_ids(*features, pointer_child(pointer, "features"),

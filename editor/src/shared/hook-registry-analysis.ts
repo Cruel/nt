@@ -14,7 +14,7 @@ export const roomHookKindValues = [
   'after-enter',
   'before-leave',
   'after-leave',
-  'compose',
+  'resolve',
 ] as const;
 
 export type RoomHookKind = (typeof roomHookKindValues)[number];
@@ -78,7 +78,7 @@ const hookKinds = new Set<string>(roomHookKindValues);
 
 function capabilityProfile(hook: RoomHookKind): HookCapabilityProfile {
   if (hook === 'can-enter' || hook === 'can-leave') return 'synchronous-expression';
-  if (hook === 'compose') return 'room-composition';
+  if (hook === 'resolve') return 'room-composition';
   return 'gameplay-effect';
 }
 

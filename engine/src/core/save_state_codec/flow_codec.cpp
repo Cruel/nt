@@ -198,7 +198,29 @@ nlohmann::json encode_scene_position(const SceneFramePosition& position)
                             else if constexpr (std::is_same_v<W, SceneAudioOperationWaitTarget>)
                                 return {{"kind", "audio-operation"},
                                         {"event", target.event.text()}};
-                            else {
+                            else if constexpr (std::is_same_v<W,
+                                                              SceneCompositionSignalWaitTarget>) {
+                                nlohmann::json selector;
+                                if (const auto* instance =
+                                        std::get_if<compiled::CompositionSignalInstanceTarget>(
+                                            &target.target))
+                                    selector = {{"kind", "instance"},
+                                                {"slotId", instance->slot.text()},
+                                                {"address",
+                                                 encode_durable_stage_address(instance->address)}};
+                                else
+                                    selector = {{"kind", "composition"},
+                                                {"composition",
+                                                 std::get<CompositionId>(target.target).text()}};
+                                return {
+                                    {"kind", "composition-signal"},
+                                    {"owner",
+                                     target.owner == compiled::ScenePresentationOwner::Invocation
+                                         ? "invocation"
+                                         : "active-room"},
+                                    {"target", std::move(selector)},
+                                    {"signal", target.signal}};
+                            } else {
                                 const auto owner =
                                     target.owner == compiled::ScenePresentationOwner::Invocation
                                         ? "invocation"
@@ -230,6 +252,8 @@ nlohmann::json encode_scene_position(const SceneFramePosition& position)
                             {"nextStep", encode_optional_id(value.next_step)}};
             else if constexpr (std::is_same_v<T, SceneChoiceSelectionPosition>)
                 substate = {{"kind", "choice-selection"}};
+            else if constexpr (std::is_same_v<T, SceneActivityPreEntryPosition>)
+                substate = {{"kind", "activity-pre-entry"}};
             else
                 substate = {{"kind", "choice-effects"},
                             {"option", value.option.text()},
@@ -304,6 +328,50 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohma
                             ? SceneSemanticWaitTarget{ScenePresentationOperationWaitTarget{
                                   *event_id}}
                             : SceneSemanticWaitTarget{SceneAudioOperationWaitTarget{*event_id}};
+            } else if (wait_kind && *wait_kind == "composition-signal") {
+                semantic_ok =
+                    d.object(*semantic, wait_pointer, {"kind", "owner", "target", "signal"});
+                const auto* owner_value = d.member(*semantic, "owner", wait_pointer);
+                const auto* target_value = d.member(*semantic, "target", wait_pointer);
+                const auto* signal_value = d.member(*semantic, "signal", wait_pointer);
+                auto owner = owner_value ? d.string(*owner_value, child(wait_pointer, "owner"))
+                                         : std::nullopt;
+                auto signal = signal_value ? d.string(*signal_value, child(wait_pointer, "signal"))
+                                           : std::nullopt;
+                const auto p = child(wait_pointer, "target");
+                std::optional<compiled::CompositionSignalSelector> target;
+                if (target_value && target_value->is_object()) {
+                    const auto* kind = d.member(*target_value, "kind", p);
+                    if (kind && *kind == "composition" &&
+                        d.object(*target_value, p, {"kind", "composition"})) {
+                        if (const auto* value = d.member(*target_value, "composition", p))
+                            if (auto id = d.id<CompositionId>(*value, child(p, "composition")))
+                                target = *id;
+                    } else if (kind && *kind == "instance" &&
+                               d.object(*target_value, p, {"kind", "slotId", "address"})) {
+                        const auto* slot_value = d.member(*target_value, "slotId", p);
+                        const auto* address_value = d.member(*target_value, "address", p);
+                        auto slot = slot_value
+                                        ? d.id<StageMountSlotId>(*slot_value, child(p, "slotId"))
+                                        : std::nullopt;
+                        auto address = address_value ? decode_durable_stage_address(
+                                                           d, *address_value, child(p, "address"))
+                                                     : std::nullopt;
+                        if (slot && address)
+                            target = compiled::CompositionSignalInstanceTarget{*slot,
+                                                                               std::move(*address)};
+                    }
+                }
+                semantic_ok = semantic_ok && owner &&
+                              (*owner == "invocation" || *owner == "active-room") && signal &&
+                              !signal->empty() && target;
+                if (semantic_ok)
+                    semantic_wait = SceneCompositionSignalWaitTarget{
+                        *owner == "invocation" ? compiled::ScenePresentationOwner::Invocation
+                                               : compiled::ScenePresentationOwner::ActiveRoom,
+                        std::move(*target), std::move(*signal)};
+                else
+                    d.error(k_value, "Invalid Composition Signal semantic wait.", wait_pointer);
             } else if (wait_kind && *wait_kind == "layout-signal") {
                 semantic_ok = d.object(*semantic, wait_pointer,
                                        {"kind", "owner", "slot", "occurrence", "signal"});
@@ -365,6 +433,10 @@ std::optional<SceneFramePosition> decode_scene_position(Decoder& d, const nlohma
         if (!completed_id || !after_id)
             return std::nullopt;
         decoded = SceneAutosavePendingPosition{std::move(*completed_id), std::move(after_id.value)};
+    } else if (*name == "activity-pre-entry") {
+        if (!d.object(*substate, sub, {"kind"}) || !next_id.value)
+            return std::nullopt;
+        decoded = SceneActivityPreEntryPosition{};
     } else if (*name == "choice-selection") {
         d.object(*substate, sub, {"kind"});
         decoded = SceneChoiceSelectionPosition{};
@@ -404,6 +476,7 @@ nlohmann::json encode_dialogue_position(const DialogueFramePosition& value)
             {"awaitingCompletion", value.awaiting_completion},
             {"nextCue", value.next_cue},
             {"revealProgress", value.reveal_progress},
+            {"revealPage", value.reveal_page},
             {"effectCommand", encode_optional_id(value.effect_command)}};
 }
 
@@ -412,7 +485,7 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
 {
     if (!d.object(value, pointer,
                   {"block", "segment", "edge", "stage", "nextEffect", "awaitingCompletion",
-                   "nextCue", "revealProgress", "effectCommand"}))
+                   "nextCue", "revealProgress", "revealPage", "effectCommand"}))
         return std::nullopt;
     const auto* block = d.member(value, "block", pointer);
     const auto* segment = d.member(value, "segment", pointer);
@@ -422,6 +495,7 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
     const auto* awaiting = d.member(value, "awaitingCompletion", pointer);
     const auto* next_cue = d.member(value, "nextCue", pointer);
     const auto* reveal_progress = d.member(value, "revealProgress", pointer);
+    const auto* reveal_page = d.member(value, "revealPage", pointer);
     const auto* effect_command = d.member(value, "effectCommand", pointer);
     auto block_id = block ? d.id<DialogueBlockId>(*block, child(pointer, "block")) : std::nullopt;
     auto segment_id = segment
@@ -444,8 +518,11 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
     auto effect_command_id = effect_command ? d.optional_id<InteractionInstructionId>(
                                                   *effect_command, child(pointer, "effectCommand"))
                                             : Decoder::OptionalId<InteractionInstructionId>{};
+    auto page = reveal_page
+                    ? d.unsigned_integer<std::size_t>(*reveal_page, child(pointer, "revealPage"))
+                    : std::nullopt;
     if (!block_id || !segment_id || !edge_id || !name || !effect_index || !awaiting_value ||
-        !next_cue_index || !reveal_value || !effect_command_id)
+        !next_cue_index || !reveal_value || !effect_command_id || !page)
         return std::nullopt;
     const std::array<std::string_view, 7> names = {
         "enter-block",     "present-segment",      "apply-segment-effects",
@@ -465,7 +542,8 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
         *awaiting_value,
         *next_cue_index,
         *reveal_value,
-        std::move(effect_command_id.value)};
+        std::move(effect_command_id.value),
+        *page};
 }
 
 nlohmann::json encode_interaction_program(const InteractionProgramRef& value)
@@ -913,6 +991,121 @@ decode_command_results(Decoder& d, const nlohmann::json& value, std::string_view
     return decoded_bindings;
 }
 
+nlohmann::json encode_dialogue_window(const DialogueWindow& window)
+{
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : window.entries) {
+        entries.push_back({
+            {"sequence", entry.sequence},
+            {"kind", entry.kind == DialogueWindowEntryKind::Line ? "line" : "choice"},
+            {"origin", {{"recordId", entry.record_id.text()}, {"itemId", entry.item_id}}},
+            {"seenTracking", entry.seen_tracking ? "normal" : "never"},
+            {"seenKey", entry.seen_key ? nlohmann::json(*entry.seen_key) : nlohmann::json(nullptr)},
+            {"speaker", encode_optional_id(entry.speaker)},
+            {"markup", entry.markup == TextMarkup::Plain ? "plain" : "active-text"},
+            {"rawText", entry.raw_text},
+            {"localizedMessage", encode_captured_message(entry.localized_message)},
+            {"presentationMode", entry.presentation_mode},
+            {"meta", encode_persistable_value(PersistableValue{entry.meta})},
+        });
+    }
+    return {{"nextSequence", window.next_sequence}, {"entries", std::move(entries)}};
+}
+
+std::optional<DialogueWindow> decode_dialogue_window(Decoder& d, const nlohmann::json& value,
+                                                     std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"nextSequence", "entries"}))
+        return std::nullopt;
+    const auto* next_value = d.member(value, "nextSequence", pointer);
+    const auto* entries = d.member(value, "entries", pointer);
+    const auto next =
+        next_value
+            ? d.unsigned_integer<std::uint64_t>(*next_value, child(pointer, "nextSequence"), true)
+            : std::nullopt;
+    if (!next || !entries || !entries->is_array()) {
+        if (entries && !entries->is_array())
+            d.error(k_type, "Expected a Dialogue Window entry array.", child(pointer, "entries"));
+        return std::nullopt;
+    }
+    DialogueWindow window;
+    window.next_sequence = *next;
+    std::uint64_t last = 0;
+    for (std::size_t i = 0; i < entries->size(); ++i) {
+        const auto path = index(child(pointer, "entries"), i);
+        const auto& item = (*entries)[i];
+        if (!d.object(item, path,
+                      {"sequence", "kind", "origin", "seenTracking", "seenKey", "speaker", "markup",
+                       "rawText", "localizedMessage", "presentationMode", "meta"}))
+            return std::nullopt;
+        const auto* sequence_value = d.member(item, "sequence", path);
+        auto sequence =
+            sequence_value
+                ? d.unsigned_integer<std::uint64_t>(*sequence_value, child(path, "sequence"), true)
+                : std::nullopt;
+        const auto* kind_value = d.member(item, "kind", path);
+        auto kind = kind_value ? d.enumeration<DialogueWindowEntryKind>(
+                                     *kind_value, child(path, "kind"),
+                                     {{"line", DialogueWindowEntryKind::Line},
+                                      {"choice", DialogueWindowEntryKind::Choice}})
+                               : std::nullopt;
+        const auto* origin = d.member(item, "origin", path);
+        const auto origin_path = child(path, "origin");
+        if (!origin || !d.object(*origin, origin_path, {"recordId", "itemId"}))
+            return std::nullopt;
+        const auto* record_value = d.member(*origin, "recordId", origin_path);
+        const auto* item_value = d.member(*origin, "itemId", origin_path);
+        auto record = record_value ? d.id<DialogueId>(*record_value, child(origin_path, "recordId"))
+                                   : std::nullopt;
+        auto item_id =
+            item_value ? d.string(*item_value, child(origin_path, "itemId"), true) : std::nullopt;
+        const auto* tracking_value = d.member(item, "seenTracking", path);
+        auto tracking = tracking_value
+                            ? d.enumeration<bool>(*tracking_value, child(path, "seenTracking"),
+                                                  {{"normal", true}, {"never", false}})
+                            : std::nullopt;
+        const auto* key_value = d.member(item, "seenKey", path);
+        auto key = key_value && !key_value->is_null()
+                       ? d.string(*key_value, child(path, "seenKey"), true)
+                       : std::nullopt;
+        const auto* speaker_value = d.member(item, "speaker", path);
+        auto speaker = speaker_value
+                           ? d.optional_id<CharacterId>(*speaker_value, child(path, "speaker"))
+                           : Decoder::OptionalId<CharacterId>{};
+        const auto* markup_value = d.member(item, "markup", path);
+        auto markup = markup_value
+                          ? d.enumeration<TextMarkup>(*markup_value, child(path, "markup"),
+                                                      {{"plain", TextMarkup::Plain},
+                                                       {"active-text", TextMarkup::ActiveText}})
+                          : std::nullopt;
+        const auto* raw_value = d.member(item, "rawText", path);
+        auto raw = raw_value ? d.string(*raw_value, child(path, "rawText")) : std::nullopt;
+        const auto* captured_value = d.member(item, "localizedMessage", path);
+        auto captured = captured_value ? decode_captured_message(d, *captured_value,
+                                                                 child(path, "localizedMessage"))
+                                       : std::nullopt;
+        const auto* mode_value = d.member(item, "presentationMode", path);
+        auto mode = mode_value ? d.string(*mode_value, child(path, "presentationMode"), true)
+                               : std::nullopt;
+        const auto* meta_value = d.member(item, "meta", path);
+        auto meta = meta_value ? decode_persistable_value(d, *meta_value, child(path, "meta"))
+                               : std::nullopt;
+        if (!sequence || !kind || !record || !item_id || !tracking || !key_value ||
+            (!key_value->is_null() && !key) || !speaker || !markup || !raw || !captured || !mode ||
+            !meta || !std::holds_alternative<PersistableValue::Object>(meta->value) ||
+            *sequence <= last || *sequence >= *next) {
+            d.error(k_value, "Invalid Dialogue Window entry.", path);
+            return std::nullopt;
+        }
+        last = *sequence;
+        window.entries.push_back(DialogueWindowEntry{
+            *sequence, *kind, std::move(*record), std::move(*item_id), *tracking, std::move(key),
+            std::move(speaker.value), *markup, std::move(*raw), std::move(*captured),
+            std::move(*mode), std::get<PersistableValue::Object>(std::move(meta->value))});
+    }
+    return window;
+}
+
 nlohmann::json encode_frame(const SavedFlowFrame& frame)
 {
     return std::visit(
@@ -955,6 +1148,7 @@ nlohmann::json encode_frame(const SavedFlowFrame& frame)
                         {"position", encode_dialogue_position(value.position)},
                         {"stageSlots", std::move(stage_slots)},
                         {"mediaSlots", std::move(media_slots)},
+                        {"window", encode_dialogue_window(value.window)},
                         {"destination", encode_destination(value.destination)},
                         {"commandResults", encode_command_results(value.command_results)}};
             } else if constexpr (std::is_same_v<T, SavedInteractionFrame>) {
@@ -1140,11 +1334,15 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
     if (*name == "dialogue") {
         d.object(value, pointer,
                  {"kind", "id", "dialogue", "position", "stageSlots", "mediaSlots", "destination",
-                  "commandResults"});
+                  "commandResults", "window"});
         const auto* dialogue = d.member(value, "dialogue", pointer);
         const auto* position = d.member(value, "position", pointer);
         const auto* stage_slots = d.member(value, "stageSlots", pointer);
         const auto* media_slots = d.member(value, "mediaSlots", pointer);
+        const auto* window_value = d.member(value, "window", pointer);
+        auto window = window_value
+                          ? decode_dialogue_window(d, *window_value, child(pointer, "window"))
+                          : std::nullopt;
         const auto* destination = d.member(value, "destination", pointer);
         const auto* command_results = d.member(value, "commandResults", pointer);
         auto dialogue_id =
@@ -1189,7 +1387,8 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
                 return std::nullopt;
             decoded_media_slots.push_back(std::move(*decoded));
         }
-        return dialogue_id && saved_position && saved_destination && decoded_command_results
+        return dialogue_id && saved_position && saved_destination && decoded_command_results &&
+                       window
                    ? std::optional<SavedFlowFrame>(
                          SavedDialogueFrame{{*snapshot},
                                             std::move(*dialogue_id),
@@ -1197,7 +1396,8 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
                                             std::move(decoded_stage_slots),
                                             std::move(decoded_media_slots),
                                             std::move(*saved_destination),
-                                            std::move(*decoded_command_results)})
+                                            std::move(*decoded_command_results),
+                                            std::move(*window)})
                    : std::nullopt;
     }
     if (*name == "interaction") {
@@ -1469,6 +1669,11 @@ decode_blocker(Decoder& d, const nlohmann::json& value, std::string_view pointer
         }
         return std::optional<SavedFlowBlocker>(
             SavedDurationBlocker{{*owner_id}, std::chrono::milliseconds(*duration)});
+    }
+    if (*name == "stage-activity") {
+        d.error(k_variant, "An active Stage Activity cannot appear in a saved Flow.",
+                child(pointer, "kind"));
+        return std::nullopt;
     }
     d.error(k_variant, "Unknown blocker kind '" + *name + "'.", child(pointer, "kind"));
     return std::nullopt;

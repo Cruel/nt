@@ -1,0 +1,26 @@
+id: mansion-overlay
+label: Continuous Canvas overlay
+data:
+  space: canvas-2d
+  continuity: continuous
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: band
+      bounds: {x: 0, "y": 0, width: 1920, height: 60}
+      visualColor: "#436c9d"
+    - id: scenery
+      transform: {position: [1500, 700, 0]}
+      bounds: {x: 0, "y": 0, width: 140, height: 140}
+    - id: hidden-crate
+      transform: {position: [1700, 700, 0]}
+      painterOrder: 1
+      bounds: {x: 0, "y": 0, width: 140, height: 140}
+      motion: {track: hide-offscreen}
+    - id: receiving-slot
+      transform: {position: [280, 700, 0]}
+      painterOrder: 2
+      bounds: {x: 0, "y": 0, width: 140, height: 140}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, admitsInput: false}

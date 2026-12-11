@@ -1,0 +1,11 @@
+id: activity-cue
+label: Synthesized Activity cue
+data:
+  kind: audio
+  source: {type: project-file, path: assets/audio/activity-cue.wav}
+  aliases: []
+  mimeType: audio/wav
+  extension: .wav
+  byteSize: 16044
+  imageMetadata: null
+  preview: {durationSeconds: 0.5}

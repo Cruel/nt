@@ -25,4 +25,9 @@ decode_compiled_project_json(std::string_view text, std::string source_path = {}
 [[nodiscard]] Result<compiled::LocalizationCatalog, Diagnostics>
 decode_localization_catalog_json(std::string_view text, std::string source_path = {});
 
+// Decode the canonical typography fragment for tools that do not need to
+// instantiate an entire runtime Project.
+[[nodiscard]] Result<compiled::Typography, Diagnostics>
+decode_compiled_typography(const nlohmann::json& document, std::string source_path = {});
+
 } // namespace noveltea::core

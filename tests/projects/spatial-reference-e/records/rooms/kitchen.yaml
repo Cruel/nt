@@ -1,0 +1,45 @@
+id: kitchen
+label: Kitchen
+data:
+  displayName: Kitchen
+  scriptHooks:
+    - {hook: after-enter, handler: {module: resolve-hooks, export: kitchen_enter}}
+    - {hook: after-leave, handler: {module: resolve-hooks, export: leave}}
+  description: {source: {kind: inline, text: "Kitchen camera, shared mansion stage."}}
+  stages:
+    - {slotId: world, stage: mansion-floor, camera: cam-kitchen}
+    - slotId: overlay
+      stage: mansion-overlay
+      slotClaims:
+        - {node: [receiving-slot], placementId: receiving-slot}
+  reachability:
+    - {match: {slotGroup: props}, mode: distant, verbs: [inspect]}
+    - {match: {room: dining}, mode: distant, approachExit: dining}
+  regionBindings:
+    - {slotId: world, node: {compositionInstances: [], terminal: [kitchen-box]}, regionId: inspect, target: {kind: owner-feature, featureId: stove}}
+    - {slotId: world, node: {compositionInstances: [], terminal: [input-box]}, regionId: inspect, target: {kind: owner-feature, featureId: input-box}}
+  features:
+    - {id: stove, label: Stove, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: input-box, label: Invisible input volume, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: lock, label: Lock Dining Exit, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: unlock, label: Unlock Dining Exit, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: relocate, label: Relocate off-screen crate, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: verify-relocation, label: Check relocation visibility, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: inherited, label: Inherited Scene, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: staged, label: Staged Room Scene, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: blank, label: Blank Scene, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - id: dining
+      label: Blend to dining
+      direction: east
+      target: dining
+      condition: {kind: variable-comparison, variable: door-open, operator: truthy}
+      transition: {kind: camera-blend, durationMs: 1000, color: null, skippable: true, stage: mansion-floor}
+    - {id: wipe, label: Rule-mask wipe, direction: northeast, target: dining, transition: {kind: material, durationMs: 1000, color: null, skippable: true, material: wipe}}
+    - {id: garden, label: Leave mansion, direction: north, target: garden}
+    - {id: inherit, label: Keep current camera, direction: south, target: landing}
+    - id: reset
+      label: Reset continuous state
+      direction: west
+      target: kitchen
+      transition: {kind: cut, durationMs: 0, color: null, skippable: true, resetContinuous: true}

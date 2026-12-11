@@ -3,13 +3,18 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 
 using namespace noveltea::test::rmlui;
 
 TEST_CASE("RmlUi readback gallery pixels verify advanced renderer output")
 {
-    const Image image = read_ppm(std::filesystem::path(NOVELTEA_RMLUI_READBACK_PPM));
+    const char* override_ppm = std::getenv("NOVELTEA_RMLUI_READBACK_PPM");
+    std::filesystem::path ppm_path = NOVELTEA_RMLUI_READBACK_PPM;
+    if (override_ppm != nullptr && override_ppm[0] != '\0')
+        ppm_path = override_ppm;
+    const Image image = read_ppm(ppm_path);
     const auto bg = std::array<int, 3>{16, 24, 32};
 
     CHECK(has_pixel_matching(image, 16, 16, 48, 48, [](auto color) {

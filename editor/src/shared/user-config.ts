@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeWorldViewportStyle } from './preview-protocol';
 import {
   comfyUiSharedUserConfigSchema,
   defaultComfyUiSharedUserConfig,
@@ -13,7 +14,17 @@ import {
 export const NOVELTEA_USER_CONFIG_FORMAT = 'noveltea.user-config' as const;
 export const NOVELTEA_USER_CONFIG_FORMAT_VERSION = 1 as const;
 
-export const novelTeaUserPreferencesSchema = z.record(z.string(), z.unknown());
+export const novelTeaUserPreferencesSchema = z.record(z.string(), z.unknown()).transform((value) =>
+  'worldViewportStyle' in value || 'canvasViewportStyle' in value
+    ? {
+        ...value,
+        worldViewportStyle: normalizeWorldViewportStyle(value.worldViewportStyle),
+        canvasViewportStyle: normalizeWorldViewportStyle(
+          value.canvasViewportStyle ?? value.worldViewportStyle,
+        ),
+      }
+    : value,
+);
 const defaultComfyUiSection = () =>
   comfyUiSharedUserConfigSchema.parse(defaultComfyUiSharedUserConfig());
 

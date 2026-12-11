@@ -71,6 +71,7 @@ interface NovelTeaElectronApiContract {
   ): () => void;
   getEnginePreviewSession(projectSessionId: string): Promise<EnginePreviewSession>;
   reloadEnginePreview(projectSessionId: string): Promise<EnginePreviewSession>;
+  getBuiltinPreviewSession(scene: 'viewport-demo'): Promise<EnginePreviewSession>;
   createProject(request: CreateProjectRequest): Promise<SaveProjectResponse>;
   takePendingProjectImport(): Promise<
     import('./project-import-handoff').DesktopProjectImportRequest | null
@@ -105,9 +106,7 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     patches: import('../renderer/project/json-patch').JsonPatchOperation[],
     layoutCopySources?: Record<string, string>,
-  ): Promise<
-    import('../main/services/native-authoring-worker-contract').NativeAuthoringPatchResult
-  >;
+  ): Promise<import('../main/services/native-authoring-worker-contract').PatchAck>;
   /** Revisioned native logical Save. The main-owned worker resolves physical
    * owners and performs the complete transactional source write. */
   nativeProjectSaveUnit(
@@ -153,11 +152,17 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     expectedRevision: number,
     fullStages?: boolean,
-  ): Promise<ValidationResponse>;
+    projectionRevision?: number,
+    knownDiagnosticsId?: string,
+  ): Promise<import('./editor-tooling').NativeProjectValidationResponse>;
+  onNativeProjectValidation(
+    callback: (result: import('./editor-tooling').NativeProjectValidationResponse) => void,
+  ): () => void;
   nativeProjectSemanticGraph(
     projectSessionId: string,
     expectedRevision: number,
-  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraph>;
+    knownGraphGeneration?: number,
+  ): Promise<import('../main/services/native-authoring-worker-contract').NativeSemanticGraphReply>;
   nativeProjectReconcile(
     projectSessionId: string,
     expectedRevision: number,
@@ -188,6 +193,12 @@ interface NovelTeaElectronApiContract {
     shaderVariant: import('./shader-variants').ShaderVariant,
     previewLocale?: string | null,
   ): Promise<import('./editor-runtime-cache').EditorPreviewRuntimePreparationResult>;
+  nativeProjectPrepareFocusedWorking(
+    projectSessionId: string,
+    expectedRevision: number,
+    request: import('../main/services/native-authoring-worker-contract').NativeFocusedWorkingRequest,
+    shaderVariant: import('./shader-variants').ShaderVariant,
+  ): Promise<import('../main/services/native-focused-preview-preparation').PreparedFocusedWorking>;
   nativeProjectTestReadiness(
     projectSessionId: string,
     expectedRevision: number,
@@ -384,6 +395,10 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     assetId: string,
   ): Promise<ProjectOriginalAssetUrlResponse>;
+  readProjectMaskRaster(
+    projectSessionId: string,
+    assetId: string,
+  ): Promise<import('./project-original-asset').ProjectMaskRaster | null>;
   inspectProjectAssetMetadata(
     projectSessionId: string,
     assetId: string,

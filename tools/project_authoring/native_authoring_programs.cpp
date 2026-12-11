@@ -92,6 +92,8 @@ Json references(const Json& source)
               std::pair{"interactableDefinitions", "interactable-definition"},
               std::pair{"verbs", "verb"}, std::pair{"traits", "trait"},
               std::pair{"materials", "material"}, std::pair{"assets", "asset"},
+              std::pair{"animations", "animation"}, std::pair{"motion-tracks", "motion-track"},
+              std::pair{"compositions", "composition"}, std::pair{"stages", "stage"},
               std::pair{"layouts", "layout"}, std::pair{"archetypes", "archetype"},
               std::pair{"variables", "property"}, std::pair{"scripts", "script"}})
             if (collection == name)
@@ -123,6 +125,8 @@ Json condition(const Json& source)
     const auto kind = str(source, "kind");
     if (kind == "always")
         return {{"kind", kind}};
+    if (kind == "profile-unlocked" || kind == "profile-property")
+        return source;
     if (kind == "lua-predicate")
         return fields(source, {"kind", "source"});
     if (kind == "not")
@@ -374,13 +378,17 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "resume-dialogue") {
         result.update(fields(step, {"autosaveSafePoint"}));
     } else if (type == "show-text") {
-        result.update(fields(step, {"speaker", "wait", "autosaveSafePoint"}));
+        result.update(
+            fields(step, {"speaker", "wait", "autosaveSafePoint", "seenTracking", "seenKey"}));
         result["text"] = compiled_text(project, messages, step.at("text"), path + "/text");
     } else if (type == "audio-cue") {
         result.update(
             fields(step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain",
                           "pan", "panSource", "fadeMs", "waitForCompletion", "causality",
                           "synchronized", "skipBehavior", "instanceId", "replacementGroup"}));
+    } else if (type == "audio-filter") {
+        result["owner"] = step.at("owner");
+        result.update(lower_audio_filter_fields(step));
     } else if (type == "set-variable") {
         result["kind"] = "gameplay-effect-batch";
         result["operations"] = Json::array({{{"id", step.at("id")},
@@ -411,8 +419,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result.update(fields(step, {"source", "mayYield", "autosaveSafePoint"}));
     } else if (type == "wait") {
         const auto kind = str(step, "waitKind");
-        const std::set<std::string> kinds = {"duration",  "input", "condition",
-                                             "operation", "audio", "layout-signal"};
+        const std::set<std::string> kinds = {"duration",          "input", "condition",
+                                             "operation",         "audio", "layout-signal",
+                                             "composition-signal"};
         if (!kinds.contains(kind))
             throw std::runtime_error("Unsupported Scene wait '" + kind + "'.");
         result["kind"] = "wait-" + kind;
@@ -424,7 +433,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result.erase("durationMs");
         if (kind != "operation" && kind != "audio")
             result.erase("eventId");
-        if (kind != "layout-signal")
+        if (kind == "composition-signal")
+            result["target"] = references(step.at("target"));
+        if (kind != "layout-signal" && kind != "composition-signal")
             for (const auto field : {"owner", "slot", "signalId"})
                 result.erase(field);
     } else if (type == "conditional-branch") {
@@ -451,6 +462,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                         {"targetInstructionId", option.at("targetStepId")}};
             if (option.contains("condition"))
                 output["condition"] = condition(option.at("condition"));
+            output.update(fields(option, {"seenTracking", "seenKey"}));
             options.push_back(std::move(output));
         }
         result["options"] = std::move(options);
@@ -458,6 +470,18 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-layout") {
         result.update(fields(step, {"owner", "layout", "action", "scaleOverrides", "slot",
                                     "transition", "durationMs", "waitForCompletion", "skippable"}));
+    } else if (type == "mount-stage") {
+        result.update(fields(step, {"owner", "slotId", "stage", "order", "bounds", "visible",
+                                    "admitsInput", "duringModalActivity"}));
+    } else if (type == "unmount-stage") {
+        result.update(fields(step, {"owner", "slotId"}));
+    } else if (type == "run-stage-activity") {
+        result.update(
+            fields(step, {"stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"}));
+        for (auto& branch : result.at("outcomes")) {
+            branch["targetInstructionId"] = branch.at("targetStepId");
+            branch.erase("targetStepId");
+        }
     } else if (type == "material-parameter") {
         result.update(
             fields(step, {"owner", "target", "material", "parameter", "transition", "durationMs",
@@ -466,6 +490,44 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "postprocess-effect") {
         result.update(fields(step, {"owner", "action", "instanceId", "scope", "order", "clock"}));
         result.update(material_application(optional(step, "materialApplication")));
+    } else if (type == "set-composition-inputs") {
+        result.update(fields(step, {"owner", "target", "set", "clear", "resetAll"}));
+        if (!result.contains("set"))
+            result["set"] = Json::object();
+        if (!result.contains("clear"))
+            result["clear"] = Json::array();
+        if (!result.contains("resetAll"))
+            result["resetAll"] = false;
+    } else if (type == "stage-motion") {
+        result["owner"] = step.at("owner");
+        result["target"] = step.at("target");
+        const auto mode = str(step, "mode");
+        result["mode"] = mode;
+        const auto lower_track = [](const Json& value) -> Json {
+            if (value.is_null())
+                return nullptr;
+            const auto track_kind = str(value, "kind");
+            if (track_kind == "record") {
+                const auto& ref = object(value.at("track"), "$ref");
+                return {{"kind", "record"}, {"id", str(ref, "id")}};
+            }
+            return {{"kind", "inline"}, {"id", str(value, "id")}};
+        };
+        if (mode == "ambient") {
+            result["action"] = step.at("action");
+            result["track"] = lower_track(optional(step, "track"));
+            result["enabled"] = step.contains("enabled") ? step.at("enabled") : Json(true);
+            result["playbackRate"] =
+                step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
+        } else {
+            result["track"] = lower_track(step.at("track"));
+            result["persistence"] = step.at("persistence");
+            result["await"] = step.at("await");
+            result["skippable"] = step.at("skippable");
+            result["clock"] = step.at("clock");
+            result["playbackRate"] =
+                step.contains("playbackRate") ? step.at("playbackRate") : Json(1);
+        }
     } else if (type == "transition-group") {
         result.update(
             fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"}));
@@ -536,6 +598,10 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
                             const Json& command, const std::string& semantic_path)
 {
     const auto kind = str(command, "kind");
+    // Profile values are literal persistable data, not authoring references.
+    if (kind == "unlock-profile-entry" || kind == "set-profile-property" ||
+        kind == "clear-profile-property")
+        return command;
     static const std::set<std::string> supported = {"set-global-property",
                                                     "unset-global-property",
                                                     "set-property",
@@ -589,7 +655,8 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
                                    "coexist",
                                    "value",
                                    "propertyId",
-                                   "roomPresentation"});
+                                   "roomPresentation",
+                                   "drop"});
     if (kind == "set-global-property" || kind == "unset-global-property") {
         result["property"] = ref(command.at("variable"), "property");
     } else if (kind == "set-property" || kind == "unset-property") {
@@ -631,6 +698,16 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
 }
 
 Json lower_gameplay_condition(const Json& source) { return condition(source); }
+
+Json lower_audio_filter_fields(const Json& source)
+{
+    auto result = fields(source, {"action", "target", "filterKind", "params", "fadeMs"});
+    auto& target = result.at("target");
+    if (str(target, "kind") == "instance" && !target.contains("instanceOwner"))
+        target["instanceOwner"] =
+            str(target, "instanceId") == "background-music" ? "session" : "declaring";
+    return result;
+}
 
 Json lower_room_scene_programs(const Json& project, const NativeMessageProjection& messages,
                                Json shared)
@@ -725,6 +802,8 @@ Json lower_room_scene_programs(const Json& project, const NativeMessageProjectio
                                   {"completionDependencies", step.at("completionDependencies")},
                                   {"instruction", scene_step(project, messages, material_interfaces,
                                                              step, path)}});
+                if (step.contains("blockRollback"))
+                    events.back()["blockRollback"] = step.at("blockRollback");
             } catch (const std::exception& error) {
                 if (std::string_view(error.what()).starts_with("at /"))
                     throw;

@@ -1,11 +1,333 @@
 import { describe, expect, it } from 'vite-plus/test';
+import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
 import {
   compiledDiagnosticSchema,
   compiledMaterialApplicationParameterOverrideSchema,
   compiledProjectWireSchema,
+  computeCompiledProjectSaveContract,
   parseCompiledProjectWire,
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
+
+it('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
+});
+
+it('preserves the Save Contract when only rollback policy changes', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  const rollback = { enabled: false, maxSteps: 20, allowAcrossChoices: false };
+  const project = parseCompiledProjectWire({
+    ...baseline,
+    settings: { ...baseline.settings, rollback },
+  });
+  expect(project.settings.rollback).toEqual(rollback);
+  expect(computeCompiledProjectSaveContract(project)).toBe(
+    computeCompiledProjectSaveContract(baseline),
+  );
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...project,
+      settings: { ...project.settings, rollback: { maxSteps: 1001 } },
+    }).success,
+  ).toBe(false);
+});
+
+it('keeps compiled profile declarations independent of the Save Contract', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  const project = parseCompiledProjectWire({
+    ...baseline,
+    profiles: { allowMultiple: false },
+    unlocks: { ending: { kind: 'ending' } },
+    profileProperties: {
+      count: { type: 'integer', nullable: false, hasDefault: true, defaultValue: 0 },
+    },
+  });
+  expect(project.profiles?.allowMultiple).toBe(false);
+  expect(project.unlocks?.ending?.kind).toBe('ending');
+  expect(computeCompiledProjectSaveContract(project)).toBe(
+    computeCompiledProjectSaveContract(baseline),
+  );
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...project,
+      unlocks: { ending: { kind: 'invalid' } },
+    }).success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...project,
+      profileProperties: {
+        count: { type: 'integer', nullable: false, hasDefault: false, defaultValue: null },
+      },
+    }).success,
+  ).toBe(false);
+});
+
+it('admits compiled inline Stages only through their exact Room-owned slot', () => {
+  const baseline = representativeWireFixture();
+  const room = baseline.definitions.rooms[0]!.id;
+  const stageId = `room:${room}:foreground`;
+  const stage = { id: stageId, space: 'canvas-2d' as const, nodes: [] };
+  const mount = { slotId: 'foreground', stage: { kind: 'stage' as const, id: stageId } };
+  const project = { ...baseline, stages: [stage], roomStageMounts: { [room]: [mount] } };
+  expect(compiledProjectWireSchema.safeParse(project).success).toBe(true);
+  for (const invalid of [
+    { ...project, roomStageMounts: {} },
+    { ...project, roomStageMounts: { [room]: [{ ...mount, slotId: 'other' }] } },
+    { ...project, roomStageMounts: { other: [mount] } },
+    { ...project, roomStageMounts: { [room]: [mount, mount] } },
+    { ...project, stages: [] },
+    { ...project, stages: [{ ...stage, continuity: 'continuous' }] },
+    { ...project, stages: [{ ...stage, id: `${stageId}:extra` }] },
+  ]) {
+    expect(compiledProjectWireSchema.safeParse(invalid).success).toBe(false);
+  }
+});
+
+it('admits and hashes a compiled Stage Controller without changing the neutral baseline', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const stage = { id: 'controller-stage', space: 'canvas-2d' as const, nodes: [{ id: 'root' }] };
+  const neutral = parseCompiledProjectWire({ ...baseline, stages: [stage] });
+  const controller = {
+    script: baseline.bootstrapModule,
+    fixedStepMs: 16,
+    inferredDependencies: { assets: [{ kind: 'asset' as const, id: 'sprite' }] },
+    requiresSpatial3D: true,
+    activityContract: { outcomes: { done: { payload: { type: 'integer' as const } } } },
+  };
+  const wire = { ...baseline, stages: [{ ...stage, nodes: [{ id: 'root', controller }] }] };
+  const admitted = parseCompiledProjectWire(wire);
+  expect(computeCompiledProjectSaveContract(admitted)).not.toBe(
+    computeCompiledProjectSaveContract(neutral),
+  );
+  expect(
+    computeCompiledProjectSaveContract(parseCompiledProjectWire({ ...baseline, stages: [stage] })),
+  ).toBe(computeCompiledProjectSaveContract(neutral));
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...wire,
+      compositions: [{ id: 'bad', nodes: [{ id: 'root', controller }] }],
+    }).success,
+  ).toBe(false);
+});
+
+it('isolates Room Archetype Stage ownership and hashes its mount configuration', () => {
+  const baseline = representativeWireFixture();
+  const { id: _roomId, ...configuration } = baseline.definitions.rooms[0]!;
+  const stageId = 'archetype:foyer:default';
+  const mount = { slotId: 'default', stage: { kind: 'stage', id: stageId } };
+  const project = {
+    ...baseline,
+    archetypes: [{ id: 'foyer', instanceKind: 'room', configuration }],
+    stages: [{ id: stageId, space: 'canvas-2d', nodes: [] }],
+    roomArchetypeStageMounts: { foyer: [mount] },
+  };
+  const admitted = parseCompiledProjectWire(project);
+  expect(compiledProjectWireSchema.safeParse(project).success).toBe(true);
+  expect(computeCompiledProjectSaveContract(admitted)).not.toBe(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...project,
+        stages: [],
+        roomArchetypeStageMounts: { foyer: [] },
+      }),
+    ),
+  );
+  for (const invalid of [
+    { ...project, roomArchetypeStageMounts: {} },
+    { ...project, roomArchetypeStageMounts: { other: [mount] } },
+    { ...project, roomStageMounts: { foyer: [mount] } },
+    { ...project, roomArchetypeStageMounts: { foyer: [mount, mount] } },
+    { ...project, stages: [{ ...project.stages[0], continuity: 'continuous' }] },
+  ])
+    expect(compiledProjectWireSchema.safeParse(invalid).success).toBe(false);
+});
+
+it('hashes Session Stage mounts without changing the contract of projects without them', () => {
+  const baseline = parseCompiledProjectWire({
+    ...representativeWireFixture(),
+    stages: [{ id: 'compass', space: 'canvas-2d', nodes: [] }],
+  });
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract({ ...baseline, sessionStages: [] })).toBe(hash);
+  const mount = {
+    slotId: 'compass',
+    stage: { kind: 'stage' as const, id: 'compass' },
+    bounds: { x: 0.75, y: 0, width: 0.25, height: 0.25 },
+    order: 2,
+    admitsInput: false,
+  };
+  const mounted = parseCompiledProjectWire({ ...baseline, sessionStages: [mount] });
+  expect(computeCompiledProjectSaveContract(mounted)).not.toBe(hash);
+  for (const sessionStages of [
+    [mount, mount],
+    [{ ...mount, stage: { kind: 'stage', id: 'missing' } }],
+    [{ ...mount, bounds: { ...mount.bounds, width: 0.5 } }],
+    [{ ...mount, duringModalActivity: 'invalid' }],
+  ])
+    expect(compiledProjectWireSchema.safeParse({ ...baseline, sessionStages }).success).toBe(false);
+});
+
+it('hashes authored motion tracks and omits empty motion collections', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract({ ...baseline, motionTracks: [] })).toBe(hash);
+  const track = {
+    id: 'bob',
+    durationMs: 1000,
+    loop: 'ping-pong',
+    root: {
+      type: 'keyframes',
+      durationMs: 1000,
+      target: 'self',
+      property: 'position',
+      frames: [
+        { timeMs: 0, value: [0, 0, 0] },
+        { timeMs: 1000, value: [0, 4, 0] },
+      ],
+    },
+  };
+  const project = parseCompiledProjectWire({ ...baseline, motionTracks: [track] });
+  expect(computeCompiledProjectSaveContract(project)).not.toBe(hash);
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...baseline,
+      motionTracks: [{ ...track, playbackRate: 0 }],
+    }).success,
+  ).toBe(false);
+  const stage = { id: 'stage', space: 'canvas-2d' as const, nodes: [{ id: 'body' }] };
+  expect(
+    computeCompiledProjectSaveContract({ ...baseline, stages: [{ ...stage, motionTracks: [] }] }),
+  ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
+});
+
+it('hashes pinned Drop Surface coverage and depth bytes, but not unrelated images', () => {
+  const fixture = representativeWireFixture();
+  const image = fixture.resources.assets[0]!;
+  const project = parseCompiledProjectWire({
+    ...fixture,
+    resources: {
+      ...fixture.resources,
+      assets: [
+        image,
+        { ...image, id: 'coverage', path: 'images/coverage.png', aliases: [] },
+        { ...image, id: 'depth', path: 'images/depth.png', aliases: [] },
+      ],
+    },
+    stages: [
+      {
+        id: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'parent',
+            children: [
+              {
+                id: 'surface',
+                dropSurface: {
+                  kind: 'canvas-region',
+                  bounds: { x: 0, y: 0, width: 10, height: 10 },
+                  mask: { kind: 'asset', id: 'coverage' },
+                  depthMask: { image: { kind: 'asset', id: 'depth' }, minScale: 1, maxScale: 2 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const revision = (digit: string) => `xxh3-128:${digit.repeat(32)}`;
+  const revisions = {
+    'images/coverage.png': revision('1'),
+    'images/depth.png': revision('2'),
+    'images/foyer.png': revision('3'),
+  };
+  const contract = computeCompiledProjectSaveContract(project, revisions);
+  expect(
+    computeCompiledProjectSaveContract(project, {
+      ...revisions,
+      'images/coverage.png': revision('4'),
+    }),
+  ).not.toBe(contract);
+  expect(
+    computeCompiledProjectSaveContract(project, {
+      ...revisions,
+      'images/depth.png': revision('4'),
+    }),
+  ).not.toBe(contract);
+  expect(
+    computeCompiledProjectSaveContract(project, {
+      ...revisions,
+      'images/foyer.png': revision('4'),
+    }),
+  ).toBe(contract);
+  expect(() => computeCompiledProjectSaveContract(project, {})).toThrow(/pinned source revision/);
+});
+
+it('accepts Stage Text in both spaces and rejects dynamic script sources and invalid reveal', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const text = {
+    content: { markup: 'active-text', source: { kind: 'inline', text: '[b]Title[/b]' } },
+    bounds: { x: 0, y: 0, width: 320, height: 80 },
+    reveal: 0.5,
+    revealFeatherGlyphs: 2,
+    pixelsPerMeter: 100,
+  };
+  const withText = (space: string, attachment: unknown) => ({
+    ...baseline,
+    stages: [{ id: 'stage', space, nodes: [{ id: 'title', text: attachment }] }],
+  });
+  for (const space of ['canvas-2d', 'world-3d']) {
+    expect(compiledProjectWireSchema.safeParse(withText(space, text)).success).toBe(true);
+  }
+  expect(
+    compiledProjectWireSchema.safeParse(withText('canvas-2d', { ...text, reveal: 1.1 })).success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(withText('world-3d', { ...text, pixelsPerMeter: 0 }))
+      .success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      withText('canvas-2d', {
+        ...text,
+        content: { markup: 'plain', source: { kind: 'lua-expression', expression: 'return 1' } },
+      }),
+    ).success,
+  ).toBe(false);
+});
+
+it('hashes non-empty Composition contracts and omits empty contracts', () => {
+  const baseline = parseCompiledProjectWire({
+    ...representativeWireFixture(),
+    compositions: [{ id: 'component', nodes: [{ id: 'body' }] }],
+  });
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        compositions: [{ ...baseline.compositions![0], inputs: {}, signals: {} }],
+      }),
+    ),
+  ).toBe(hash);
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        compositions: [
+          {
+            ...baseline.compositions![0],
+            inputs: { shown: { type: 'boolean', default: true } },
+            signals: { clicked: { shown: { type: 'boolean' } } },
+          },
+        ],
+      }),
+    ),
+  ).not.toBe(hash);
+});
 
 it('limits compiled Material integers to the exactly representable Shader range', () => {
   const parameter = (value: number) => ({
@@ -28,11 +350,35 @@ it('limits compiled Material integers to the exactly representable Shader range'
   ).toBe(false);
 });
 
+it('hashes Text Style domain membership but not ordering', () => {
+  const withDomain = (allowedStyles: string[]) =>
+    parseCompiledProjectWire({
+      ...representativeWireFixture(),
+      compositions: [
+        {
+          id: 'caption',
+          nodes: [],
+          inputs: {
+            style: {
+              type: 'text-style',
+              allowedStyles,
+              default: { kind: 'text-style', id: 'normal' },
+            },
+          },
+        },
+      ],
+    });
+  const baseline = withDomain(['normal', 'accent']);
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract(withDomain(['accent', 'normal']))).toBe(hash);
+  expect(computeCompiledProjectSaveContract(withDomain(['normal']))).not.toBe(hash);
+});
+
 function representativeWireFixture() {
   return {
     schema: 'noveltea.compiled.project',
     schemaVersion: 1,
-    saveContract: 'sc1:0123456789abcdef0123456789abcdef',
+    saveContract: 'sc2:0123456789abcdef0123456789abcdef',
     project: {
       id: 'wire-demo',
       name: 'Wire Demo',
@@ -70,7 +416,6 @@ function representativeWireFixture() {
       },
       inventory: { playerInventory: 'player', defaultLayout: null },
       interaction: { defaultVerbMenuLayout: null },
-      text: { defaultFont: null, fontStack: [] },
       titleScreen: {
         titleImage: null,
         showProjectTitle: true,
@@ -83,6 +428,7 @@ function representativeWireFixture() {
     },
     bootstrapModule: { kind: 'script', id: 'bootstrap' },
     entrypoint: { kind: 'room', room: { kind: 'room', id: 'foyer' } },
+    roomStageMounts: { foyer: [] },
     properties: [
       {
         id: 'mood',
@@ -255,31 +601,10 @@ function representativeWireFixture() {
           propertyAssignments: [{ propertyId: 'mood', value: 'calm' }],
           properties: [],
           displayName: { markup: 'plain', source: { kind: 'message', id: 0 } },
-          background: {
-            asset: { kind: 'asset', id: 'foyer-image' },
-            material: null,
-            fit: 'cover',
-            color: null,
-          },
           description: { markup: 'plain', source: { kind: 'message', id: 0 } },
-          presentationSpace: {
-            size: { width: 1920, height: 1080 },
-            bounds: null,
-            edgePolicy: 'contain',
-            defaultView: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-            views: [],
-          },
-          anchors: [],
-          overlays: [],
-          cast: [],
-          interactables: [],
-          props: [],
           scriptHooks: [],
-          placements: [],
-          fallbackInteractablePlacementId: null,
           exits: [],
           features: [],
-          hotspots: [],
           lifecycle: {
             canEnter: { kind: 'always' },
             canLeave: { kind: 'always' },
@@ -307,10 +632,7 @@ function representativeWireFixture() {
             visual: null,
             material: null,
             cursor: null,
-            hotspots: {
-              kind: 'custom',
-              hotspots: [],
-            },
+            inputRegions: [],
           },
         },
       ],
@@ -467,27 +789,72 @@ function representativeWireFixture() {
   };
 }
 
-it('limits compiled Room presentation orders to the native signed 32-bit range', () => {
-  const fixture = representativeWireFixture() as ReturnType<typeof representativeWireFixture> & {
-    definitions: { rooms: Array<Record<string, unknown>> };
-  };
-  const room = fixture.definitions.rooms[0]! as Record<string, unknown> & {
-    overlays: unknown[];
-  };
-  room.overlays = [
-    {
-      id: 'hud',
-      layout: { kind: 'layout', id: 'hud' },
-      condition: { kind: 'always' },
-      visible: true,
-      order: 2147483648,
+it('limits compiled Canvas Layout orders to the native signed 32-bit range', () => {
+  const fixture = {
+    ...representativeWireFixture(),
+    stages: [
+      {
+        id: 'room:foyer:default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'hud',
+            canvasLayout: {
+              layout: { kind: 'layout', id: 'hud' },
+              mode: 'screen',
+              order: 2147483648,
+            },
+          },
+        ],
+      },
+    ],
+    roomStageMounts: {
+      foyer: [{ slotId: 'default', stage: { kind: 'stage', id: 'room:foyer:default' } }],
     },
-  ];
-
+  };
   expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(false);
+  fixture.stages[0]!.nodes[0]!.canvasLayout.order = 2147483647;
+  expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+});
+
+it('requires explicit Stage stacks and rejects legacy-only and mixed Room definitions', () => {
+  const fixture = representativeWireFixture();
+  expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+  const { roomStageMounts: _, ...missing } = fixture;
+  expect(compiledProjectWireSchema.safeParse(missing).success).toBe(false);
+  for (const field of [
+    'background',
+    'presentationSpace',
+    'anchors',
+    'overlays',
+    'cast',
+    'interactables',
+    'props',
+    'environments',
+    'placements',
+    'hotspots',
+    'fallbackInteractablePlacementId',
+  ]) {
+    const definitions = {
+      ...fixture.definitions,
+      rooms: [{ ...fixture.definitions.rooms[0], [field]: null }],
+    };
+    expect(compiledProjectWireSchema.safeParse({ ...fixture, definitions }).success).toBe(false);
+    expect(compiledProjectWireSchema.safeParse({ ...missing, definitions }).success).toBe(false);
+  }
 });
 
 describe('compiled project wire', () => {
+  it('rejects the retired Save Contract prefix', () => {
+    const fixture = representativeWireFixture();
+    expect(
+      compiledProjectWireSchema.safeParse({
+        ...fixture,
+        saveContract: 'sc1:0123456789abcdef0123456789abcdef',
+      }).success,
+    ).toBe(false);
+    expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+  });
   it('round-trips a representative wire document for every runtime-content family', () => {
     const parsed = parseCompiledProjectWire(representativeWireFixture());
     const serialized = serializeCompiledProjectWire(parsed);
@@ -542,7 +909,6 @@ describe('compiled project wire', () => {
           {
             ...representativeWireFixture().definitions.rooms[0]!,
             background: {
-              ...representativeWireFixture().definitions.rooms[0]!.background,
               editorPreviewColor: '#fff',
             },
           },
@@ -612,11 +978,10 @@ describe('compiled project wire', () => {
 
   it('requires current font-stack fields within Compiled Project Format V1', () => {
     const fixture = representativeWireFixture();
-    const { fontStack: _textFontStack, ...textWithoutFontStack } = fixture.settings.text;
     expect(
       compiledProjectWireSchema.safeParse({
         ...fixture,
-        settings: { ...fixture.settings, text: textWithoutFontStack },
+        settings: { ...fixture.settings, text: { defaultFont: null, fontStack: [] } },
       }).success,
     ).toBe(false);
 

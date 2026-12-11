@@ -288,9 +288,9 @@ struct CharacterWorldState {
 
 Character Location never includes Inventory or Room placement. A Character with `Unplaced` Location
 remains valid for Dialogue and Scene presentation but is not a persistent occupant of a Room. A
-Character with `RoomLocation` is semantically present in that Room; an explicit Room cast occurrence
-controls any Room-local visual placement, and multiple cast occurrences may reference the same
-Character identity.
+Character with `RoomLocation` has a tracked gameplay Location in that Room. An explicit conditional
+Room cast occurrence controls Room-local visual presence independently of tracked Location,
+including Unplaced Characters. Multiple cast occurrences may reference the same Character identity.
 
 The initial world state is declared with the Character authoring record and compiled into
 `CharacterDefinition` as one explicit `CharacterInitialWorldState`, analogous to an Interactable's
@@ -1180,8 +1180,10 @@ The production editor implementation obtains this input from the current authori
 not from a compiled project or runtime package. A strict Room preview document retains Lua
 conditions/text and composition for native evaluation, pre-resolves inline/localized values, and
 includes exact material/resource/Layout/Game-HUD inputs. The focused native presenter resolves the
-same `RoomPresentationResolution`, projects it through `RoomPresentationSnapshotProjector`, prepares
-typed resources and Layouts, and atomically swaps one complete world/UI/environment owner.
+same `RoomPresentationResolution`, prepares a transient lowering draft through
+`RoomLoweringDraftBuilder`, lowers it into mounted Stage Nodes, prepares typed resources and
+Layouts, and atomically swaps one complete Stage/UI owner. The published runtime snapshot
+does not retain the Room visual families.
 
 Preview Lua executes in an isolated environment with deterministic query state. Candidate-wide reads
 are admitted by lexical evidence plus explicit fallbacks; composition draft mutation is restricted to

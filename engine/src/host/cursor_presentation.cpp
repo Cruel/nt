@@ -54,12 +54,16 @@ CursorImageSize fit_cursor_image_size(std::uint32_t width, std::uint32_t height)
 std::string_view cursor_request_source_name(CursorRequestSource source) noexcept
 {
     switch (source) {
+    case CursorRequestSource::LayoutSurface:
+        return "layout-surface";
     case CursorRequestSource::LayoutLua:
         return "layout-lua";
     case CursorRequestSource::GameplayLua:
         return "gameplay-lua";
     case CursorRequestSource::RmlUi:
         return "rmlui";
+    case CursorRequestSource::StageController:
+        return "stage-controller";
     case CursorRequestSource::WorldHotspot:
         return "world-hotspot";
     case CursorRequestSource::ProjectDefault:

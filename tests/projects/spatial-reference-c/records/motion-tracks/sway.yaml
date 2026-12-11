@@ -1,0 +1,28 @@
+id: sway
+label: Additive sway
+data:
+  durationMs: 1000
+  loop: ping-pong
+  blend: additive
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: position
+    frames:
+      - {
+          timeMs: 0,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 1000,
+          value: [
+            120,
+            0,
+            0
+          ]
+        }

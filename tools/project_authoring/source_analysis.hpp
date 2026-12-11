@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace noveltea::authoring {
@@ -83,6 +84,56 @@ struct RecognizedSourceReference {
     std::optional<std::string> expected_text; // exact, unescaped literal inner text
 };
 
+// Focused read/draft evidence is separate from ordinary Find Usages. A
+// string literal alone is never a capability. Only literal arguments to
+// the existing supported query signatures are recorded here.
+struct FocusedLuaQuery {
+    std::string kind;
+    std::string collection;
+    std::string id;
+    std::string property_id;
+};
+
+struct LiteralRoomHook {
+    std::string hook;
+    std::string selector;
+    std::string module;
+    std::string export_name;
+};
+
+// Closed controller call-position evidence. Images and audio are deliberately
+// separate from untyped explicit Asset dependencies.
+struct ControllerLuaReference {
+    std::string family;
+    std::string id;
+    std::size_t line = 1;
+    std::size_t column = 1;
+};
+
+// Only fully closed literal arguments are certified. Computed expressions
+// are left to the typed runtime API. A table constructor is interpreted
+// according to the declared State Shape (in particular, an empty table).
+struct ProfileLuaLiteral {
+    enum class Kind {
+        Null,
+        Boolean,
+        String,
+        Integer,
+        Number,
+        Table
+    };
+    Kind kind;
+    std::vector<std::pair<std::optional<std::string>, ProfileLuaLiteral>> fields;
+};
+
+struct ProfileLuaReference {
+    std::string collection;
+    std::string id;
+    std::optional<ProfileLuaLiteral> assigned_value;
+    std::size_t line = 1;
+    std::size_t column = 1;
+};
+
 struct SourceAnalysis {
     std::string source_path;
     std::string source_revision;
@@ -98,6 +149,12 @@ struct SourceAnalysis {
     std::vector<LuaLiteralOccurrence> lua_literals;
     std::vector<RecognizedSourceReference> recognized_references;
     std::vector<CursorSourceOccurrence> cursors;
+    std::vector<FocusedLuaQuery> focused_queries;
+    std::vector<LiteralRoomHook> literal_room_hooks;
+    std::vector<ControllerLuaReference> controller_references;
+    bool controller_requires_spatial_3d = false;
+    bool contains_rml_lua = false;
+    std::vector<ProfileLuaReference> profile_references;
 };
 
 // Certification-only native analyzer. Does not execute scripts, parse a Project
@@ -105,4 +162,8 @@ struct SourceAnalysis {
 SourceAnalysis analyze_project_text(std::string_view relative_path, std::string_view text,
                                     bool collect_lexical_literals = false);
 
+// The manifest is already structurally admitted. Returns diagnostics with
+// physical source provenance; callers attach the owning semantic path.
+std::vector<Diagnostic> validate_profile_lua_references(std::string_view manifest_json,
+                                                        const SourceAnalysis& source);
 } // namespace noveltea::authoring

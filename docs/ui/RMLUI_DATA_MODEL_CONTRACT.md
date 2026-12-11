@@ -15,6 +15,7 @@ The built-in examples are:
 
 - `engine/assets/system/ui/title/default-title.rml`
 - `engine/assets/system/ui/runtime/runtime_game.rml`
+- `engine/assets/system/ui/runtime/dialogue.rml`
 - `engine/assets/system/ui/menu/pause-menu.rml`
 - `engine/assets/system/ui/menu/save-menu.rml`
 - `engine/assets/system/ui/menu/load-menu.rml`
@@ -52,13 +53,25 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `gameplay.available` | bool | A nonzero accepted gameplay UI revision is retained. |
+| `gameplay.ui_hidden` | bool | Host-local Hide UI state; not part of gameplay, save, or rollback state. |
+| `gameplay.auto_advance_active` | bool | Host-local Auto-Advance toggle. |
+| `gameplay.skip_active` | bool | Hold or Toggle Skip currently admitted by the active line and profile policy. |
+| `gameplay.current_line_seen` | bool | Current input-waiting text's authored identity is seen by the active profile. |
+| `gameplay.can_rollback`, `gameplay.can_rollforward` | bool | Aliases of the accepted Text Log rollback availability. |
 | `gameplay.mode` | string | Current typed runtime UI mode, else empty. |
 | `gameplay.title` | string | First projected Map title when present, else empty. Map components consume typed Map projections directly rather than this scalar. |
 | `gameplay.notification` | string | Typed runtime notification when nonempty, otherwise Interaction notification; empty when gameplay is unavailable. |
 | `gameplay.can_continue` | bool | Current typed Continue availability. |
 | `gameplay.active_text_available` | bool | Current ActiveText source is nonempty, with Scene then Dialogue then Room precedence. |
 | `gameplay.scene.choices` | array | Current Scene choices in source order. These remain independent of Dialogue choices. |
-| `gameplay.dialogue.choices` | array | Current Dialogue choices in source order. These remain projected while Scene choices are active. |
+| `gameplay.dialogue.available` | bool | A foreground or explicitly preserved Dialogue Window is available. |
+| `gameplay.dialogue.foreground` | bool | Dialogue owns foreground input; false for a preserved child Scene. |
+| `gameplay.dialogue.line_available` | bool | The foreground Dialogue has a nonempty revealing line. |
+| `gameplay.room_description_available` | bool | Exploration has a nonempty description and owns the text surface. |
+| `gameplay.dialogue.choices` | array | Current Dialogue choices in source order. |
+| `gameplay.dialogue.presentation_mode` | string | Inherited mode of the current retained Dialogue entry. |
+| `gameplay.dialogue.window_entries` | array | Retained Dialogue entries, oldest to newest. |
+| `gameplay.dialogue.previous_line` | object | Transient replaced entry for crossfade presentation. |
 | `gameplay.actors` | array | Visible Scene actors in source order. |
 | `gameplay.room.available` | bool | Current view contains a Room. |
 | `gameplay.room.has_enabled_exits` | bool | At least one Room exit is enabled. |
@@ -85,7 +98,16 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 
 Collection members are exact:
 
-- `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`.
+- `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`, `seen`
+  (live active-profile membership of the choice's authored identity, including explicit seen keys;
+  false for untracked choices or no profile).
+- `gameplay.dialogue.window_entries[]` and `gameplay.dialogue.previous_line`: `available`,
+  `sequence`, `kind` (`line` or `choice`), `is_current`, `age` (sequence distance from the newest
+  entry), `seen` (live active-profile membership of the entry's authored identity, including
+  explicit seen keys; false for untracked entries or no profile), `presentation_mode`, `has_speaker`,
+  `speaker_id`, `meta` (recursive read-only object), and `body_rml`. Only the current revealing
+  entry uses ActiveText; its static body is empty. Other bodies use the same sanitized static RML
+  as Text Log. The previous line is unavailable after a restore or explicit clear.
 - `gameplay.actors[]`: `character_id`, `instance_id`, `pose_id`, `expression_id`,
   `presentation_complete`.
 - `gameplay.room.exits[]`: `id`, `target_id`, `direction`, `label`, `enabled`, `glyph`.
@@ -103,15 +125,15 @@ Collection members are exact:
   empty when the subject has no effective Room. Feature `subject_id` preserves owner qualification.
 - `gameplay.text_log.entries[]`: `sequence`, `kind` (`line`, `choice`, or `notification`),
   `has_speaker`, `speaker_id`, `text`, `body_rml`. `body_rml` is engine-generated sanitized rich RML
-  and is the only model field intended for `data-rml`.
+  and, like Dialogue Window body RML, is intended for `data-rml`.
 
 Clearing gameplay resets all gameplay scalars and arrays rather than leaving the prior declarative
 state visible.
 
-Scene and Dialogue choices intentionally remain independent. The built-in Game HUD binds
-`gameplay.dialogue.choices`, while the dedicated Scene Choice System Layout Role binds
-`gameplay.scene.choices`. A Scene choice overlay therefore does not remove or replace Dialogue
-choice presentation underneath it.
+Scene and Dialogue choices intentionally remain independent. The dedicated Dialogue System Layout
+Role binds `gameplay.dialogue.choices`, while the dedicated Scene Choice role binds
+`gameplay.scene.choices`. A preserving child Scene may leave the retained Dialogue Window visible
+but owns foreground text and Continue.
 
 ## `shell`
 
@@ -131,6 +153,13 @@ choice presentation underneath it.
 | `shell.settings.text_scale.minimum` | number | Project text-scale minimum. |
 | `shell.settings.text_scale.default_value` | number | Runtime default text scale. |
 | `shell.settings.text_scale.maximum` | number | Project text-scale maximum. |
+| `shell.settings.volumes.master`, `.music`, `.ambience`, `.voice`, `.sfx` | number | Independent bus volumes from 0 to 1. |
+| `shell.settings.text_reveal_speed` | number | Reveal-speed multiplier from 0.25 to 4; ignored when instant reveal is selected. |
+| `shell.settings.text_reveal_instant` | bool | Instant reveal selected. |
+| `shell.settings.auto_advance_delay_ms` | integer | Auto-advance delay from 0 to 10000 milliseconds. |
+| `shell.settings.auto_wait_for_voice`, `.skip_unseen`, `.skip_after_choices`, `.touch_gestures_enabled` | bool | Player playback preferences. |
+| `shell.settings.voice_locale` | string | Explicit Voice locale, or empty to follow Text Language. |
+| `shell.voice_locales` | array | Available Voice locale options, separate from text locale options. |
 | `shell.active_locale` | string | Current committed runtime locale. |
 | `shell.locales` | array | Packaged Supported locale options with native/display names, directionality, and active state. |
 | `shell.locale_change_pending` | bool | A locale transition has been accepted but has not committed or failed yet. |
@@ -189,6 +218,7 @@ RmlUi data-expression callback names are flat identifiers. The exact callbacks a
 
 ```text
 ui_continue()
+ui_vn_control(action) # auto_advance, skip_toggle, hide_ui
 ui_choose(kind, id)
 ui_navigate_room(exit_id)
 ui_toggle_subject(subject_kind, subject_id)
@@ -217,6 +247,12 @@ shell_load_slot(kind, number)
 shell_set_ui_scale(value)
 shell_set_text_scale(value)
 shell_set_locale(locale)
+shell_set_volume(bus, value)
+shell_set_reveal_speed(value)
+shell_set_reveal_instant()
+shell_set_auto_delay(milliseconds)
+shell_set_playback_flag(flag, enabled)
+shell_set_voice_locale(locale)
 shell_confirm()
 shell_cancel()
 ```
@@ -235,7 +271,13 @@ by at least 160 CSS pixels (or 80% of the panel height). Replacement Licenses la
 provide an element with id `nt-license-text-scroll` in the invoking document as the scrolling
 container. The action does not change the selected notice; it has no effect if the panel is absent.
 
-Each callback is a thin adapter over the same `RuntimeUiActionGateway` path used by the equivalent
+The player preference callbacks dispatch typed Shell commands through `RuntimeUiActionGateway`.
+Volume buses are `master`, `music`, `ambience`, `voice`, and `sfx`. Playback flags are
+`auto_wait_for_voice`, `skip_unseen`, `skip_after_choices`, and `touch_gestures_enabled`.
+An empty Voice locale follows Text Language; a nonempty value must be a listed option.
+These preference callbacks are currently provided by the RmlUi data model only.
+
+The other callbacks are thin adapters over the same `RuntimeUiActionGateway` path used by the equivalent
 `Game.ui.*` or `Game.shell.*` Lua helper. `Game.ui.submit_command_builder()`,
 `Game.ui.rebind_command_builder(slot_id)`, and `Game.ui.cancel_command_builder()` use the same
 occurrence-bound path. Replacement Command Builder Layouts additionally use the Lua-only generic
@@ -286,7 +328,8 @@ Ordinary state-driven UI should use the data model. Three custom tags remain sem
   complex grammar belongs in a named Message. NovelTea does not add localization-specific `data-*`
   attributes; RmlUi's existing `data-*` namespace remains available for ordinary data binding.
 - `nt-active-text` is the mature engine-rendered ActiveText host. RuntimeUI updates only the first
-  tag in the active `game-hud` system document; its RmlUi content box and computed presentation
+  tag in the active document (Scene Text, Dialogue override/default, or exploration Game HUD);
+  its RmlUi content box and computed presentation
   values feed engine shaping/rendering and native hit testing.
 - `nt-map-view` consumes typed Map projections. RuntimeUI refreshes every matching occurrence in the
   active `game-hud` and `text-log` system documents and in mounted gameplay Layout documents. The

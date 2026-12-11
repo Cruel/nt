@@ -1,0 +1,813 @@
+import { z } from 'zod';
+import { nativeOperation } from './native-schema-operations';
+import { entityIdSchema } from './authoring-common';
+import {
+  assetRefSchema,
+  animationRefSchema,
+  materialRefSchema,
+  scriptRefSchema,
+  characterRefSchema,
+  conditionSchema,
+  interactableInstanceRefSchema,
+  textContentSchema,
+  compositionRefSchema,
+  layoutRefSchema,
+  roomRefSchema,
+  stageRefSchema,
+} from './authoring-flow';
+import { visualSchema } from './authoring-animations';
+import { materialApplicationSchema } from './authoring-material-applications';
+import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
+import { cursorTargetSchema } from './authoring-cursor-vocabulary';
+import { motionTrackSchema } from './authoring-motion-tracks';
+import { namedMessageKeySchema } from './authoring-localization';
+import { withSchemaDocumentation } from './schema-documentation';
+import {
+  compositionSchemas,
+  compositionInputTypeSchema,
+  compositionSignalsSchema,
+  compositionBindingsSchema,
+  motionTrackRefSchema,
+} from './authoring-composition-contract';
+
+const finite = z.number().finite();
+const positive = finite.positive();
+const vec3 = z.tuple([finite, finite, finite]);
+const size3 = z.tuple([positive, positive, positive]);
+const reactiveTransformTarget = {
+  property: z.enum(['position', 'rotationDeg', 'scale', 'pivot']),
+  clock: z.enum(['gameplay', 'unscaled']).optional(),
+};
+const reactiveMaterialTarget = {
+  property: z.literal('materialParameter'),
+  parameter: z.string().min(1),
+  clock: reactiveTransformTarget.clock,
+};
+const nonnegative = finite.nonnegative();
+const reactiveFilters = <T extends z.ZodRawShape, A extends z.ZodType, B extends z.ZodType>(
+  target: T,
+  axisScale: A,
+  amplitude: B,
+) =>
+  z.discriminatedUnion('type', [
+    z
+      .object({
+        ...target,
+        type: z.literal('pointer-parallax'),
+        axisScale,
+        maxOffset: positive,
+        smoothTimeMs: nonnegative.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('spring'),
+        stiffness: positive,
+        dampingRatio: positive,
+        maxDisplacement: positive,
+      })
+      .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('smooth-damp'),
+        smoothTimeMs: positive,
+        maxSpeed: positive.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        ...target,
+        type: z.literal('noise-drift'),
+        frequencyHz: positive,
+        amplitude,
+      })
+      .strict(),
+  ]);
+export const reactiveDriverSchema = z.union([
+  reactiveFilters(reactiveTransformTarget, vec3, z.tuple([nonnegative, nonnegative, nonnegative])),
+  reactiveFilters(reactiveMaterialTarget, finite, nonnegative),
+]);
+const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
+export const spatialVisualColorSchema = z
+  .string()
+  .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
+export const spatialTransformSchema = z
+  .object({
+    position: vec3.optional(),
+    rotationDeg: vec3.optional(),
+    scale: vec3.optional(),
+    pivot: vec3.optional(),
+    billboard: z.enum(['none', 'y-axis', 'full']).optional(),
+  })
+  .strict();
+
+export const spatialCameraSchema = z.discriminatedUnion('projection', [
+  z
+    .object({
+      projection: z.literal('canvas-2d'),
+      referenceSize: z.tuple([positive, positive]).optional(),
+      zoom: positive.optional(),
+      parallaxReferenceDistance: positive.optional(),
+      containment: rect.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      projection: z.literal('orthographic-3d'),
+      verticalSize: positive.optional(),
+      near: finite.optional(),
+      far: finite.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      projection: z.literal('perspective-3d'),
+      fovDeg: positive.lt(180).optional(),
+      near: positive.optional(),
+      far: positive.optional(),
+    })
+    .strict(),
+]);
+
+const mesh = z
+  .object({
+    primitive: z.enum(['box', 'plane']),
+    size: size3.optional(),
+    texture: assetRefSchema.optional(),
+    materialApplication: materialApplicationSchema.optional(),
+    transparent: z.boolean().optional(),
+  })
+  .strict();
+const inputTarget = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('feature'),
+      room: roomRefSchema,
+      feature: entityIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('exit'),
+      room: roomRefSchema,
+      exit: entityIdSchema,
+    })
+    .strict(),
+]);
+const inputRegion = z
+  .object({
+    shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
+    rect: rect.optional(),
+    polygon: z
+      .array(z.tuple([finite.min(0).max(1), finite.min(0).max(1)]))
+      .min(3)
+      .max(128)
+      .optional(),
+    hitTolerance: finite.min(0).max(64).optional(),
+    inputOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+    minimum: vec3.optional(),
+    maximum: vec3.optional(),
+    alphaMask: assetRefSchema.optional(),
+    alphaThreshold: finite.min(0).max(1).optional(),
+    maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+    maskIndex: z.number().int().min(1).max(255).optional(),
+    highlight: hotspotHighlightSchema.optional(),
+    cursor: cursorTargetSchema.optional(),
+    sampleVisualAlpha: z.boolean().optional(),
+    target: inputTarget.optional(),
+    signal: compositionSchemas.emission.optional(),
+  })
+  .strict();
+export const stageNamedInputRegionSchema = inputRegion.extend({ id: entityIdSchema });
+const layoutSurface = z
+  .object({
+    layout: layoutRefSchema,
+    surface: entityIdSchema,
+    materialApplication: materialApplicationSchema.optional(),
+  })
+  .strict();
+
+const dropNodeAddressSchema = z
+  .object({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+    terminal: z.array(entityIdSchema).min(1).max(128),
+  })
+  .strict();
+
+export const roomDropSurfaceClaimSchema = z
+  .object({ slotId: entityIdSchema, node: dropNodeAddressSchema })
+  .strict();
+
+export const dropSurfaceSchemaFor = <T extends z.ZodType>(asset: T) => {
+  const region = { bounds: rect, mask: asset.optional() };
+  const uv = finite.min(0).max(1);
+  const order = z.number().int().min(-2147483648).max(2147483647);
+  return z.discriminatedUnion('kind', [
+    z
+      .object({
+        kind: z.literal('canvas-region'),
+        ...region,
+        polygon: z
+          .array(z.tuple([uv, uv]))
+          .min(3)
+          .max(128)
+          .optional(),
+        depthMask: z
+          .object({
+            image: asset,
+            minScale: positive,
+            maxScale: positive,
+            painterOrder: z.tuple([order, order]).optional(),
+            zpos: z.tuple([finite, finite]).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
+    z.object({ kind: z.literal('world-plane'), ...region }).strict(),
+    z
+      .object({
+        kind: z.literal('world-slots'),
+        slots: z
+          .array(
+            z.object({ anchor: dropNodeAddressSchema, radius: nonnegative.optional() }).strict(),
+          )
+          .min(1),
+      })
+      .strict(),
+  ]);
+};
+
+export const stageTextSchema = withSchemaDocumentation(
+  z
+    .object({
+      content: z
+        .object({
+          markup: z.enum(['plain', 'active-text']),
+          source: z.discriminatedUnion('kind', [
+            z.object({ kind: z.literal('inline'), text: z.string() }).strict(),
+            z.object({ kind: z.literal('localized'), key: namedMessageKeySchema }).strict(),
+          ]),
+        })
+        .strict(),
+      style: entityIdSchema.optional(),
+      bounds: rect,
+      alignment: z.enum(['start', 'center', 'end']).optional(),
+      wrap: z.enum(['none', 'word', 'character']).optional(),
+      reveal: finite.min(0).max(1).optional(),
+      revealFeatherGlyphs: positive.optional(),
+      pixelsPerMeter: positive.optional(),
+    })
+    .strict(),
+  {
+    notes: [
+      'ActiveText accepts only static formatting and Material spans. See technical/ACTIVE_TEXT.md. Dialogue pacing and object links are invalid.',
+    ],
+  },
+);
+
+export const spatialGridMeshSchema = z
+  .object({ columns: z.number().int().min(1).max(65535), rows: z.number().int().min(1).max(65535) })
+  .strict();
+
+const activityName = z
+  .string()
+  .min(1)
+  .regex(/^[^./~]+$/u);
+const activityPayloadSchema = z
+  .object({
+    type: z.enum(['boolean', 'integer', 'number', 'string', 'enum']),
+    values: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .strict();
+export const stageActivityContractSchema = z
+  .object({
+    inputs: z.record(activityName, compositionInputTypeSchema).optional(),
+    outcomes: z.record(
+      activityName,
+      z.object({ payload: activityPayloadSchema.optional() }).strict(),
+    ),
+    allowCancel: z.boolean().optional(),
+  })
+  .strict();
+
+// Source and wire share every non-reference field. References retain their
+// respective authored and compiled discriminators.
+export const stageControllerSchemaFor = <
+  S extends z.ZodType,
+  A extends z.ZodType,
+  M extends z.ZodType,
+  N extends z.ZodType,
+  C extends z.ZodType,
+  G extends z.ZodType,
+>(
+  script: S,
+  asset: A,
+  material: M,
+  animation: N,
+  composition: C,
+  stage: G,
+) =>
+  z
+    .object({
+      script,
+      clock: z.enum(['gameplay', 'unscaled']).optional(),
+      fixedStepMs: z.number().int().min(8).max(250).optional(),
+      escapeBehavior: z.enum(['shell-pause', 'cancel-activity', 'controller-input']).optional(),
+      maxTransientNodes: z.number().int().min(1).max(2048).optional(),
+      activityContract: stageActivityContractSchema.optional(),
+      dependencies: z
+        .object({
+          assets: z.array(asset).optional(),
+          materials: z.array(material).optional(),
+          animations: z.array(animation).optional(),
+          textStyles: z.array(entityIdSchema).optional(),
+          compositions: z.array(composition).optional(),
+          audio: z.array(asset).optional(),
+          stages: z.array(stage).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict();
+
+type ControllerContract = {
+  escapeBehavior?: string;
+  activityContract?: z.infer<typeof stageActivityContractSchema>;
+  dependencies?: Record<string, unknown[] | undefined>;
+  inferredDependencies?: Record<string, unknown[] | undefined>;
+};
+export function validateControllerSchema<T extends z.ZodType>(schema: T) {
+  return nativeOperation(
+    'spatial.controller',
+    schema.superRefine((raw, ctx) => {
+      const value = raw as ControllerContract;
+      const activity = value.activityContract;
+      const issue = (path: (string | number)[], message: string) =>
+        ctx.addIssue({ code: 'custom', path, message });
+      if (value.escapeBehavior === 'cancel-activity' && !activity?.allowCancel)
+        issue(['escapeBehavior'], 'Cancel-activity requires a cancellable Activity Contract.');
+      const checkType = (type: z.infer<typeof compositionInputTypeSchema>, path: string[]) => {
+        for (const [kind, field] of [
+          ['enum', 'values'],
+          ['asset', 'allowedKinds'],
+          ['text-style', 'allowedStyles'],
+        ] as const) {
+          const values = type[field];
+          if (
+            type.type === kind
+              ? !values?.length || new Set(values).size !== values.length
+              : values !== undefined
+          )
+            issue([...path, field], 'Type domain must be nonempty, unique and applicable.');
+        }
+      };
+      if (activity) {
+        if (!Object.keys(activity.outcomes).length)
+          issue(['activityContract', 'outcomes'], 'Activity requires at least one named outcome.');
+        for (const [name, type] of Object.entries(activity.inputs ?? {}))
+          checkType(type, ['activityContract', 'inputs', name]);
+        for (const [name, outcome] of Object.entries(activity.outcomes))
+          if (outcome.payload)
+            checkType(outcome.payload, ['activityContract', 'outcomes', name, 'payload']);
+      }
+      for (const key of ['dependencies', 'inferredDependencies'] as const)
+        for (const [family, entries] of Object.entries(value[key] ?? {}))
+          if (
+            entries &&
+            new Set(entries.map((entry) => JSON.stringify(entry))).size !== entries.length
+          )
+            issue([key, family], 'Duplicate Controller dependency.');
+    }),
+  );
+}
+
+export const stageControllerSchema = validateControllerSchema(
+  stageControllerSchemaFor(
+    scriptRefSchema,
+    assetRefSchema,
+    materialRefSchema,
+    animationRefSchema,
+    compositionRefSchema,
+    stageRefSchema,
+  ),
+);
+
+const nodeFields = z
+  .object({
+    id: entityIdSchema,
+    transform: spatialTransformSchema.optional(),
+    visible: z.boolean().optional(),
+    bounds: rect.optional(),
+    zpos: finite.optional(),
+    zzoom: z.boolean().optional(),
+    painterOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+    plane: z.enum(['world-background', 'world-content', 'world-overlay']).optional(),
+    anchor: z.boolean().optional(),
+    flatten: z.boolean().optional(),
+    gridMesh: spatialGridMeshSchema.optional(),
+    flattenMaterialApplication: materialApplicationSchema.optional(),
+    visual: visualSchema.optional(),
+    visualColor: spatialVisualColorSchema.optional(),
+    sourceUv: imageNormalizedRectSchema.optional(),
+    visualClock: z.enum(['gameplay', 'unscaled-presentation']).optional(),
+    visualOpacity: finite.min(0).max(1).optional(),
+    scrollPerSecond: z.tuple([finite, finite]).optional(),
+    canvasLayout: z
+      .object({
+        layout: layoutRefSchema,
+        mode: z.enum(['bounds', 'screen']),
+        condition: conditionSchema.optional(),
+        order: z.number().int().min(-2147483648).max(2147483647).optional(),
+      })
+      .strict()
+      .optional(),
+    materialApplication: materialApplicationSchema.optional(),
+    mesh: mesh.optional(),
+    camera: spatialCameraSchema.optional(),
+    inputRegion: inputRegion.optional(),
+    inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
+    layoutSurface: layoutSurface.optional(),
+    dropSurface: dropSurfaceSchemaFor(assetRefSchema).optional(),
+    text: stageTextSchema.optional(),
+    composition: compositionRefSchema.optional(),
+    inputs: compositionSchemas.values.optional(),
+    bindings: compositionBindingsSchema.optional(),
+    motion: z
+      .object({
+        track: motionTrackRefSchema,
+        playbackRate: positive.max(64).optional(),
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
+    controller: stageControllerSchema.optional(),
+  })
+  .strict();
+export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
+export const stageNodeSchema: z.ZodType<StageNodeData> = z
+  .lazy(() =>
+    nativeOperation(
+      'spatial.camera-id',
+      nodeFields
+        .extend({ children: z.array(stageNodeSchema).optional() })
+        .refine((node) => node.camera === undefined || node.id !== 'inherit', {
+          path: ['id'],
+          message: "Camera node ID 'inherit' is reserved for Room mount policy",
+        }),
+    ),
+  )
+  .meta({ title: 'StageNode' });
+
+const cameraAddress = z
+  .object({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1)),
+    terminal: z.array(entityIdSchema).min(1),
+  })
+  .strict();
+export const spatialOutputSchema = z
+  .object({
+    camera: cameraAddress,
+    target: z.discriminatedUnion('kind', [
+      z
+        .object({
+          kind: z.literal('viewport'),
+          bounds: rect.optional(),
+          admitsInput: z.boolean().optional(),
+          visible: z.boolean().optional(),
+        })
+        .strict(),
+      z.object({ kind: z.literal('surface'), surface: entityIdSchema }).strict(),
+    ]),
+  })
+  .strict();
+
+// Use the same scoped activity rule for source Stages, inline Stages,
+// Compositions and compiled records.
+export function validateActivityScope<T extends z.ZodType>(schema: T) {
+  return nativeOperation(
+    'spatial.activity-scope',
+    schema.superRefine((raw, ctx) => {
+      type Node = { controller?: { activityContract?: unknown }; children?: Node[] };
+      const value = raw as { space?: string; nodes: Node[] };
+      let seen = false;
+      const visit = (nodes: Node[], path: (string | number)[]) => {
+        nodes.forEach((node, index) => {
+          const nodePath = [...path, index];
+          if (node.controller?.activityContract !== undefined) {
+            if (!value.space || seen)
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'controller', 'activityContract'],
+                message: 'Only one Stage-owned node may declare an activity contract.',
+              });
+            seen = true;
+          }
+          if (node.children) visit(node.children, [...nodePath, 'children']);
+        });
+      };
+      visit(value.nodes, ['nodes']);
+    }),
+  );
+}
+
+const stageDataFields = z
+  .object({
+    kind: z.literal('stage'),
+    space: z.enum(['canvas-2d', 'world-3d']),
+    continuity: z.enum(['room-local', 'continuous']).optional(),
+    cast: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            node: z.array(entityIdSchema).min(1).max(128),
+            character: characterRefSchema,
+            condition: conditionSchema,
+            profileId: entityIdSchema.optional(),
+            poseId: entityIdSchema.optional(),
+            expressionId: entityIdSchema.optional(),
+            appearanceId: entityIdSchema.optional(),
+            idleId: entityIdSchema.optional(),
+            visible: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    nodes: z.array(stageNodeSchema),
+    outputs: z.array(spatialOutputSchema).optional(),
+    motionTracks: z.array(motionTrackSchema).optional(),
+  })
+  .strict();
+
+export const stageDataSchema = withSchemaDocumentation(validateActivityScope(stageDataFields), {
+  notes: [
+    'A standalone Stage owns spatial geometry, not Room identity. Mount it from a Room to select its camera and semantic bindings.',
+  ],
+  examples: [
+    {
+      title: 'Shared 3D Stage with two camera poses',
+      value: {
+        kind: 'stage',
+        space: 'world-3d',
+        continuity: 'continuous',
+        nodes: [
+          {
+            id: 'cam-kitchen',
+            transform: { position: [-1, 0, 6] },
+            camera: { projection: 'perspective-3d', fovDeg: 50 },
+          },
+          {
+            id: 'cam-dining',
+            transform: { position: [1, 0, 6] },
+            camera: { projection: 'perspective-3d', fovDeg: 50 },
+          },
+        ],
+        outputs: [
+          {
+            camera: { compositionInstances: [], terminal: ['cam-kitchen'] },
+            target: { kind: 'viewport' },
+          },
+        ],
+      },
+    },
+  ],
+});
+
+export const compositionDataSchema = validateActivityScope(
+  z
+    .object({
+      kind: z.literal('composition'),
+      nodes: z.array(stageNodeSchema),
+      motionTracks: z.array(motionTrackSchema).optional(),
+      inputs: compositionSchemas.inputs.optional(),
+      signals: compositionSignalsSchema.optional(),
+    })
+    .strict(),
+);
+
+export const stageMountOptionsShape = {
+  order: z.number().int().min(-2147483648).max(2147483647).optional(),
+  bounds: imageNormalizedRectSchema.optional(),
+  visible: z.boolean().optional(),
+  admitsInput: z.boolean().optional(),
+  duringModalActivity: z.enum(['hide', 'visible']).optional(),
+};
+
+export const sessionStageMountSchema = z
+  .object({ slotId: entityIdSchema, stage: stageRefSchema, ...stageMountOptionsShape })
+  .strict();
+
+export const roomStageMountSchema = z
+  .object({
+    slotId: entityIdSchema,
+    stage: stageRefSchema,
+    camera: entityIdSchema.optional(),
+    slotClaims: z
+      .array(
+        z
+          .object({
+            node: z.array(entityIdSchema).min(1).max(128),
+            placementId: entityIdSchema,
+            group: entityIdSchema.optional(),
+            label: textContentSchema.optional(),
+            occupants: z
+              .array(
+                z
+                  .object({
+                    id: entityIdSchema,
+                    interactable: interactableInstanceRefSchema,
+                    condition: conditionSchema,
+                    visible: z.boolean().optional(),
+                  })
+                  .strict(),
+              )
+              .optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    signalBindings: z
+      .array(
+        z
+          .object({
+            instance: z
+              .object({
+                compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+                terminal: z.array(entityIdSchema).min(1).max(128),
+              })
+              .strict(),
+            signalId: z
+              .string()
+              .min(1)
+              .regex(/^[^./~]+$/u),
+            target: z.discriminatedUnion('kind', [
+              z.object({ kind: z.literal('feature'), id: entityIdSchema }).strict(),
+              z.object({ kind: z.literal('exit'), id: entityIdSchema }).strict(),
+            ]),
+          })
+          .strict(),
+      )
+      .optional(),
+  })
+  .strict();
+
+export type StageData = z.infer<typeof stageDataSchema>;
+export type CompositionData = z.infer<typeof compositionDataSchema>;
+
+// Inline Stages use the same node vocabulary as standalone Stages but cannot
+// declare continuity or a standalone record identity. This is the source
+// shape for the Room cutover.
+export const inlineStageDataSchema = validateActivityScope(
+  stageDataFields.omit({ kind: true, continuity: true, space: true, nodes: true }).extend({
+    id: entityIdSchema.default('default'),
+    space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
+    nodes: z.array(stageNodeSchema).default([]),
+    background: nodeFields
+      .pick({
+        visual: true,
+        visualColor: true,
+        sourceUv: true,
+        plane: true,
+        materialApplication: true,
+        bounds: true,
+        inputRegion: true,
+        inputRegions: true,
+      })
+      .optional(),
+  }),
+);
+
+export const roomInlineStageMountSchema = roomStageMountSchema
+  .omit({ slotId: true, stage: true })
+  .extend({ inline: inlineStageDataSchema });
+
+export type InlineStageData = z.infer<typeof inlineStageDataSchema>;
+export type RoomInlineStageMount = z.infer<typeof roomInlineStageMountSchema>;
+export const roomStageEntrySchema = withSchemaDocumentation(
+  z.union([roomStageMountSchema, roomInlineStageMountSchema]),
+  {
+    notes: [
+      'Inline Stage identity is its inline.id (default: default); standalone mounts use slotId. Slot claims attach exact Instance occupants to Stage Node geometry without changing Location.',
+    ],
+    examples: [
+      {
+        title: 'Inline Canvas with background, camera and Interactable slot',
+        value: {
+          inline: {
+            nodes: [
+              { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+              {
+                id: 'backdrop',
+                plane: 'world-background',
+                visualColor: '#263548',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+              },
+              {
+                id: 'table',
+                transform: { position: [960, 540, 0] },
+                bounds: { x: 0, y: 0, width: 200, height: 120 },
+              },
+              {
+                id: 'door',
+                bounds: { x: 1400, y: 300, width: 220, height: 360 },
+                visualColor: '#58a85a',
+                inputRegions: [{ id: 'enter', shape: 'bounds' }],
+              },
+            ],
+          },
+          slotClaims: [
+            {
+              node: ['table'],
+              placementId: 'table',
+              occupants: [
+                {
+                  id: 'key',
+                  interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
+                  condition: { kind: 'always' },
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        title: 'Mount a continuous Stage and select its camera',
+        value: {
+          slotId: 'world',
+          stage: { $ref: { collection: 'stages', id: 'mansion-floor' } },
+          camera: 'cam-kitchen',
+        },
+      },
+    ],
+  },
+);
+export type RoomStageEntry = z.infer<typeof roomStageEntrySchema>;
+
+export function roomStageSlotId(mount: RoomStageEntry): string {
+  return 'inline' in mount ? mount.inline.id : mount.slotId;
+}
+
+export function roomStageIdentity(roomId: string, mount: RoomStageEntry): string {
+  return 'inline' in mount ? `room:${roomId}:${mount.inline.id}` : mount.stage.$ref.id;
+}
+
+/** Project a Room-owned Stage onto the same authoring data used by StageEditor. */
+export function normalizeInlineStage(inline: InlineStageData): StageData {
+  const { id: _id, background, nodes, ...fields } = inline;
+  const result: StageData = {
+    ...fields,
+    kind: 'stage',
+    continuity: 'room-local',
+    nodes: [...nodes],
+  };
+  const hasCamera = (items: readonly StageNodeData[]): boolean =>
+    items.some((node) => node.camera || hasCamera(node.children ?? []));
+  if (!hasCamera(nodes) && fields.outputs === undefined) {
+    if (nodes.some((node) => node.id === 'camera'))
+      throw new Error('Inline Stage shorthand reserves the root Camera ID camera.');
+    result.nodes.unshift(defaultStageData(fields.space).nodes[0]!);
+  }
+  if (background) {
+    if (fields.space !== 'canvas-2d')
+      throw new Error('Inline Stage background shorthand requires Canvas2D.');
+    if (nodes.some((node) => node.id === 'background'))
+      throw new Error('Inline Stage background shorthand reserves the root node ID background.');
+    const camera = result.nodes.find((node) => node.camera?.projection === 'canvas-2d')?.camera;
+    const [width, height] =
+      camera?.projection === 'canvas-2d' ? (camera.referenceSize ?? [1920, 1080]) : [1920, 1080];
+    result.nodes.unshift({
+      id: 'background',
+      plane: 'world-background',
+      ...background,
+      bounds: background.bounds ?? { x: 0, y: 0, width, height },
+    });
+  }
+  return result;
+}
+
+export function defaultStageData(space: StageData['space'] = 'canvas-2d'): StageData {
+  return {
+    kind: 'stage',
+    space,
+    nodes: [
+      space === 'world-3d'
+        ? {
+            id: 'camera',
+            transform: { position: [0, 0, 4] },
+            camera: { projection: 'perspective-3d', fovDeg: 50, near: 0.1, far: 100 },
+          }
+        : { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+    ],
+    outputs: [
+      { camera: { compositionInstances: [], terminal: ['camera'] }, target: { kind: 'viewport' } },
+    ],
+  };
+}
+
+export function defaultCompositionData(): CompositionData {
+  return { kind: 'composition', nodes: [] };
+}

@@ -70,9 +70,24 @@ Commands:
   shaderc <bgfx-shaderc-args...>
   texturec <bimg-texturec-args...>
   media-tool check
+  render status [--backend <auto|hardware|software>] [--timeout-ms <N>]
+  render stage <id> --output <path.png> [--camera <node-path>]
+               [--backend <auto|hardware|software>] [--time-ms <N>]
+               [--width <N>] [--height <N>] [--locale <id>] [--timeout-ms <N>]
+  render composition <id> --output <path.png> [--space <canvas-2d|world-3d>]
+               [--inputs <file.json>] [same common options as render stage]
+  render animation <id> --output <path.png> [--motion <id>]
+               [same common options as render stage]
+  render layout <id> --output <path.png>
+               [same common options as render stage]
+  render room <id> --output <path.png>
+               [same common options as render stage]
+  render text-style <id> --output <path.png> [--sample <text>]
+               [same common options as render stage]
+               Saved Project, static initialization only, Linux windowless rendering.
   daemon status
   daemon stop
-  test run [<test-id>]
+  test run [<test-id>] [--verify-spatial]
   test run-spec
   test run-ui-spec
   package export --output <path> [--profile <profile-id>]

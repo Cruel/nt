@@ -1,0 +1,38 @@
+id: foreground
+label: Animated instances
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {
+          projection: canvas-2d,
+          referenceSize: [
+            1920,
+            1080
+          ]
+        }
+    - id: left
+      composition: tile
+      inputs: {
+          offset: [
+            240,
+            180
+          ],
+          color: "#ffffffff",
+          speed: 1
+        }
+    - id: right
+      composition: tile
+      inputs:
+        offset: [
+          1040,
+          180
+          ]
+        color: "#ff8080ff"
+        speed: 0.5
+        image: {
+            $ref: {
+              collection: assets,
+              id: white
+            }
+          }

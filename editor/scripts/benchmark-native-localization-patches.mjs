@@ -88,7 +88,7 @@ try {
           'forward Patch',
           binding.patch(handle, revision, JSON.stringify(operations)),
         );
-        revision = forward.snapshot.workingRevision;
+        revision = forward.workingRevision;
       }
       const start = performance.now();
       const patched = accepted(
@@ -104,9 +104,9 @@ try {
         ),
       );
       times.push(performance.now() - start);
-      assert.equal(patched.snapshot.workingRevision, revision + 1);
-      assert.equal(patched.snapshot.valid, true);
-      revision = patched.snapshot.workingRevision;
+      assert.equal(patched.workingRevision, revision + 1);
+      assert.equal(patched.projectValid, true);
+      revision = patched.workingRevision;
     }
     results[label] = summarize(times);
     binding.close(handle);

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
+import { defaultSceneData, defaultSceneStep } from '../../shared/project-schema/authoring-scenes';
 import {
   defaultTestData,
   defaultTestExpectation,
@@ -9,8 +11,91 @@ import {
   testInteractableSubject,
   validateTestData,
 } from '../../shared/project-schema/authoring-tests';
+import { buildRuntimePlaybackSpecFromTestData } from '../../shared/project-schema/test-playback-projection';
 
 describe('authoring tests schema', () => {
+  it('lowers player-loop operands and preserves composite Scene choice identity', () => {
+    const target = {
+      kind: 'scene-choice' as const,
+      recordId: 'opening',
+      stepId: 'second-choice',
+      optionId: 'yes',
+    };
+    const seen = defaultTestExpectation('expect-seen');
+    seen.seenContent = { target, seen: true };
+    const data = parseTestData({
+      ...defaultTestData('Player loop'),
+      steps: [
+        {
+          ...defaultTestStep('set-profile-state'),
+          setProfileState: { unlocks: ['ending'], properties: { count: 2 }, seen: [target] },
+          expectations: [seen],
+        },
+        { ...defaultTestStep('rollback'), rollback: { steps: 2, clamp: true } },
+        defaultTestStep('quick-save'),
+        defaultTestStep('set-voice-locale'),
+      ],
+    });
+    expect(data).not.toBeNull();
+    const result = buildRuntimePlaybackSpecFromTestData('player-loop', data!);
+    expect(result.ok).toBe(true);
+    expect(result.spec).toMatchObject({
+      steps: [
+        {
+          input: {
+            type: 'set-profile-state',
+            unlocks: ['ending'],
+            properties: { count: 2 },
+            seen: [target],
+          },
+          expectations: [{ type: 'expect-seen', target, seen: true }],
+        },
+        { input: { type: 'rollback', steps: 2, clamp: true } },
+        { input: { type: 'quick-save' } },
+        { input: { type: 'set-voice-locale', locale: null } },
+      ],
+    });
+    expect(
+      parseTestData({
+        ...defaultTestData('Invalid'),
+        steps: [
+          {
+            ...defaultTestStep('set-profile-state'),
+            setProfileState: { seen: [{ ...target, itemId: 'yes' }] },
+          },
+        ],
+      }),
+    ).toBeNull();
+  });
+
+  it('validates exact seen targets and invalidates non-tracked content', () => {
+    const project = createAuthoringProject();
+    const scene = defaultSceneData('Opening');
+    const line = { ...defaultSceneStep('show-text'), id: 'line', seenKey: 'shared' };
+    scene.events = [line];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: scene };
+    const data = defaultTestData('Seen');
+    const target = { kind: 'scene-text' as const, recordId: 'opening', seenKey: 'shared' };
+    const seed = defaultTestStep('set-profile-state');
+    seed.setProfileState = { seen: [target] };
+    const seen = defaultTestExpectation('expect-seen');
+    seen.seenContent = { target, seen: true };
+    seed.expectations = [seen];
+    data.steps = [seed];
+    data.preview.selectedStepId = seed.id;
+    const record = { id: 'seen', label: 'Seen', data };
+    expect(validateTestData(project, 'seen', record)).toEqual([]);
+    scene.events = [{ ...line, seenTracking: 'never' }];
+    expect(validateTestData(project, 'seen', record)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/tests/seen/data/steps/0/setProfileState/seen/0' }),
+        expect.objectContaining({
+          path: '/tests/seen/data/steps/0/expectations/0/seenContent/target',
+        }),
+      ]),
+    );
+  });
+
   it('provides semantic playback defaults', () => {
     expect(defaultTestData('Smoke')).toMatchObject({
       kind: 'test',
@@ -103,6 +188,53 @@ describe('authoring tests schema', () => {
         ],
       }),
     ).not.toBeNull();
+  });
+
+  it('lowers spatial assertions and preserves an explicit pre-action opt-in', () => {
+    const data = defaultTestData('Spatial');
+    const expectation = defaultTestExpectation('spatial-clickable');
+    expect(expectation.operator).toBe('present');
+    expect(expectation.spatialClickable.allowInconclusive).toBe(false);
+    expectation.spatialClickable = {
+      targetKind: 'interactable',
+      targetId: 'door',
+      roomId: '',
+      allowInconclusive: true,
+    };
+    data.steps = [
+      {
+        ...defaultTestStep('primary-activate'),
+        subjectAction: { subject: testInteractableSubject('door') },
+        verifyClickable: true,
+        expectations: [expectation],
+      },
+    ];
+    const parsed = parseTestData(data);
+    expect(parsed).not.toBeNull();
+    const result = buildRuntimePlaybackSpecFromTestData('spatial', parsed!);
+    expect(result.ok).toBe(true);
+    expect(result.spec).toMatchObject({
+      steps: [
+        {
+          verifyClickable: true,
+          input: { type: 'primary-activate', subject: { kind: 'interactable', id: 'door' } },
+          expectations: [
+            {
+              type: 'spatial-clickable',
+              targetKind: 'interactable',
+              targetId: 'door',
+              allowInconclusive: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      parseTestData({
+        ...data,
+        steps: [{ ...data.steps[0], verifyClickable: 'true' }],
+      }),
+    ).toBeNull();
   });
 
   it('accepts only canonical authored save-slot identities', () => {
@@ -207,6 +339,98 @@ describe('authoring tests schema', () => {
         }),
       ]),
     );
+  });
+
+  it('accepts and validates explicit seenKey targets on Dialogue and Scene choices', () => {
+    const project = createAuthoringProject();
+    const inline = (text: string) => ({
+      markup: 'plain' as const,
+      source: { kind: 'inline' as const, text },
+    });
+    project.dialogues.opening = {
+      id: 'opening',
+      label: 'Opening',
+      data: {
+        ...defaultDialogueData('Opening'),
+        entryBlockId: 'choose',
+        blocks: [{ id: 'choose', type: 'choice', label: 'Choose' }],
+        edges: [
+          {
+            id: 'yes',
+            kind: 'choice',
+            fromBlockId: 'choose',
+            toBlockId: 'choose',
+            label: inline('Yes'),
+            effects: [],
+            logged: true,
+            autosaveSafePoint: false,
+            seenKey: 'dialogue-choice-key',
+          },
+        ],
+        completion: { kind: 'end' },
+      },
+    };
+    project.scenes.after = {
+      id: 'after',
+      label: 'After',
+      data: {
+        ...defaultSceneData('After'),
+        events: [
+          {
+            ...defaultSceneStep('choice', 'pick'),
+            type: 'choice',
+            prompt: null,
+            options: [
+              {
+                id: 'opt-a',
+                label: inline('Option A'),
+                effects: [],
+                targetStepId: 'pick',
+                seenKey: 'scene-choice-key',
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const data = defaultTestData('ChoiceSeenKeys');
+    data.steps = [
+      {
+        ...defaultTestStep('set-profile-state'),
+        id: 'start',
+        setProfileState: {
+          seen: [
+            { kind: 'dialogue-choice', recordId: 'opening', seenKey: 'dialogue-choice-key' },
+            { kind: 'scene-choice', recordId: 'after', seenKey: 'scene-choice-key' },
+          ],
+        },
+        expectations: [
+          {
+            ...defaultTestExpectation('expect-seen', 'eq'),
+            id: 'd-choice-key',
+            seenContent: {
+              target: {
+                kind: 'dialogue-choice',
+                recordId: 'opening',
+                seenKey: 'dialogue-choice-key',
+              },
+              seen: true,
+            },
+          },
+          {
+            ...defaultTestExpectation('expect-seen', 'eq'),
+            id: 's-choice-key',
+            seenContent: {
+              target: { kind: 'scene-choice', recordId: 'after', seenKey: 'scene-choice-key' },
+              seen: true,
+            },
+          },
+        ],
+      },
+    ];
+    project.tests.choice_seen = { id: 'choice_seen', label: 'ChoiceSeenKeys', data };
+    expect(parseTestData(data)).not.toBeNull();
+    expect(validateTestData(project, 'choice_seen', project.tests.choice_seen)).toEqual([]);
   });
 
   it('strictly rejects retired generic assertion payloads', () => {

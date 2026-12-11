@@ -1,0 +1,141 @@
+# Motion Track
+
+A Motion Track defines a deterministic pose function of an absolute time, distinct from
+raster Animation resources. See [spatial Stage contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md)
+for transform ordering and [ADR 0005](../adr/0005-declarative-motion-and-composition-contracts.md)
+for the Phase 2 ownership decisions.
+
+## Authoring and compiled identity
+
+A reusable record lives at `records/motion-tracks/<id>.yaml`. For example:
+
+```yaml
+id: gentle-bob
+label: Gentle bob
+data:
+  durationMs: 2000
+  loop: loop
+  blend: additive
+  root:
+    type: oscillate
+    durationMs: 2000
+    target: self
+    kind: vertical
+    amplitude: 5
+    periodMs: 2000
+```
+
+Inline tracks use `data.motionTracks` on a Stage or Composition. Each entry has an
+owner-local `id` and the same fields as standalone `data`. Inline targets are
+nonempty arrays of local Stage Node IDs, e.g. `[character, body]`. Standalone tracks
+may instead target `self`, or a descendant path relative to the binding root.
+The compiled project carries standalone `motionTracks` and inline `motionTracks`
+on their owners; IDs are scoped accordingly. Empty motion collections are omitted
+from the Save Contract. The root segment duration matches the track duration.
+
+## Timing and channels
+
+Track and segment time values are integer milliseconds. The canonical authoring
+schema is [authoring-motion-tracks.ts](../../editor/src/shared/project-schema/authoring-motion-tracks.ts);
+the native decoder and [motion_track.hpp](../../engine/include/noveltea/core/motion_track.hpp)
+define the typed domain boundary.
+
+- `keyframes` uses a target, property, and ordered `frames` containing `timeMs`,
+  `value`, and optional outgoing `easing`. Material channels also name the
+  `parameter`. Rotation values are Euler degrees in the source and become
+  quaternions for domain evaluation. A material color uses an RGBA object.
+- `sequence` and `parallel` contain ordered `children`; `stagger` additionally
+  requires `stepMs` and may supply an ordered `targets` list with a single leaf.
+- `oscillate` has `kind`, `amplitude`, `periodMs`, optional `phaseOffsetMs`,
+  `space` and `clock`. Viewport-relative units are preserved in sampled channels
+  for the realization boundary. Scale oscillation must remain positive and nondegenerate
+  at both extrema under the spatial transform validity contract.
+- Named `markers` are metadata with optional scalar payloads and optional
+  gameplay-routable `signal` names (`null` for visual-only annotations); compiled
+  integer payloads retain their signed 64-bit type and floating payloads retain
+  double precision. Pure pose evaluation and static scrub never dispatch signals.
+
+Defaults are once playback, replace blend, rate 1, gameplay clock, local oscillation
+space, zero phase offset, and linear easing. The domain rejects invalid time, rate,
+complexity, conflicting writers, invalid local node paths, and degenerate transform
+samples. Additive opacity is an offset clamped after addition to the preceding layer;
+numeric material channels add componentwise. Pivot and visibility are replace-only.
+
+### Prepared evaluation (#703)
+
+NovelTea validates and expands the authored hierarchy once into immutable Twink
+evaluation definitions. Twink supplies double-precision easing, typed keyframe
+and analytic sine evaluation, channel scheduling and holds, playback mapping,
+and ordered marker crossings. NovelTea retains channel identity and target
+resolution, authored complexity and overlap diagnostics, quaternion SLERP and
+additive transform composition, color/opacity clamping, visibility's interior
+left-continuity, viewport-relative units, and gameplay signal routing.
+
+The domain's prepared evaluator is copyable: copies share definitions, not
+scratch buffers or clocks. The first sample reserves reusable channel output
+storage and a Twink evaluation buffer. Subsequent successful seeks (including
+reverse seeks and changes in channel presence) reuse that storage. The borrowed
+sample view is only valid until the next evaluation or evaluator replacement.
+Concurrent readers must each own a separate evaluator copy; the const sampling
+interface does not make an individual evaluator's mutable scratch thread-safe.
+The owning one-shot domain API remains available for infrequent callers.
+
+Ambient realization retains compatible definitions and occurrence-local epochs
+across snapshot updates; equal resolved authored tracks in a snapshot share
+definitions. Changed bindings or edited tracks are prepared anew. Finite operations
+prepare at admission and retain the definition through completion or cancellation.
+Resident editor timeline seeks use the same prepared pose path. No Twink playback
+object or prepared representation is serialized.
+
+Authored milliseconds convert to checked nanoseconds, retaining fractional
+milliseconds to nanosecond precision with truncation toward zero. The authored
+double playback rate is applied once before pure playback mapping, preserving
+rates below Twink's fixed-point transport resolution. Very large loop coordinates
+are reduced by the authored period before conversion; an overflowing scaled
+coordinate fails with `motion.invalid_time` rather than producing a NaN phase.
+
+The initial Linux Debug microbenchmark (GCC 12, no RTTI/exceptions, same host)
+sampled a 326 ms sequence of two 64-target stagger segments, each using three
+position keys, at 5,000 deterministic out-of-order fractional timestamps
+(`(i * 97 % 327) + .125`). The #701 owning evaluator averaged 1,878.922 µs
+per sample and made 1,263,318 ordinary `operator new` allocations; the warmed
+prepared evaluator averaged 93.925 µs and made zero such allocations. Both
+produced the same contribution-count checksum (289,159). This is an isolated
+domain measurement, not an end-to-end render or editor latency benchmark;
+initial definition/buffer preparation is excluded from the prepared timing.
+
+## Live realization, Scene cues, and persistence (#679)
+
+- **Ambient looping realization:** `StagePresentationBackend` evaluates authored and
+  desired ambient/looping `Motion Track`s across `gameplay` and `unscaled` clocks
+  (transforms, visibility, opacity, `Material Parameter`s, and viewport-relative
+  analytic oscillation). Elapsed phase is strictly `Disposable` in occurrence-local
+  epochs: compatible unchanged bindings retain phase across snapshot republishes,
+  incompatible replacements and Save/Load/Rollback restart at phase `0`, and phase
+  never enters save files. Ambient looping track markers never dispatch gameplay signals.
+- **Canonical `stage-motion` Scene cue:**
+  - `mode: 'ambient'` (`action: 'set' | 'disable' | 'clear'`, `track`, `enabled`,
+    `playbackRate`) updates desired node motion bindings in `SessionState`.
+  - `mode: 'once'` (`persistence: 'commit' | 'transient'`, `await`, `skippable`,
+    `clock`, `playbackRate`) lowers onto `PresentationCoordinator` and
+    `StageTransitionBackend`. `commit` writes terminal transform values at admission
+    while interpolating visually over `[0, duration]`; `transient` leaves desired
+    state untouched.
+  - Any finite `stage-motion` that is `await`ed or declares at least one marker with
+    `signal != null` is classified as `CheckpointClass::CausalBarrier` until
+    termination. Marker crossings evaluate over `(t_prev, t_curr]` (admitting `t = 0`
+    on start) in `(timeMs, authoredOrder)` order; `Skip` dispatches remaining uncrossed
+    markers before settle, whereas `PresentationOperationReplaced` cancels remaining
+    uncrossed markers without dispatching them.
+  - Standalone `records/motion-tracks/` records referenced exclusively by Scene
+    `stage-motion` cues are wired as `FeatureContractGraph` roots so packaging
+    preserves them.
+- **Character idle lowering:** Character `bob`, `sway`, and `pulse` idles lower onto
+  analytic `oscillate` `Motion Track`s (`MotionSpace::Viewport`, `MotionBlend::Additive`,
+  `MotionTrackLoop::Loop`) on Character sprite layers; legacy `SpriteOscillation` /
+  `SpriteOscillationKind` are retired.
+- **V1 `save-file` persistence:** `stageNodes` rows use the canonical 7-key V1 shape
+  (`owner`, `slot`, `address`, `transform`, `feature`, `motion`, `compositionInputs: null`)
+  under the preserved `sc2:` Save Contract, persisting only desired motion bindings
+  (`disabled` or `{mode: "track", track, enabled, playbackRate}`). Timeline UI authoring
+  belongs to subsequent Phase 2 tickets.

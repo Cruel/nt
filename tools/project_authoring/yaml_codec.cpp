@@ -707,10 +707,14 @@ std::string apply_one(std::string_view source, const YamlValueEdit& edit)
         auto first_at = mark_offset(fy_node_get_start_token(first_key));
         if (!end || !first_at || *end > source.size())
             throw SourceFailure("Cannot locate block mapping insertion boundary.");
-        // Composite block end marks point to the following sibling's line,
-        // whereas scalar end marks end within their own physical line.
-        auto at =
-            fy_node_is_scalar(last_value) ? after_line(source, *end) : start_of_line(source, *end);
+        // Only block containers end at the following sibling's token.
+        // Scalars and compact flow containers end on their own physical line.
+        // Appending before a final flow value changes ordered source identity.
+        const bool block_container =
+            !fy_node_is_scalar(last_value) && (fy_node_get_style(last_value) == FYNS_BLOCK ||
+                                               fy_node_get_style(last_value) == FYNS_ANY);
+        auto at = block_container ? (*end == source.size() ? *end : start_of_line(source, *end))
+                                  : after_line(source, *end);
         const auto indent = *first_at - start_of_line(source, *first_at);
         std::string added(indent, ' ');
         const auto& name = parts.back();
@@ -806,8 +810,24 @@ std::string apply_one(std::string_view source, const YamlValueEdit& edit)
             throw SourceFailure("Removing an annotated field requires Remove disposition.");
         const auto key_at = mark_offset(fy_node_get_start_token(key));
         const auto finish = mark_offset(fy_node_get_end_token(node), true);
-        if (!key_at || !finish || start_of_line(source, *key_at) != start_of_line(source, *finish))
-            throw SourceFailure("Removing a multi-line YAML mapping field is unsupported.");
+        if (!key_at || !finish || *finish > source.size())
+            throw SourceFailure("Cannot locate the mapping field's source span.");
+        auto end = after_line(source, *finish);
+        if (start_of_line(source, *key_at) != start_of_line(source, *finish)) {
+            // Block container end marks identify the next sibling (or EOF).
+            // Do not consume that sibling's physical line or indentation.
+            if (fy_node_is_scalar(node) ||
+                (fy_node_get_style(node) != FYNS_BLOCK && fy_node_get_style(node) != FYNS_ANY))
+                throw SourceFailure("Removing a multi-line YAML mapping field is unsupported.");
+            if (*finish == source.size()) {
+                end = *finish;
+            } else {
+                end = start_of_line(source, *finish);
+                const auto indent = source.substr(end, *finish - end);
+                if (indent.find_first_not_of(" \t") != std::string_view::npos)
+                    throw SourceFailure("Cannot safely identify the following YAML sibling.");
+            }
+        }
         const auto leading = annotation_start(
             source, *key_at, edit.comments == YamlCommentDisposition::Remove && remove_leading);
         const auto line_start = start_of_line(source, *key_at);
@@ -827,12 +847,11 @@ std::string apply_one(std::string_view source, const YamlValueEdit& edit)
             std::string retained = std::string(prefix.substr(0, dash + 1));
             if (members == 1)
                 retained += " {}";
-            if (after_line(source, *finish) > *finish &&
-                source[after_line(source, *finish) - 1] == '\n')
+            if (end > line_start && source[end - 1] == '\n')
                 retained += '\n';
-            result.replace(line_start, after_line(source, *finish) - line_start, retained);
+            result.replace(line_start, end - line_start, retained);
         } else {
-            result.erase(leading, after_line(source, *finish) - leading);
+            result.erase(leading, end - leading);
         }
         return result;
     }

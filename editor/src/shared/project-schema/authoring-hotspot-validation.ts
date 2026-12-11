@@ -247,19 +247,29 @@ export function validateInteractableHotspotAuthoringSemantics(
   ownerLabel: string,
 ): HotspotAuthoringDiagnostic[] {
   const diagnostics: HotspotAuthoringDiagnostic[] = [];
-  const definition = interactable.presentation.hotspots;
-  const hotspots =
-    definition.kind === 'none'
-      ? []
-      : definition.kind === 'visual-alpha'
-        ? [definition.hotspot]
-        : definition.hotspots;
+  const regions = interactable.presentation.inputRegions ?? [];
+  const mesh = interactable.presentation.mesh;
+  if (mesh && (interactable.presentation.visual || interactable.presentation.materialApplication))
+    diagnostics.push(
+      diagnostic(
+        'Interactables',
+        `${base}/mesh`,
+        'World3D mesh presentation cannot coexist with a Canvas Visual or Material.',
+        'spatial.cross_space_interactable',
+      ),
+    );
+  if (mesh?.texture && parseAssetData(project.assets[mesh.texture.$ref.id]?.data)?.kind !== 'image')
+    diagnostics.push(
+      diagnostic(
+        'Interactables',
+        `${base}/mesh/texture`,
+        'Mesh texture requires an Image.',
+        'spatial.cross_space_interactable',
+      ),
+    );
   const seen = new Set<string>();
-  hotspots.forEach((hotspot, index) => {
-    const path =
-      definition.kind === 'visual-alpha'
-        ? `${base}/hotspots/hotspot`
-        : `${base}/hotspots/hotspots/${index}`;
+  regions.forEach((hotspot, index) => {
+    const path = `${base}/inputRegions/${index}`;
     if (seen.has(hotspot.id))
       diagnostics.push(
         diagnostic(
@@ -306,15 +316,128 @@ export function validateInteractableHotspotAuthoringSemantics(
         project,
         'Interactables',
         hotspot.highlight,
-        definition.kind === 'visual-alpha' ? 'visual-alpha' : 'custom',
+        'custom',
         `${path}/highlight`,
       ),
     );
   });
-  const requiresVisual =
-    definition.kind === 'visual-alpha' ||
-    (definition.kind === 'custom' && definition.hotspots.length > 0);
+  const maskKeys = new Set<string>();
+  regions.forEach((region, index) => {
+    const path = `${base}/inputRegions/${index}`;
+    if (region.alphaMask && region.sampleVisualAlpha)
+      diagnostics.push(
+        diagnostic(
+          'Interactables',
+          path,
+          'Explicit and visual-alpha masks are exclusive.',
+          'spatial.invalid_input_region',
+        ),
+      );
+    if (region.maskMode === 'indexed') {
+      if (!region.alphaMask || !region.maskIndex)
+        diagnostics.push(
+          diagnostic(
+            'Interactables',
+            path,
+            'Indexed masks require an Image and nonzero key.',
+            'spatial.invalid_input_region',
+          ),
+        );
+      else {
+        const key = `${region.alphaMask.$ref.id}:${region.maskIndex}`;
+        if (maskKeys.has(key))
+          diagnostics.push(
+            diagnostic(
+              'Interactables',
+              path,
+              'Duplicate indexed mask key.',
+              'spatial.duplicate_mask_index',
+            ),
+          );
+        maskKeys.add(key);
+        const mask = parseAssetData(project.assets[region.alphaMask.$ref.id]?.data);
+        if (mask?.kind !== 'image' || mask.sampling !== 'nearest')
+          diagnostics.push(
+            diagnostic(
+              'Interactables',
+              `${path}/alphaMask`,
+              'Indexed masks require Nearest Image sampling.',
+              'spatial.indexed_mask_requires_nearest',
+            ),
+          );
+      }
+    } else if (region.maskIndex !== undefined)
+      diagnostics.push(
+        diagnostic(
+          'Interactables',
+          `${path}/maskIndex`,
+          'Only indexed masks accept a key.',
+          'spatial.invalid_input_region',
+        ),
+      );
+    if (region.maskMode === 'alpha-or-luminance' && !region.alphaMask)
+      diagnostics.push(
+        diagnostic(
+          'Interactables',
+          `${path}/alphaMask`,
+          'Explicit mask mode requires an Image.',
+          'spatial.invalid_input_region',
+        ),
+      );
+    if (
+      region.alphaMask &&
+      parseAssetData(project.assets[region.alphaMask.$ref.id]?.data)?.kind !== 'image'
+    )
+      diagnostics.push(
+        diagnostic(
+          'Interactables',
+          `${path}/alphaMask`,
+          'Region mask requires an Image Asset.',
+          'spatial.invalid_input_region',
+        ),
+      );
+    if (region.shape.kind === 'box') {
+      const { minimum, maximum } = region.shape;
+      if (
+        !mesh ||
+        minimum.some((v, i) => v >= maximum[i]!) ||
+        region.polygon ||
+        region.alphaMask ||
+        region.sampleVisualAlpha ||
+        (region.hitTolerance ?? 0) !== 0 ||
+        region.maskMode === 'indexed' ||
+        region.maskMode === 'alpha-or-luminance' ||
+        region.maskIndex !== undefined ||
+        region.highlight.kind !== 'none'
+      )
+        diagnostics.push(
+          diagnostic(
+            'Interactables',
+            `${path}/shape`,
+            'InputBox requires World3D mesh, ordered bounds and no planar mask, polygon, tolerance or highlight.',
+            'spatial.cross_space_interactable',
+          ),
+        );
+      return;
+    }
+    if (
+      mesh &&
+      (mesh.primitive !== 'plane' ||
+        ((region.alphaMask || region.sampleVisualAlpha) && !mesh.texture) ||
+        (region.shape.motionTracks?.length ?? 0) > 0)
+    )
+      diagnostics.push(
+        diagnostic(
+          'Interactables',
+          `${path}/shape`,
+          'World3D UV regions require a plane, a texture for masks and no Animation tracks.',
+          'spatial.cross_space_interactable',
+        ),
+      );
+  });
+  const requiresVisual = !mesh && regions.length > 0;
   if (requiresVisual) {
+    const samplesVisualAlpha = regions.some((region) => region.sampleVisualAlpha);
     const visual = interactable.presentation.visual;
     if (visual?.kind === 'animation') {
       const parsed = animationDataSchema.safeParse(
@@ -342,7 +465,7 @@ export function validateInteractableHotspotAuthoringSemantics(
               'Interactables',
               frame.image.$ref.id,
               `${base}/visual`,
-              definition.kind === 'visual-alpha',
+              samplesVisualAlpha,
             ),
           );
     } else
@@ -352,7 +475,7 @@ export function validateInteractableHotspotAuthoringSemantics(
           'Interactables',
           visual?.image.$ref.id ?? null,
           `${base}/visual`,
-          definition.kind === 'visual-alpha',
+          samplesVisualAlpha,
         ),
       );
   }
@@ -368,20 +491,10 @@ export function validateRoomHotspotAuthoringSemantics(
   if (!room) return [];
   const diagnostics: HotspotAuthoringDiagnostic[] = [];
   const base = `/rooms/${roomId}/data`;
-  if (room.hotspots.length > 0)
-    diagnostics.push(
-      ...validateSourceImage(
-        project,
-        'Rooms',
-        room.background.asset?.$ref.id ?? null,
-        `${base}/background/asset`,
-        false,
-      ),
-    );
   const exits = new Set(room.exits.map((exit) => exit.id));
-  room.hotspots.forEach((hotspot, index) => {
-    const path = `${base}/hotspots/${index}`;
-    if (hotspot.target.kind === 'none') {
+  room.regionBindings?.forEach(({ target }, index) => {
+    const path = `${base}/regionBindings/${index}`;
+    if (target.kind === 'none') {
       diagnostics.push(
         diagnostic(
           'Rooms',
@@ -391,33 +504,30 @@ export function validateRoomHotspotAuthoringSemantics(
           'info',
         ),
       );
-    } else if (hotspot.target.kind === 'owner-feature') {
-      const featureId = hotspot.target.featureId;
+    } else if (target.kind === 'owner-feature') {
+      const featureId = target.featureId;
       if (!room.features.some((feature) => feature.id === featureId))
         diagnostics.push(
           diagnostic(
             'Rooms',
             `${path}/target/featureId`,
-            `Room Feature '${featureId}' does not belong to Room '${roomId}'.`,
-            'hotspot.authoring.target.feature-missing',
+            'Room Feature target is missing.',
+            'spatial.invalid_region_target',
           ),
         );
-    } else if (hotspot.target.kind === 'subject') {
+    } else if (target.kind === 'subject') {
       diagnostics.push(
-        ...validateSubject(project, 'Rooms', hotspot.target.subject, `${path}/target/subject`),
+        ...validateSubject(project, 'Rooms', target.subject, `${path}/target/subject`),
       );
-    } else if (hotspot.target.kind === 'exit' && !exits.has(hotspot.target.exitId))
+    } else if (target.kind === 'exit' && !exits.has(target.exitId))
       diagnostics.push(
         diagnostic(
           'Rooms',
           `${path}/target/exitId`,
-          `Room hotspot exit '${hotspot.target.exitId}' does not belong to Room '${roomId}'.`,
-          'hotspot.authoring.exit.foreign',
+          'Room Exit target is missing.',
+          'spatial.invalid_region_target',
         ),
       );
-    diagnostics.push(
-      ...validateHighlight(project, 'Rooms', hotspot.highlight, 'custom', `${path}/highlight`),
-    );
   });
   return diagnostics;
 }

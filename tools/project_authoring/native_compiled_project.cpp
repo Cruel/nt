@@ -7,11 +7,14 @@
 #include "native_compiled_project_save_contract.hpp"
 #include "native_compiled_locale_tables.hpp"
 #include "native_flow_prediction.hpp"
+#include "source_analysis.hpp"
+#include "source_authority.hpp"
 
 #include <noveltea/core/compiled_project_codec.hpp>
 
 #include <algorithm>
 #include <array>
+#include <fstream>
 #include <map>
 #include <regex>
 #include <set>
@@ -23,6 +26,14 @@
 #include <vector>
 
 namespace noveltea::cli {
+NativeCompileDiagnostic::NativeCompileDiagnostic(std::string path, std::string code,
+                                                 std::string message)
+    : std::runtime_error("at " + path + ": Engine rejected native Compiled Project (" + code +
+                         "): " + message),
+      path(std::move(path)), code(std::move(code))
+{
+}
+
 namespace {
 using Json = nlohmann::json;
 
@@ -35,9 +46,61 @@ const Json& object(const Json& value, std::string_view key)
     return found != value.end() && found->is_object() ? *found : empty;
 }
 
-Json ref(std::string_view kind, const Json& value)
+// Compiled spatial records are arrays; authoring diagnostics identify records by ID.
+std::string authoring_diagnostic_path(const Json& wire, const Json& project,
+                                      const NativeMessageProjection& messages,
+                                      const std::string& path, const std::string& code)
 {
-    return {{"kind", kind}, {"id", object(value, "$ref").at("id")}};
+    static const std::regex catalog_entry(
+        R"(^/localization/catalogs/([0-9]+)/entries/([0-9]+)/(value|pattern)(/.*)?$)");
+    std::smatch entry_match;
+    if (code.starts_with("rich_text.") && std::regex_match(path, entry_match, catalog_entry)) {
+        const auto& catalog =
+            wire.at("localization").at("catalogs").at(std::stoull(entry_match[1].str()));
+        const auto& entry = catalog.at("entries").at(std::stoull(entry_match[2].str()));
+        const auto numeric = entry.at("messageId");
+        const auto& localization = project.at("localization");
+        const auto source_locale = localization.at("sourceLocale").get<std::string>();
+        auto locale = catalog.at("locale").get<std::string>();
+        for (const auto& [stable_id, id] : messages.ids.items()) {
+            if (id != numeric)
+                continue;
+            // A catalog may contain an inherited translation. Identify the
+            // authored locale that supplied it, not its compiled consumer.
+            if (locale != source_locale) {
+                std::set<std::string> visited;
+                while (locale != source_locale && visited.insert(locale).second) {
+                    if (object(object(localization, "translations"), locale).contains(stable_id))
+                        return "/localization/translations/" + locale + "/" + stable_id + "/text";
+                    const auto& parent = object(object(localization, "locales"), locale);
+                    if (!parent.contains("parentLocale") || parent.at("parentLocale").is_null())
+                        break;
+                    locale = parent.at("parentLocale").get<std::string>();
+                }
+                return path;
+            }
+            if (messages.source_text_paths.contains(stable_id))
+                return messages.source_text_paths.at(stable_id).get<std::string>();
+            if (object(localization, "messages").contains(stable_id))
+                return "/localization/messages/" + stable_id +
+                       (entry_match[3].str() == "pattern" ? "/pattern" : "/source");
+            break;
+        }
+        return path;
+    }
+    static const std::regex spatial_record(
+        R"(^/(stages|compositions|motionTracks)/([0-9]+)(/.*)?$)");
+    std::smatch match;
+    if (!std::regex_match(path, match, spatial_record))
+        return path.empty() ? "/compiler" : path;
+    const auto family = match[1].str();
+    const auto& records = wire.at(family);
+    const auto index = std::stoull(match[2].str());
+    if (index >= records.size())
+        return path;
+    const auto id = records.at(index).at("id").get<std::string>();
+    return "/" + (family == "motionTracks" ? std::string("motion-tracks") : family) + "/" + id +
+           "/data" + match[3].str();
 }
 
 std::string language(std::string locale)
@@ -246,15 +309,14 @@ Json localization(const Json& project, const NativeMessageProjection& messages)
                 {"defaultLocale", authored.at("defaultLocale")},
                 {"locales", Json::array()},
                 {"catalogs", Json::array()}};
+    if (authored.contains("audioLocales"))
+        result["audioLocales"] = authored.at("audioLocales");
     for (const auto& [locale, definition] : all_locales.items()) {
         const auto name = autonym(locale);
-        Json font_stack = Json::array();
-        const Json& fonts =
-            definition.contains("fontStack") && !definition.at("fontStack").is_null()
-                ? definition.at("fontStack")
-                : project.at("settings").at("text").at("fontStack");
-        for (const auto& font : fonts)
-            font_stack.push_back(ref("asset", font));
+        Json font_stack = definition.contains("fontStack") && !definition.at("fontStack").is_null()
+                              ? definition.at("fontStack")
+                              : project.value("typography", Json::object())
+                                    .value("fallbackFontStack", Json::array());
         const Json rules = plural_rules(locale);
         Json categories = Json::array();
         for (const auto& rule : rules)
@@ -313,7 +375,164 @@ void validate_closure(const Json& wire)
 }
 } // namespace
 
-Json compile_native_compiled_project(const Json& project)
+Json lower_compiled_localization(const Json& project, const NativeMessageProjection& messages)
+{
+    return localization(project, messages);
+}
+
+std::string read_pinned_controller_source(const std::filesystem::path& root,
+                                          const std::string& relative, const std::string& revision)
+{
+    namespace fs = std::filesystem;
+    const auto path = fs::path(std::u8string(relative.begin(), relative.end()));
+    if (path.empty() || path.is_absolute() || path.has_root_name())
+        throw std::runtime_error("Invalid Controller source path: " + relative);
+    for (const auto& component : path)
+        if (component == ".." || component == ".")
+            throw std::runtime_error("Invalid Controller source path: " + relative);
+    const auto canonical_root = fs::canonical(root);
+    const auto canonical_path = fs::canonical(canonical_root / path);
+    const auto [root_end, file_part] = std::mismatch(canonical_root.begin(), canonical_root.end(),
+                                                     canonical_path.begin(), canonical_path.end());
+    if (root_end != canonical_root.end() || file_part == canonical_path.end() ||
+        !fs::is_regular_file(canonical_path))
+        throw std::runtime_error("Controller source escapes the Project: " + relative);
+    constexpr std::size_t limit = 4 * 1024 * 1024;
+    const auto size = fs::file_size(canonical_path);
+    if (size > limit)
+        throw std::runtime_error("Controller source exceeds the byte limit: " + relative);
+    std::ifstream file(canonical_path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (!file.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        file.peek() != std::char_traits<char>::eof() || file.bad() ||
+        !authoring::source_revision_matches(bytes, revision))
+        throw std::runtime_error("Controller source revision changed: " + relative);
+    return bytes;
+}
+
+ControllerSourceReader pinned_controller_source_reader(const std::filesystem::path& root,
+                                                       const Json& revisions)
+{
+    return [root, &revisions](const std::string& relative) {
+        if (!revisions.contains(relative))
+            throw std::runtime_error("Unpinned Controller source: " + relative);
+        return read_pinned_controller_source(root, relative,
+                                             revisions.at(relative).get<std::string>());
+    };
+}
+
+void infer_stage_controller_resources(Json& spatial, const Json& scripts,
+                                      const ControllerSourceReader& read_source,
+                                      const Json& input_actions)
+{
+    const auto builtins = core::builtin_input_actions();
+    std::map<std::string, const Json*> catalogue;
+    for (const auto& script : scripts)
+        catalogue.emplace(script.at("id").get<std::string>(), &script.at("source"));
+    std::map<std::string, authoring::SourceAnalysis> analyses;
+    const auto analyze = [&](const std::string& id) -> const authoring::SourceAnalysis& {
+        if (const auto found = analyses.find(id); found != analyses.end())
+            return found->second;
+        const auto found = catalogue.find(id);
+        if (found == catalogue.end())
+            throw std::runtime_error("Unknown Controller Script module: " + id);
+        const auto& source = *found->second;
+        std::string bytes;
+        if (source.at("kind") == "inline-lua")
+            bytes = source.at("source").get<std::string>();
+        else {
+            const auto path = source.at("path").get<std::string>();
+            if (!read_source || !path.starts_with("project:/"))
+                throw std::runtime_error("Controller requires a certified Lua source: " + path);
+            bytes = read_source(path.substr(9));
+        }
+        auto analysis = authoring::analyze_project_text(id + ".lua", bytes);
+        if (!analysis.complete)
+            throw std::runtime_error("Incomplete Controller Lua source analysis: " + id);
+        return analyses.emplace(id, std::move(analysis)).first->second;
+    };
+    const auto infer = [&](Json& controller) {
+        std::set<std::string> seen;
+        std::vector<std::string> pending{controller.at("script").at("id").get<std::string>()};
+        std::map<std::string, std::set<std::string>> dependencies;
+        bool mesh = false;
+        while (!pending.empty()) {
+            auto id = std::move(pending.back());
+            pending.pop_back();
+            if (!seen.insert(id).second)
+                continue;
+            const auto& analysis = analyze(id);
+            mesh |= analysis.controller_requires_spatial_3d;
+            for (const auto& ref : analysis.controller_references) {
+                if (ref.family == "scripts")
+                    pending.push_back(ref.id);
+                else if (ref.family == "inputActions") {
+                    if (!input_actions.contains(ref.id) &&
+                        std::ranges::find(builtins, ref.id, &core::InputActionDefinition::id) ==
+                            builtins.end())
+                        throw std::runtime_error("Unknown Input Action '" + ref.id +
+                                                 "' in Controller Script '" + id + "' (line " +
+                                                 std::to_string(ref.line) + ").");
+                } else
+                    dependencies[ref.family].insert(ref.id);
+            }
+        }
+        Json inferred = Json::object();
+        for (const auto& [family, ids] : dependencies) {
+            const auto key = family == "images" ? "assets" : family;
+            auto& entries = inferred[key] = Json::array();
+            for (const auto& id : ids) {
+                if (family == "textStyles") {
+                    entries.push_back(id);
+                    continue;
+                }
+                const auto kind = family == "images" || family == "audio" ? "asset"
+                                  : family == "animations"                ? "animation"
+                                  : family == "materials"                 ? "material"
+                                                                          : "composition";
+                entries.push_back({{"kind", kind}, {"id", id}});
+            }
+        }
+        // Repeated projections must not retain evidence from an older source.
+        if (inferred.empty())
+            controller.erase("inferredDependencies");
+        else
+            controller["inferredDependencies"] = std::move(inferred);
+        if (mesh)
+            controller["requiresSpatial3D"] = true;
+        else
+            controller.erase("requiresSpatial3D");
+    };
+    const auto visit = [&](const auto& self, Json& nodes, const std::string& path) -> void {
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            auto& node = nodes.at(i);
+            const auto node_path = path + "/" + std::to_string(i);
+            if (node.contains("controller")) {
+                try {
+                    infer(node["controller"]);
+                } catch (const std::exception& error) {
+                    throw NativeCompileDiagnostic(node_path + "/controller/script",
+                                                  "stage.controller_source", error.what());
+                }
+            }
+            if (node.contains("children"))
+                self(self, node["children"], node_path + "/children");
+        }
+    };
+    for (const auto* family : {"stages", "compositions"})
+        if (spatial.contains(family))
+            for (auto& record : spatial[family]) {
+                std::string path = "/";
+                path += family;
+                path += "/";
+                path += record.at("id").get<std::string>();
+                path += "/data/nodes";
+                visit(visit, record["nodes"], path);
+            }
+}
+
+Json compile_native_compiled_project(const Json& project, const Json* source_revisions,
+                                     const ControllerSourceReader& read_source)
 {
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
@@ -330,12 +549,17 @@ Json compile_native_compiled_project(const Json& project)
     for (const auto* field : {"assets", "animations", "scripts"})
         wire["resources"][field] = static_resources.at(field);
     wire["localization"] = localization(project, messages);
+    if (project.contains("typography"))
+        wire["typography"] = lower_typography(project.at("typography"));
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
+    wire.update(lower_spatial_authoring_project(project, messages));
+    infer_stage_controller_resources(wire, wire["resources"]["scripts"], read_source,
+                                     object(project, "inputActions"));
     validate_closure(wire);
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;
-    wire["saveContract"] = compiled_project_save_contract(wire);
+    wire["saveContract"] = compiled_project_save_contract(wire, source_revisions);
     const auto decoded = noveltea::core::decode_compiled_project(wire, "native-cold-compiler");
     if (!decoded) {
         // Preserve actionable, deterministic engine diagnostics instead of
@@ -347,9 +571,8 @@ Json compile_native_compiled_project(const Json& project)
         if (problems.empty())
             throw std::runtime_error("at /compiler: Engine rejected native Compiled Project wire.");
         const auto& [path, code, message] = problems.front();
-        throw std::runtime_error("at " + (path.empty() ? std::string("/compiler") : path) +
-                                 ": Engine rejected native Compiled Project (" + code +
-                                 "): " + message);
+        throw NativeCompileDiagnostic(
+            authoring_diagnostic_path(wire, project, messages, path, code), code, message);
     }
     return wire;
 }

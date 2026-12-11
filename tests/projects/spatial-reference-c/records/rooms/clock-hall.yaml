@@ -1,0 +1,16 @@
+id: clock-hall
+label: Independent clocks
+data:
+  displayName: Independent clocks
+  description: {
+      source: {
+        kind: inline,
+        text: Independent track and driver clocks.
+      },
+      markup: plain
+    }
+  stages:
+    - {
+        slotId: clocks,
+        stage: clock-witness
+      }

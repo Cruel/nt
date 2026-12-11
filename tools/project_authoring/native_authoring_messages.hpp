@@ -14,16 +14,21 @@ struct NativeMessageProjection {
     nlohmann::json source_entries;
     nlohmann::json translated_entries;
     nlohmann::json compiled_texts;
+    nlohmann::json source_text_paths = nlohmann::json::object();
     nlohmann::json lowered_project;
     nlohmann::json rewritten_sources;
     nlohmann::json rewritten_rml;
+    // Exact package Message IDs used by each rewritten Lua source; a focused
+    // source needs only its own realization table.
+    nlohmann::json managed_lua_source_ids = nlohmann::json::object();
     // Lua-local identities participate in compiler lowering but not in the
     // raw authoring packageMessageIds() workflow projection.
     nlohmann::json managed_lua_local_ids = nlohmann::json::array();
     nlohmann::json rml_workflow_fingerprints = nlohmann::json::object();
 };
 
-[[nodiscard]] NativeMessageProjection lower_authoring_messages(const nlohmann::json& project);
+[[nodiscard]] NativeMessageProjection lower_authoring_messages(const nlohmann::json& project,
+                                                               bool focused = false);
 [[nodiscard]] nlohmann::json lower_authoring_text(const nlohmann::json& project,
                                                   const NativeMessageProjection& messages,
                                                   const nlohmann::json& text,

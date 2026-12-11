@@ -15,8 +15,70 @@ import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts
 import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
 import { defaultInteractableInstanceData } from '../../shared/project-schema/authoring-interactables';
 import { buildScenePreviewDocumentData } from '../../shared/project-schema/scene-project';
+import { compileAudioFilterTarget } from '../../shared/project-schema/authoring-audio';
 
 describe('authoring scenes', () => {
+  it('validates owner-qualified audio filters and canonical transition parameters', () => {
+    const step = defaultSceneStep('audio-filter');
+    const filter = { ...step, params: { cutoffHz: 800 }, fadeMs: 120 };
+    expect(sceneStepDataSchema.parse(filter)).toMatchObject({
+      params: { cutoffHz: 800, order: 2, wet: 1 },
+      fadeMs: 120,
+    });
+    for (const change of [
+      { filterKind: 'all' },
+      { target: { kind: 'bus', purpose: 'ui-sound' } },
+      { params: { cutoffHz: 19 } },
+      { params: { cutoffHz: 800, order: 3 } },
+      { fadeMs: 30_001 },
+      { action: 'remove' },
+    ]) {
+      expect(sceneStepDataSchema.safeParse({ ...filter, ...change }).success).toBe(false);
+    }
+    expect(
+      sceneStepDataSchema.parse({ ...filter, action: 'remove', filterKind: 'all', params: null }),
+    ).toMatchObject({ action: 'remove', filterKind: 'all', params: null });
+    expect(
+      compileAudioFilterTarget({ kind: 'instance', instanceId: 'background-music' }),
+    ).toMatchObject({ instanceOwner: 'session' });
+    expect(compileAudioFilterTarget({ kind: 'instance', instanceId: 'radio' })).toMatchObject({
+      instanceOwner: 'declaring',
+    });
+  });
+  it('rejects unresolved named Room audio filter targets', () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Filter');
+    const step = sceneStepDataSchema.parse({
+      ...defaultSceneStep('audio-filter'),
+      target: {
+        kind: 'instance',
+        instanceId: 'radio',
+        instanceOwner: 'room',
+        instanceRoom: { $ref: { collection: 'rooms', id: 'missing-room' } },
+      },
+    });
+    data.events.push(step);
+    project.scenes.filter = { id: 'filter', label: 'Filter', data };
+    expect(validateSceneData(project, 'filter', project.scenes.filter)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: expect.stringContaining('/target/instanceRoom'),
+        }),
+      ]),
+    );
+  });
+  it('admits a rollback barrier on runtime steps but not comments', () => {
+    for (const type of ['show-text', 'wait', 'gameplay-effect-batch'] as const) {
+      const step = defaultSceneStep(type);
+      expect(sceneStepDataSchema.safeParse({ ...step, blockRollback: true }).success).toBe(true);
+      expect(sceneStepDataSchema.safeParse({ ...step, blockRollback: 'true' }).success).toBe(false);
+    }
+    expect(
+      sceneStepDataSchema.safeParse({ ...defaultSceneStep('comment'), blockRollback: true })
+        .success,
+    ).toBe(false);
+  });
+
   it('creates a strict scene with editor state excluded', () => {
     const data = defaultSceneData('Opening');
     expect(data).toEqual(
@@ -48,6 +110,29 @@ describe('authoring scenes', () => {
         defaultBackground: { asset: null, material: null, color: null, fit: 'cover' },
       }).success,
     ).toBe(false);
+  });
+
+  it('admits seen identity overrides only on text and choice options', () => {
+    const text = defaultSceneStep('show-text');
+    const choice = defaultSceneStep('choice');
+    expect(
+      sceneStepDataSchema.safeParse({ ...text, seenTracking: 'never', seenKey: 'intro' }).success,
+    ).toBe(true);
+    expect(sceneStepDataSchema.safeParse({ ...text, seenKey: '' }).success).toBe(false);
+    expect(sceneStepDataSchema.safeParse({ ...text, seenTracking: 'always' }).success).toBe(false);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...choice,
+        options: choice.options.map((option) => ({
+          ...option,
+          seenTracking: 'normal',
+          seenKey: 'intro-choice',
+        })),
+      }).success,
+    ).toBe(true);
+    expect(sceneStepDataSchema.safeParse({ ...choice, seenKey: 'whole-choice' }).success).toBe(
+      false,
+    );
   });
 
   it('rejects the superseded Scene-specific gameplay operation shape', () => {

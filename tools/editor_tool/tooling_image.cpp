@@ -1,5 +1,7 @@
 #include "tooling_native_c.h"
 
+#include <noveltea/core/fingerprint.hpp>
+#include <noveltea/core/input_region_mask.hpp>
 #include <bimg/decode.h>
 #include <bimg/encode.h>
 #include <bx/allocator.h>
@@ -15,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -90,7 +93,8 @@ std::optional<std::vector<std::uint8_t>> read_bytes(const std::filesystem::path&
     if (!input)
         return std::nullopt;
     const auto length = input.tellg();
-    if (length <= 0 || static_cast<std::uint64_t>(length) > std::numeric_limits<std::uint32_t>::max())
+    if (length <= 0 ||
+        static_cast<std::uint64_t>(length) > std::numeric_limits<std::uint32_t>::max())
         return std::nullopt;
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
     input.seekg(0);
@@ -100,26 +104,46 @@ std::optional<std::vector<std::uint8_t>> read_bytes(const std::filesystem::path&
     return bytes;
 }
 
-bool decode_image(const std::filesystem::path& path, DecodedImage& decoded, std::string& error)
+bool decode_image_bytes(std::span<const std::uint8_t> bytes, std::string_view source,
+                        DecodedImage& decoded, std::string& error,
+                        std::string_view expected_revision, bool* revision_verified)
 {
-    auto bytes = read_bytes(path);
-    if (!bytes) {
-        error = "Cannot read image source '" + filesystem_path_to_utf8(path) + "'.";
+    if (bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
+        error = "Cannot read image source '" + std::string(source) + "'.";
         return false;
     }
-    decoded.container = bimg::imageParse(&decoded.allocator, bytes->data(),
-                                         static_cast<std::uint32_t>(bytes->size()),
-                                         bimg::TextureFormat::RGBA8);
+    if (!expected_revision.empty() &&
+        noveltea::core::xxh3_128_revision(std::as_bytes(bytes)) != expected_revision) {
+        error = "Image source changed after admission.";
+        return false;
+    }
+    if (revision_verified)
+        *revision_verified = !expected_revision.empty();
+    decoded.container =
+        bimg::imageParse(&decoded.allocator, bytes.data(),
+                         static_cast<std::uint32_t>(bytes.size()), bimg::TextureFormat::RGBA8);
     if (decoded.container == nullptr || decoded.container->m_numLayers != 1 ||
         bimg::imageGetNumSlices(*decoded.container) != 1 || decoded.container->m_width == 0 ||
         decoded.container->m_height == 0 ||
         !bimg::imageGetRawData(*decoded.container, 0, 0, decoded.container->m_data,
                                decoded.container->m_size, decoded.mip) ||
         decoded.mip.m_format != bimg::TextureFormat::RGBA8) {
-        error = "bimg cannot decode image source '" + filesystem_path_to_utf8(path) + "' as RGBA8.";
+        error = "bimg cannot decode image source '" + std::string(source) + "' as RGBA8.";
         return false;
     }
     return true;
+}
+
+bool decode_image(const std::filesystem::path& path, DecodedImage& decoded, std::string& error,
+                  std::string_view expected_revision = {}, bool* revision_verified = nullptr)
+{
+    const auto bytes = read_bytes(path);
+    if (!bytes) {
+        error = "Cannot read image source '" + filesystem_path_to_utf8(path) + "'.";
+        return false;
+    }
+    return decode_image_bytes(*bytes, filesystem_path_to_utf8(path), decoded, error,
+                              expected_revision, revision_verified);
 }
 
 std::uint8_t exif_orientation(bimg::Orientation::Enum orientation)
@@ -145,15 +169,29 @@ std::uint8_t exif_orientation(bimg::Orientation::Enum orientation)
     return 1;
 }
 
-nlohmann::json inspect_image(const nlohmann::json& request)
+nlohmann::json inspect_image(const nlohmann::json& request,
+                             const std::string_view* overlay = nullptr)
 {
     const auto source = request.value("sourcePath", std::string{});
     if (source.empty())
         return {{"ok", false}, {"error", "Image inspection requires sourcePath."}};
     DecodedImage decoded;
     std::string error;
-    if (!decode_image(filesystem_path_from_utf8(source), decoded, error))
-        return {{"ok", false}, {"error", std::move(error)}};
+    const auto expected_revision = request.value("expectedSourceRevision", std::string{});
+    const bool inspect_mask = request.value("inspectDropMask", false);
+    bool revision_verified = false;
+    const bool decoded_ok = overlay
+        ? decode_image_bytes(
+              std::span(reinterpret_cast<const std::uint8_t*>(overlay->data()), overlay->size()),
+              source, decoded, error, expected_revision, &revision_verified)
+        : decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision,
+                       &revision_verified);
+    if (!decoded_ok) {
+        nlohmann::json failure = {{"ok", false}, {"error", std::move(error)}};
+        if (inspect_mask && revision_verified)
+            failure["deterministicFailure"] = true;
+        return failure;
+    }
 
     const auto width = static_cast<std::uint32_t>(decoded.mip.m_width);
     const auto height = static_cast<std::uint32_t>(decoded.mip.m_height);
@@ -163,9 +201,22 @@ nlohmann::json inspect_image(const nlohmann::json& request)
     std::uint32_t right = 0;
     std::uint32_t bottom = 0;
     bool visible = false;
+    bool opaque = true, positive_alpha = false, positive_luminance = false;
+    if (inspect_mask && (width > UINT16_MAX || height > UINT16_MAX ||
+                         std::uint64_t{width} * height * 4 != decoded.mip.m_size))
+        return {{"ok", false},
+                {"error", "Drop mask has unsupported dimensions or raster data."},
+                {"deterministicFailure", revision_verified}};
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
-            if (pixels[(static_cast<std::size_t>(y) * width + x) * 4u + 3u] <= 8u)
+            const auto* rgba = pixels + (static_cast<std::size_t>(y) * width + x) * 4u;
+            if (inspect_mask) {
+                opaque = opaque && rgba[3] == 255;
+                positive_alpha = positive_alpha || rgba[3] != 0;
+                positive_luminance = positive_luminance ||
+                                     noveltea::core::mask_luminance(rgba[0], rgba[1], rgba[2]) != 0;
+            }
+            if (rgba[3] <= 8u)
                 continue;
             visible = true;
             left = std::min(left, x);
@@ -181,8 +232,10 @@ nlohmann::json inspect_image(const nlohmann::json& request)
                                {"orientation", exif_orientation(decoded.container->m_orientation)},
                                {"space", "srgb"}};
     if (visible)
-        response["alphaBounds"] =
-            {{"left", left}, {"top", top}, {"right", right}, {"bottom", bottom}};
+        response["alphaBounds"] = {
+            {"left", left}, {"top", top}, {"right", right}, {"bottom", bottom}};
+    if (inspect_mask)
+        response["hasRegionCoverage"] = opaque ? positive_luminance : positive_alpha;
     return response;
 }
 
@@ -198,11 +251,13 @@ std::uint8_t sample(const std::uint8_t* pixels, std::uint32_t width, std::uint32
     const float tx = clamped_x - static_cast<float>(x0);
     const float ty = clamped_y - static_cast<float>(y0);
     const auto at = [&](std::uint32_t px, std::uint32_t py) {
-        return static_cast<float>(pixels[(static_cast<std::size_t>(py) * width + px) * 4u + channel]);
+        return static_cast<float>(
+            pixels[(static_cast<std::size_t>(py) * width + px) * 4u + channel]);
     };
     const float top_value = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * tx;
     const float bottom_value = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * tx;
-    return static_cast<std::uint8_t>(std::clamp(std::lround(top_value + (bottom_value - top_value) * ty), 0l, 255l));
+    return static_cast<std::uint8_t>(
+        std::clamp(std::lround(top_value + (bottom_value - top_value) * ty), 0l, 255l));
 }
 
 nlohmann::json resize_image(const nlohmann::json& request)
@@ -211,7 +266,8 @@ nlohmann::json resize_image(const nlohmann::json& request)
     const auto output = request.value("outputPath", std::string{});
     const auto size = request.value("size", 0u);
     if (source.empty() || output.empty() || size == 0 || size > 4096)
-        return {{"ok", false}, {"error", "Image resize requires sourcePath, outputPath, and a size up to 4096."}};
+        return {{"ok", false},
+                {"error", "Image resize requires sourcePath, outputPath, and a size up to 4096."}};
     DecodedImage decoded;
     std::string error;
     if (!decode_image(filesystem_path_from_utf8(source), decoded, error))
@@ -222,7 +278,8 @@ nlohmann::json resize_image(const nlohmann::json& request)
     const float scale = std::min(static_cast<float>(size) / static_cast<float>(source_width),
                                  static_cast<float>(size) / static_cast<float>(source_height));
     const auto width = std::max(1u, static_cast<std::uint32_t>(std::lround(source_width * scale)));
-    const auto height = std::max(1u, static_cast<std::uint32_t>(std::lround(source_height * scale)));
+    const auto height =
+        std::max(1u, static_cast<std::uint32_t>(std::lround(source_height * scale)));
     const auto offset_x = (size - width) / 2u;
     const auto offset_y = (size - height) / 2u;
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * size * 4u, 0u);
@@ -234,8 +291,8 @@ nlohmann::json resize_image(const nlohmann::json& request)
             const auto destination =
                 (static_cast<std::size_t>(y + offset_y) * size + x + offset_x) * 4u;
             for (std::uint32_t channel = 0; channel < 4; ++channel)
-                pixels[destination + channel] = sample(source_pixels, source_width, source_height,
-                                                       source_x, source_y, channel);
+                pixels[destination + channel] =
+                    sample(source_pixels, source_width, source_height, source_x, source_y, channel);
         }
     }
 
@@ -244,11 +301,12 @@ nlohmann::json resize_image(const nlohmann::json& request)
     if (output_path.has_parent_path())
         std::filesystem::create_directories(output_path.parent_path(), filesystem_error);
     if (filesystem_error)
-        return {{"ok", false}, {"error", "Cannot create image output directory: " + filesystem_error.message()}};
+        return {{"ok", false},
+                {"error", "Cannot create image output directory: " + filesystem_error.message()}};
     VectorWriter writer;
     bx::Error write_error;
     const auto written = bimg::imageWritePng(&writer, size, size, size * 4u, pixels.data(),
-                                              bimg::TextureFormat::RGBA8, false, &write_error);
+                                             bimg::TextureFormat::RGBA8, false, &write_error);
     if (!write_error.isOk() || written <= 0)
         return {{"ok", false}, {"error", "bimg failed to encode PNG output '" + output + "'."}};
     std::ofstream output_file(output_path, std::ios::binary | std::ios::trunc);
@@ -286,23 +344,36 @@ std::uint64_t invoke_image(std::string_view command, const std::uint8_t* request
 
 } // namespace
 
-extern "C" std::uint64_t
-noveltea_tooling_image_inspect_json(const std::uint8_t* request, std::uint64_t request_size,
-                                    std::uint8_t* response, std::uint64_t response_capacity)
+namespace noveltea::tooling {
+nlohmann::json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
+                                        std::string_view revision)
+{
+    return inspect_image({{"sourcePath", source},
+                          {"inspectDropMask", true},
+                          {"expectedSourceRevision", revision}}, &bytes);
+}
+} // namespace noveltea::tooling
+
+extern "C" std::uint64_t noveltea_tooling_image_inspect_json(const std::uint8_t* request,
+                                                             std::uint64_t request_size,
+                                                             std::uint8_t* response,
+                                                             std::uint64_t response_capacity)
 {
     return invoke_image("inspect", request, request_size, response, response_capacity);
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_image_resize_png_json(const std::uint8_t* request, std::uint64_t request_size,
-                                       std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_image_resize_png_json(const std::uint8_t* request,
+                                                                std::uint64_t request_size,
+                                                                std::uint8_t* response,
+                                                                std::uint64_t response_capacity)
 {
     return invoke_image("resize", request, request_size, response, response_capacity);
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_file_mode_json(const std::uint8_t* request, std::uint64_t request_size,
-                                std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_file_mode_json(const std::uint8_t* request,
+                                                         std::uint64_t request_size,
+                                                         std::uint8_t* response,
+                                                         std::uint64_t response_capacity)
 {
     const auto input = request == nullptr
                            ? std::string_view{}
@@ -324,8 +395,8 @@ noveltea_tooling_file_mode_json(const std::uint8_t* request, std::uint64_t reque
 #else
         std::error_code error;
         const auto permissions =
-            std::filesystem::status(
-                filesystem_path_from_utf8(parsed["path"].get<std::string>()), error)
+            std::filesystem::status(filesystem_path_from_utf8(parsed["path"].get<std::string>()),
+                                    error)
                 .permissions();
         if (error)
             result = {{"ok", false}, {"error", "Cannot inspect file mode: " + error.message()}};
@@ -340,9 +411,10 @@ noveltea_tooling_file_mode_json(const std::uint8_t* request, std::uint64_t reque
     return required;
 }
 
-extern "C" std::uint64_t
-noveltea_tooling_disk_space_json(const std::uint8_t* request, std::uint64_t request_size,
-                                 std::uint8_t* response, std::uint64_t response_capacity)
+extern "C" std::uint64_t noveltea_tooling_disk_space_json(const std::uint8_t* request,
+                                                          std::uint64_t request_size,
+                                                          std::uint8_t* response,
+                                                          std::uint64_t response_capacity)
 {
     const auto input = request == nullptr
                            ? std::string_view{}

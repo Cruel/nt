@@ -463,7 +463,7 @@ any export or AppImage launch could execute.
 
 The corrected Linux Release smoke references exactly
 `build/cli/linux/noveltea` and
-`build/cli/linux/noveltea-ui-test-runner`. A CI contract checks that
+`build/cli/linux/noveltea-engine-worker`. A CI contract checks that
 these paths match the restored catalog candidate and that the obsolete
 directory is not used in the Linux smoke step. No additional native build,
 untrusted CLI, test reduction, or publication path is introduced.

@@ -670,8 +670,11 @@ void ScreenshotService::poll()
         queued->state = ScreenshotRequestState::Failed;
         return;
     }
-    if (!m_impl->renderer.request_screenshot_capture(*request))
+    if (!m_impl->renderer.request_screenshot_capture(*request)) {
+        if (!m_impl->renderer.game_viewport_capture_pending())
+            queued->state = ScreenshotRequestState::Failed;
         return;
+    }
     queued->state = ScreenshotRequestState::GpuCapture;
     m_impl->gpu_request = queued->id;
 }

@@ -6,79 +6,146 @@ traits: []
 localProperties: []
 data:
   displayName: Runtime Workshop
-  background:
-    color: "#13221b"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#13221b"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: guide
+            transform: {position: [1382.4, 270, 0]}
+            bounds: {x: 0, "y": 0, width: 384, height: 648}
+            painterOrder: 5
+            children:
+              - id: actor-anchor
+                transform: {position: [192, 648, 0]}
+                painterOrder: 5
+          - id: archetype-control
+            transform: {position: [96, 151.2, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 140.4}
+            painterOrder: 10
+          - id: create-control
+            transform: {position: [326.4, 151.2, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 140.4}
+            painterOrder: 11
+          - id: config-control
+            transform: {position: [556.8, 151.2, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 140.4}
+            painterOrder: 12
+          - id: retarget-control
+            transform: {position: [787.2, 151.2, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 140.4}
+            painterOrder: 13
+          - id: destroy-control
+            transform: {position: [1017.6, 151.2, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 140.4}
+            painterOrder: 14
+          - id: config-target
+            transform: {position: [288, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 211.2, height: 172.8}
+            painterOrder: 30
+          - id: dependent-owner
+            transform: {position: [691.2, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 211.2, height: 172.8}
+            painterOrder: 31
+        cast:
+          - id: guide
+            node: [guide, actor-anchor]
+            character: pilot-guide
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: smile
+      slotClaims:
+        - node: [guide]
+          placementId: guide
+        - node: [archetype-control]
+          placementId: archetype-control
+          label:
+            source:
+              kind: inline
+              text: Materialize
+            markup: plain
+          occupants:
+            - id: archetype-control
+              interactable: {$ref: {registry: interactableInstances, id: workshop-archetype-control}}
+              condition: {kind: always}
+        - node: [create-control]
+          placementId: create-control
+          label:
+            source:
+              kind: inline
+              text: Create / clone
+            markup: plain
+          occupants:
+            - id: create-control
+              interactable: {$ref: {registry: interactableInstances, id: workshop-create-control}}
+              condition: {kind: always}
+        - node: [config-control]
+          placementId: config-control
+          label:
+            source:
+              kind: inline
+              text: Replace / clear
+            markup: plain
+          occupants:
+            - id: config-control
+              interactable: {$ref: {registry: interactableInstances, id: workshop-config-control}}
+              condition: {kind: always}
+        - node: [retarget-control]
+          placementId: retarget-control
+          label:
+            source:
+              kind: inline
+              text: Retarget annex
+            markup: plain
+          occupants:
+            - id: retarget-control
+              interactable: {$ref: {registry: interactableInstances, id: workshop-retarget-control}}
+              condition: {kind: always}
+        - node: [destroy-control]
+          placementId: destroy-control
+          label:
+            source:
+              kind: inline
+              text: Destroy
+            markup: plain
+          occupants:
+            - id: destroy-control
+              interactable: {$ref: {registry: interactableInstances, id: workshop-destroy-control}}
+              condition: {kind: always}
+        - node: [config-target]
+          placementId: config-target
+          label:
+            source:
+              kind: inline
+              text: Configuration target
+            markup: plain
+          occupants:
+            - id: config-target
+              interactable: {$ref: {registry: interactableInstances, id: workshop-config-target}}
+              condition: {kind: always}
+        - node: [dependent-owner]
+          placementId: dependent-owner
+          label:
+            source:
+              kind: inline
+              text: Owner with dependent
+            markup: plain
+          occupants:
+            - id: dependent-owner
+              interactable: {$ref: {registry: interactableInstances, id: workshop-dependent-owner}}
+              condition: {kind: always}
   description:
     source:
       kind: inline
       text: Build temporary Rooms, Characters and Interactables, replace structural configuration, retarget the annex door, and test non-cascading destruction.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  cast:
-    - id: guide
-      character: pilot-guide
-      placementId: guide
-      profileId: stage
-      poseId: standing
-      expressionId: smile
-      appearanceId: null
-      order: 5
-  interactables:
-    - id: archetype-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-archetype-control
-      placementId: archetype-control
-      order: 10
-    - id: create-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-create-control
-      placementId: create-control
-      order: 11
-    - id: config-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-config-control
-      placementId: config-control
-      order: 12
-    - id: retarget-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-retarget-control
-      placementId: retarget-control
-      order: 13
-    - id: destroy-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-destroy-control
-      placementId: destroy-control
-      order: 14
-    - id: config-target
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-config-target
-      placementId: config-target
-      order: 30
-    - id: dependent-owner
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workshop-dependent-owner
-      placementId: dependent-owner
-      order: 31
   exits:
     - id: annex
       label: Annex door
@@ -88,104 +155,3 @@ data:
       label: Return to Feature Lab home
       direction: west
       target: feature-lab-home
-  placements:
-    - id: guide
-      bounds:
-        x: 0.72
-        "y": 0.25
-        width: 0.2
-        height: 0.6
-      presentation:
-        label: null
-        layout: null
-    - id: archetype-control
-      bounds:
-        x: 0.05
-        "y": 0.14
-        width: 0.09
-        height: 0.13
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Materialize
-          markup: plain
-        layout: null
-    - id: create-control
-      bounds:
-        x: 0.17
-        "y": 0.14
-        width: 0.09
-        height: 0.13
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Create / clone
-          markup: plain
-        layout: null
-    - id: config-control
-      bounds:
-        x: 0.29
-        "y": 0.14
-        width: 0.09
-        height: 0.13
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Replace / clear
-          markup: plain
-        layout: null
-    - id: retarget-control
-      bounds:
-        x: 0.41
-        "y": 0.14
-        width: 0.09
-        height: 0.13
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Retarget annex
-          markup: plain
-        layout: null
-    - id: destroy-control
-      bounds:
-        x: 0.53
-        "y": 0.14
-        width: 0.09
-        height: 0.13
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Destroy
-          markup: plain
-        layout: null
-    - id: config-target
-      bounds:
-        x: 0.15
-        "y": 0.58
-        width: 0.11
-        height: 0.16
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Configuration target
-          markup: plain
-        layout: null
-    - id: dependent-owner
-      bounds:
-        x: 0.36
-        "y": 0.58
-        width: 0.11
-        height: 0.16
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Owner with dependent
-          markup: plain
-        layout: null

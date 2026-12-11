@@ -74,8 +74,31 @@ Diagnostics displayed in the editor should be actionable when they refer to proj
 Ordinary project validation warnings and errors belong in the Problems panel, not as summary cards in record editor bodies. Record tabs and matching Project Explorer items should reflect their highest current diagnostic severity so users can locate affected records without sacrificing editor space. Project Explorer collection rows should also show compact warning and error counts alongside their record count. Keep technical diagnostic paths hidden from ordinary users and show them in Problems only when Developer Mode is enabled.
 
 Problems displays active-Project and candidate diagnostics by severity (Error, Warning, Info),
-preserving source order within each severity. This is presentation-only: native diagnostic order
-and Fix/agent prompt targeting remain unchanged. Rejected Save operation errors are shown in
+preserving source order within each severity. Active-Project findings are grouped after severity
+filtering when one record owns at least five visible diagnostics; within an expanded record, codes
+with at least five findings form another collapsible group when multiple such codes exist.
+The record header previews qualifying code labels after its severity counts. A lone code group
+is flattened directly into the record's leaves, including any other individual findings.
+Groups are initially collapsed and
+retain their expansion state across validation updates while the panel is open. Headers report
+visible counts by severity; every leaf retains its original navigation and repair target. Groups
+occupy the position of their highest-severity first finding. Candidate and operation-specific lists
+retain their ordinary flat presentation. Large compact lists virtualize visible rows within the panel
+scroll viewport; navigation and dirty-owner metadata are prepared only for mounted active-Project
+rows. Large noncompact diagnostic lists use a bounded, variable-height virtualized card
+viewport where operation-specific diagnostics are needed. Record editors do not repeat
+ordinary Project validation findings; retain source-editor markers, preview/run readiness
+and operation-specific failures. This is presentation-only: native diagnostic order
+and Fix/agent prompt targeting remain unchanged. The Problems toolbar persists Project severity
+filters locally (Errors and Warnings enabled, Info disabled by default). Its tab badge and bulk
+repair scopes always count/use all actionable Project findings; candidate rows remain unfiltered.
+Native validation publishes Stage 1 immediately for the acknowledged session, working revision,
+and renderer projection; previous downstream findings remain visible until the current pass
+settles. Only a complete pass enables downstream-dependent actions. A skipped or failed pass is
+settled but not action-ready. Checking appears after 400 ms of downstream work (not the settle
+debounce), or during explicit Validate. Validate drains pending fields and text before requesting
+the acknowledged revision, and records its terminal outcome in Activity.
+Rejected Save operation errors are shown in
 status and Activity without temporarily replacing the last native validation findings; persistent
 recovery conflicts remain actionable in Problems until reconciled.
 

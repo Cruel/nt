@@ -7,6 +7,7 @@
 #include "ui/rmlui/active_text_presenter.hpp"
 
 #include <cmath>
+#include <bit>
 #include <limits>
 #include <memory>
 #include <variant>
@@ -71,6 +72,45 @@ TEST_CASE("ActiveTextPresenter completion phase is independent of arbitrary RmlU
     CHECK(presenter.presentation_phase() == noveltea::core::ActiveTextPresentationPhase::Fade);
 }
 
+TEST_CASE("ActiveTextPresenter occurrence shader time freezes with the gameplay clock")
+{
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("Clock sample");
+    (void)presenter.advance(&view, 0.0f);
+    (void)presenter.advance(&view, 0.5f);
+    presenter.refresh_layout(&view, surface());
+    const auto sample = presenter.render_snapshot().time_seconds;
+    CHECK(sample == Catch::Approx(0.5));
+    // RuntimeUI passes gameplay_delta == 0 while Gameplay is paused.
+    (void)presenter.advance(&view, 0.0f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().time_seconds == sample);
+    (void)presenter.advance(&view, 0.25f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().time_seconds == Catch::Approx(0.75));
+}
+
+TEST_CASE("ActiveTextPresenter applies a live profile reveal-speed change without restarting")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    presenter.set_reveal_speed(2.0);
+    (void)presenter.advance(&view, 0.125f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "ABCDEFGH");
+    presenter.set_reveal_speed(0.5);
+    (void)presenter.advance(&view, 0.125f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "ABCDEFGHIJ");
+    presenter.set_reveal_speed(core::InstantTextReveal{});
+    (void)presenter.advance(&view, 0.0f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+}
+
 TEST_CASE("ActiveTextPresenter returns typed activation without dispatching it")
 {
     noveltea::core::Diagnostics diagnostics;
@@ -91,7 +131,7 @@ TEST_CASE("ActiveTextPresenter owns local page playback but not desired gameplay
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("First[p]Second");
+    auto view = make_room_view("First[page]Second");
 
     (void)presenter.advance(&view, 2.0f);
     presenter.refresh_layout(&view, surface());
@@ -106,7 +146,7 @@ TEST_CASE("ActiveTextPresenter owns local page playback but not desired gameplay
     presenter.refresh_layout(&view, surface());
     CHECK(presenter.render_snapshot().visible_text == "Second");
 
-    auto replacement = make_room_view("Replacement first[p]Replacement second");
+    auto replacement = make_room_view("Replacement first[page]Replacement second");
     (void)presenter.advance(&replacement, 2.0f);
     presenter.refresh_layout(&replacement, surface());
     CHECK(presenter.render_snapshot().visible_text == "Replacement second");
@@ -117,16 +157,242 @@ TEST_CASE("ActiveTextPresenter remaps page-local reveal from normalized progress
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("AAAA[p]BBBB");
+    auto view = make_room_view("AAAA[page]BBBB");
 
     (void)presenter.advance(&view, 2.0f);
     presenter.refresh_layout(&view, surface());
     REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
 
-    auto replacement = make_room_view("AA[p]BBBBBB");
+    auto replacement = make_room_view("AA[page]BBBBBB");
     (void)presenter.advance(&replacement, 0.0f);
     presenter.refresh_layout(&replacement, surface());
     CHECK(presenter.render_snapshot().visible_text == "BB");
+}
+
+TEST_CASE("ActiveTextPresenter consumes a timed page advance exactly once")
+{
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("First[page 1s]Second[page]Third");
+
+    (void)presenter.advance(&view, 0.25f);
+    presenter.refresh_layout(&view, surface());
+    REQUIRE(presenter.render_snapshot().visible_text == "First");
+
+    SECTION("Timer expiry alone starts the next page unrevealed")
+    {
+        (void)presenter.advance(&view, 1.0f);
+    }
+    SECTION("Click alone starts the next page unrevealed")
+    {
+        REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
+    }
+    SECTION("Click before expiry in the same update")
+    {
+        REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
+        (void)presenter.advance(&view, 1.0f);
+    }
+    SECTION("Click after expiry in the same update")
+    {
+        (void)presenter.advance(&view, 1.0f);
+        CHECK_FALSE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
+    }
+
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().page_index == 1u);
+    CHECK(presenter.render_snapshot().visible_text.empty());
+}
+
+TEST_CASE("ActiveTextPresenter no-wait continues once after a lock and continuation gate")
+{
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("A[pause 1s lock][nw]");
+    CHECK_FALSE(presenter.advance(&view, 0.5f));
+    CHECK_FALSE(presenter.activate(&view, 0, 0).input);
+    CHECK_FALSE(presenter.advance(&view, 1.0f));
+    view.can_continue = true;
+    view.effective_gameplay_pause.paused = true;
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+    view.effective_gameplay_pause.paused = false;
+    const auto continued = presenter.advance(&view, 0.0f);
+    REQUIRE(continued);
+    CHECK(std::holds_alternative<noveltea::core::ContinueInput>(*continued));
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+}
+
+TEST_CASE("ActiveTextPresenter reconstructs a lock from the committed Dialogue cursor")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.5,
+        .line = core::PresentedTextState{.text = "A[pause 1s lock]B[nw]",
+                                         .markup = core::TextMarkup::ActiveText}};
+    view.can_continue = true;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    CHECK_FALSE(presenter.advance(&view, 0.5f));
+    CHECK_FALSE(presenter.activate_continue(&view).input);
+    CHECK(presenter.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "A");
+    // A fresh presenter restores only the semantic cursor, not elapsed timer state.
+    ui::rmlui::ActiveTextPresenter restored(diagnostics);
+    CHECK_FALSE(restored.advance(&view, 0.5f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+    CHECK_FALSE(restored.advance(&view, 0.0f));
+    const auto reveal = restored.advance(&view, 0.6f);
+    REQUIRE(reveal);
+    CHECK(std::holds_alternative<core::AdvanceDialogueRevealInput>(*reveal));
+    view.dialogue->reveal_progress = 1.0;
+    const auto continued = restored.advance(&view, 0.0f);
+    REQUIRE(continued);
+    CHECK(std::holds_alternative<core::ContinueInput>(*continued));
+    CHECK_FALSE(restored.advance(&view, 0.0f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    // A rollback to the same occurrence re-arms disposable playback.
+    view.dialogue->reveal_progress = 0.5;
+    CHECK_FALSE(restored.advance(&view, 0.0f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+}
+
+TEST_CASE("ActiveTextPresenter restores a locked cursor after combining marks")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.8,
+        .line = core::PresentedTextState{.text = "A é[pause 1s lock]B",
+                                         .markup = core::TextMarkup::ActiveText}};
+    view.can_continue = true;
+    ui::rmlui::ActiveTextPresenter restored(diagnostics);
+    CHECK_FALSE(restored.advance(&view, 0.1f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+    restored.refresh_layout(&view, surface());
+    CHECK(restored.render_snapshot().visible_text == "A é");
+    CHECK_FALSE(restored.advance(&view, 0.5f));
+    CHECK(restored.advance(&view, 0.5f));
+}
+
+TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary",
+          "[phase5a][playback]")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.can_continue = true;
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.5,
+        .line = core::PresentedTextState{.text = "A[page][pause 1s lock]B",
+                                         .markup = core::TextMarkup::ActiveText}};
+    ui::rmlui::ActiveTextPresenter first(diagnostics);
+    CHECK_FALSE(first.advance(&view, 1.0f));
+    first.refresh_layout(&view, surface());
+    CHECK(first.render_snapshot().visible_text == "A");
+    const auto click = first.activate_continue(&view);
+    REQUIRE(click.input);
+    const auto* page = std::get_if<core::AdvanceDialogueRevealInput>(&*click.input);
+    REQUIRE(page);
+    CHECK(page->progress == 0.5);
+    CHECK(page->page == 1);
+    view.dialogue->reveal_page = 1;
+    ui::rmlui::ActiveTextPresenter restored(diagnostics);
+    CHECK_FALSE(restored.advance(&view, 0.1f));
+    restored.refresh_layout(&view, surface());
+    CHECK(restored.render_snapshot().page_index == 1);
+    CHECK(restored.render_snapshot().visible_text.empty());
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+    SECTION("Skip on an unseen later page honors the remaining lock")
+    {
+        CHECK_FALSE(restored.advance(&view, 0.4f, true, false));
+        restored.refresh_layout(&view, surface());
+        CHECK(restored.render_snapshot().visible_text.empty());
+        const auto reveal = restored.advance(&view, 0.6f, true, false);
+        REQUIRE(reveal);
+        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+        REQUIRE(advance);
+        CHECK(advance->progress == 1.0);
+        CHECK(advance->page == 1);
+    }
+    SECTION("Skip on a seen later page bypasses the lock")
+    {
+        const auto reveal = restored.advance(&view, 0.0f, true, true);
+        REQUIRE(reveal);
+        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+        REQUIRE(advance);
+        CHECK(advance->progress == 1.0);
+        CHECK(advance->page == 1);
+    }
+}
+
+TEST_CASE(
+    "ActiveTextPresenter reconciles external semantic advances without resetting local pacing")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.can_continue = true;
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.5,
+        .line = core::PresentedTextState{.text = "A[page][pause 1s lock]B[nw]",
+                                         .markup = core::TextMarkup::ActiveText}};
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+    presenter.refresh_layout(&view, surface());
+    REQUIRE(presenter.render_snapshot().visible_text == "A");
+
+    // Replay of a committed page advance, with no local click or timer input.
+    view.dialogue->reveal_page = 1;
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().page_index == 1);
+    CHECK(presenter.render_snapshot().visible_text.empty());
+    CHECK_FALSE(presenter.activate_continue(&view).input);
+    CHECK_FALSE(presenter.advance(&view, 0.6f));
+    // An unchanged publication must not restart the active lock.
+    const auto reveal = presenter.advance(&view, 0.5f);
+    REQUIRE(reveal);
+    const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+    REQUIRE(advance);
+    CHECK(advance->progress == 1.0);
+    view.dialogue->reveal_progress = advance->progress;
+    const auto continued = presenter.advance(&view, 0.0f);
+    REQUIRE(continued);
+    CHECK(std::holds_alternative<core::ContinueInput>(*continued));
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+
+    // A fresh external advance within a page must also reconcile the local
+    // reveal, even when the presenter has not ticked its disposable clock.
+    view.dialogue->line->text = "ABCD";
+    view.dialogue->reveal_page = 0;
+    view.dialogue->reveal_progress = 0.0;
+    ui::rmlui::ActiveTextPresenter within_page(diagnostics);
+    (void)within_page.advance(&view, 0.0f);
+    view.dialogue->reveal_progress = 0.75;
+    CHECK_FALSE(within_page.advance(&view, 0.0f));
+    within_page.refresh_layout(&view, surface());
+    CHECK(within_page.render_snapshot().visible_text == "ABC");
 }
 
 TEST_CASE(
@@ -134,13 +400,13 @@ TEST_CASE(
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("AAAA[p]BBBB");
+    auto view = make_room_view("AAAA[page]BBBB");
 
     (void)presenter.advance(&view, 2.0f);
     presenter.refresh_layout(&view, surface());
     REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
 
-    auto replacement = make_room_view("AA[p]AABBBB");
+    auto replacement = make_room_view("AA[page]AABBBB");
     (void)presenter.advance(&replacement, 0.0f);
     presenter.refresh_layout(&replacement, surface());
     CHECK(presenter.render_snapshot().visible_text == "AA");
@@ -169,11 +435,11 @@ TEST_CASE("ActiveTextPresenter scales its fixed base size inside the supplied lo
           layout.bounds.y + layout.bounds.height);
 }
 
-TEST_CASE("ActiveTextPresenter preserves fractional effect offsets in context logical space")
+TEST_CASE("ActiveTextPresenter retains semantic object hit bounds independently of Material")
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("[a1 e=s t=1][[Key|key-object]][/a1]");
+    auto view = make_room_view("[fx=shake][obj=key-object]Key[/obj][/fx]");
     (void)presenter.advance(&view, 2.0f);
     (void)presenter.advance(&view, 0.25f);
     presenter.refresh_layout(&view, surface(1.25f));
@@ -181,12 +447,7 @@ TEST_CASE("ActiveTextPresenter preserves fractional effect offsets in context lo
     const auto& layout = presenter.render_snapshot();
     REQUIRE_FALSE(layout.glyphs.empty());
     REQUIRE_FALSE(layout.object_spans.empty());
-    CHECK(layout.glyphs.front().offset.x != Catch::Approx(0.0f));
-    CHECK(layout.glyphs.front().offset.y != Catch::Approx(0.0f));
-    CHECK(layout.glyphs.front().offset.x !=
-          Catch::Approx(std::round(layout.glyphs.front().offset.x)));
-    CHECK(layout.glyphs.front().offset.y !=
-          Catch::Approx(std::round(layout.glyphs.front().offset.y)));
+    CHECK(layout.glyphs.front().material_id == "shake");
     const auto& hit_rect = layout.object_spans.front().rects.front();
     const noveltea::Vec2 logical_hit{hit_rect.x + hit_rect.width * 0.5f,
                                      hit_rect.y + hit_rect.height * 0.5f};
@@ -220,7 +481,7 @@ TEST_CASE("ActiveTextPresenter reacquires its font after project font generation
                                     .synthetic_styles = true});
     assets.configure_fonts(std::move(font_config));
 
-    const std::string rich_text = "[font id=sys]System[/font] project default";
+    const std::string rich_text = "[font=sys]System[/font] project default";
     const auto parsed = noveltea::core::parse_rich_text(rich_text);
     REQUIRE(parsed.runs.size() >= 2u);
     CHECK(parsed.runs.front().style.font_alias == "sys");

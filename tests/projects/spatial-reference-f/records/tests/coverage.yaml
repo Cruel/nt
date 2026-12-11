@@ -1,0 +1,29 @@
+id: coverage
+label: Coverage verdicts
+data:
+  displayName: Coverage verdicts
+  steps:
+    - id: start
+      label: Enter Canvas coverage room
+      input: navigate
+      navigate: {exitId: coverage-canvas}
+      expectations:
+        - {id: gap, type: spatial-clickable, operator: present, spatialClickable: {targetKind: room-feature, roomId: coverage-canvas, targetId: gap, allowInconclusive: true}}
+        - {id: sliver, type: spatial-clickable, operator: present, spatialClickable: {targetKind: room-feature, roomId: coverage-canvas, targetId: sliver}}
+        - {id: masked, type: spatial-clickable, operator: present, spatialClickable: {targetKind: room-feature, roomId: coverage-canvas, targetId: masked}}
+        - {id: material, type: spatial-clickable, operator: present, spatialClickable: {targetKind: room-feature, roomId: coverage-canvas, targetId: material}}
+        - {id: controlled, type: spatial-clickable, operator: present, spatialClickable: {targetKind: interactable, targetId: controlled, allowInconclusive: true}}
+    - id: gap-action
+      label: Inconclusive pre-action still dispatches
+      input: primary-activate
+      verifyClickable: true
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: coverage-canvas, featureId: gap}}
+      expectations:
+        - {id: gap-action-effect, type: property, operator: eq, property: {scope: global, propertyId: room-clicked, value: true}}
+    - id: world
+      label: Enter World coverage room
+      input: navigate
+      navigate: {exitId: coverage-world}
+      expectations:
+        - {id: uncertain-depth, type: spatial-clickable, operator: present, spatialClickable: {targetKind: room-feature, roomId: coverage-world, targetId: uncertain-depth, allowInconclusive: true}}

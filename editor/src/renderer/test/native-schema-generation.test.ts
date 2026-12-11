@@ -24,6 +24,34 @@ describe('native Project schema generation', () => {
       const generated = run();
       expect(generated.status, generated.stderr).toBe(0);
       expect(run('--check').status).toBe(0);
+      const settingsSchema = JSON.parse(
+        readFileSync(path.join(output, 'runtime-user-settings.schema.json'), 'utf8'),
+      );
+      expect(settingsSchema.required).toHaveLength(14);
+      expect(settingsSchema.properties.schemaVersion.const).toBe(1);
+      expect(settingsSchema.additionalProperties).toBe(false);
+      const devices = settingsSchema.properties.inputBindings.additionalProperties.properties;
+      const keyHeader = readFileSync(
+        '../engine/include/noveltea/core/stage_controller_input.hpp',
+        'utf8',
+      );
+      const keyNames = keyHeader.match(/stage_controller_key_names\{([\s\S]*?)\};/)?.[1];
+      expect(keyNames).toBeDefined();
+      const keys = Array.from(keyNames!.matchAll(/"([^"]*)"/g), (match) => match[1]!).filter(
+        Boolean,
+      );
+      expect(devices.keyboard.anyOf[1].items.enum).toEqual([
+        ...keys.filter((key) => !key.startsWith('gamepad_')),
+        'wheel_up',
+        'wheel_down',
+      ]);
+      expect(devices.gamepad.anyOf[1].items.enum).toEqual(
+        keys.filter((key) => key.startsWith('gamepad_')),
+      );
+      for (const device of [devices.keyboard, devices.gamepad]) {
+        expect(device.anyOf[0].type).toBe('null');
+        expect(device.anyOf[1]).toMatchObject({ type: 'array', maxItems: 2, uniqueItems: true });
+      }
       const target = path.join(output, 'contracts.json');
       const timestamp = statSync(target).mtimeMs;
       expect(run().status).toBe(0);

@@ -1,18 +1,26 @@
 #include "host/focused_preview_presenter.hpp"
+#include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/runtime_presentation_model.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/runtime/runtime_executor.hpp"
 #include "noveltea/runtime/runtime_query_provider.hpp"
 #include "noveltea/render/shader_manifest.hpp"
+#include "noveltea/text/font.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
+#include "stage_realizers.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <set>
 #include <unordered_set>
 #include <utility>
@@ -20,10 +28,102 @@
 namespace noveltea::host {
 namespace {
 
+struct StaticRoomExecution {
+    std::shared_ptr<const core::CompiledProject> project;
+    presentation::RuntimePresentationModel model;
+    std::unique_ptr<runtime::RuntimeExecutor> executor;
+};
+
 core::Diagnostic error(std::string code, std::string message, std::string pointer = {})
 {
     return {
         .code = std::move(code), .message = std::move(message), .json_pointer = std::move(pointer)};
+}
+
+core::Result<std::shared_ptr<const FocusedStageTextFonts>, core::Diagnostics>
+prepare_focused_text_fonts(const core::editor::FocusedEditorDocumentRequest& request,
+                           const core::editor::TypedEditorStagePreviewDocument& document)
+{
+    using Result = core::Result<std::shared_ptr<const FocusedStageTextFonts>, core::Diagnostics>;
+    if (!document.localization)
+        return Result::failure({error("editor_preview.text_localization_missing",
+                                      "Focused Stage Text requires its admitted locale catalog.")});
+    const auto& localization = *document.localization;
+    const auto typography = document.typography.value_or(core::compiled::Typography{});
+    auto fonts = std::make_shared<FocusedStageTextFonts>();
+    auto& config = fonts->config;
+    const auto& locale = localization.default_locale;
+    const auto active =
+        std::ranges::find(localization.locales, locale, &core::compiled::LocaleDefinition::locale);
+    if (active == localization.locales.end())
+        return Result::failure(
+            {error("editor_preview.text_locale_invalid", "Unknown focused locale.")});
+    auto base = core::compiled::resolve_typography(typography, localization, locale, std::nullopt);
+    if (!base)
+        return Result::failure(std::move(base).error());
+    config.locale_styles.emplace(locale, std::move(base).value());
+    for (const auto& [id, _] : typography.styles) {
+        auto style = core::compiled::resolve_typography(typography, localization, locale, id);
+        if (!style)
+            return Result::failure(std::move(style).error());
+        config.named_styles[locale].emplace(id.text(), std::move(style).value());
+    }
+    config.select_locale(locale);
+    for (const auto& family : active->font_stack)
+        config.fallback_aliases.push_back(family.text());
+    std::map<std::string, FontDesc> faces;
+    for (const auto& resource : request.resources)
+        if (resource.kind == "font" && resource.source_kind == "authoring-asset" &&
+            resource.asset_id)
+            faces.emplace(*resource.asset_id, FontDesc{.asset_path = resource.logical_path});
+        else if (resource.kind == "image" && resource.source_kind == "authoring-asset" &&
+                 resource.asset_id)
+            config.text_texture_sources.emplace(
+                *resource.asset_id,
+                std::pair{resource.logical_path, resource.sampling == "nearest"
+                                                     ? MaterialTextureSampler::ClampNearest
+                                                     : MaterialTextureSampler::ClampLinear});
+    const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
+        if (!id)
+            return std::nullopt;
+        const auto found = faces.find(id->text());
+        return found == faces.end() ? std::nullopt : std::optional<FontDesc>(found->second);
+    };
+    for (const auto& [id, family] : typography.font_families) {
+        const auto regular = face(family.regular);
+        const auto bold = face(family.bold);
+        const auto italic = face(family.italic);
+        const auto bold_italic = face(family.bold_italic);
+        if (!regular || (family.bold && !bold) || (family.italic && !italic) ||
+            (family.bold_italic && !bold_italic))
+            return Result::failure({error(
+                "editor_preview.text_font_missing",
+                "Focused Font Family faces are outside the admitted manifest: " + id.text())});
+        config.families.push_back({.alias = id.text(),
+                                   .regular = *regular,
+                                   .bold = bold,
+                                   .italic = italic,
+                                   .bold_italic = bold_italic,
+                                   .synthetic_styles = family.synthetic_styles});
+    }
+    for (const auto& family : config.families) {
+        // Do not replace an alias owned by the published candidate. The
+        // request and its glyph layout retain this unique private family.
+        const auto alias = "__focused-text/" + request.project_instance_id + "/" +
+                           std::to_string(request.apply_sequence) + "/" + family.alias;
+        fonts->requests.emplace(
+            family.alias,
+            assets::FontAssetRequest{
+                .alias = alias,
+                .source_path = std::nullopt,
+                .private_family = FontFamilyDesc{.alias = alias,
+                                                 .regular = family.regular,
+                                                 .bold = family.bold,
+                                                 .italic = family.italic,
+                                                 .bold_italic = family.bold_italic,
+                                                 .synthetic_styles = family.synthetic_styles}});
+    }
+    return Result::success(std::move(fonts));
 }
 
 std::vector<script::DataAssetBinding>
@@ -43,7 +143,8 @@ data_asset_bindings(const core::editor::FocusedEditorDocumentRequest& request)
 
 core::Diagnostics script_error(const script::ScriptError& value)
 {
-    return {error("editor_preview.focused_lua_failed", value.message, value.chunk)};
+    return {error("editor_preview.focused_lua_failed",
+                  value.traceback.empty() ? value.message : value.traceback, value.chunk)};
 }
 
 core::Diagnostics unadmitted(std::string operation)
@@ -90,6 +191,18 @@ void replace_all(std::string& value, std::string_view needle, std::string_view r
         value.replace(position, needle.size(), replacement);
         position += replacement.size();
     }
+}
+
+std::string static_layout_default_style(const assets::AssetManager& assets, std::string prefix = {})
+{
+    const auto& alias = assets.font_config().default_alias;
+    std::string family = alias == kSystemFontAlias ? std::string(kSystemFontDisplayName) : alias;
+    replace_all(family, "\\", "\\\\");
+    replace_all(family, "'", "\\'");
+    // A one-shot document has no shell stylesheet to inherit from. Use
+    // the same Project default/system font, before authored CSS overrides.
+    prefix += "\nbody { font-family: '" + family + "'; }\n";
+    return prefix;
 }
 
 core::editor::TypedFocusedRoomLayoutDefinition
@@ -507,8 +620,14 @@ public:
     }
 
     core::Result<core::CharacterWorldLocation, core::Diagnostics>
-    character_location(const core::CharacterId&) const override
+    character_location(const core::CharacterId& character) const override
     {
+        const auto found = std::ranges::find(
+            m_state.character_locations, character.text(),
+            &core::editor::TypedFocusedRoomQueryState::CharacterLocation::character_id);
+        if (found != m_state.character_locations.end())
+            return core::Result<core::CharacterWorldLocation, core::Diagnostics>::success(
+                found->location);
         return core::Result<core::CharacterWorldLocation, core::Diagnostics>::failure(
             unadmitted("Character location query"));
     }
@@ -582,8 +701,8 @@ FocusedContentKind owner_kind(core::editor::FocusedEditorDocumentKind kind)
         return FocusedContentKind::Layout;
     case core::editor::FocusedEditorDocumentKind::Shader:
         return FocusedContentKind::Shader;
-    case core::editor::FocusedEditorDocumentKind::Room:
-        return FocusedContentKind::Room;
+    case core::editor::FocusedEditorDocumentKind::Stage:
+        return FocusedContentKind::Stage;
     }
     return FocusedContentKind::None;
 }
@@ -823,7 +942,7 @@ public:
             "error('Room Hook Registry module must return a table') end; "
             "local __handler = __module[" +
             lua_quote(m_definition.export_name) +
-            "]; if type(__handler) ~= 'function' then error('Room Compose hook export is not "
+            "]; if type(__handler) ~= 'function' then error('Room Resolve hook export is not "
             "callable') end; "
             "local context = { room = " +
             lua_quote(visit.room.text()) + ", visit_index = " + std::to_string(visit.visit_index) +
@@ -902,7 +1021,6 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
         .overlays = {},
         .cast = {},
         .interactables = {},
-        .fallback_interactable_placement = std::nullopt,
         .props = {},
         .environments = {},
         .placements = {},
@@ -936,6 +1054,29 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
         add_character_defaults(character.character_id, character.visual);
     for (const auto& cast : document.world.cast)
         add_character_defaults(cast.character_id, cast.visual);
+    if (document.spatial) {
+        const auto room = decoded_id<core::RoomId>(document.room_id);
+        const auto& spatial = *document.spatial->definitions;
+        if (const auto* mounts = core::room_configuration_mounts(spatial, room, nullptr))
+            for (const auto& mount : *mounts) {
+                const auto stage = spatial.stages.find(mount.stage);
+                if (stage == spatial.stages.end())
+                    continue;
+                core::RoomStageResolveDraft draft{mount.stage, mount.slot, {}};
+                const auto collect = [&](const auto& self,
+                                         const std::vector<core::StageNode>& nodes,
+                                         core::StageNodePath parent) -> void {
+                    for (const auto& node : nodes) {
+                        auto path = parent;
+                        path.push_back(node.id);
+                        draft.nodes.emplace(path, core::StageNodeResolveFields{});
+                        self(self, node.children, std::move(path));
+                    }
+                };
+                collect(collect, stage->second.nodes, {});
+                definition.stage_drafts.push_back(std::move(draft));
+            }
+    }
     for (const auto& placement : document.world.placements)
         definition.placements.push_back(
             {decoded_id<core::RoomPlacementId>(placement.id),
@@ -1214,6 +1355,8 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                                                hotspot.bounds->width, hotspot.bounds->height},
                 {}};
         }
+        if (hotspot.input_region)
+            shape = std::get<core::compiled::RectHotspotShape>(hotspot.input_region->shape);
         resolved.value_if()->presentation.hotspots.push_back(
             {.ref = hotspot.owner_kind == "room"
                         ? core::compiled::HotspotRef{core::compiled::RoomHotspotRef{
@@ -1238,15 +1381,22 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
              .interactable_occurrence = interactable_occurrence});
     }
 
-    std::set<std::string> mounted_layout_ids;
-    for (const auto& overlay : resolved.value_if()->presentation.overlays)
-        mounted_layout_ids.insert(overlay.layout.text());
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted;
     for (const auto& layout : document.layouts) {
-        const bool is_mounted =
-            layout.source_kind ==
-                core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::BuiltinGameHud ||
-            (layout.layout_id && mounted_layout_ids.contains(*layout.layout_id));
+        using Kind = core::editor::TypedFocusedRoomLayoutDefinition::MountKind;
+        bool is_mounted = layout.mount_kind == Kind::GameHud;
+        if (layout.mount_kind == Kind::RoomOverlay && layout.overlay_id && layout.layout_id)
+            is_mounted = std::ranges::any_of(
+                resolved.value_if()->presentation.overlays, [&](const auto& overlay) {
+                    return overlay.overlay.text() == *layout.overlay_id &&
+                           overlay.layout.text() == *layout.layout_id;
+                });
+        if (layout.mount_kind == Kind::RoomPlacement && layout.placement_id && layout.layout_id)
+            is_mounted = std::ranges::any_of(
+                resolved.value_if()->view.placements, [&](const auto& placement) {
+                    return placement.placement.text() == *layout.placement_id && placement.layout &&
+                           placement.layout->text() == *layout.layout_id;
+                });
         if (!is_mounted)
             continue;
         mounted.push_back(layout);
@@ -1354,6 +1504,64 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
 
 } // namespace
 
+// The live Controller owner retains its own exact-generation audio leases.
+// Neither the gameplay publication nor the Neutral focused publication owns
+// these voices or their preparation interest.
+class FocusedPreviewPresenter::ControllerAudio final : public RuntimeAudioAssetResolver {
+public:
+    ControllerAudio(AudioSystem& audio, assets::AssetManager& assets,
+                    const std::map<core::AssetId, std::string>& paths)
+        : m_assets(assets), m_paths(paths),
+          m_voices(audio, *this, assets, "noveltea.focused.controller.sfx.",
+                   [this](const assets::AudioAssetRequest& request) {
+                       return m_leases.find_audio(assets::make_audio_cache_key(
+                           request, m_assets.source_generation_on_owner()));
+                   })
+    {
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        for (const auto& [_, path] : m_paths) {
+            const assets::AudioAssetRequest request{
+                .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
+            requests.push_back({.request = request,
+                                .cache_key = assets::make_audio_cache_key(
+                                    request, m_assets.source_generation_on_owner())});
+        }
+        m_pending =
+            std::make_unique<assets::MandatoryAssetRequestGroup>(m_assets, std::move(requests));
+    }
+
+    std::optional<std::string> resolve(const core::AssetId& asset,
+                                       core::compiled::AudioPurpose) const override
+    {
+        const auto found = m_paths.find(asset);
+        return found == m_paths.end() ? std::nullopt : std::optional{found->second};
+    }
+
+    bool ready(core::Diagnostics& diagnostics)
+    {
+        if (!m_pending)
+            return true;
+        m_pending->poll_on_owner();
+        if (m_pending->state_on_owner() == assets::MandatoryAssetGroupState::Pending)
+            return false;
+        if (auto leases = m_pending->take_ready_leases_on_owner())
+            m_leases = std::move(*leases);
+        else
+            diagnostics = m_pending->progress_on_owner().diagnostics;
+        m_pending.reset();
+        return true;
+    }
+
+    RuntimeAudioAdapter& voices() noexcept { return m_voices; }
+
+private:
+    assets::AssetManager& m_assets;
+    std::map<core::AssetId, std::string> m_paths;
+    std::unique_ptr<assets::MandatoryAssetRequestGroup> m_pending;
+    assets::StructuredAssetLeaseSet m_leases;
+    RuntimeAudioAdapter m_voices;
+};
+
 FocusedPreviewPresenter::FocusedPreviewPresenter(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
       m_publication_scope(m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview),
@@ -1366,8 +1574,8 @@ FocusedPreviewPresenter::~FocusedPreviewPresenter() { clear(); }
 bool FocusedPreviewPresenter::dispatch_layout_event(core::MountedLayoutOwner owner,
                                                     const std::function<bool()>& dispatch)
 {
-    if (owner != core::MountedLayoutOwner::Gameplay || !dispatch || !m_committed.query_provider ||
-        !m_committed.script_environment)
+    if (m_committed.static_only || owner != core::MountedLayoutOwner::Gameplay || !dispatch ||
+        !m_committed.query_provider || !m_committed.script_environment)
         return false;
     const auto generation =
         runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
@@ -1388,8 +1596,9 @@ bool FocusedPreviewPresenter::dispatch_layout_event(core::MountedLayoutOwner own
 
 bool FocusedPreviewPresenter::submit_focused_preview_input(const core::RuntimeInputMessage& input)
 {
-    return (m_committed.owner.kind == FocusedContentKind::Layout ||
-            m_committed.owner.kind == FocusedContentKind::Room) &&
+    return !m_committed.static_only &&
+           (m_committed.owner.kind == FocusedContentKind::Layout ||
+            m_committed.owner.kind == FocusedContentKind::Stage) &&
            m_dependencies.layouts.submit_focused_preview_input(input);
 }
 
@@ -1400,9 +1609,10 @@ void FocusedPreviewPresenter::route_captured_runtime_input(core::RuntimeInputMes
 
 void FocusedPreviewPresenter::clear() noexcept
 {
+    reset_controller_preview();
     supersede_candidate();
     m_dependencies.layouts.clear_focused_preview();
-    m_dependencies.world.reset();
+    m_dependencies.stage.reset();
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     m_dependencies.world_resources.clear();
@@ -1425,18 +1635,25 @@ void FocusedPreviewPresenter::release_state(FocusedState& state) noexcept
     state = {};
 }
 
-void FocusedPreviewPresenter::supersede_candidate()
+void FocusedPreviewPresenter::supersede_candidate(
+    std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff)
 {
     if (m_non_room_candidate) {
-        m_non_room_candidate->asset_group->cancel_on_owner();
-        m_dependencies.complete(m_non_room_candidate->request, "superseded", {}, nullptr);
+        if (handoff)
+            *handoff = std::move(m_non_room_candidate->asset_group);
+        else
+            m_non_room_candidate->asset_group->cancel_on_owner();
+        m_dependencies.complete(m_non_room_candidate->request, "superseded", {});
         m_non_room_candidate.reset();
     }
     if (!m_candidate)
         return;
-    m_candidate->asset_group->cancel_on_owner();
+    if (handoff)
+        *handoff = std::move(m_candidate->asset_group);
+    else
+        m_candidate->asset_group->cancel_on_owner();
     release_state(m_candidate->state);
-    m_dependencies.complete(m_candidate->request, "superseded", {}, nullptr);
+    m_dependencies.complete(m_candidate->request, "superseded", {});
     m_candidate.reset();
 }
 
@@ -1471,6 +1688,13 @@ FocusedPreviewPresenter::build_asset_requests(
                 .retain_alpha_coverage = resource.retain_alpha_coverage};
             result.push_back(
                 {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
+            if (resource.retain_region_mask_coverage) {
+                auto mask = typed;
+                mask.retain_alpha_coverage = false;
+                mask.retain_region_mask_coverage = true;
+                result.push_back({.request = mask,
+                                  .cache_key = assets::make_texture_cache_key(mask, generation)});
+            }
         } else if (resource.kind == "font") {
             const assets::FontAssetRequest typed{
                 .alias = resource.asset_id.value_or(resource.resource_id),
@@ -1478,6 +1702,94 @@ FocusedPreviewPresenter::build_asset_requests(
             result.push_back(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
         }
+    }
+    if (room && room->snapshot && room->snapshot->stages) {
+        std::set<core::InputRegionMaskDependency> masks;
+        for (const auto& stage : room->snapshot->stages->stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+                        if (const auto mask = region->highlight_mask()) {
+                            masks.insert(*mask);
+                        } else if (region->has_highlight() && region->sample_visual_alpha) {
+                            const auto owner =
+                                core::input_region_highlight_owner(*region, node.attachments);
+                            const auto source =
+                                owner
+                                    ? core::input_region_highlight_source(node.attachments[*owner])
+                                    : std::nullopt;
+                            if (!source)
+                                continue;
+                            const auto add = [&](const core::AssetId& asset) {
+                                masks.insert({asset,
+                                              {core::InputMaskMode::Alpha, region->alpha_threshold,
+                                               std::nullopt}});
+                            };
+                            if (const auto* image =
+                                    std::get_if<core::compiled::ImageVisual>(&*source))
+                                add(image->image);
+                            else {
+                                const auto& selection =
+                                    std::get<core::compiled::AnimationVisual>(*source);
+                                const auto animation = std::ranges::find(
+                                    room->world_catalog.animations, selection.animation,
+                                    &core::compiled::AnimationResource::id);
+                                if (animation != room->world_catalog.animations.end()) {
+                                    for (const auto& motion : animation->motions)
+                                        for (const auto& frame : motion.frames)
+                                            add(frame.image);
+                                }
+                            }
+                        }
+                    }
+        for (const auto& mask : masks) {
+            const auto image = std::ranges::find_if(request.resources, [&](const auto& entry) {
+                return entry.source_kind == "authoring-asset" && entry.kind == "image" &&
+                       entry.asset_id == mask.asset.text();
+            });
+            if (image == request.resources.end())
+                return core::Result<std::vector<assets::StructuredAssetRequestDescriptor>,
+                                    core::Diagnostics>::
+                    failure({error("editor_preview.manifest_asset_missing",
+                                   "Region highlight mask is outside the candidate manifest: " +
+                                       mask.asset.text())});
+            const assets::TextureAssetRequest typed{.path = image->logical_path,
+                                                    .sampler = MaterialTextureSampler::ClampNearest,
+                                                    .region_highlight = mask.selection};
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
+        }
+    }
+    // Stage Text resolves family aliases (including their configured faces),
+    // rather than the individual font asset IDs in the resource manifest.
+    if (request.static_only && room && room->snapshot && room->snapshot->stages) {
+        for (const auto& family : m_dependencies.assets.font_config().families) {
+            const auto admitted = [&](const FontDesc& face) {
+                return std::ranges::any_of(request.resources, [&](const auto& resource) {
+                    return resource.kind == "font" && resource.source_kind == "authoring-asset" &&
+                           std::filesystem::path(resource.logical_path) == face.asset_path;
+                });
+            };
+            if (!admitted(family.regular) || (family.bold && !admitted(*family.bold)) ||
+                (family.italic && !admitted(*family.italic)) ||
+                (family.bold_italic && !admitted(*family.bold_italic)))
+                continue;
+            const assets::FontAssetRequest typed{.alias = family.alias,
+                                                 .source_path = std::nullopt};
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
+        }
+    }
+    if (room && room->world_catalog.text_fonts)
+        for (const auto& [_, typed] : room->world_catalog.text_fonts->requests)
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
+    // Subjects using only built-in shader programs do not carry a
+    // project-compiled shader resource from which to infer the variant.
+    if (!active_shader_variant && m_dependencies.active_shader_variant) {
+        const auto variant = m_dependencies.active_shader_variant();
+        if (!variant.empty())
+            active_shader_variant = std::string(variant);
     }
     if (room && room->snapshot) {
         const auto add_visual = [&](const std::optional<core::compiled::Visual>& visual) {
@@ -1502,27 +1814,30 @@ FocusedPreviewPresenter::build_asset_requests(
             if (motion == animation->motions.end() ||
                 prepared == room->world_catalog.prepared_video_motions.end())
                 return;
-            const auto initial = core::compiled::motion_initial_time(
-                *motion, selected->playback.value_or(core::MotionPlaybackPolicy{}),
-                core::prepared_video_duration_ms(*prepared));
-            if (!initial || prepared->frames.empty())
+            const auto policy = selected->playback.value_or(core::MotionPlaybackPolicy{});
+            const auto duration = core::prepared_video_duration_ms(*prepared);
+            const auto initial = core::compiled::motion_initial_time(*motion, policy, duration);
+            if (!initial || !duration || prepared->frames.empty())
                 return;
+            const auto phase =
+                room->sample_time_ms
+                    ? core::raster_motion_phase(
+                          policy, *duration,
+                          core::compiled::motion_loop_times(*motion, policy, duration), *initial,
+                          std::chrono::milliseconds(*room->sample_time_ms))
+                    : static_cast<long double>(*initial);
             const auto typed = assets::prepared_video_texture_request(
-                *prepared, core::prepared_video_frame_at(*prepared, *initial));
+                *prepared,
+                core::prepared_video_frame_at(*prepared, static_cast<std::uint64_t>(phase)));
             result.push_back(
                 {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
         };
-        for (const auto& environment : room->snapshot->environments)
-            if (environment.visible)
-                add_visual(environment.visual);
-        for (const auto& interactable : room->snapshot->interactables)
-            if (interactable.visible)
-                add_visual(interactable.visual);
-        for (const auto& actor : room->snapshot->actors)
-            if (actor.enabled && actor.visible)
-                for (const auto& layer : actor.layers)
-                    if (layer.visible)
-                        add_visual(layer.visual);
+        if (room->snapshot->stages)
+            for (const auto& stage : room->snapshot->stages->stages)
+                for (const auto& node : stage.nodes)
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* visual = std::get_if<core::Visual>(&attachment))
+                            add_visual(visual->source);
     }
     std::unordered_set<std::string> shader_program_keys;
     for (const auto& material : materials.materials) {
@@ -1554,18 +1869,243 @@ FocusedPreviewPresenter::build_asset_requests(
                         core::Diagnostics>::success(std::move(result));
 }
 
+core::Result<void, core::Diagnostics>
+append_focused_animation(WorldPresentationResourceCatalog& catalog,
+                         core::compiled::AnimationResource resource,
+                         const core::editor::FocusedEditorDocumentRequest& request)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (auto& compiled_motion : resource.motions) {
+        if (compiled_motion.kind != core::compiled::AnimationMotionKind::SpriteSequence)
+            return Result::failure(
+                {error("editor_preview.prepared_video_missing",
+                       "Focused Animation video requires private prepared media.")});
+        auto source_frames = std::move(compiled_motion.frames);
+        compiled_motion.frames.clear();
+        core::PreparedVideoMotion prepared_motion{resource.id, compiled_motion.id, {}, {}};
+        for (const auto& frame : source_frames) {
+            const auto prepared = std::ranges::find_if(request.resources, [&](const auto& value) {
+                return value.source_kind == "prepared-media" &&
+                       value.asset_id == frame.image.text();
+            });
+            if (prepared == request.resources.end()) {
+                compiled_motion.frames.push_back({frame.image, frame.duration_ms});
+            } else {
+                if (prepared->kind != "video" || !prepared->width || !prepared->height ||
+                    *prepared->width == 0 || *prepared->width > 8192 || *prepared->height == 0 ||
+                    *prepared->height > 8192)
+                    return Result::failure(
+                        {error("editor_preview.prepared_video_missing",
+                               "Focused video requires its prepared encoded stream and extent.")});
+                const core::PreparedBrowserVideo video{
+                    prepared->logical_path.substr(9), static_cast<std::uint16_t>(*prepared->width),
+                    static_cast<std::uint16_t>(*prepared->height)};
+                if (prepared_motion.browser_video &&
+                    (prepared_motion.browser_video->path != video.path ||
+                     prepared_motion.browser_video->width != video.width ||
+                     prepared_motion.browser_video->height != video.height))
+                    return Result::failure(
+                        {error("editor_preview.mixed_video_streams",
+                               "A focused motion must sample one prepared encoded stream.")});
+                prepared_motion.browser_video = video;
+                if (frame.image.text().ends_with("-stream")) {
+                    const auto alpha_id =
+                        frame.image.text().substr(0, frame.image.text().size() - 7) + "-alpha";
+                    const auto alpha =
+                        std::ranges::find_if(request.resources, [&](const auto& value) {
+                            return value.source_kind == "prepared-media" &&
+                                   value.asset_id == alpha_id;
+                        });
+                    if (alpha != request.resources.end()) {
+                        const auto prefix = video.path.substr(0, video.path.rfind('/') + 1);
+                        if (alpha->kind != "video-alpha" || !alpha->width || !alpha->height ||
+                            *alpha->width != video.width || *alpha->height != video.height ||
+                            !alpha->logical_path.starts_with("project:/" + prefix) ||
+                            !alpha->logical_path.ends_with("/alpha.webp"))
+                            return Result::failure(
+                                {error("editor_preview.prepared_video_alpha_invalid",
+                                       "Focused video alpha must use the matching private "
+                                       "lossless WebP sidecar and canvas.")});
+                        const auto alpha_path = alpha->logical_path.substr(9);
+                        if (prepared_motion.alpha_webp &&
+                            prepared_motion.alpha_webp->path != alpha_path)
+                            return Result::failure(
+                                {error("editor_preview.mixed_video_alpha",
+                                       "A focused video motion must use one alpha sidecar.")});
+                        prepared_motion.alpha_webp = core::PreparedVideoAlpha{alpha_path};
+                    }
+                }
+                prepared_motion.content_hash = prepared->content_hash;
+                prepared_motion.frames.push_back(
+                    {prepared->logical_path.substr(9), frame.duration_ms});
+            }
+        }
+        if (!prepared_motion.frames.empty()) {
+            if (!compiled_motion.frames.empty())
+                return Result::failure(
+                    {error("editor_preview.mixed_video_frames",
+                           "A prepared video motion cannot mix authored and private frames.")});
+            compiled_motion.kind = core::compiled::AnimationMotionKind::Video;
+            catalog.prepared_video_motions.push_back(std::move(prepared_motion));
+        }
+    }
+    catalog.animations.push_back(std::move(resource));
+    return Result::success();
+}
+
 core::Result<FocusedPreviewPresenter::FocusedState, core::Diagnostics>
 FocusedPreviewPresenter::prepare_room_state(
     const core::editor::FocusedEditorDocumentRequest& request,
     const core::editor::TypedEditorRoomPreviewDocument& document,
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts)
 {
+    using Result = core::Result<FocusedState, core::Diagnostics>;
+    if (document.static_project) {
+        if (!request.static_only || !document.spatial || document.room_id != request.record_id)
+            return Result::failure({error("editor_preview.static_room_context",
+                                          "Static Room authority requires an isolated worker.")});
+        const auto room = decoded_id<core::RoomId>(document.room_id);
+        const auto generation = runtime::CapabilityGeneration::from_number(request.apply_sequence);
+        if (!generation)
+            return Result::failure({error("editor_preview.focused_generation_invalid",
+                                          "Invalid static Room generation.")});
+        auto execution = std::make_shared<StaticRoomExecution>();
+        execution->project = document.static_project;
+        const auto& project = *execution->project;
+        auto modules = m_dependencies.scripts.prepare_project_modules(project);
+        if (!modules)
+            return Result::failure(script_error(modules.error()));
+        auto bootstrap = m_dependencies.scripts.run_project_bootstrap();
+        if (!bootstrap)
+            return Result::failure(script_error(bootstrap.error()));
+        auto hooks = m_dependencies.scripts.freeze_project_hooks();
+        if (!hooks)
+            return Result::failure(script_error(hooks.error()));
+        auto created = runtime::RuntimeExecutor::create(project, m_dependencies.scripts,
+                                                        execution->model, *generation);
+        if (!created)
+            return Result::failure(std::move(created).error());
+        execution->executor = std::move(created).value();
+        auto& executor = *execution->executor;
+        const core::RoomVisitContext visit{
+            room, std::nullopt, std::nullopt, core::RoomEntryCause::DirectedRoomChange, 1, 1};
+        auto resolved =
+            executor.resolve_room_snapshot(visit, project.localization().default_locale);
+        if (!resolved)
+            return Result::failure(std::move(resolved).error());
+        auto draft = core::RoomLoweringDraftBuilder::prepare(
+            project, resolved.value(),
+            core::build_room_presentation_visual_catalog(project, executor.world(),
+                                                         resolved.value()));
+        if (!draft)
+            return Result::failure(std::move(draft).error());
+        const auto* definition = executor.world().resolved_configuration(room);
+        const core::SpatialDefinitions empty;
+        const auto& authored = project.spatial() ? *project.spatial() : empty;
+        const core::PresentationOwner owner =
+            core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+        auto stage_cast =
+            core::build_stage_cast_visuals(project, executor.world(), executor.state(), owner,
+                                           resolved.value().presentation.stage_drafts);
+        if (!stage_cast)
+            return Result::failure(std::move(stage_cast).error());
+        const core::RoomStageSource source{owner,
+                                           room,
+                                           definition,
+                                           draft.value(),
+                                           resolved.value().presentation.overlays,
+                                           {},
+                                           true,
+                                           nullptr,
+                                           nullptr,
+                                           std::nullopt,
+                                           resolved.value().presentation.stage_drafts,
+                                           nullptr,
+                                           {},
+                                           {},
+                                           resolved.value().presentation.subject_reachability,
+                                           resolved.value().presentation.stage_region_targets,
+                                           stage_cast.value()};
+        auto projected = core::RoomStageProjection::prepare(m_committed.occurrences, project,
+                                                            executor.world(), {source}, authored);
+        if (!projected)
+            return Result::failure(std::move(projected).error());
+        auto prepared = prepare_stage_state(request, *document.spatial, mounted_layouts, room,
+                                            std::move(projected).value());
+        if (!prepared)
+            return prepared;
+        auto& state = prepared.value();
+        state.owner.room_adapter = true;
+        state.room_resolution = std::move(resolved).value();
+        state.static_gameplay_values.mode = "room";
+        state.static_gameplay_values.room = state.room_resolution->view;
+        const auto append_layout =
+            [&](const core::LayoutId& id, std::string instance,
+                core::editor::TypedFocusedRoomLayoutDefinition::MountKind kind,
+                std::string semantic_id, std::int32_t order, bool visible) {
+                const auto found =
+                    std::ranges::find(document.spatial->layouts, id.text(),
+                                      &core::editor::TypedEditorLayoutPreviewDocument::layout_id);
+                if (found == document.spatial->layouts.end())
+                    return false;
+                auto layout = standalone_layout_definition(
+                    *found, static_layout_default_style(m_dependencies.assets));
+                layout.instance_id = std::move(instance);
+                layout.mount_kind = kind;
+                layout.standalone_fragment_host = false;
+                layout.visible = visible;
+                layout.order = order;
+                using Kind = core::editor::TypedFocusedRoomLayoutDefinition::MountKind;
+                if (kind == Kind::RoomOverlay)
+                    layout.overlay_id = std::move(semantic_id);
+                else
+                    layout.placement_id = std::move(semantic_id);
+                mounted_layouts.push_back(std::move(layout));
+                return true;
+            };
+        using Kind = core::editor::TypedFocusedRoomLayoutDefinition::MountKind;
+        for (const auto& overlay : state.room_resolution->presentation.overlays) {
+            const auto authored_overlay = std::ranges::find(definition->overlays, overlay.overlay,
+                                                            &core::compiled::RoomOverlay::id);
+            const auto order =
+                authored_overlay == definition->overlays.end() ? 0 : authored_overlay->order;
+            if (!append_layout(overlay.layout, "overlay-" + overlay.overlay.text(),
+                               Kind::RoomOverlay, overlay.overlay.text(), order, overlay.visible))
+                return Result::failure(
+                    {error("editor_preview.layout_missing",
+                           "Resolved Room overlay is outside the Layout catalog.")});
+        }
+        for (const auto& placement : state.room_resolution->view.placements)
+            if (placement.layout &&
+                !append_layout(*placement.layout, "placement-" + placement.placement.text(),
+                               Kind::RoomPlacement, placement.placement.text(),
+                               placement.layout_order.value_or(0), true))
+                return Result::failure(
+                    {error("editor_preview.layout_missing",
+                           "Resolved Room placement is outside the Layout catalog.")});
+        if (!m_dependencies.scripts.static_initialization_failure().empty())
+            return Result::failure(
+                {error("editor_preview.static_room_initialization",
+                       std::string(m_dependencies.scripts.static_initialization_failure()))});
+        auto environment = m_dependencies.scripts.create_environment(data_asset_bindings(request));
+        if (!environment)
+            return Result::failure(script_error(environment.error()));
+        state.script_environment = environment.value();
+        state.static_room_gateway = &executor.gateway();
+        state.query_provider =
+            std::shared_ptr<runtime::RuntimeQueryProvider>(execution, &executor.gateway());
+        state.cursor_commands =
+            std::shared_ptr<runtime::RuntimeCursorCommandProvider>(execution, &executor.gateway());
+        return prepared;
+    }
     FocusedState state;
-    state.owner = {.kind = FocusedContentKind::Room,
+    state.owner = {.kind = FocusedContentKind::Stage,
                    .project_instance_id = request.project_instance_id,
                    .record_id = request.record_id,
                    .revision = request.revision,
-                   .apply_sequence = request.apply_sequence};
+                   .apply_sequence = request.apply_sequence,
+                   .room_adapter = true};
+    state.cursors = document.cursors;
     state.environment = document.environment;
     state.materials = document.shader_materials;
     state.world = document.world;
@@ -1607,83 +2147,20 @@ FocusedPreviewPresenter::prepare_room_state(
             animation.canvas,
             decoded_id<core::AnimationMotionId>(animation.default_motion_id),
             {}};
-        resource.motions.reserve(animation.motions.size());
         for (const auto& motion : animation.motions) {
             core::compiled::SpriteAnimationMotion compiled_motion{
                 decoded_id<core::AnimationMotionId>(motion.id), {}, motion.markers};
-            compiled_motion.frames.reserve(motion.frames.size());
-            core::PreparedVideoMotion prepared_motion{resource.id, compiled_motion.id, {}, {}};
-            for (const auto& frame : motion.frames) {
-                const auto prepared =
-                    std::ranges::find_if(request.resources, [&](const auto& value) {
-                        return value.source_kind == "prepared-media" &&
-                               value.asset_id == frame.asset_id;
-                    });
-                if (prepared == request.resources.end()) {
-                    compiled_motion.frames.push_back(
-                        {decoded_id<core::AssetId>(frame.asset_id), frame.duration_ms});
-                } else {
-                    if (prepared->kind != "video" || !prepared->width || !prepared->height ||
-                        *prepared->width == 0 || *prepared->width > 8192 ||
-                        *prepared->height == 0 || *prepared->height > 8192)
-                        return core::Result<FocusedState, core::Diagnostics>::failure({error(
-                            "editor_preview.prepared_video_missing",
-                            "Focused video requires its prepared encoded stream and extent.")});
-                    const core::PreparedBrowserVideo video{
-                        prepared->logical_path.substr(9),
-                        static_cast<std::uint16_t>(*prepared->width),
-                        static_cast<std::uint16_t>(*prepared->height)};
-                    if (prepared_motion.browser_video &&
-                        (prepared_motion.browser_video->path != video.path ||
-                         prepared_motion.browser_video->width != video.width ||
-                         prepared_motion.browser_video->height != video.height))
-                        return core::Result<FocusedState, core::Diagnostics>::failure(
-                            {error("editor_preview.mixed_video_streams",
-                                   "A focused motion must sample one prepared encoded stream.")});
-                    prepared_motion.browser_video = video;
-                    if (frame.asset_id.ends_with("-stream")) {
-                        const auto alpha_id =
-                            frame.asset_id.substr(0, frame.asset_id.size() - 7) + "-alpha";
-                        const auto alpha =
-                            std::ranges::find_if(request.resources, [&](const auto& value) {
-                                return value.source_kind == "prepared-media" &&
-                                       value.asset_id == alpha_id;
-                            });
-                        if (alpha != request.resources.end()) {
-                            const auto prefix = video.path.substr(0, video.path.rfind('/') + 1);
-                            if (alpha->kind != "video-alpha" || !alpha->width || !alpha->height ||
-                                *alpha->width != video.width || *alpha->height != video.height ||
-                                !alpha->logical_path.starts_with("project:/" + prefix) ||
-                                !alpha->logical_path.ends_with("/alpha.webp"))
-                                return core::Result<FocusedState, core::Diagnostics>::failure(
-                                    {error("editor_preview.prepared_video_alpha_invalid",
-                                           "Focused video alpha must use the matching private "
-                                           "lossless WebP sidecar and canvas.")});
-                            const auto alpha_path = alpha->logical_path.substr(9);
-                            if (prepared_motion.alpha_webp &&
-                                prepared_motion.alpha_webp->path != alpha_path)
-                                return core::Result<FocusedState, core::Diagnostics>::failure(
-                                    {error("editor_preview.mixed_video_alpha",
-                                           "A focused video motion must use one alpha sidecar.")});
-                            prepared_motion.alpha_webp = core::PreparedVideoAlpha{alpha_path};
-                        }
-                    }
-                    prepared_motion.content_hash = prepared->content_hash;
-                    prepared_motion.frames.push_back(
-                        {prepared->logical_path.substr(9), frame.duration_ms});
-                }
-            }
-            if (!prepared_motion.frames.empty()) {
-                if (!compiled_motion.frames.empty())
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
-                        {error("editor_preview.mixed_video_frames",
-                               "A prepared video motion cannot mix authored and private frames.")});
-                compiled_motion.kind = core::compiled::AnimationMotionKind::Video;
-                state.world_catalog.prepared_video_motions.push_back(std::move(prepared_motion));
-            }
+            for (const auto& frame : motion.frames)
+                compiled_motion.frames.push_back(
+                    {decoded_id<core::AssetId>(frame.asset_id), frame.duration_ms});
             resource.motions.push_back(std::move(compiled_motion));
         }
-        state.world_catalog.animations.push_back(std::move(resource));
+        auto appended = append_focused_animation(state.world_catalog, std::move(resource), request);
+        if (!appended) {
+            release_state(state);
+            return core::Result<FocusedState, core::Diagnostics>::failure(
+                std::move(appended).error());
+        }
     }
     for (const auto& layout : document.layouts)
         state.layout_instance_ids.push_back(layout.instance_id);
@@ -1697,13 +2174,13 @@ FocusedPreviewPresenter::prepare_room_state(
     }
     state.room_resolution = std::move(resolution.value_if()->first);
     mounted_layouts = std::move(resolution.value_if()->second);
-    auto snapshot = core::RoomPresentationSnapshotProjector::project(
+    auto snapshot = core::RoomLoweringDraftBuilder::prepare(
         *state.room_resolution, focused_visual_catalog(document, request.resources));
     if (!snapshot) {
         release_state(state);
         return core::Result<FocusedState, core::Diagnostics>::failure(std::move(snapshot).error());
     }
-    snapshot.value_if()->revision =
+    snapshot.value_if()->publication.revision =
         core::PresentationSnapshotRevision::from_number(request.apply_sequence);
     snapshot.value_if()->camera =
         core::PresentationCamera{{.size = document.world.presentation_space.size,
@@ -1736,6 +2213,8 @@ FocusedPreviewPresenter::prepare_room_state(
             interactable.material_texture_overrides =
                 focused_material_textures(source->material_textures, request.resources);
     }
+    std::map<core::PresentationEnvironmentInstanceId, core::RoomEnvironmentId>
+        authoring_environments;
     for (auto& environment : snapshot.value_if()->environments) {
         const auto source =
             std::ranges::find_if(document.world.environments, [&](const auto& candidate) {
@@ -1743,9 +2222,12 @@ FocusedPreviewPresenter::prepare_room_state(
                        "room-" + std::to_string(document.room_id.size()) + "-" + document.room_id +
                            "-" + candidate.environment_id;
             });
-        if (source != document.world.environments.end())
+        if (source != document.world.environments.end()) {
+            authoring_environments.emplace(
+                environment.instance, decoded_id<core::RoomEnvironmentId>(source->environment_id));
             environment.material_texture_overrides =
                 focused_material_textures(source->material_textures, request.resources);
+        }
     }
 
     const auto focused_property_value =
@@ -1839,16 +2321,15 @@ FocusedPreviewPresenter::prepare_room_state(
             },
             parameter.source);
         if (resolved && (projected.value || projected.standard_facet))
-            snapshot.value_if()->material_parameters.push_back(std::move(projected));
+            snapshot.value_if()->publication.material_parameters.push_back(std::move(projected));
     };
 
     if (const auto& background = snapshot.value_if()->background;
         background && background->material && background->material_owner) {
         for (const auto& parameter : background->material_parameters)
-            append_authored_parameter(
-                parameter, *background->material_owner,
-                core::MaterialOccurrence{core::BackgroundMaterialOccurrence{}},
-                *background->material, "room", document.room_id);
+            append_authored_parameter(parameter, *background->material_owner,
+                                      core::MaterialOccurrence{core::stage_background_material()},
+                                      *background->material, "room", document.room_id);
     }
     for (const auto& actor : snapshot.value_if()->actors) {
         if (!actor.material_owner)
@@ -1859,7 +2340,7 @@ FocusedPreviewPresenter::prepare_room_state(
             for (const auto& parameter : layer.material_parameters)
                 append_authored_parameter(
                     parameter, *actor.material_owner,
-                    core::MaterialOccurrence{core::ActorMaterialOccurrence{actor.key, layer.id}},
+                    core::MaterialOccurrence{core::stage_actor_material(actor.key, layer.id)},
                     *layer.material, "character", actor.character.text());
         }
     }
@@ -1873,11 +2354,10 @@ FocusedPreviewPresenter::prepare_room_state(
         if (source == document.world.interactables.end())
             continue;
         for (const auto& parameter : source->material_parameters)
-            append_authored_parameter(parameter, *interactable.material_owner,
-                                      core::MaterialOccurrence{core::InteractableMaterialOccurrence{
-                                          interactable.interactable}},
-                                      *interactable.material, "interactable",
-                                      interactable.interactable.text());
+            append_authored_parameter(
+                parameter, *interactable.material_owner,
+                core::MaterialOccurrence{core::stage_interactable_material(interactable)},
+                *interactable.material, "interactable", interactable.interactable.text());
     }
     for (const auto& prop : snapshot.value_if()->props) {
         if (!prop.material)
@@ -1885,25 +2365,179 @@ FocusedPreviewPresenter::prepare_room_state(
         const auto* key = std::get_if<core::RoomPropPresentationKey>(&prop.key);
         if (key == nullptr)
             continue;
-        auto occurrence = core::PresentationPropInstanceId::create(
-            "room-" + std::to_string(key->room.text().size()) + "-" + key->room.text() + "-prop-" +
-            key->prop.text());
-        if (!occurrence)
-            continue;
         for (const auto& parameter : prop.material_parameters)
-            append_authored_parameter(
-                parameter, prop.owner,
-                core::MaterialOccurrence{core::PropMaterialOccurrence{*occurrence.value_if()}},
-                *prop.material, "room", key->room.text());
+            append_authored_parameter(parameter, prop.owner,
+                                      core::MaterialOccurrence{core::stage_prop_material(prop.key)},
+                                      *prop.material, "room", key->room.text());
     }
     for (const auto& environment : snapshot.value_if()->environments) {
         for (const auto& parameter : environment.material_parameters)
             append_authored_parameter(
                 parameter, environment.owner,
-                core::MaterialOccurrence{core::EnvironmentMaterialOccurrence{environment.instance}},
+                core::MaterialOccurrence{core::stage_environment_material(environment.instance)},
                 environment.material, "room", document.room_id);
     }
-    state.snapshot = std::move(*snapshot.value_if());
+    // Adapt the bounded preview document to the same Room lowering as runtime publication.
+    const auto bounds = [](const auto& rect) {
+        return core::compiled::NormalizedRect{rect.x, rect.y, rect.width, rect.height};
+    };
+    std::vector<core::compiled::RoomAnchor> anchors;
+    for (const auto& anchor : document.world.anchors)
+        anchors.push_back({decoded_id<core::RoomAnchorId>(anchor.id), bounds(anchor.bounds)});
+    std::vector<core::compiled::RoomPlacement> placements;
+    for (const auto& placement : document.world.placements)
+        placements.push_back(
+            {decoded_id<core::RoomPlacementId>(placement.id),
+             bounds(placement.bounds),
+             {.label = std::nullopt,
+              .layout = placement.layout_id
+                            ? std::optional{decoded_id<core::LayoutId>(*placement.layout_id)}
+                            : std::nullopt,
+              .layout_order = placement.layout_order}});
+    std::vector<core::compiled::RoomOverlay> overlays;
+    for (const auto& overlay : document.world.overlays)
+        overlays.push_back({decoded_id<core::RoomOverlayId>(overlay.overlay_id),
+                            decoded_id<core::LayoutId>(overlay.layout_id),
+                            {},
+                            overlay.visible,
+                            overlay.order});
+    std::map<core::InteractableInstanceId, core::compiled::InteractablePresentation> interactables;
+    for (const auto& entry : document.world.interactables) {
+        auto& presentation =
+            interactables[decoded_id<core::InteractableInstanceId>(entry.interactable_id)];
+        presentation.material_parameters = entry.material_parameters;
+    }
+    std::vector<core::compiled::RoomHotspot> hotspots;
+    std::set<std::pair<std::string, std::string>> seen;
+    for (const auto& hotspot : document.world.hotspots) {
+        auto id = decoded_id<core::HotspotId>(hotspot.hotspot_id);
+        if (hotspot.owner_kind == "room") {
+            if (hotspot.bounds)
+                hotspots.push_back({id,
+                                    hotspot.label,
+                                    {},
+                                    hotspot.input_order,
+                                    core::compiled::NoHotspotHighlight{},
+                                    {bounds(*hotspot.bounds)},
+                                    core::compiled::NoHotspotTarget{},
+                                    std::nullopt});
+            continue;
+        }
+        if (!seen.emplace(hotspot.owner_id, hotspot.hotspot_id).second)
+            continue;
+        auto& presentation =
+            interactables[decoded_id<core::InteractableInstanceId>(hotspot.owner_id)];
+        core::compiled::InteractableHotspotBehavior behavior{id,
+                                                             hotspot.label,
+                                                             {},
+                                                             hotspot.input_order,
+                                                             core::compiled::NoHotspotHighlight{},
+                                                             core::compiled::NoHotspotTarget{},
+                                                             std::nullopt};
+        if (hotspot.input_region)
+            presentation.input_regions.push_back(*hotspot.input_region);
+    }
+    const core::compiled::WorldPresentationSpace space{
+        document.world.presentation_space.size,
+        document.world.presentation_space.bounds,
+        document.world.presentation_space.edge_policy,
+        document.world.presentation_space.view,
+        {}};
+    const core::RoomStageGeometry geometry{&space,   anchors,  placements,
+                                           hotspots, overlays, std::move(authoring_environments)};
+    const auto& reference_size = document.environment.reference_resolution;
+    const core::RoomStageCatalog catalog{
+        {static_cast<float>(reference_size.width), static_cast<float>(reference_size.height)},
+        [&](const core::compiled::Visual& visual) -> std::optional<Size> {
+            if (const auto* still = std::get_if<core::compiled::ImageVisual>(&visual)) {
+                for (const auto& resource : request.resources)
+                    if (resource.asset_id && *resource.asset_id == still->image.text() &&
+                        resource.width && resource.height)
+                        return Size{static_cast<float>(*resource.width),
+                                    static_cast<float>(*resource.height)};
+            } else {
+                const auto& id = std::get<core::compiled::AnimationVisual>(visual).animation;
+                for (const auto& animation : document.world.animations)
+                    if (animation.id == id.text())
+                        return Size{static_cast<float>(animation.canvas.width),
+                                    static_cast<float>(animation.canvas.height)};
+            }
+            return std::nullopt;
+        },
+        [&](std::string_view path) -> std::optional<core::AssetId> {
+            for (const auto& resource : request.resources)
+                if (resource.logical_path == path && resource.asset_id)
+                    return decoded_id<core::AssetId>(*resource.asset_id);
+            return std::nullopt;
+        },
+        [&](const core::InteractableInstanceId& id)
+            -> const core::compiled::InteractablePresentation* {
+            auto found = interactables.find(id);
+            return found == interactables.end() ? nullptr : &found->second;
+        }};
+    const auto& previous = m_committed.occurrences;
+    std::vector<core::StageCastVisual> stage_cast;
+    for (auto& actor : snapshot.value_if()->actors) {
+        const auto* key = std::get_if<core::RoomCastActorKey>(&actor.key);
+        if (!key)
+            continue;
+        const auto source = std::ranges::find_if(document.world.cast, [&](const auto& value) {
+            return value.entry_id == key->entry.text();
+        });
+        if (source == document.world.cast.end())
+            continue;
+        core::StageNodePath path;
+        for (const auto& id : source->stage_node_path)
+            path.push_back(decoded_id<core::StageNodeId>(id));
+        auto visual = actor;
+        visual.room_placement.reset();
+        visual.room_bounds.reset();
+        stage_cast.push_back({decoded_id<core::StageMountSlotId>(source->stage_slot_id),
+                              std::move(path), std::move(visual)});
+    }
+    const core::RoomStageSource room{
+        core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+        decoded_id<core::RoomId>(document.room_id),
+        nullptr,
+        *snapshot.value_if(),
+        state.room_resolution->presentation.overlays,
+        {},
+        true,
+        nullptr,
+        &geometry,
+        std::nullopt,
+        state.room_resolution->presentation.stage_drafts,
+        nullptr,
+        {},
+        {},
+        {},
+        {},
+        stage_cast};
+    if (!document.spatial) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(
+            {error("editor_preview.invalid_room_stack", "Room requires an explicit Stage stack.")});
+    }
+    auto stages = core::RoomStageProjection::prepare(previous, catalog, {room},
+                                                     *document.spatial->definitions);
+    if (!stages) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(stages).error());
+    }
+    auto spatial =
+        prepare_stage_state(request, *document.spatial, mounted_layouts,
+                            decoded_id<core::RoomId>(document.room_id), std::move(stages).value());
+    if (!spatial) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(spatial).error());
+    }
+    state.occurrences = std::move(spatial.value().occurrences);
+    state.world_catalog = std::move(spatial.value().world_catalog);
+    state.controllers = std::move(spatial.value().controllers);
+    state.controller_audio_paths = std::move(spatial.value().controller_audio_paths);
+    snapshot.value_if()->publication.stages =
+        std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
+    state.snapshot = std::move(snapshot.value_if()->publication);
     state.static_gameplay_values.mode = "room";
     state.static_gameplay_values.room = state.room_resolution->view;
     state.static_gameplay_values.inventory = {};
@@ -1911,12 +2545,867 @@ FocusedPreviewPresenter::prepare_room_state(
     return core::Result<FocusedState, core::Diagnostics>::success(std::move(state));
 }
 
+core::Result<FocusedPreviewPresenter::FocusedState, core::Diagnostics>
+FocusedPreviewPresenter::prepare_stage_state(
+    const core::editor::FocusedEditorDocumentRequest& request,
+    const core::editor::TypedEditorStagePreviewDocument& document,
+    std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
+    std::optional<core::RoomId> room, std::optional<core::StageOccurrences> projected)
+{
+    using Result = core::Result<FocusedState, core::Diagnostics>;
+    if (document.composition_context) {
+        const auto& context = *document.composition_context;
+        if (!request.composition_adapter || context.composition.text() != request.record_id)
+            return Result::failure(
+                {error("editor_preview.composition_owner",
+                       "Composition preview owner does not match its context.")});
+        // The synthetic Stage exists only in this candidate. The Composition
+        // mount goes through the same native input binding/expansion as gameplay.
+        auto definitions = std::make_shared<core::SpatialDefinitions>(*document.definitions);
+        const auto stage_id = decoded_id<core::StageId>("preview-composition");
+        core::StageNode camera{.id = decoded_id<core::StageNodeId>("preview-camera")};
+        const auto reference = document.environment.project_display.reference_resolution;
+        if (context.space == core::StageSpace::Canvas2D)
+            camera.attachments.emplace_back(core::Camera{core::Canvas2D{
+                {static_cast<float>(reference.width), static_cast<float>(reference.height)},
+                1,
+                1000}});
+        else {
+            camera.transform.position.z = 10;
+            camera.attachments.emplace_back(core::Camera{core::Perspective3D{}});
+        }
+        core::StageNode instance{.id = decoded_id<core::StageNodeId>("preview-instance"),
+                                 .composition = context.composition,
+                                 .inputs = context.inputs};
+        core::Stage stage{stage_id,
+                          context.space,
+                          {camera, instance},
+                          {{{{}, {camera.id}}, core::ViewportOutput{}}}};
+        auto validated = core::validate_stage_definition(*definitions, stage);
+        if (!validated)
+            return Result::failure(std::move(validated).error());
+        auto [preview_stage, inserted] = definitions->stages.emplace(stage_id, std::move(stage));
+        if (!inserted)
+            return Result::failure(
+                {error("editor_preview.composition_context",
+                       "Composition preview cannot contain a conflicting transient Stage.")});
+        if (context.space == core::StageSpace::World3D || request.static_only) {
+            // Frame the effective, bound geometry, not the authored defaults.
+            // This temporary expansion has no resource or presentation leases.
+            core::StageOccurrences framing;
+            auto mounted = framing.recompose(
+                *definitions,
+                {{{core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+                   decoded_id<core::StageMountSlotId>("preview-composition")},
+                  stage_id}});
+            if (!mounted)
+                return Result::failure(std::move(mounted).error());
+            const auto& snapshot = framing.snapshot();
+            if (context.space == core::StageSpace::Canvas2D) {
+                auto samples = stage_detail::sample_static_stage_motion(
+                    snapshot, snapshot.stages.front(), document.sample_time_ms.value_or(0));
+                if (!samples)
+                    return Result::failure(std::move(samples).error());
+                auto geometry =
+                    core::evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                 {0, 0, static_cast<float>(reference.width),
+                                                  static_cast<float>(reference.height)},
+                                                 snapshot.desired, samples.value().eval);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                if (!geometry.value().sprites.empty()) {
+                    const float inf = std::numeric_limits<float>::infinity();
+                    Vec2 minimum{inf, inf}, maximum{-inf, -inf};
+                    for (const auto& sprite : geometry.value().sprites)
+                        for (const auto& point : sprite.corners) {
+                            if (!std::isfinite(point.x) || !std::isfinite(point.y))
+                                return Result::failure(
+                                    {error("editor_preview.composition_framing",
+                                           "Composition bounds are not finite.")});
+                            minimum = {std::min(minimum.x, point.x), std::min(minimum.y, point.y)};
+                            maximum = {std::max(maximum.x, point.x), std::max(maximum.y, point.y)};
+                        }
+                    const float width = static_cast<float>(reference.width);
+                    const float height = static_cast<float>(reference.height);
+                    const float fit = 1.2f * std::max((maximum.x - minimum.x) / width,
+                                                      (maximum.y - minimum.y) / height);
+                    auto& framed = preview_stage->second.nodes.front();
+                    auto& lens = std::get<core::Canvas2D>(
+                        std::get<core::Camera>(framed.attachments.front()).projection);
+                    lens.zoom = fit > 0 ? 1 / fit : 1;
+                    framed.transform.position = {minimum.x + (maximum.x - minimum.x - width) / 2,
+                                                 minimum.y + (maximum.y - minimum.y - height) / 2,
+                                                 0};
+                    if (!std::isfinite(lens.zoom) || lens.zoom <= 0 ||
+                        !std::isfinite(framed.transform.position.x) ||
+                        !std::isfinite(framed.transform.position.y))
+                        return Result::failure(
+                            {error("editor_preview.composition_framing",
+                                   "Composition bounds exceed the preview camera range.")});
+                }
+            } else {
+                auto geometry =
+                    core::evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                {0, 0, static_cast<float>(reference.width),
+                                                 static_cast<float>(reference.height)},
+                                                snapshot.desired);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                if (!geometry.value().draws.empty()) {
+                    const float inf = std::numeric_limits<float>::infinity();
+                    Vec3 minimum{inf, inf, inf}, maximum{-inf, -inf, -inf};
+                    for (const auto& draw : geometry.value().draws) {
+                        core::InputBox bounds;
+                        if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                            bounds = {{rect->x, rect->y, 0},
+                                      {rect->x + rect->width, rect->y + rect->height, 0}};
+                        else
+                            bounds = std::get<core::InputBox>(draw.shape);
+                        for (const float x : {bounds.minimum.x, bounds.maximum.x})
+                            for (const float y : {bounds.minimum.y, bounds.maximum.y})
+                                for (const float z : {bounds.minimum.z, bounds.maximum.z}) {
+                                    const auto p = core::transform_point(draw.world, {x, y, z});
+                                    minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
+                                               std::min(minimum.z, p.z)};
+                                    maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
+                                               std::max(maximum.z, p.z)};
+                                }
+                    }
+                    auto& framed = preview_stage->second.nodes.front();
+                    auto& lens = std::get<core::Perspective3D>(
+                        std::get<core::Camera>(framed.attachments.front()).projection);
+                    const float aspect = static_cast<float>(reference.width) / reference.height;
+                    const float half_x = (maximum.x - minimum.x) / 2;
+                    const float half_y = (maximum.y - minimum.y) / 2;
+                    const float tangent =
+                        std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
+                    const float distance =
+                        std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
+                    framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
+                                                 maximum.z + distance};
+                    lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);
+                    if (!std::isfinite(framed.transform.position.x) ||
+                        !std::isfinite(framed.transform.position.y) ||
+                        !std::isfinite(framed.transform.position.z) ||
+                        !std::isfinite(lens.far_clip))
+                        return Result::failure(
+                            {error("editor_preview.composition_framing",
+                                   "Composition bounds exceed the preview camera range.")});
+                }
+            }
+        }
+        auto wrapped = document;
+        wrapped.definitions = std::move(definitions);
+        wrapped.mounts = {{decoded_id<core::StageMountSlotId>(stage_id.text()), stage_id}};
+        wrapped.composition_context.reset();
+        return prepare_stage_state(request, wrapped, mounted_layouts);
+    }
+    FocusedState state;
+    state.resource_stage_generation = request.resource_stage_generation;
+    state.owner = {.kind = FocusedContentKind::Stage,
+                   .project_instance_id = request.project_instance_id,
+                   .record_id = request.record_id,
+                   .revision = request.revision,
+                   .apply_sequence = request.apply_sequence,
+                   .composition_adapter = request.composition_adapter};
+    state.environment = core::editor::TypedFocusedRoomPreviewEnvironment{
+        .profile_name = document.environment.profile_name,
+        .native_resolution = document.environment.native_resolution,
+        .reference_resolution = document.environment.project_display.reference_resolution,
+        .world_raster_policy = document.environment.project_display.world_raster_policy ==
+                                       core::compiled::WorldRasterPolicy::Native
+                                   ? "native"
+                                   : "capped",
+        .bar_color = document.environment.project_display.bar_color,
+        .accessibility = document.environment.accessibility};
+    state.materials = document.shader_materials;
+    state.sample_time_ms = document.sample_time_ms;
+    state.hotspot_focus = document.hotspot_focus;
+    state.static_only = request.static_only;
+    if (!request.static_only && document.controllers)
+        state.controllers = document.controllers;
+    if (state.controllers) {
+        for (const auto& asset : state.controllers->catalog.assets) {
+            if (asset.kind != core::compiled::AssetKind::Audio)
+                continue;
+            const auto resource = std::ranges::find_if(request.resources, [&](const auto& entry) {
+                return entry.source_kind == "authoring-asset" && entry.kind == "audio" &&
+                       entry.asset_id == asset.id.text() &&
+                       entry.logical_path == "project:/" + asset.path;
+            });
+            if (resource == request.resources.end())
+                return Result::failure({error(
+                    "editor_preview.controller_audio_unadmitted",
+                    "Controller Audio Asset is outside the focused manifest: " + asset.id.text())});
+            state.controller_audio_paths.emplace(asset.id, resource->logical_path);
+        }
+    }
+    state.world_catalog.text_style_playback = document.text_style_playback;
+    if (document.localization)
+        state.world_catalog.localization =
+            std::make_shared<const core::compiled::Localization>(*document.localization);
+    if (!request.static_only && document.localization) {
+        auto fonts = prepare_focused_text_fonts(request, document);
+        if (!fonts)
+            return Result::failure(std::move(fonts).error());
+        state.world_catalog.text_fonts = std::move(fonts).value();
+    }
+    state.world_catalog.text_materials =
+        std::make_shared<const ShaderMaterialProject>(document.shader_materials);
+    std::set<core::AssetId> images;
+    std::set<core::AssetId> alpha_images;
+    std::set<core::AssetId> region_mask_images;
+    std::set<core::AssetId> nearest_images;
+    std::set<std::string> paths;
+    for (const auto& resource : request.resources) {
+        paths.insert(resource.logical_path);
+        if (resource.source_kind != "authoring-asset" || resource.kind != "image" ||
+            !resource.asset_id)
+            continue;
+        auto id = core::AssetId::create(*resource.asset_id);
+        if (!id)
+            return Result::failure(
+                {error("editor_preview.invalid_asset_id", "Invalid Stage manifest Asset ID.")});
+        images.insert(id.value());
+        if (resource.retain_alpha_coverage)
+            alpha_images.insert(id.value());
+        if (resource.retain_region_mask_coverage)
+            region_mask_images.insert(id.value());
+        if (resource.sampling == "nearest")
+            nearest_images.insert(id.value());
+        state.world_catalog.images.push_back({id.value(), resource.logical_path,
+                                              resource.sampling == "nearest"
+                                                  ? MaterialTextureSampler::ClampNearest
+                                                  : MaterialTextureSampler::ClampLinear});
+    }
+    core::Diagnostics diagnostics;
+    const auto require_image = [&](const core::AssetId& asset, bool alpha = false) {
+        if (!(alpha ? alpha_images : images).contains(asset))
+            diagnostics.push_back(
+                error("editor_preview.manifest_asset_missing",
+                      "Stage image or alpha coverage is outside the manifest: " + asset.text()));
+    };
+    const auto require_material =
+        [&](const std::optional<core::compiled::MaterialApplication>& application) {
+            if (!application)
+                return;
+            const auto parsed = parse_material_id(application->material.text());
+            if (!parsed.ok() || !find_material(document.shader_materials, *parsed.id))
+                diagnostics.push_back(error("editor_preview.material_missing",
+                                            "Stage Material is outside the candidate catalog: " +
+                                                application->material.text()));
+            for (const auto& texture : application->textures)
+                require_image(texture.source);
+        };
+    for (const auto& material : document.shader_materials.materials) {
+        if (!find_shader(document.shader_materials, material.shader))
+            diagnostics.push_back(error("editor_preview.material_shader_missing",
+                                        "Stage Material references a missing Shader."));
+        for (const auto& texture : material.textures)
+            if (!texture.source.empty() && !paths.contains(texture.source))
+                diagnostics.push_back(
+                    error("editor_preview.manifest_path_missing",
+                          "Stage Material texture is outside the manifest: " + texture.source));
+    }
+    for (const auto& animation : document.animations) {
+        for (const auto& motion : animation.motions)
+            for (const auto& frame : motion.frames) {
+                const auto prepared =
+                    std::ranges::find_if(request.resources, [&](const auto& resource) {
+                        return resource.source_kind == "prepared-media" &&
+                               resource.asset_id == frame.image.text();
+                    });
+                if (prepared == request.resources.end())
+                    require_image(frame.image);
+            }
+        auto appended = append_focused_animation(state.world_catalog, animation, request);
+        if (!appended)
+            return Result::failure(std::move(appended).error());
+    }
+    const auto require_visual = [&](const std::optional<core::compiled::Visual>& visual,
+                                    bool alpha) {
+        if (!visual)
+            return;
+        if (const auto* image = std::get_if<core::compiled::ImageVisual>(&*visual))
+            require_image(image->image, alpha);
+        else {
+            const auto& animation = std::get<core::compiled::AnimationVisual>(*visual);
+            const auto found = std::ranges::find(document.animations, animation.animation,
+                                                 &core::compiled::AnimationResource::id);
+            if (found == document.animations.end()) {
+                diagnostics.push_back(error("editor_preview.animation_missing",
+                                            "Stage Animation motion is outside the catalog."));
+                return;
+            }
+            const auto motion =
+                std::ranges::find(found->motions, animation.motion.value_or(found->default_motion),
+                                  &core::compiled::SpriteAnimationMotion::id);
+            if (motion == found->motions.end()) {
+                diagnostics.push_back(error("editor_preview.animation_missing",
+                                            "Stage Animation motion is outside the catalog."));
+                return;
+            }
+            if (alpha)
+                for (const auto& frame : motion->frames)
+                    if (images.contains(frame.image))
+                        require_image(frame.image, true);
+        }
+    };
+    const core::PresentationOwner mount_owner =
+        document.inline_stage_room
+            ? core::PresentationOwner{core::CurrentRoomPresentationOwner{
+                  core::RoomVisitInstanceId::from_number(1), *document.inline_stage_room}}
+        : room ? core::PresentationOwner{core::RoomPresentationOwner{*room}}
+               : core::PresentationOwner{
+                     core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}};
+    std::vector<core::StageMount> mounts;
+    for (const auto& mount : document.mounts)
+        mounts.push_back({{mount_owner, mount.slot}, mount.stage});
+    if (projected)
+        state.occurrences = std::move(*projected);
+    else {
+        auto occurrences = m_committed.occurrences.prepare(*document.definitions, mounts);
+        if (!occurrences)
+            return Result::failure(std::move(occurrences).error());
+        state.occurrences = std::move(occurrences).value();
+    }
+    for (const auto& stage : state.occurrences.snapshot().stages) {
+        for (const auto& node : stage.nodes) {
+            require_material(node.flatten_material);
+            const bool visual_alpha =
+                std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                    const auto* region = std::get_if<core::InputRegion>(&attachment);
+                    return region && region->sample_visual_alpha;
+                });
+            for (const auto& attachment : node.attachments) {
+                if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                    require_visual(visual->source, visual_alpha);
+                    require_material(visual->material);
+                } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
+                    if (mesh->texture)
+                        require_image(*mesh->texture, visual_alpha);
+                    require_material(mesh->material);
+                } else if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+                    if (const auto* highlight =
+                            std::get_if<core::compiled::MaterialHotspotHighlight>(
+                                &region->highlight)) {
+                        const auto* material = find_material(
+                            document.shader_materials, MaterialId(highlight->material.text()));
+                        if (!material || material->role != ShaderRole::HotspotOverlay)
+                            diagnostics.push_back(
+                                error("editor_preview.material_missing",
+                                      "Input Region requires a HotspotOverlay Material"));
+                        for (const auto& texture : highlight->material_textures)
+                            require_image(texture.source);
+                    }
+                    if (region->alpha_mask) {
+                        if (region->mask_mode == core::InputMaskMode::Indexed &&
+                            !nearest_images.contains(*region->alpha_mask))
+                            diagnostics.push_back(
+                                error("spatial.indexed_mask_requires_nearest",
+                                      "Indexed Input Region mask requires Nearest sampling."));
+                        if (!region->uses_explicit_mask_coverage())
+                            require_image(*region->alpha_mask, true);
+                        else if (!region_mask_images.contains(*region->alpha_mask))
+                            diagnostics.push_back(error(
+                                "editor_preview.manifest_asset_missing",
+                                "Explicit Input Region mask coverage is outside the manifest: " +
+                                    region->alpha_mask->text()));
+                    }
+                } else if (const auto* drop = std::get_if<core::DropSurface>(&attachment)) {
+                    const auto require_mask = [&](const core::AssetId& id) {
+                        if (!region_mask_images.contains(id))
+                            diagnostics.push_back(
+                                error("editor_preview.manifest_asset_missing",
+                                      "Drop Surface mask coverage is outside the manifest: " +
+                                          id.text()));
+                    };
+                    if (const auto* canvas = std::get_if<core::CanvasDropRegion>(&drop->geometry)) {
+                        if (canvas->region.mask)
+                            require_mask(*canvas->region.mask);
+                        if (canvas->depth)
+                            require_mask(canvas->depth->image);
+                    } else if (const auto* plane =
+                                   std::get_if<core::WorldDropPlane>(&drop->geometry);
+                               plane && plane->region.mask)
+                        require_mask(*plane->region.mask);
+                } else if (const auto* panel = std::get_if<core::LayoutSurface>(&attachment)) {
+                    require_material(panel->material);
+                    const auto layout = std::ranges::find(
+                        document.layouts, panel->layout.text(),
+                        &core::editor::TypedEditorLayoutPreviewDocument::layout_id);
+                    if (layout == document.layouts.end()) {
+                        diagnostics.push_back(
+                            error("editor_preview.layout_missing",
+                                  "Stage LayoutSurface has no candidate Layout."));
+                        continue;
+                    }
+                    for (const auto* source : {&layout->rml, &layout->rcss, &layout->lua})
+                        if (source->kind == core::editor::TypedEditorLayoutSourceComponent::Kind::
+                                                LogicalAsset &&
+                            !paths.contains(source->value))
+                            diagnostics.push_back(
+                                error("editor_preview.manifest_path_missing",
+                                      "Stage Layout source is outside the manifest."));
+                    auto prefix = m_dependencies.standalone_layout_style_prefix(
+                        layout->layout_kind == core::editor::EditorPreviewLayoutKind::Fragment);
+                    if (request.static_only)
+                        prefix =
+                            static_layout_default_style(m_dependencies.assets, std::move(prefix));
+                    auto definition = standalone_layout_definition(*layout, std::move(prefix));
+                    definition.instance_id = "surface-" + std::to_string(node.occurrence.number());
+                    definition.surface_node = node.occurrence;
+                    mounted_layouts.push_back(std::move(definition));
+                }
+            }
+        }
+    }
+    if (!diagnostics.empty())
+        return Result::failure(std::move(diagnostics));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(request.apply_sequence);
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
+    state.snapshot = std::move(snapshot);
+    // The Room candidate owns the single Lua environment and query provider.
+    if (room)
+        return Result::success(std::move(state));
+    const auto generation = runtime::CapabilityGeneration::from_number(request.apply_sequence);
+    if (!generation)
+        return Result::failure(
+            {error("editor_preview.focused_generation_invalid", "Invalid Stage generation.")});
+    auto environment = m_dependencies.scripts.create_environment(data_asset_bindings(request));
+    if (!environment)
+        return Result::failure(script_error(environment.error()));
+    state.script_environment = environment.value();
+    state.query_provider = std::make_shared<FocusedRoomQueryProvider>(
+        core::editor::TypedFocusedRoomLuaAdmission{}, core::editor::TypedFocusedRoomQueryState{},
+        *generation);
+    state.cursor_commands = std::make_shared<FocusedCursorCommandProvider>(
+        state.query_provider, m_dependencies.set_cursor, m_dependencies.set_cursor_image,
+        m_dependencies.clear_cursor);
+    return Result::success(std::move(state));
+}
+
+bool FocusedPreviewPresenter::apply_transform_delta(
+    const core::editor::StageTransformDeltaRequest& request)
+{
+    const auto& delta = request.delta;
+    auto& owner = m_committed.owner;
+    if (m_committed.static_only || m_candidate || m_non_room_candidate ||
+        owner.kind != FocusedContentKind::Stage || owner.room_adapter ||
+        owner.composition_adapter || owner.project_instance_id != delta.project_instance_id ||
+        owner.record_id != delta.record_id || owner.revision != delta.base_revision ||
+        delta.next_revision.empty() || delta.next_revision == delta.base_revision ||
+        request.apply_sequence <= m_latest_apply_sequence ||
+        request.resource_stage_generation != m_resource_generation ||
+        request.resource_stage_generation != m_committed.resource_stage_generation ||
+        !m_committed.snapshot)
+        return false;
+    reset_controller_preview();
+    const auto& stages = m_committed.occurrences.snapshot().stages;
+    const auto stage = std::ranges::find_if(
+        stages, [&](const auto& mounted) { return mounted.stage.text() == delta.record_id; });
+    if (stage == stages.end())
+        return false;
+    auto candidate =
+        m_committed.occurrences.prepare_direct_transforms(stage->stage, delta.transforms);
+    if (!candidate)
+        return false;
+    auto snapshot = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
+    if (!m_dependencies.stage.apply_focused_transform_snapshot(snapshot))
+        return false;
+    m_committed.occurrences = std::move(candidate).value();
+    m_committed.snapshot->stages = std::move(snapshot);
+    owner.revision = delta.next_revision;
+    // The Lua environment and its capability generation were not replaced.
+    m_latest_apply_sequence = request.apply_sequence;
+    m_committed.sample_generation = request.apply_sequence;
+    m_committed.sample_request_seq = 0;
+    m_committed.controller_request_seq = 0;
+    if (m_dependencies.world_presentation_changed)
+        m_dependencies.world_presentation_changed();
+    return true;
+}
+
+bool FocusedPreviewPresenter::set_sample_time(
+    const core::editor::FocusedPreviewSampleTimeRequest& request)
+{
+    auto& state = m_committed;
+    if (state.static_only || m_candidate || m_non_room_candidate ||
+        state.owner.kind != FocusedContentKind::Stage || state.owner.room_adapter ||
+        request.generation == 0 || request.generation != state.sample_generation ||
+        request.generation != m_latest_apply_sequence ||
+        request.request_seq <= state.sample_request_seq)
+        return false;
+    reset_controller_preview();
+    using Action = core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction;
+    if (state.world_catalog.text_style_playback) {
+        if (!request.sample_time_ms ||
+            (request.text_playback_action == Action::Replay && *request.sample_time_ms != 0) ||
+            !m_dependencies.stage.sample_focused_text_playback(
+                *request.sample_time_ms,
+                request.text_playback_action == Action::Sample ||
+                    request.text_playback_action == Action::Replay,
+                request.text_playback_action == Action::Click))
+            return false;
+    } else if (request.text_playback_action != Action::Sample ||
+               !m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms))
+        return false;
+    state.sample_request_seq = request.request_seq;
+    state.sample_time_ms = request.sample_time_ms;
+    m_dependencies.world_resources.set_fixed_preview_sample_time(request.sample_time_ms);
+    return true;
+}
+
+core::Result<void, core::Diagnostics>
+FocusedPreviewPresenter::publish_controller_snapshot(const core::StageSnapshot& snapshot)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* frame = m_dependencies.stage.frame();
+    if (!frame || !m_committed.snapshot)
+        return Result::failure({error("editor_preview.controller_frame_missing",
+                                      "No committed Controller preview frame.")});
+    auto publication = *m_committed.snapshot;
+    publication.stages = std::make_shared<const core::StageSnapshot>(snapshot);
+    auto reconciled = m_dependencies.stage.reconcile(publication, frame->viewport,
+                                                     m_dependencies.admit_live_stage);
+    if (!reconciled)
+        return Result::failure(std::move(reconciled).error());
+    if (reconciled.value() && m_dependencies.world_presentation_changed)
+        m_dependencies.world_presentation_changed();
+    return Result::success();
+}
+
+void FocusedPreviewPresenter::notify_controller_state() const
+{
+    if (m_dependencies.controller_state_changed && m_committed.sample_generation)
+        m_dependencies.controller_state_changed(m_committed.sample_generation, m_controller_mode,
+                                                m_controller_settlement);
+}
+
+void FocusedPreviewPresenter::reset_controller_preview()
+{
+    using Mode = core::editor::FocusedControllerMode;
+    if (!m_controller_host)
+        return;
+    m_controller_host.reset();
+    m_controller_audio.reset();
+    if (m_controller_queries)
+        m_controller_queries->close();
+    m_controller_queries.reset();
+    m_controller_mode = Mode::Neutral;
+    m_controller_settlement.reset();
+    m_controller_clock.reset();
+    m_dependencies.stage.set_controller_samples({});
+    if (m_committed.snapshot) {
+        auto restored = publish_controller_snapshot(m_committed.occurrences.snapshot());
+        if (!restored)
+            m_dependencies.report(std::move(restored).error());
+        // Clear live playback epochs before returning to the authored sample.
+        (void)m_dependencies.stage.set_focused_preview_sample_time(0);
+        (void)m_dependencies.stage.set_focused_preview_sample_time(m_committed.sample_time_ms);
+        m_dependencies.world_resources.set_fixed_preview_sample_time(m_committed.sample_time_ms);
+    }
+    notify_controller_state();
+}
+
+bool FocusedPreviewPresenter::set_controller_mode(
+    const core::editor::FocusedControllerRequest& request)
+{
+    using Mode = core::editor::FocusedControllerMode;
+    using Action = core::editor::FocusedControllerRequest::Action;
+    auto& state = m_committed;
+    if (state.static_only || state.hotspot_focus || !state.controllers || !state.snapshot ||
+        m_candidate || m_non_room_candidate || request.generation == 0 ||
+        request.generation != m_latest_apply_sequence ||
+        request.generation != state.sample_generation ||
+        request.request_seq <= state.controller_request_seq ||
+        (request.action != Action::Play && request.inputs))
+        return false;
+    if (request.action == Action::Reset) {
+        reset_controller_preview();
+    } else if (request.action == Action::Pause) {
+        if (!m_controller_host)
+            return false;
+        m_controller_host->clear_input();
+        m_controller_mode = Mode::LivePaused;
+    } else if (m_controller_host && !request.inputs && !m_controller_settlement) {
+        m_controller_mode = Mode::LivePlay;
+    } else {
+        const auto& base = state.occurrences.snapshot();
+        const core::MountedStageNode* primary = nullptr;
+        const core::StageActivityContract* contract = nullptr;
+        bool has_controller = false;
+        for (const auto& stage : base.stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* controller =
+                            std::get_if<core::StageControllerAttachment>(&attachment)) {
+                        has_controller = true;
+                        if (!state.owner.room_adapter && controller->activity_contract &&
+                            node.key.address.composition_instances.empty()) {
+                            if (primary)
+                                return false;
+                            primary = &node;
+                            contract = &*controller->activity_contract;
+                        }
+                    }
+        if (!has_controller)
+            return false;
+        const auto inputs = request.inputs.value_or(core::CompositionInputs{});
+        if ((!contract && !inputs.empty()) ||
+            (contract && inputs.size() != contract->inputs.size()))
+            return false;
+        const auto& catalog = state.controllers->catalog;
+        if (contract) {
+            core::CompositionAssetKinds kinds;
+            for (const auto& asset : catalog.assets)
+                kinds.emplace(asset.id, asset.kind);
+            for (const auto& [name, type] : contract->inputs) {
+                const auto found = inputs.find(name);
+                if (found == inputs.end())
+                    return false;
+                auto validated = core::validate_composition_value(type, found->second,
+                                                                  "/inputs/" + name, &kinds);
+                if (!validated) {
+                    m_dependencies.report(std::move(validated).error());
+                    return false;
+                }
+            }
+        }
+        reset_controller_preview();
+        if (!state.controller_audio_paths.empty() && m_dependencies.controller_audio &&
+            m_dependencies.enable_controller_audio) {
+            auto enabled = m_dependencies.enable_controller_audio();
+            if (enabled)
+                m_controller_audio = std::make_unique<ControllerAudio>(
+                    *m_dependencies.controller_audio, m_dependencies.assets,
+                    state.controller_audio_paths);
+            else
+                m_dependencies.report({std::move(enabled).error()});
+        }
+        auto host = std::make_unique<StageControllerHost>();
+        auto initialized = host->initialize_preview(
+            catalog, m_dependencies.assets, m_dependencies.controller_debug_sink, {},
+            [this](const core::StageSnapshot& snapshot) {
+                return publish_controller_snapshot(snapshot);
+            },
+            [this](core::StageOccurrenceId owner, const core::AssetId& asset,
+                   core::LayoutClockDomain clock, double gain, double pan) {
+                if (!m_controller_audio)
+                    return core::Result<void, core::Diagnostic>::failure(
+                        error("stage.sfx_asset_unavailable", "Preview SFX is unavailable."));
+                return m_controller_audio->voices().play_controller_sfx(owner, asset, clock, gain,
+                                                                        pan);
+            },
+            [this](core::StageOccurrenceId owner) {
+                if (m_controller_audio)
+                    m_controller_audio->voices().retire_controller(owner);
+            });
+        if (!initialized) {
+            m_controller_audio.reset();
+            m_dependencies.report(script_error(initialized.error()));
+            return false;
+        }
+        if (primary)
+            host->set_preview_activity(primary->occurrence, inputs);
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(state.owner.apply_sequence);
+        if (!generation)
+            return false;
+        core::editor::TypedFocusedRoomLuaAdmission admission;
+        const auto& queries = state.controllers->queries;
+        for (const auto& variable : queries.variables)
+            admission.variable_ids.push_back(variable.id);
+        for (const auto& definition : queries.definitions)
+            admission.definitions.push_back({definition.collection, definition.id});
+        for (const auto& property : queries.properties)
+            admission.properties.push_back(property.identity);
+        for (const auto& location : queries.interactable_locations)
+            admission.interactable_location_ids.push_back(location.interactable_id);
+        m_controller_queries =
+            std::make_shared<FocusedRoomQueryProvider>(admission, queries, *generation);
+        m_controller_host = std::move(host);
+        m_controller_clock.reset();
+        m_controller_mode = Mode::LivePlay;
+        (void)m_dependencies.stage.set_focused_preview_sample_time(0);
+        (void)m_dependencies.stage.set_focused_preview_sample_time(std::nullopt);
+        m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
+    }
+    state.controller_request_seq = request.request_seq;
+    if (m_controller_audio)
+        m_controller_audio->voices().set_controller_paused(!controller_playing());
+    notify_controller_state();
+    return true;
+}
+
+void FocusedPreviewPresenter::accept_controller_frame(StageControllerFrameResult result)
+{
+    using Mode = core::editor::FocusedControllerMode;
+    if (result.preview_settlement) {
+        m_controller_settlement = std::move(result.preview_settlement);
+        m_controller_mode = Mode::LivePaused;
+        m_controller_host->clear_input();
+        if (m_controller_audio)
+            m_controller_audio->voices().set_controller_paused(true);
+        notify_controller_state();
+    }
+    const auto event = [&](script::ScriptDebugSeverity severity, std::string detail) {
+        if (m_dependencies.controller_debug_sink)
+            m_dependencies.controller_debug_sink({severity, detail, "Controller preview", {}});
+        if (m_dependencies.controller_trace_sink)
+            m_dependencies.controller_trace_sink(std::move(detail));
+    };
+    for (const auto& diagnostic : result.diagnostics)
+        event(diagnostic.severity >= core::ErrorSeverity::Error
+                  ? script::ScriptDebugSeverity::Error
+                  : script::ScriptDebugSeverity::Warning,
+              "Generation " + std::to_string(m_committed.sample_generation) + ": " +
+                  diagnostic.code + ": " + diagnostic.message);
+    for (const auto& signal : result.preview_signals)
+        event(script::ScriptDebugSeverity::Info,
+              core::editor::encode_focused_controller_signal_text(m_committed.sample_generation,
+                                                                  signal));
+    // The state-change notification records the terminal settlement in Trace.
+    if (result.preview_settlement && m_controller_settlement &&
+        m_dependencies.controller_debug_sink)
+        m_dependencies.controller_debug_sink(
+            {script::ScriptDebugSeverity::Info,
+             core::editor::encode_focused_controller_state_text(
+                 m_committed.sample_generation, m_controller_mode,
+                 m_controller_settlement->settlement, m_controller_settlement->outcome,
+                 m_controller_settlement->payload),
+             "Controller preview",
+             {}});
+    // No gameplay command or terminal input from this host is dispatched.
+    m_dependencies.report(std::move(result.diagnostics));
+    m_dependencies.stage.set_controller_samples(m_controller_host->samples());
+    const auto composed = m_controller_host->compose_transients(m_committed.snapshot->stages);
+    const auto* frame = m_dependencies.stage.frame();
+    if (frame && frame->snapshot && *frame->snapshot == *composed)
+        return;
+    auto published = publish_controller_snapshot(*composed);
+    if (!published) {
+        m_dependencies.report(std::move(published).error());
+        reset_controller_preview();
+    }
+}
+
+bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeClockUpdate& host_clock)
+{
+    if (!m_controller_host)
+        return false;
+    if (m_controller_audio) {
+        core::Diagnostics diagnostics;
+        if (!m_controller_audio->ready(diagnostics))
+            return true; // Do not mount or advance until the admitted SFX leases are ready.
+        if (!diagnostics.empty())
+            m_dependencies.report(std::move(diagnostics));
+    }
+    if (controller_playing()) {
+        const auto delta =
+            std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
+        auto clock = m_controller_clock.advance(delta, false, false);
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
+        if (clock && generation && m_controller_queries) {
+            runtime::RuntimeCapabilityIssuer issuer(*m_controller_queries, *generation);
+            const auto* frame = m_dependencies.stage.frame();
+            const auto motion = m_dependencies.stage.controller_motion_sample();
+            m_controller_host->set_motion_sample(motion ? &*motion : nullptr);
+            auto result = m_controller_host->advance(
+                m_committed.occurrences.snapshot(), clock.value(), issuer,
+                frame ? frame->ambient_samples.eval : core::StageEvaluationSamples{}, true);
+            m_controller_host->set_motion_sample(nullptr);
+            accept_controller_frame(std::move(result));
+        }
+    }
+    if (!m_controller_host)
+        return false;
+    auto clock = m_controller_clock.current();
+    if (!controller_playing()) {
+        clock.gameplay_delta = {};
+        clock.unscaled_presentation_delta = {};
+        clock.sanitized_host_delta = {};
+    }
+    m_dependencies.stage.realize(clock);
+    return true;
+}
+
+bool FocusedPreviewPresenter::route_controller_key(core::StageControllerKey key, bool down)
+{
+    if (!controller_playing() || !m_controller_queries)
+        return false;
+    const auto generation =
+        runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
+    if (!generation)
+        return false;
+    runtime::RuntimeCapabilityIssuer issuer(*m_controller_queries, *generation);
+    const auto* frame = m_dependencies.stage.frame();
+    const auto motion = m_dependencies.stage.controller_motion_sample();
+    m_controller_host->set_motion_sample(motion ? &*motion : nullptr);
+    auto result = m_controller_host->route_key(
+        m_committed.occurrences.snapshot(), key, down, false, issuer,
+        frame ? frame->ambient_samples.eval : core::StageEvaluationSamples{}, true);
+    m_controller_host->set_motion_sample(nullptr);
+    const bool consumed = result.consumed;
+    accept_controller_frame(std::move(result));
+    return consumed;
+}
+
+bool FocusedPreviewPresenter::route_controller_pointer(
+    const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit)
+{
+    if (!controller_playing() || !m_controller_queries)
+        return false;
+    const auto generation =
+        runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
+    if (!generation)
+        return false;
+    runtime::RuntimeCapabilityIssuer issuer(*m_controller_queries, *generation);
+    const auto* frame = m_dependencies.stage.frame();
+    const auto motion = m_dependencies.stage.controller_motion_sample();
+    m_controller_host->set_motion_sample(motion ? &*motion : nullptr);
+    auto result = m_controller_host->route_pointer(
+        m_committed.occurrences.snapshot(), event, hit, false, issuer,
+        frame ? frame->ambient_samples.eval : core::StageEvaluationSamples{}, true);
+    m_controller_host->set_motion_sample(nullptr);
+    const bool consumed = result.consumed;
+    accept_controller_frame(std::move(result));
+    return consumed;
+}
+
+void FocusedPreviewPresenter::update_controller_pointer(std::optional<Vec2> pointer)
+{
+    if (controller_playing())
+        m_controller_host->update_pointer(m_committed.occurrences.snapshot(), pointer, false);
+}
+
+void FocusedPreviewPresenter::clear_controller_input() noexcept
+{
+    if (m_controller_host)
+        m_controller_host->clear_input();
+}
+
 bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest request)
 {
+    const auto reject = [&](core::Diagnostics diagnostics) {
+        m_dependencies.report(diagnostics);
+        m_dependencies.complete(request, "failed", diagnostics);
+        return false;
+    };
+    if (request.static_only && request.kind == core::editor::FocusedEditorDocumentKind::Shader)
+        return reject(
+            {error("editor_preview.static_subject_unsupported",
+                   "Static native rendering requires a supported spatial or Layout document.")});
+    if (request.static_only && !m_dependencies.scripts.static_initialization_active())
+        return reject({error("editor_preview.static_initialization_context",
+                             "Static native rendering requires restricted Lua initialization.")});
     if (request.project_instance_id != m_project_instance_id) {
+        reset_controller_preview();
         supersede_candidate();
         m_dependencies.layouts.clear_focused_preview();
-        m_dependencies.world.reset();
+        m_dependencies.stage.reset();
         if (m_dependencies.world_presentation_changed)
             m_dependencies.world_presentation_changed();
         m_dependencies.world_resources.clear();
@@ -1928,34 +3417,42 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         m_resource_generation = 0;
     }
     if (request.apply_sequence == 0 || request.apply_sequence <= m_latest_apply_sequence) {
-        m_dependencies.report({error("editor_preview.stale_apply_sequence",
-                                     "Focused preview apply sequence is stale or invalid.")});
-        return false;
+        return reject({error("editor_preview.stale_apply_sequence",
+                             "Focused preview apply sequence is stale or invalid.")});
     }
+    reset_controller_preview();
     m_latest_apply_sequence = request.apply_sequence;
-    supersede_candidate();
+    // Keep the superseded group's interest until the replacement has submitted
+    // its requests. Otherwise a shared in-flight request can attach to a job
+    // that has already been canceled, failing an otherwise valid new revision.
+    std::unique_ptr<assets::MandatoryAssetRequestGroup> superseded;
+    supersede_candidate(&superseded);
     if (request.resource_stage_generation < m_resource_generation) {
-        m_dependencies.report({error("editor_preview.stale_resource_generation",
-                                     "Focused preview resource generation is stale.")});
-        return false;
+        return reject({error("editor_preview.stale_resource_generation",
+                             "Focused preview resource generation is stale.")});
     }
     if (request.resource_stage_generation > m_resource_generation) {
         auto refreshed = m_dependencies.assets.refresh_namespace_on_owner("project");
         if (!refreshed) {
-            m_dependencies.report({std::move(refreshed).error()});
-            return false;
+            return reject({std::move(refreshed).error()});
         }
         m_resource_generation = request.resource_stage_generation;
     }
 
-    if (request.kind != core::editor::FocusedEditorDocumentKind::Room) {
+    if (request.kind != core::editor::FocusedEditorDocumentKind::Stage) {
         const auto kind = request.kind == core::editor::FocusedEditorDocumentKind::Layout
                               ? "layout-preview"
                               : "shader-preview";
         auto decoded = core::editor::decode_editor_preview_document_text(kind, request.data_json);
         if (!decoded) {
-            m_dependencies.report(std::move(decoded).error());
-            return false;
+            return reject(std::move(decoded).error());
+        }
+        if (request.static_only) {
+            const auto* layout =
+                std::get_if<core::editor::TypedEditorLayoutPreviewDocument>(decoded.value_if());
+            if (!layout || !layout->sample_time_ms || !layout->localization)
+                return reject({error("editor_preview.static_layout_context",
+                                     "Static Layout requires a fixed time and locale.")});
         }
         ShaderMaterialProject materials;
         std::visit(
@@ -1977,7 +3474,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         if (!requests) {
             auto diagnostics = std::move(requests).error();
             m_dependencies.report(diagnostics);
-            m_dependencies.complete(request, "failed", diagnostics, nullptr);
+            m_dependencies.complete(request, "failed", diagnostics);
             return false;
         }
         m_dependencies.bind_candidate_materials(&materials);
@@ -1996,51 +3493,126 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         return true;
     }
 
-    auto decoded = core::editor::decode_editor_room_preview_document_text(request.data_json);
-    if (!decoded) {
-        m_dependencies.report(std::move(decoded).error());
-        return false;
-    }
-    auto manifest_closure = validate_room_manifest_closure(request, *decoded.value_if());
-    if (!manifest_closure) {
-        auto diagnostics = std::move(manifest_closure).error();
-        m_dependencies.report(diagnostics);
-        m_dependencies.complete(request, "failed", diagnostics, nullptr);
-        return false;
-    }
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted_layouts;
-    auto prepared = prepare_room_state(request, *decoded.value_if(), mounted_layouts);
+    std::optional<core::editor::TypedEditorRoomPreviewDocument> room_document;
+    auto prepared = [&]() -> core::Result<FocusedState, core::Diagnostics> {
+        if (!request.room_adapter) {
+            auto decoded = core::editor::decode_editor_stage_preview_document_text(
+                request.data_json, {}, request.composition_adapter);
+            if (!decoded)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    std::move(decoded).error());
+            if (decoded.value().inline_stage_room || request.record_id.starts_with("room:")) {
+                const auto& data = decoded.value();
+                if (request.composition_adapter || request.text_style_adapter ||
+                    !data.inline_stage_room ||
+                    !core::resolve_focused_stage_identity(*data.definitions, request.record_id) ||
+                    data.mounts.front().stage.text() != request.record_id)
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.inline_stage_origin",
+                               "Focused inline Stage does not match its Room-owned identity.")});
+            }
+            if (decoded.value().text_style_playback &&
+                (!request.text_style_adapter || request.static_only))
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.invalid_text_playback",
+                           "Interactive text playback is restricted to Text Style previews.")});
+            if (request.text_style_adapter) {
+                const auto& data = decoded.value();
+                const auto stage_id = core::StageId::create(request.record_id);
+                const auto style_id = core::TextStyleId::create(request.record_id);
+                if (!stage_id || !style_id || !data.typography ||
+                    !data.typography->styles.contains(style_id.value()) ||
+                    data.definitions->stages.size() != 1 ||
+                    !data.definitions->stages.contains(stage_id.value()) ||
+                    !data.definitions->compositions.empty() || !data.layouts.empty() ||
+                    data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
+                    return core::Result<FocusedState, core::Diagnostics>::failure({error(
+                        "editor_preview.text_style_invalid", "Invalid focused Text Style card")});
+                // The admission checks above established one matching Stage.
+                const auto& stage = data.definitions->stages.begin()->second;
+                if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2 ||
+                    stage.nodes[0].attachments.size() != 1 ||
+                    !std::holds_alternative<core::Camera>(stage.nodes[0].attachments.front()) ||
+                    stage.nodes[1].attachments.size() != 1 || !stage.nodes[0].children.empty() ||
+                    !stage.nodes[1].children.empty())
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.text_style_invalid",
+                               "Text Style preview requires one camera and one text attachment")});
+                const auto* text =
+                    std::get_if<core::StageText>(&stage.nodes[1].attachments.front());
+                if (!text || text->style != style_id.value() ||
+                    !std::holds_alternative<core::InlineText>(text->content.source))
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.text_style_invalid",
+                               "Text Style preview does not match its selected style")});
+            }
+            if (request.static_only && decoded.value().controllers)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_controller_authority",
+                           "Static rendering cannot admit live Controller resources.")});
+            if (request.static_only && !decoded.value().sample_time_ms)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_sample_required",
+                           "Static Stage rendering requires an explicit sample time.")});
+            if (!request.static_only && decoded.value().typography && !decoded.value().localization)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_localization_context",
+                           "Focused Typography requires a pinned locale catalog.")});
+            if (request.static_only && !m_dependencies.scripts.static_initialization_active())
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_layout_not_admitted",
+                           "Static Layout initialization requires an isolated script runtime.")});
+            return prepare_stage_state(request, decoded.value(), mounted_layouts);
+        }
+        auto decoded = core::editor::decode_editor_room_preview_document_text(request.data_json);
+        if (!decoded)
+            return core::Result<FocusedState, core::Diagnostics>::failure(
+                std::move(decoded).error());
+        if (request.static_only != bool(decoded.value().static_project))
+            return core::Result<FocusedState, core::Diagnostics>::failure(
+                {error("editor_preview.static_room_context",
+                       "Static and interactive Room authority cannot be interchanged.")});
+        if (!request.static_only) {
+            auto closure = validate_room_manifest_closure(request, decoded.value());
+            if (!closure)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    std::move(closure).error());
+        }
+        room_document = std::move(decoded).value();
+        return prepare_room_state(request, *room_document, mounted_layouts);
+    }();
     if (!prepared) {
         auto diagnostics = std::move(prepared).error();
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(request, "failed", diagnostics);
         return false;
     }
     const auto source_generation = m_dependencies.assets.source_generation_on_owner();
-    auto requests = build_asset_requests(request, decoded.value_if()->shader_materials,
+    auto requests = build_asset_requests(request, *prepared.value_if()->materials,
                                          source_generation, prepared.value_if());
     if (!requests) {
         auto diagnostics = std::move(requests).error();
         auto prepared_state = std::move(*prepared.value_if());
         release_state(prepared_state);
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(request, "failed", diagnostics);
         return false;
     }
-    m_dependencies.bind_candidate_materials(&decoded.value_if()->shader_materials);
+    m_dependencies.bind_candidate_materials(&*prepared.value_if()->materials);
     auto group = std::make_unique<assets::MandatoryAssetRequestGroup>(
         m_dependencies.assets, std::move(*requests.value_if()),
         assets::MandatoryAssetGroupOptions{.show_overlay_immediately = false,
                                            .presentation_revision = std::nullopt});
     m_dependencies.bind_candidate_materials(nullptr);
     m_candidate = Candidate{.request = std::move(request),
-                            .document = std::move(*decoded.value_if()),
+                            .room_document = std::move(room_document),
                             .state = std::move(*prepared.value_if()),
                             .mounted_layouts = std::move(mounted_layouts),
                             .source_generation = source_generation,
                             .asset_group = std::move(group),
                             .prepared_world_resources = nullptr,
-                            .prepared_world = nullptr};
+                            .prepared_stage = nullptr};
     return true;
 }
 
@@ -2048,7 +3620,7 @@ void FocusedPreviewPresenter::fail_candidate(core::Diagnostics diagnostics)
 {
     if (!m_candidate)
         return;
-    m_dependencies.complete(m_candidate->request, "failed", diagnostics, nullptr);
+    m_dependencies.complete(m_candidate->request, "failed", diagnostics);
     release_state(m_candidate->state);
     m_candidate.reset();
 }
@@ -2057,7 +3629,7 @@ void FocusedPreviewPresenter::fail_non_room_candidate(core::Diagnostics diagnost
 {
     if (!m_non_room_candidate)
         return;
-    m_dependencies.complete(m_non_room_candidate->request, "failed", diagnostics, nullptr);
+    m_dependencies.complete(m_non_room_candidate->request, "failed", diagnostics);
     m_non_room_candidate.reset();
 }
 
@@ -2070,7 +3642,7 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     if (candidate.request.project_instance_id != m_project_instance_id ||
         candidate.request.apply_sequence != m_latest_apply_sequence) {
         candidate.asset_group->cancel_on_owner();
-        m_dependencies.complete(candidate.request, "superseded", {}, nullptr);
+        m_dependencies.complete(candidate.request, "superseded", {});
         return;
     }
     auto transaction = m_publication_scope.begin_transaction_on_owner(std::move(leases),
@@ -2082,12 +3654,13 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                             .revision = candidate.request.revision,
                             .apply_sequence = candidate.request.apply_sequence};
     prepared_state.materials = candidate.materials;
+    prepared_state.static_only = candidate.request.static_only;
 
     const auto fail = [&](core::Diagnostics diagnostics) {
         m_dependencies.layouts.rollback_focused_preview();
         release_state(prepared_state);
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(candidate.request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(candidate.request, "failed", diagnostics);
     };
 
     std::function<void()> environment_commit;
@@ -2145,7 +3718,9 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                 runtime::RuntimeCapabilityIssuer issuer(
                     *prepared_state.query_provider, *prepared_state.cursor_commands, *generation);
                 const auto capabilities =
-                    issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
+                    issuer.issue(candidate.request.static_only
+                                     ? runtime::RuntimeCapabilityProfile::StaticLayoutInitialization
+                                     : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
                 if (!capabilities) {
                     preparation_diagnostics = {
                         error("editor_preview.focused_layout_capabilities_failed",
@@ -2153,11 +3728,12 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                     return false;
                 }
                 m_dependencies.bind_candidate_materials(&candidate.materials);
+                auto prefix = m_dependencies.standalone_layout_style_prefix(
+                    document.layout_kind == core::editor::EditorPreviewLayoutKind::Fragment);
+                if (candidate.request.static_only)
+                    prefix = static_layout_default_style(m_dependencies.assets, std::move(prefix));
                 auto staged = m_dependencies.layouts.stage_focused_preview(
-                    {standalone_layout_definition(
-                        document, m_dependencies.standalone_layout_style_prefix(
-                                      document.layout_kind ==
-                                      core::editor::EditorPreviewLayoutKind::Fragment))},
+                    {standalone_layout_definition(document, std::move(prefix))},
                     m_dependencies.scripts, prepared_state.script_environment, *capabilities);
                 m_dependencies.bind_candidate_materials(nullptr);
                 if (!staged) {
@@ -2214,6 +3790,12 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
         fail(std::move(preparation_diagnostics));
         return;
     }
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        fail({error("editor_preview.static_layout_initialization",
+                    std::string(m_dependencies.scripts.static_initialization_failure()))});
+        return;
+    }
 
     auto committed = transaction.commit_on_owner(false);
     if (!committed) {
@@ -2231,12 +3813,40 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     release_state(m_rollback);
     m_rollback = std::move(m_committed);
     m_committed = std::move(prepared_state);
-    m_dependencies.layouts.commit_focused_preview();
-    m_dependencies.world.reset();
+    if (candidate.request.static_only) {
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(candidate.request.apply_sequence);
+        runtime::RuntimeCapabilityIssuer issuer(*m_committed.query_provider,
+                                                *m_committed.cursor_commands, *generation);
+        const auto capabilities =
+            issuer.issue(runtime::RuntimeCapabilityProfile::StaticLayoutInitialization);
+        if (!capabilities) {
+            m_dependencies.complete(candidate.request, "failed",
+                                    {error("editor_preview.focused_layout_capabilities_failed",
+                                           "Static Layout capabilities could not be issued")});
+            return;
+        }
+        auto activation =
+            m_dependencies.scripts.activate_environment(m_committed.script_environment);
+        m_dependencies.scripts.replace_runtime_capabilities(*capabilities);
+        m_dependencies.layouts.commit_focused_preview();
+        m_dependencies.scripts.clear_runtime_capabilities();
+        m_dependencies.scripts.seal_static_initialization();
+    } else {
+        m_dependencies.layouts.commit_focused_preview();
+    }
+    m_dependencies.stage.reset();
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     m_dependencies.world_resources.clear();
-    m_dependencies.complete(candidate.request, "applied", {}, nullptr);
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty())
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
+    else
+        m_dependencies.complete(candidate.request, "applied", {});
 }
 
 void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet leases)
@@ -2248,7 +3858,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (candidate.request.project_instance_id != m_project_instance_id ||
         candidate.request.apply_sequence != m_latest_apply_sequence) {
         candidate.asset_group->cancel_on_owner();
-        m_dependencies.complete(candidate.request, "superseded", {}, nullptr);
+        m_dependencies.complete(candidate.request, "superseded", {});
         release_state(candidate.state);
         return;
     }
@@ -2259,84 +3869,127 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (!generation) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_capabilities_failed",
-                                       "Focused Layout capabilities could not be issued")},
-                                nullptr);
+                                       "Focused Layout capabilities could not be issued")});
         release_state(candidate.state);
         return;
     }
     if (!candidate.state.cursor_commands) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_cursor_commands_missing",
-                                       "Focused Layout cursor commands are unavailable")},
-                                nullptr);
+                                       "Focused Layout cursor commands are unavailable")});
         release_state(candidate.state);
         return;
     }
-    runtime::RuntimeCapabilityIssuer layout_issuer(*candidate.state.query_provider,
-                                                   *candidate.state.cursor_commands, *generation);
+    auto layout_issuer =
+        candidate.state.static_room_gateway
+            ? runtime::RuntimeCapabilityIssuer(*candidate.state.static_room_gateway, *generation)
+            : runtime::RuntimeCapabilityIssuer(*candidate.state.query_provider,
+                                               *candidate.state.cursor_commands, *generation);
     const auto layout_capabilities =
-        layout_issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
+        layout_issuer.issue(candidate.request.static_only
+                                ? runtime::RuntimeCapabilityProfile::StaticLayoutInitialization
+                                : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
     if (!layout_capabilities) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_capabilities_failed",
-                                       "Focused Layout capabilities could not be issued")},
-                                nullptr);
+                                       "Focused Layout capabilities could not be issued")});
         release_state(candidate.state);
         return;
     }
     std::unordered_map<std::string, core::PresentationLayoutRoomGeometry> room_layout_geometries;
-    if (candidate.state.snapshot && candidate.state.snapshot->camera) {
-        for (const auto& placement : candidate.document.world.placements) {
+    if (candidate.room_document && candidate.room_document->static_project) {
+        const auto room = decoded_id<core::RoomId>(candidate.room_document->room_id);
+        const auto* definition = candidate.room_document->static_project->find_room(room);
+        const auto& space = definition->presentation_space;
+        const core::PresentationCamera camera{space, space.default_view};
+        for (const auto& placement : definition->placements)
+            if (placement.presentation.layout)
+                room_layout_geometries.insert_or_assign(
+                    placement.id.text(),
+                    core::PresentationLayoutRoomGeometry{placement.bounds, camera});
+    } else if (candidate.room_document) {
+        const auto& space = candidate.room_document->world.presentation_space;
+        const core::PresentationCamera camera{{.size = space.size,
+                                               .bounds = space.bounds,
+                                               .edge_policy = space.edge_policy,
+                                               .default_view = space.view,
+                                               .views = {}},
+                                              space.view};
+        for (const auto& placement : candidate.room_document->world.placements) {
             if (!placement.layout_id)
                 continue;
             room_layout_geometries.insert_or_assign(
                 placement.id, core::PresentationLayoutRoomGeometry{
                                   {placement.bounds.x, placement.bounds.y, placement.bounds.width,
                                    placement.bounds.height},
-                                  *candidate.state.snapshot->camera});
+                                  camera});
         }
     }
-    auto layout_result = m_dependencies.layouts.stage_focused_preview(
-        candidate.mounted_layouts, m_dependencies.scripts, candidate.state.script_environment,
-        *layout_capabilities, decoded_id<core::RoomId>(candidate.document.room_id),
-        room_layout_geometries);
+    m_dependencies.bind_candidate_materials(&*candidate.state.materials);
+    auto layout_result = candidate.room_document
+                             ? m_dependencies.layouts.stage_focused_preview(
+                                   candidate.mounted_layouts, m_dependencies.scripts,
+                                   candidate.state.script_environment, *layout_capabilities,
+                                   decoded_id<core::RoomId>(candidate.room_document->room_id),
+                                   room_layout_geometries)
+                             : m_dependencies.layouts.stage_focused_preview(
+                                   candidate.mounted_layouts, m_dependencies.scripts,
+                                   candidate.state.script_environment, *layout_capabilities);
+    m_dependencies.bind_candidate_materials(nullptr);
     if (!layout_result) {
-        m_dependencies.complete(candidate.request, "failed", std::move(layout_result).error(),
-                                nullptr);
+        m_dependencies.complete(candidate.request, "failed", std::move(layout_result).error());
+        release_state(candidate.state);
+        return;
+    }
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        m_dependencies.layouts.rollback_focused_preview();
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
         release_state(candidate.state);
         return;
     }
     candidate.prepared_world_resources = std::make_unique<AssetWorldPresentationResourceResolver>(
         m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview);
+    candidate.prepared_world_resources->set_stage_text_shaper(
+        m_dependencies.world_resources.stage_text_shaper());
     candidate.prepared_world_resources->bind_catalog(candidate.state.world_catalog);
-    candidate.prepared_world =
-        std::make_unique<WorldPresentationBackend>(*candidate.prepared_world_resources);
+    candidate.prepared_world_resources->set_fixed_preview_sample_time(
+        candidate.state.sample_time_ms);
     if (!candidate.state.snapshot) {
         m_dependencies.layouts.rollback_focused_preview();
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.room_snapshot_missing",
-                                       "Focused Room candidate has no prepared snapshot.")},
-                                nullptr);
+                                       "Focused Room candidate has no prepared snapshot.")});
         release_state(candidate.state);
         return;
     }
-    auto world_result = candidate.prepared_world->reconcile(
-        *candidate.state.snapshot,
-        {static_cast<float>(candidate.document.environment.reference_resolution.width),
-         static_cast<float>(candidate.document.environment.reference_resolution.height)});
+    m_dependencies.bind_candidate_materials(&*candidate.state.materials);
+    auto world_result = m_dependencies.stage.prepare_replacement(
+        *candidate.prepared_world_resources, *candidate.state.snapshot,
+        {static_cast<float>(candidate.state.environment->reference_resolution.width),
+         static_cast<float>(candidate.state.environment->reference_resolution.height)},
+        {}, candidate.state.sample_time_ms);
+    if (world_result && m_dependencies.admit_stage) {
+        auto admitted = m_dependencies.admit_stage(*world_result.value(), candidate.request);
+        if (!admitted)
+            world_result = decltype(world_result)::failure(std::move(admitted).error());
+    }
+    m_dependencies.bind_candidate_materials(nullptr);
     if (!world_result) {
         m_dependencies.layouts.rollback_focused_preview();
-        m_dependencies.complete(candidate.request, "failed", std::move(world_result).error(),
-                                nullptr);
+        m_dependencies.complete(candidate.request, "failed", std::move(world_result).error());
         release_state(candidate.state);
         return;
     }
-    candidate.prepared_world->preserve_animation_epochs_from(m_dependencies.world);
+    candidate.prepared_stage = std::move(world_result).value();
     auto prepared_environment = m_dependencies.prepare_environment(*candidate.state.environment);
     if (!prepared_environment) {
         m_dependencies.layouts.rollback_focused_preview();
         m_dependencies.complete(candidate.request, "failed",
-                                std::move(prepared_environment).error(), nullptr);
+                                std::move(prepared_environment).error());
         release_state(candidate.state);
         return;
     }
@@ -2344,19 +3997,20 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         candidate.request.apply_sequence, candidate.state.static_gameplay_values});
     if (!prepared_ui) {
         m_dependencies.layouts.rollback_focused_preview();
-        m_dependencies.complete(candidate.request, "failed", std::move(prepared_ui).error(),
-                                nullptr);
+        m_dependencies.complete(candidate.request, "failed", std::move(prepared_ui).error());
         release_state(candidate.state);
         return;
     }
     auto environment_commit = std::move(*prepared_environment.value_if());
     auto ui_commit = std::move(*prepared_ui.value_if());
-    auto committed = transaction.commit_on_owner(false);
+    // Keep the complete previous resource set alongside the retained Stage
+    // frame. A later successful publication replaces that predecessor.
+    auto committed = transaction.commit_on_owner(true);
     if (!committed) {
         m_dependencies.layouts.rollback_focused_preview();
         auto diagnostics = core::Diagnostics{std::move(committed).error()};
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(candidate.request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(candidate.request, "failed", diagnostics);
         release_state(candidate.state);
         return;
     }
@@ -2364,26 +4018,46 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (candidate.state.materials)
         m_dependencies.apply_materials(*candidate.state.materials);
     if (m_dependencies.configure_cursors)
-        m_dependencies.configure_cursors(candidate.document.cursors);
+        m_dependencies.configure_cursors(candidate.state.cursors);
     if (m_dependencies.configure_cursor_resources)
         m_dependencies.configure_cursor_resources(candidate.request.resources);
     m_dependencies.commit_ui_values(std::move(ui_commit));
     m_dependencies.bind_input_sink(&m_passive_input);
     if (m_dependencies.retire_legacy_preview)
         m_dependencies.retire_legacy_preview();
-    m_dependencies.layouts.commit_focused_preview();
+    if (candidate.request.static_only) {
+        // The initial show is part of the same admitted environment and
+        // instruction budget as dedicated Lua and RML load events.
+        auto activation =
+            m_dependencies.scripts.activate_environment(candidate.state.script_environment);
+        m_dependencies.scripts.replace_runtime_capabilities(*layout_capabilities);
+        m_dependencies.layouts.commit_focused_preview();
+        m_dependencies.scripts.clear_runtime_capabilities();
+        m_dependencies.scripts.seal_static_initialization();
+    } else {
+        m_dependencies.layouts.commit_focused_preview();
+    }
     m_dependencies.world_resources.set_asset_lease_lookup_scope(
         assets::AssetLeaseLookupScope::FocusedPreview);
     m_dependencies.world_resources.bind_catalog(candidate.state.world_catalog);
-    m_dependencies.world.swap_prepared(*candidate.prepared_world);
+    m_dependencies.world_resources.set_fixed_preview_sample_time(candidate.state.sample_time_ms);
+    m_dependencies.stage.adopt_replacement(*candidate.prepared_stage);
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     candidate.state.passive_input_baseline = m_passive_input.baseline;
     release_state(m_rollback);
     m_rollback = std::move(m_committed);
+    candidate.state.sample_generation = candidate.request.apply_sequence;
     m_committed = std::move(candidate.state);
-    m_dependencies.complete(candidate.request, "applied", {},
-                            m_committed.room_resolution ? &*m_committed.room_resolution : nullptr);
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
+    } else {
+        m_dependencies.complete(candidate.request, "applied", {});
+    }
 }
 
 void FocusedPreviewPresenter::update()
@@ -2420,8 +4094,7 @@ void FocusedPreviewPresenter::update()
         return;
     case assets::MandatoryAssetGroupState::Failed:
     case assets::MandatoryAssetGroupState::Canceled:
-        fail_candidate({error("editor_preview.room_candidate_failed",
-                              "Focused Room candidate asset preparation failed.")});
+        fail_candidate(m_candidate->asset_group->progress_on_owner().diagnostics);
         return;
     case assets::MandatoryAssetGroupState::Ready:
         break;

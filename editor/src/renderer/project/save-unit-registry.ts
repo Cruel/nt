@@ -17,6 +17,11 @@ export const PROJECT_SETTINGS_OWNED_PATHS: JsonPointer[] = [
   '/undefinedInteractionProgram',
   '/entrypoint',
   '/prefetchHints',
+  '/sessionStages',
+  '/profiles',
+  '/unlocks',
+  '/profileProperties',
+  '/inputActions',
   '/export/assetMemoryPolicies',
 ];
 
@@ -44,6 +49,7 @@ export const SAVE_UNIT_IDS = {
   traitCollection: 'collection:traits',
   projectSettings: PROJECT_SETTINGS_SAVE_UNIT_ID,
   localization: 'project:localization',
+  typography: 'project:typography',
   platformExportProfiles: 'project:platform-export-profiles',
   projectChapters: 'project:chapters',
   projectTags: 'project:tags',
@@ -110,6 +116,9 @@ const RECORD_EDITOR_COLLECTIONS = {
   'archetype-detail': 'archetypes',
   'character-detail': 'characters',
   'room-detail': 'rooms',
+  'stage-detail': 'stages',
+  'composition-detail': 'compositions',
+  'motion-track-detail': 'motion-tracks',
   'interactable-detail': 'interactables',
   'dialogue-detail': 'dialogues',
   'scene-detail': 'scenes',
@@ -314,31 +323,37 @@ export function resolveSaveUnitForResource(
           kind: 'project-settings' as const,
           paths: PROJECT_SETTINGS_OWNED_PATHS,
         }
-      : editorType === 'localization'
+      : editorType === 'typography'
         ? {
-            id: SAVE_UNIT_IDS.localization,
+            id: SAVE_UNIT_IDS.typography,
             kind: 'project-tool' as const,
-            paths: ['/localization'],
+            paths: ['/typography'],
           }
-        : editorType === 'platform-export' || editorType === 'platform-export-profiles'
+        : editorType === 'localization'
           ? {
-              id: SAVE_UNIT_IDS.platformExportProfiles,
+              id: SAVE_UNIT_IDS.localization,
               kind: 'project-tool' as const,
-              paths: EXPORT_PROFILE_OWNED_PATHS,
+              paths: ['/localization'],
             }
-          : editorType === 'project-chapters'
+          : editorType === 'platform-export' || editorType === 'platform-export-profiles'
             ? {
-                id: SAVE_UNIT_IDS.projectChapters,
+                id: SAVE_UNIT_IDS.platformExportProfiles,
                 kind: 'project-tool' as const,
-                paths: ['/editor/chapters'],
+                paths: EXPORT_PROFILE_OWNED_PATHS,
               }
-            : editorType === 'project-tags'
+            : editorType === 'project-chapters'
               ? {
-                  id: SAVE_UNIT_IDS.projectTags,
+                  id: SAVE_UNIT_IDS.projectChapters,
                   kind: 'project-tool' as const,
-                  paths: ['/editor/tags'],
+                  paths: ['/editor/chapters'],
                 }
-              : null;
+              : editorType === 'project-tags'
+                ? {
+                    id: SAVE_UNIT_IDS.projectTags,
+                    kind: 'project-tool' as const,
+                    paths: ['/editor/tags'],
+                  }
+                : null;
   if (projectEditor) {
     return {
       status: 'savable',

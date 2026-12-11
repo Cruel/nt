@@ -85,6 +85,7 @@ const authored = (name: string): boolean =>
   name === 'project.yaml' ||
   name === 'editor.yaml' ||
   name === 'traits.yaml' ||
+  name === 'typography.yaml' ||
   /^records\/.+\.(?:yaml|lua|rml|rcss)$/u.test(name) ||
   /^scripts\/.+\.lua$/u.test(name) ||
   /^i18n\/.+\.yaml$/u.test(name);
@@ -147,7 +148,13 @@ export class NativeResidentProjectOwner {
     // alternating full/empty config causes false observer deltas on cold reads.
     return this.authority.observe({
       projectRoot: root,
-      authoritativePaths: ['project.yaml', 'editor.yaml', 'traits.yaml', ...assets],
+      authoritativePaths: [
+        'project.yaml',
+        'editor.yaml',
+        'traits.yaml',
+        'typography.yaml',
+        ...assets,
+      ],
       discoveryScopes: scopes,
       includeManifestEntries: true,
     });

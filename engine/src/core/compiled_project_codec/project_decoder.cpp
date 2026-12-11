@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <noveltea/core/spatial_stage.hpp>
 
 namespace noveltea::core::compiled::wire {
 using namespace detail;
@@ -932,15 +933,278 @@ std::optional<FlowPredictionIndex> decode_flow_prediction_index(Decoder& decoder
 
 } // namespace
 
+ProjectInputActions detail::decode_input_actions(Decoder& decoder, const nlohmann::json& document,
+                                                 const std::string& parent)
+{
+    ProjectInputActions result;
+    const auto declarations = document.find("inputActions");
+    if (declarations == document.end())
+        return result;
+    if (!declarations->is_object()) {
+        decoder.error(k_code_type, "Expected Input Actions keyed by ID.",
+                      pointer_child(parent, "inputActions"));
+        return result;
+    }
+    for (const auto& [id, value] : declarations->items()) {
+        const auto path = pointer_child(pointer_child(parent, "inputActions"), id);
+        if (!decoder.object(value, path, {"keyboard", "gamepad"}))
+            continue;
+        InputBindingOverride defaults;
+        for (const auto* device : {"keyboard", "gamepad"}) {
+            const auto tokens = value.find(device);
+            if (tokens == value.end())
+                continue;
+            const auto device_path = pointer_child(path, device);
+            if (!tokens->is_array() || tokens->size() > 2) {
+                decoder.error(k_code_type, "Expected up to two Input Action key tokens.",
+                              device_path);
+                continue;
+            }
+            const bool gamepad = std::string_view(device) == "gamepad";
+            if (gamepad)
+                defaults.gamepad.emplace();
+            else
+                defaults.keyboard.emplace();
+            for (std::size_t i = 0; i < tokens->size(); ++i) {
+                const auto& token = (*tokens)[i];
+                const auto key =
+                    token.is_string()
+                        ? stage_controller_key_from_name(token.get_ref<const std::string&>())
+                        : StageControllerKey::Unknown;
+                if ((gamepad ? !is_gamepad_key(key) : !is_keyboard_key(key)) ||
+                    key == StageControllerKey::F10) {
+                    decoder.error("input_action.invalid_declaration",
+                                  "Invalid or reserved key token.",
+                                  pointer_child(device_path, std::to_string(i)));
+                    continue;
+                }
+                if (gamepad)
+                    defaults.gamepad->push_back(key);
+                else
+                    defaults.keyboard->push_back(key);
+            }
+        }
+        result.emplace(id, std::move(defaults));
+    }
+    return result;
+}
+std::optional<MaterialInterfaceResource>
+detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
+                                  const std::string& pointer)
+{
+    if (!decoder.object(item, pointer, {"id", "parameters", "role", "textureAssets"}))
+        return std::nullopt;
+    const auto* id_value = decoder.member(item, "id", pointer);
+    const auto* role_value = decoder.member(item, "role", pointer);
+    const auto* parameters_value = decoder.member(item, "parameters", pointer);
+    auto id =
+        id_value ? decoder.id<MaterialId>(*id_value, pointer_child(pointer, "id")) : std::nullopt;
+    auto role =
+        role_value
+            ? decoder.enumeration<MaterialRole>(*role_value, pointer_child(pointer, "role"),
+                                                {{"engine-2d", MaterialRole::Engine2D},
+                                                 {"active-text", MaterialRole::ActiveText},
+                                                 {"rmlui-decorator", MaterialRole::RmlUiDecorator},
+                                                 {"rmlui-filter", MaterialRole::RmlUiFilter},
+                                                 {"postprocess", MaterialRole::Postprocess},
+                                                 {"hotspot-overlay", MaterialRole::HotspotOverlay},
+                                                 {"transition", MaterialRole::Transition}})
+            : std::nullopt;
+    auto parameters =
+        parameters_value
+            ? decoder.array<MaterialParameterDeclaration>(
+                  *parameters_value, pointer_child(pointer, "parameters"),
+                  [&](const nlohmann::json& parameter, const std::string& parameter_pointer)
+                      -> std::optional<MaterialParameterDeclaration> {
+                      if (!decoder.object(parameter, parameter_pointer,
+                                          {"name", "rendererBinding", "type"}))
+                          return std::nullopt;
+                      const auto* name_value = decoder.member(parameter, "name", parameter_pointer);
+                      const auto* type_value = decoder.member(parameter, "type", parameter_pointer);
+                      const auto* binding_value =
+                          decoder.member(parameter, "rendererBinding", parameter_pointer);
+                      auto name = name_value
+                                      ? decoder.string(*name_value,
+                                                       pointer_child(parameter_pointer, "name"))
+                                      : std::nullopt;
+                      auto type = type_value
+                                      ? decoder.enumeration<MaterialParameterType>(
+                                            *type_value, pointer_child(parameter_pointer, "type"),
+                                            {{"float", MaterialParameterType::Float},
+                                             {"vec2", MaterialParameterType::Vec2},
+                                             {"vec3", MaterialParameterType::Vec3},
+                                             {"vec4", MaterialParameterType::Vec4},
+                                             {"color", MaterialParameterType::Color},
+                                             {"int", MaterialParameterType::Int},
+                                             {"bool", MaterialParameterType::Bool}})
+                                      : std::nullopt;
+                      std::optional<std::string> binding;
+                      bool binding_ok = binding_value != nullptr;
+                      if (binding_value && !binding_value->is_null()) {
+                          binding = decoder.string(
+                              *binding_value, pointer_child(parameter_pointer, "rendererBinding"));
+                          binding_ok = binding.has_value();
+                      }
+                      return name && type && binding_ok
+                                 ? std::optional<MaterialParameterDeclaration>(
+                                       MaterialParameterDeclaration{std::move(*name), *type,
+                                                                    std::move(binding)})
+                                 : std::nullopt;
+                  })
+            : std::nullopt;
+    if (parameters) {
+        std::unordered_set<std::string> names;
+        for (std::size_t index = 0; index < parameters->size(); ++index) {
+            if (!names.emplace((*parameters)[index].name).second)
+                decoder.error(
+                    k_code_duplicate, "Duplicate Material Parameter declaration name.",
+                    pointer_child(pointer_child(pointer, "parameters"), std::to_string(index)) +
+                        "/name");
+        }
+    }
+    std::vector<AssetId> textures;
+    if (const auto it = item.find("textureAssets"); it != item.end()) {
+        auto decoded = decoder.array<AssetId>(
+            *it, pointer_child(pointer, "textureAssets"),
+            [&](const nlohmann::json& value, const std::string& path) {
+                return decode_reference<AssetId>(decoder, value, path, "asset");
+            });
+        if (!decoded)
+            return std::nullopt;
+        textures = std::move(*decoded);
+    }
+    return id && role && parameters
+               ? std::optional<MaterialInterfaceResource>(MaterialInterfaceResource{
+                     std::move(*id), *role, std::move(*parameters), std::move(textures)})
+               : std::nullopt;
+}
+
+namespace {
+ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann::json& document)
+{
+    ProfileDeclarations result;
+    if (const auto profiles = document.find("profiles"); profiles != document.end()) {
+        if (decoder.object(*profiles, "/profiles", {"allowMultiple"})) {
+            if (const auto* value = decoder.member(*profiles, "allowMultiple", "/profiles")) {
+                if (auto allowed = decoder.boolean(*value, "/profiles/allowMultiple"))
+                    result.allow_multiple = *allowed;
+            }
+        }
+    }
+    if (const auto unlocks = document.find("unlocks"); unlocks != document.end()) {
+        if (!unlocks->is_object()) {
+            decoder.error(k_code_type, "Expected Unlock declarations keyed by ID.", "/unlocks");
+        } else {
+            for (const auto& [key, value] : unlocks->items()) {
+                const auto path = pointer_child("/unlocks", key);
+                auto id = UnlockId::create(key);
+                if (!id) {
+                    decoder.error(k_code_id, "Invalid Unlock ID.", path);
+                    continue;
+                }
+                if (!decoder.object(value, path, {"kind", "title", "description", "asset"}))
+                    continue;
+                const auto* kind_field = decoder.member(value, "kind", path);
+                auto kind =
+                    kind_field
+                        ? decoder.enumeration<UnlockKind>(*kind_field, pointer_child(path, "kind"),
+                                                          {{"cg", UnlockKind::Cg},
+                                                           {"music", UnlockKind::Music},
+                                                           {"ending", UnlockKind::Ending},
+                                                           {"achievement", UnlockKind::Achievement},
+                                                           {"custom", UnlockKind::Custom}})
+                        : std::nullopt;
+                if (!kind)
+                    continue;
+                UnlockDefinition definition{*kind, {}, {}, {}};
+                const auto decode_message = [&](const char* field, std::optional<MessageRef>& out) {
+                    const auto it = value.find(field);
+                    if (it == value.end())
+                        return;
+                    auto decoded =
+                        decode_runtime_value(decoder, *it, pointer_child(path, field), false);
+                    const auto* message = decoded ? std::get_if<MessageRef>(&*decoded) : nullptr;
+                    if (message)
+                        out = *message;
+                    else
+                        decoder.error(k_code_type, "Expected a Message reference.",
+                                      pointer_child(path, field));
+                };
+                decode_message("title", definition.title);
+                decode_message("description", definition.description);
+                if (const auto asset = value.find("asset"); asset != value.end())
+                    definition.asset = decode_reference<AssetId>(
+                        decoder, *asset, pointer_child(path, "asset"), "asset");
+                result.unlocks.emplace(std::move(id).value(), std::move(definition));
+            }
+        }
+    }
+    if (const auto properties = document.find("profileProperties"); properties != document.end()) {
+        if (!properties->is_object()) {
+            decoder.error(k_code_type, "Expected Profile Properties keyed by ID.",
+                          "/profileProperties");
+        } else {
+            for (const auto& [key, value] : properties->items()) {
+                const auto path = pointer_child("/profileProperties", key);
+                auto id = ProfilePropertyId::create(key);
+                if (!id) {
+                    decoder.error(k_code_id, "Invalid Profile Property ID.", path);
+                    continue;
+                }
+                auto shape = decode_layout_state_shape(decoder, value, path);
+                if (!shape)
+                    continue;
+                if (!shape->default_value) {
+                    decoder.error("player_profile.missing_default",
+                                  "Profile Property requires a default.", path);
+                    continue;
+                }
+                auto default_value = *shape->default_value;
+                result.properties.emplace(
+                    std::move(id).value(),
+                    ProfilePropertyDefinition{std::move(*shape), std::move(default_value)});
+            }
+        }
+    }
+    return result;
+}
+} // namespace
+
 Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& document,
                                                          std::string source_path)
 {
     Decoder decoder(source_path);
     if (!decoder.object(document, "",
-                        {"archetypes", "bootstrapModule", "definitions", "entrypoint",
-                         "flowPrediction", "interactableInstances", "inventories", "localization",
-                         "project", "properties", "resources", "saveContract", "schema",
-                         "schemaVersion", "settings", "traits", "undefinedInteractionProgram"}))
+                        {"archetypes",
+                         "bootstrapModule",
+                         "definitions",
+                         "entrypoint",
+                         "flowPrediction",
+                         "interactableInstances",
+                         "inputActions",
+                         "inventories",
+                         "localization",
+                         "project",
+                         "properties",
+                         "profiles",
+                         "profileProperties",
+                         "unlocks",
+                         "resources",
+                         "saveContract",
+                         "schema",
+                         "schemaVersion",
+                         "settings",
+                         "traits",
+                         "typography",
+                         "undefinedInteractionProgram",
+                         "stages",
+                         "sessionStages",
+                         "compositions",
+                         "motionTracks",
+                         "roomStageMounts",
+                         "roomDropSurfaces",
+                         "roomArchetypeStageMounts",
+                         "roomArchetypeDropSurfaces"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
     const auto* schema_value = decoder.member(document, "schema", "");
@@ -965,6 +1229,10 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     const auto undefined_interaction_iter = document.find("undefinedInteractionProgram");
     const auto* undefined_interaction_value =
         undefined_interaction_iter == document.end() ? nullptr : &*undefined_interaction_iter;
+    auto spatial = decode_spatial_definitions(decoder, document);
+    auto typography = decode_typography(decoder, document);
+    auto profile_declarations = decode_profile_declarations(decoder, document);
+    auto input_actions = decode_input_actions(decoder, document);
 
     auto schema = schema_value ? decoder.string(*schema_value, "/schema") : std::nullopt;
     if (schema && *schema != "noveltea.compiled.project") {
@@ -1021,9 +1289,9 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         const bool lowercase_hex = std::ranges::all_of(suffix, [](const char character) {
             return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f');
         });
-        if (!save_contract->starts_with("sc1:") || save_contract->size() != 36 || !lowercase_hex) {
+        if (!save_contract->starts_with("sc2:") || save_contract->size() != 36 || !lowercase_hex) {
             decoder.error("compiled_project.invalid_save_contract",
-                          "Save Contract must use canonical 'sc1:' identity spelling.",
+                          "Save Contract must use canonical 'sc2:' identity spelling.",
                           "/saveContract");
             save_contract.reset();
         }
@@ -1414,90 +1682,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         if (material_interfaces_value)
             material_interfaces = decoder.array<MaterialInterfaceResource>(
                 *material_interfaces_value, "/resources/materialInterfaces",
-                [&](const nlohmann::json& item,
-                    const std::string& pointer) -> std::optional<MaterialInterfaceResource> {
-                    if (!decoder.object(item, pointer, {"id", "parameters", "role"}))
-                        return std::nullopt;
-                    const auto* id_value = decoder.member(item, "id", pointer);
-                    const auto* role_value = decoder.member(item, "role", pointer);
-                    const auto* parameters_value = decoder.member(item, "parameters", pointer);
-                    auto id = id_value
-                                  ? decoder.id<MaterialId>(*id_value, pointer_child(pointer, "id"))
-                                  : std::nullopt;
-                    auto role = role_value
-                                    ? decoder.enumeration<MaterialRole>(
-                                          *role_value, pointer_child(pointer, "role"),
-                                          {{"engine-2d", MaterialRole::Engine2D},
-                                           {"active-text", MaterialRole::ActiveText},
-                                           {"rmlui-decorator", MaterialRole::RmlUiDecorator},
-                                           {"rmlui-filter", MaterialRole::RmlUiFilter},
-                                           {"postprocess", MaterialRole::Postprocess},
-                                           {"hotspot-overlay", MaterialRole::HotspotOverlay}})
-                                    : std::nullopt;
-                    auto parameters =
-                        parameters_value
-                            ? decoder.array<MaterialParameterDeclaration>(
-                                  *parameters_value, pointer_child(pointer, "parameters"),
-                                  [&](const nlohmann::json& parameter,
-                                      const std::string& parameter_pointer)
-                                      -> std::optional<MaterialParameterDeclaration> {
-                                      if (!decoder.object(parameter, parameter_pointer,
-                                                          {"name", "rendererBinding", "type"}))
-                                          return std::nullopt;
-                                      const auto* name_value =
-                                          decoder.member(parameter, "name", parameter_pointer);
-                                      const auto* type_value =
-                                          decoder.member(parameter, "type", parameter_pointer);
-                                      const auto* binding_value = decoder.member(
-                                          parameter, "rendererBinding", parameter_pointer);
-                                      auto name =
-                                          name_value ? decoder.string(
-                                                           *name_value,
-                                                           pointer_child(parameter_pointer, "name"))
-                                                     : std::nullopt;
-                                      auto type =
-                                          type_value ? decoder.enumeration<MaterialParameterType>(
-                                                           *type_value,
-                                                           pointer_child(parameter_pointer, "type"),
-                                                           {{"float", MaterialParameterType::Float},
-                                                            {"vec2", MaterialParameterType::Vec2},
-                                                            {"vec3", MaterialParameterType::Vec3},
-                                                            {"vec4", MaterialParameterType::Vec4},
-                                                            {"color", MaterialParameterType::Color},
-                                                            {"int", MaterialParameterType::Int},
-                                                            {"bool", MaterialParameterType::Bool}})
-                                                     : std::nullopt;
-                                      std::optional<std::string> binding;
-                                      bool binding_ok = binding_value != nullptr;
-                                      if (binding_value && !binding_value->is_null()) {
-                                          binding = decoder.string(
-                                              *binding_value,
-                                              pointer_child(parameter_pointer, "rendererBinding"));
-                                          binding_ok = binding.has_value();
-                                      }
-                                      return name && type && binding_ok
-                                                 ? std::optional<MaterialParameterDeclaration>(
-                                                       MaterialParameterDeclaration{
-                                                           std::move(*name), *type,
-                                                           std::move(binding)})
-                                                 : std::nullopt;
-                                  })
-                            : std::nullopt;
-                    if (parameters) {
-                        std::unordered_set<std::string> names;
-                        for (std::size_t index = 0; index < parameters->size(); ++index) {
-                            if (!names.emplace((*parameters)[index].name).second)
-                                decoder.error(k_code_duplicate,
-                                              "Duplicate Material Parameter declaration name.",
-                                              pointer_child(pointer_child(pointer, "parameters"),
-                                                            std::to_string(index)) +
-                                                  "/name");
-                        }
-                    }
-                    return id && role && parameters
-                               ? std::optional<MaterialInterfaceResource>(MaterialInterfaceResource{
-                                     std::move(*id), *role, std::move(*parameters)})
-                               : std::nullopt;
+                [&](const nlohmann::json& item, const std::string& pointer) {
+                    return decode_material_interface(decoder, item, pointer);
                 });
         if (scripts_value)
             scripts = decoder.array<ScriptResource>(
@@ -1536,6 +1722,40 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         NOVELTEA_DECODE_DEFINITION("dialogues", dialogues, DialogueDefinition, decode_dialogue);
         NOVELTEA_DECODE_DEFINITION("maps", maps, MapDefinition, decode_map);
 #undef NOVELTEA_DECODE_DEFINITION
+    }
+    if (rooms) {
+        for (const auto& room : *rooms)
+            if (!spatial || !spatial->room_mounts.contains(room.identity.id))
+                decoder.error("spatial.room_stage_stack_required",
+                              "Compiled Room requires an explicit ordered Stage stack.",
+                              "/roomStageMounts/" + room.identity.id.text());
+        if (spatial)
+            for (const auto& [room, mounts] : spatial->room_mounts) {
+                (void)mounts;
+                if (std::ranges::none_of(
+                        *rooms, [&](const auto& value) { return value.identity.id == room; }))
+                    decoder.error("spatial.unknown_room_mount_owner",
+                                  "Stage mount stack refers to an unknown Room.",
+                                  "/roomStageMounts/" + room.text());
+            }
+    }
+    if (archetypes) {
+        for (const auto& archetype : *archetypes)
+            if (archetype.kind == GameplayInstanceKind::Room &&
+                (!spatial || !spatial->room_archetypes.contains(archetype.id)))
+                decoder.error("spatial.room_stage_stack_required",
+                              "Room Archetype requires an explicit Stage stack.",
+                              "/roomArchetypeStageMounts/" + archetype.id.text());
+        if (spatial)
+            for (const auto& [id, configuration] : spatial->room_archetypes) {
+                (void)configuration;
+                if (std::ranges::none_of(*archetypes, [&](const auto& archetype) {
+                        return archetype.id == id && archetype.kind == GameplayInstanceKind::Room;
+                    }))
+                    decoder.error("spatial.unknown_room_mount_owner",
+                                  "Stage stack owner must be a Room Archetype.",
+                                  "/roomArchetypeStageMounts/" + id.text());
+            }
     }
 
     if (inventories)
@@ -1645,7 +1865,11 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::move(undefined_interaction_program),
                       std::move(*scenes),
                       std::move(*dialogues),
-                      std::move(*maps)});
+                      std::move(*maps),
+                      std::move(spatial),
+                      std::move(typography),
+                      std::move(profile_declarations),
+                      std::move(input_actions)});
 }
 
 } // namespace noveltea::core::compiled::wire

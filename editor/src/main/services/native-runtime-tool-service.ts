@@ -18,6 +18,12 @@ export function prepareMedia(args: readonly string[]) {
   return runMediaPreparation(installedMediaTool(resolveNovelTeaCliPath()), args);
 }
 
+export function prepareFocusedWorkingArtifact(
+  payload: import('./native-focused-preview-preparation').FocusedHostPreparationRequest,
+) {
+  return invokeNovelTeaNativeOperation('prepare-focused-working', payload);
+}
+
 // These operations consume compiled runtime inputs; Project admission belongs
 // to the caller's native session, not to this downstream tool transport.
 export function runPlaybackSpec(project: unknown, spec: unknown) {
@@ -36,6 +42,24 @@ export function runUiPlaybackSpec(
     projectRoot,
     shaderMaterialMetadata,
   });
+}
+
+export async function compiledProjectFeatures(project: unknown): Promise<string[]> {
+  const response = (await invokeNovelTeaNativeOperation('compiled-project-features', {
+    project,
+  })) as { ok?: unknown; requiredFeatures?: unknown; error?: unknown } | null;
+  if (
+    response?.ok !== true ||
+    !Array.isArray(response.requiredFeatures) ||
+    !response.requiredFeatures.every((feature): feature is string => typeof feature === 'string')
+  ) {
+    throw new Error(
+      typeof response?.error === 'string'
+        ? response.error
+        : 'Native compiled project feature inspection failed.',
+    );
+  }
+  return response.requiredFeatures;
 }
 
 export function exportPackage(

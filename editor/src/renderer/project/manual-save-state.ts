@@ -1,12 +1,16 @@
 import { NATIVE_FIELD_DRAFT_SCHEMA } from '@/commands/native-field-recovery-schema';
 import { useDraftDirtyStore, type DraftDirtyEntry } from '@/workbench/draft-dirty-store';
 import { usePendingInputStore } from '@/workbench/pending-input-store';
-import { buildCurrentEditorRecoveryState } from '@/workbench/project-editor-state';
+import {
+  buildCurrentEditorRecoveryState,
+  currentRecoveryDirtyPathsBySaveUnit,
+} from '@/workbench/project-editor-state';
 import { buildJsonPointer, parseJsonPointer } from './json-pointer';
 import { isJsonObject, jsonValuesEqual, type JsonValue } from './json-value';
 import { useConfigurationAutosaveStatus } from './project-configuration-autosave';
 import { useProjectSourceStore } from './project-source-store';
 import { useProjectStore } from './project-store';
+import type { NativeDirtyIndex } from './native-dirty-index';
 import {
   EXPORT_PROFILE_OWNED_PATHS,
   isConfigurationAutosaveSaveUnit,
@@ -100,8 +104,29 @@ function differsOutsideAutosave(
 export function projectRequiresManualSave(
   working: JsonValue | null,
   saved: JsonValue | null,
+  nativeDirtyIndex: NativeDirtyIndex | null = null,
 ): boolean {
   if (working === null) return false;
+  if (nativeDirtyIndex) {
+    if (nativeDirtyIndex.manualDirty) return true;
+    if (nativeDirtyIndex.instancePaths.size === 0) return false;
+    // Inventory ownership is dynamic. Use recovery attribution only for
+    // dirty instance paths, never compare the entire instance collection.
+    const recovery = currentRecoveryDirtyPathsBySaveUnit();
+    const settings = recovery.get(PROJECT_SETTINGS_SAVE_UNIT_ID);
+    for (const path of nativeDirtyIndex.instancePaths) {
+      const overlaps = (affected: string) =>
+        affected === path || affected.startsWith(path + '/') || path.startsWith(affected + '/');
+      if (!settings || ![...settings].some(overlaps)) return true;
+      if (
+        [...recovery].some(
+          ([owner, paths]) => owner !== PROJECT_SETTINGS_SAVE_UNIT_ID && [...paths].some(overlaps),
+        )
+      )
+        return true;
+    }
+    return false;
+  }
   if (saved === null) return true;
   return differsOutsideAutosave(working, saved, '');
 }
@@ -128,7 +153,7 @@ export function isAutosavedNativeFieldDraft(entry: DraftDirtyEntry): boolean {
 export function useManualSaveDirty(): boolean {
   const hasProject = useProjectStore((state) => state.document !== null);
   const manualContentDirty = useProjectStore((state) =>
-    projectRequiresManualSave(state.document, state.savedDocument),
+    projectRequiresManualSave(state.document, state.savedDocument, state.nativeDirtyIndex),
   );
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const sourceDirty = useProjectSourceStore((state) =>

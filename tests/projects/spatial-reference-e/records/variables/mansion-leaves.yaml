@@ -1,0 +1,3 @@
+id: mansion-leaves
+label: Mansion lifecycle departures
+data: {type: integer, value: 0}

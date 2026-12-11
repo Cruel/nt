@@ -20,7 +20,7 @@ Generated authoring codes never use the message. They use the producer, normaliz
 canonical path rule. Dynamic record IDs become `record`, array indices become `item`, and localized
 locale keys become `locale`. Thus messages may be translated without changing code identity.
 
-## Native renderer validation handoff (#538, before #521)
+## Unified incremental validation (ADR 0009)
 
 In an admitted native Project session, the main-owned session/revision is the **only** authority for
 Project semantics. The renderer requests `nativeProjectValidate(sessionId, workingRevision)` and
@@ -40,17 +40,45 @@ Native Save/Save All, structural commit/Undo/Redo, comment decisions, Keep Mine,
 recovery remain native revision-bound operations; the legacy structural persistence path is rejected
 in native mode rather than falling back to TypeScript validation.
 
-**Full Validate versus live diagnostics:** The automatic native worker `validateWorking` remains
-fast and semantic-only; it supplies revision-pinned record diagnostics during editing. The explicit
-Editor Validate command additionally invokes `native-working-stage-validation.ts`. A disposable
-Project copy receives the exact acknowledged native dirty recovery journal, which is replayed and
-committed **only in that copy** using the native C++ authoring worker. Direct C++ `noveltea
---no-daemon validate` then runs shader compilation, font coverage, distribution notices and portable
-source checks on that effective working generation. The original tracked sources and unsaved journal
-remain unchanged. The controller rechecks source revisions and active session/revision before
-publishing results, and rejects rather than silently falling back if stage admission fails. This
-full stage path is deliberately explicit because compilation and physical source copying are too
-expensive to trigger on each editor keystroke. It is not the warm CLI daemon benchmark path.
+**Full Validate and live diagnostics:** Both use the native semantic stage followed by the same
+session-scoped persistent downstream worker, which receives the admitted working projection and
+source overlays. No Project copy or temporary Save is made. Automatic downstream passes settle for
+250 ms; explicit Validate flushes pending form and text drafts and bypasses that delay. A failed
+semantic stage skips downstream work. A missing entrypoint instead skips only Compiled Project
+lowering; portable sources, distribution notices, physical Drop Surface masks, font coverage, and
+Material/shader validation run independently. Stage 1 findings publish immediately.
+The controller rechecks active session, working revision and native source proof before publishing
+results. The worker retains independent downstream evidence between passes, sends changes relative
+to its last acknowledged projection, and fails closed on protocol or worker errors. The original
+tracked sources and unsaved journal remain unchanged. Candidate repair retains the independent
+saved CLI path in `native-saved-cli-validation.ts`.
+
+The progressive response is fenced by Project session, working revision, and renderer projection
+revision. `diagnosticsSettled` describes a terminal result (`complete`, `skipped-stage1`, or
+`failed`); it is not permission to run downstream-dependent actions. `actionReady`
+(`nativeProjectDiagnosticsReady()`) requires `complete` for the active triple. Pending,
+superseded, skipped, or failed results cannot authorize those actions. Problems counts Errors and
+Warnings independently of its persisted severity filters; informational findings are opt-in.
+An explicit admission/recovery failure also settles validation for that open Project instance
+even if it has no acknowledged native projection. It remains non-action-ready and is
+superseded when the Project or its admission generation changes.
+
+Public saved CLI validation uses the same canonical downstream findings, with these compatibility
+projections at its public JSON boundary:
+
+| Canonical finding | CLI projection |
+| --- | --- |
+| `source.project` for malformed manifest YAML | `WORKSPACE_MANIFEST_INVALID` at `/project.yaml` |
+| `source.yaml` for malformed record YAML | `WORKSPACE_SOURCE_READ` at the physical record path |
+| `source.portable` | `WORKSPACE_SOURCE_READ` |
+| `hotspot.authoring.target.none` | Also emits `AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE` |
+| `authoring.interaction.selector-conditional` | Omitted |
+
+Compare diagnostic code, severity, semantic path, canonical Project-relative source path and
+physical coordinates, not translated messages. The CLI's default 1:1 coordinates for findings
+with no physical location are presentation fallback, not evidence of a source location. The
+certification entry point is `node editor/scripts/certify-native-unified-validation-parity.mjs`
+using a counter-enabled native CLI and its matching authoring addon.
 
 The renderer retains native `code`, `sourcePath`, `line`, and `column` through diagnostic
 classification. Physical `project:/` source URLs are normalized to Project-relative paths, never

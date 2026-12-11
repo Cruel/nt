@@ -2,7 +2,11 @@
 #include "../../tools/editor_tool/tooling_native.hpp"
 #include "../../tools/editor_tool/tooling_native_project_localization.hpp"
 #include "../../tools/editor_tool/tooling_native_project_bundle.hpp"
+#include "../../tools/editor_tool/tooling_native_project_asset.hpp"
 #include "../../tools/project_authoring/room_session.hpp"
+#include "../../tools/project_authoring/native_compiled_project.hpp"
+#include "../../tools/project_authoring/native_compiled_project_save_contract.hpp"
+#include "../../tools/project_authoring/source_authority.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -55,14 +59,13 @@ void write(const std::filesystem::path& path, std::string_view data)
 
 struct Copy {
     std::filesystem::path root;
-    Copy()
+    explicit Copy(std::string_view relative = "tests/projects/feature-lab")
     {
         root = std::filesystem::temp_directory_path() /
                ("noveltea-native-disk-validation-" +
                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::copy(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                                  "tests/projects/feature-lab",
-                              root, std::filesystem::copy_options::recursive);
+        std::filesystem::copy(std::filesystem::path(NOVELTEA_SOURCE_DIR) / relative, root,
+                              std::filesystem::copy_options::recursive);
     }
     ~Copy()
     {
@@ -75,7 +78,148 @@ struct Copy {
         std::filesystem::remove_all(root, ignored);
     }
 };
+
+constexpr std::string_view kMinimalProject =
+    "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
 } // namespace
+
+TEST_CASE("Controller compilation closes literal imports against pinned sources",
+          "[stage][controller]")
+{
+    auto document =
+        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+    const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    // The unchanged Phase 3 golden retains its exact pre-Controller identity.
+    CHECK(baseline == "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
+    const auto unchanged = document;
+    noveltea::cli::infer_stage_controller_resources(document,
+                                                    document.at("resources").at("scripts"));
+    CHECK(document == unchanged);
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+
+    auto& scripts = document["resources"]["scripts"];
+    scripts.push_back({{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+        local helper = import("helper")
+        ctx:spawn_sprite({asset = "entry-image"})
+        ctx:spawn_sprite({asset = computed_asset})
+        )lua"}}}});
+    scripts.push_back(
+        {{"id", "helper"},
+         {"source", {{"kind", "project-file"}, {"path", "project:/scripts/helper.lua"}}}});
+    document["stages"].push_back(Json::parse(R"json({
+        "id":"probe","space":"canvas-2d","nodes":[{"id":"root","controller":{
+        "script":{"kind":"script","id":"controller"},
+        "dependencies":{"assets":[{"kind":"asset","id":"dynamic-image"}]}}}]
+    })json"));
+    Copy project(kMinimalProject);
+    const std::string helper = R"lua(
+        local parent = import("controller")
+        ctx:spawn_sprite({asset = "helper-image"})
+        ctx:spawn_mesh({primitive = "plane"})
+        ctx:play_sfx("helper-audio")
+        ctx.input:is_action_down("continue")
+        ctx.input:is_action_down("move_left")
+        ctx.input:is_action_down(computed_action)
+    )lua";
+    write(project.root / "scripts/helper.lua", helper);
+    Json revisions{{"scripts/helper.lua", noveltea::authoring::exact_source_revision(helper)}};
+    const auto reader = noveltea::cli::pinned_controller_source_reader(project.root, revisions);
+    const Json actions{{"move_left", {{"keyboard", {"left"}}}}};
+    noveltea::cli::infer_stage_controller_resources(document, scripts, reader, actions);
+    const auto& controller = document["stages"].back()["nodes"][0]["controller"];
+    CHECK(controller.at("requiresSpatial3D") == true);
+    CHECK(controller.at("inferredDependencies") == Json::parse(R"([
+        {"assets":[{"kind":"asset","id":"entry-image"},{"kind":"asset","id":"helper-image"}],
+         "audio":[{"kind":"asset","id":"helper-audio"}]}
+    ])")
+                                                       .front());
+    CHECK(controller.at("dependencies") ==
+          Json::parse(R"({"assets":[{"kind":"asset","id":"dynamic-image"}]})"));
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+    const std::string neutral = "return {}";
+    write(project.root / "scripts/helper.lua", neutral);
+    revisions["scripts/helper.lua"] = noveltea::authoring::exact_source_revision(neutral);
+    noveltea::cli::infer_stage_controller_resources(document, scripts, reader);
+    CHECK_FALSE(controller.contains("requiresSpatial3D"));
+    CHECK(controller.at("inferredDependencies") ==
+          Json::parse(R"({"assets":[{"kind":"asset","id":"entry-image"}]})"));
+}
+
+TEST_CASE("native project validation rejects unknown Controller action literals",
+          "[stage][controller][input-actions]")
+{
+    Copy project("tests/projects/spatial-reference-f");
+    const auto script = project.root / "scripts/compass.lua";
+    const auto manifest = project.root / "project.yaml";
+    const auto source = read(script);
+    const auto original_manifest = read(manifest);
+    write(script, "local function probe(ctx)\n"
+                  "  return ctx.input:is_action_down('move_left')\n"
+                  "end\n" +
+                      source);
+    const auto validate = [&] {
+        return disk_validate(project.root, "project-validate",
+                             {{"includeFontCoverageInputs", true},
+                              {"compactValidationResponse", true},
+                              {"finalizeSourceGenerationProof", true}});
+    };
+    const auto unknown = validate();
+    REQUIRE(unknown.value("ok", false));
+    CHECK(unknown["valid"] == false);
+    REQUIRE(unknown.contains("downstreamDiagnostics"));
+    CHECK(unknown["downstreamDiagnostics"].dump().find("Unknown Input Action 'move_left'") !=
+          std::string::npos);
+    write(manifest, original_manifest + "\ninputActions:\n  move_left:\n    keyboard: [left]\n");
+    const auto declared = validate();
+    REQUIRE(declared.value("ok", false));
+    REQUIRE(declared.contains("downstreamDiagnostics"));
+    CHECK(declared["downstreamDiagnostics"].dump().find("Unknown Input Action 'move_left'") ==
+          std::string::npos);
+    CHECK(declared["valid"] == true);
+}
+
+TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[working-validation]")
+{
+    Copy project("tests/projects/spatial-reference-a");
+    const std::string relative = "assets/images/white.png";
+    const auto bytes = read(project.root / relative);
+    const auto revision = noveltea::authoring::exact_source_revision(bytes);
+    Json effective = Json::object();
+    effective["assets"]["white"]["data"] = {{"kind", "image"}, {"source", {{"path", relative}}}};
+    effective["stages"]["stage"]["data"]["nodes"] =
+        Json::array({{{"dropSurface", {{"mask", {{"$ref", {{"id", "white"}}}}}}}}});
+    std::map<std::string, std::string> revisions{{relative, revision}}, overlays;
+    std::set<std::string> deletions;
+    DropMaskInspectionCache cache;
+    std::size_t inspections = 0;
+    const auto check = [&] {
+        inspections = 0;
+        return native_project_drop_mask_diagnostics(effective, project.root, revisions, &cache,
+                                                    &inspections, &overlays, &deletions);
+    };
+    CHECK(check().empty());
+    CHECK(inspections == 1);
+    CHECK(check().empty());
+    CHECK(inspections == 0);
+    overlays[relative] = "not an image";
+    revisions[relative] = noveltea::authoring::exact_source_revision(overlays.at(relative));
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 1);
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 0);
+    overlays.clear();
+    deletions.insert(relative);
+    revisions[relative] = "absent";
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 0);
+    // Active overlay wins even if its previous source is a tombstone.
+    overlays[relative] = bytes;
+    revisions[relative] = revision;
+    CHECK(check().empty());
+    CHECK(inspections == 1);
+    CHECK(read(project.root / relative) == bytes);
+}
 
 TEST_CASE("native disk validation stays resident and proves edits without mutating YAML",
           "[native-disk-validation]")
@@ -100,10 +244,10 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
     for (const auto& diagnostic : cold["cliDiagnostics"]) {
         REQUIRE(diagnostic["severity"] == "info");
         REQUIRE(diagnostic["path"] ==
-                "/interactables/custom-board/data/presentation/hotspots/hotspots/5/target");
+                "/interactables/custom-board/data/presentation/inputRegions/5/target");
         REQUIRE(diagnostic["sourceUrl"] == "project:/records/interactables/custom-board.yaml");
-        REQUIRE(diagnostic["line"] == 159);
-        REQUIRE(diagnostic["column"] == 13);
+        REQUIRE(diagnostic["line"] == 157);
+        REQUIRE(diagnostic["column"] == 11);
     }
     const auto warm = disk_validate(project.root / ".");
     REQUIRE(warm["ok"] == true);
@@ -272,9 +416,54 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     REQUIRE(current["ok"] == true);
     REQUIRE(current["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
 
+    // Rich Feature Lab integration witness: warm admission reuse across font
+    // and material stages, plus non-presentation Room edit localization rebuild.
+    // Individual intervening-change rejection cases run on the minimal fixture
+    // below so each mutation gets a fresh baseline without replaying nine full
+    // Feature Lab cold copies.
+    auto contents = read(room);
+    const auto display_name = contents.find("displayName: Feature Lab");
+    REQUIRE(display_name != std::string::npos);
+    contents.replace(display_name, std::string("displayName: Feature Lab").size(),
+                     "displayName: Changed Feature Lab");
+    write(room, contents);
+    const auto semantic =
+        disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
+    REQUIRE(semantic["valid"] == true);
+    REQUIRE(semantic["work"]["localizationRebuilds"] == 1);
+    REQUIRE(proof()["ok"] == false);
+    REQUIRE(disk_validate(project.root, "release")["ok"] == true);
+}
+
+TEST_CASE("validation final proof rejects intervening disk changes on a minimal fixture",
+          "[native-disk-validation]")
+{
+    Copy project(kMinimalProject);
+    const auto room = project.root / "records/rooms/start.yaml";
+    const auto original = read(room);
+    const auto cold = disk_validate(project.root, "project-validate");
+    REQUIRE(cold["valid"] == true);
+    auto edited = original;
+    const auto label = edited.find("label: ");
+    REQUIRE(label != std::string::npos);
+    const auto line_end = edited.find('\n', label);
+    edited.replace(label, line_end - label, "label: Edited Start");
+    write(room, edited);
+    const auto changed = disk_validate(project.root, "project-validate");
+    REQUIRE(changed["valid"] == true);
+    REQUIRE(changed["warm"] == true);
+    REQUIRE(changed["work"]["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
+    const auto proof = [&]() {
+        return disk_validate(project.root, "validation-source-generation-proof",
+                             {{"expectedSourceGeneration", changed.at("sourceGeneration")}});
+    };
+    const auto current = proof();
+    REQUIRE(current["ok"] == true);
+    REQUIRE(current["sessionAdmissions"] == cold["work"]["sessionAdmissions"]);
+
     SECTION("same size Asset edit with restored timestamp")
     {
-        const auto asset = project.root / "assets/images/ui-pattern.png";
+        const auto asset = project.root / "assets/data/probe.txt";
         auto bytes = read(asset);
         REQUIRE(!bytes.empty());
         const auto time = std::filesystem::last_write_time(asset);
@@ -283,19 +472,6 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
         std::filesystem::last_write_time(asset, time);
     }
     SECTION("changed valid record") { write(room, original); }
-    SECTION("non-presentation Room edit invalidates the localization generation")
-    {
-        auto contents = read(room);
-        const auto display_name = contents.find("displayName: Feature Lab");
-        REQUIRE(display_name != std::string::npos);
-        contents.replace(display_name, std::string("displayName: Feature Lab").size(),
-                         "displayName: Changed Feature Lab");
-        write(room, contents);
-        const auto semantic =
-            disk_validate(project.root, "project-validate", {{"includeFontCoverageInputs", true}});
-        REQUIRE(semantic["valid"] == true);
-        REQUIRE(semantic["work"]["localizationRebuilds"] == 1);
-    }
     SECTION("invalid record") { write(room, "not: [valid\n"); }
     SECTION("removed record") { REQUIRE(std::filesystem::remove(room)); }
     SECTION("added record")
@@ -308,21 +484,132 @@ TEST_CASE("validation final proof reuses admission and rejects intervening disk 
     }
     SECTION("external Asset directory symlink with identical bytes")
     {
-        std::filesystem::remove_all(project.root / "assets/images");
+        std::filesystem::remove_all(project.root / "assets/data");
         std::filesystem::create_directory_symlink(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                                                      "tests/projects/feature-lab/assets/images",
-                                                  project.root / "assets/images");
+                                                      kMinimalProject / "assets/data",
+                                                  project.root / "assets/data");
     }
     SECTION("external symlink")
     {
         REQUIRE(std::filesystem::remove(room));
-        std::filesystem::create_symlink(
-            std::filesystem::path(NOVELTEA_SOURCE_DIR) /
-                "tests/projects/feature-lab/records/rooms/feature-lab-home.yaml",
-            room);
+        std::filesystem::create_symlink(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                                            kMinimalProject / "records/rooms/start.yaml",
+                                        room);
     }
     REQUIRE(proof()["ok"] == false);
     REQUIRE(disk_validate(project.root, "release")["ok"] == true);
+}
+
+TEST_CASE("downstream validation aggregates independent failures and retains exact mask proofs",
+          "[native-disk-validation][validation]")
+{
+    Copy project("tests/projects/spatial-reference-a");
+    const auto validate = [&] {
+        return disk_validate(
+            project.root, "project-validate",
+            {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
+    };
+    const auto has = [](const Json& result, std::string_view code) {
+        for (const auto& finding : result.at("downstreamDiagnostics"))
+            if (finding.at("code") == code)
+                return true;
+        return false;
+    };
+    const auto stage = project.root / "records/stages/layered.yaml";
+    const auto stage_text = read(stage);
+    write(stage, stage_text + R"(    - id: drop
+      dropSurface:
+        kind: canvas-region
+        bounds: {x: 0, "y": 0, width: 100, height: 100}
+        mask: white
+)");
+    const auto image = project.root / "assets/images/white.png";
+    const auto image_bytes = read(image);
+    const auto manifest = project.root / "project.yaml";
+    const auto manifest_text = read(manifest);
+    auto missing_notice = manifest_text;
+    const auto notices = missing_notice.find("distributionNotices: []");
+    REQUIRE(notices != std::string::npos);
+    missing_notice.replace(notices, std::string("distributionNotices: []").size(),
+                           "distributionNotices:\n    - path: notes/missing.md");
+    const auto clean = validate();
+    INFO(clean.dump());
+    REQUIRE(clean.at("semanticValid") == true);
+    REQUIRE(clean.at("compiledEligible") == true);
+    REQUIRE(clean.at("downstreamDiagnostics").empty());
+    const auto room = project.root / "records/rooms/hall.yaml";
+    auto room_text = read(room);
+    const auto label = room_text.find("label: Room hall");
+    REQUIRE(label != std::string::npos);
+    room_text.replace(label, std::string("label: Room hall").size(), "label: Relabeled hall");
+    write(room, room_text);
+    const auto relabeled = validate();
+    REQUIRE(relabeled.at("downstreamDiagnostics").empty());
+    CHECK(relabeled["work"]["spatialCompilerReuses"] == 1);
+    CHECK(relabeled["work"]["dropMaskInspections"] == 0);
+    CHECK(relabeled["work"]["fontCoverageRuns"] == 0);
+    CHECK(relabeled["work"]["shaderCompileRuns"] == 0);
+    CHECK(relabeled["work"]["portableSourceReuses"] == 1);
+    CHECK(relabeled["work"]["noticeValidationRuns"] == 0);
+
+    const auto clean_stage = read(stage);
+    write(stage, clean_stage + R"(    - id: bad-text
+      text:
+        content: {markup: active-text, source: {kind: inline, text: "[f=sys]Sample[/f]"}}
+        bounds: {x: 0, "y": 0, width: 400, height: 100}
+)");
+    const auto invalid_markup = validate();
+    REQUIRE(invalid_markup.at("semanticValid") == true);
+    CHECK(has(invalid_markup, "rich_text.invalid_tag"));
+    CHECK(invalid_markup["work"]["spatialCompilerReuses"] == 0);
+    CHECK(validate()["work"]["spatialCompilerReuses"] == 1);
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    CHECK(validate().at("downstreamDiagnostics") == invalid_markup.at("downstreamDiagnostics"));
+    write(manifest, missing_notice);
+    const auto mixed_markup = validate();
+    CHECK(has(mixed_markup, "rich_text.invalid_tag"));
+    CHECK(has(mixed_markup, "source.portable"));
+    write(stage, clean_stage);
+
+    write(image, "corrupt but present");
+    const auto mixed = validate();
+    INFO(mixed.dump());
+    REQUIRE(mixed.at("semanticValid") == true);
+    REQUIRE(mixed.at("compiledEligible") == true);
+    CHECK(has(mixed, "source.portable"));
+    CHECK(has(mixed, "authoring.distribution-notice.invalid"));
+    CHECK(has(mixed, "spatial.drop_mask_invalid"));
+    const auto repeated = validate();
+    CHECK(repeated.at("downstreamDiagnostics") == mixed.at("downstreamDiagnostics"));
+    CHECK(repeated["work"]["dropMaskInspections"] == 0);
+
+    const auto entrypoint = missing_notice.find("\nentrypoint:");
+    REQUIRE(entrypoint != std::string::npos);
+    write(manifest, missing_notice.substr(0, entrypoint));
+    const auto without_entrypoint = validate();
+    INFO(without_entrypoint.dump());
+    REQUIRE(without_entrypoint.at("semanticValid") == true);
+    REQUIRE(without_entrypoint.at("compiledEligible") == false);
+    CHECK(has(without_entrypoint, "COMPILER_ENTRYPOINT_REQUIRED"));
+    CHECK(has(without_entrypoint, "source.portable"));
+    CHECK(has(without_entrypoint, "spatial.drop_mask_invalid"));
+    CHECK_FALSE(without_entrypoint.contains("spatialDiagnostics"));
+
+    std::filesystem::remove(image);
+    const auto missing_image = validate();
+    REQUIRE(missing_image.at("semanticValid") == false);
+    CHECK_FALSE(missing_image.contains("downstreamDiagnostics"));
+
+    write(image, image_bytes);
+    write(manifest, manifest_text);
+    const auto repaired = validate();
+    INFO(repaired.dump());
+    REQUIRE(repaired.at("semanticValid") == true);
+    CHECK(repaired.at("downstreamDiagnostics").empty());
+    CHECK(repaired["work"]["dropMaskInspections"] == 1);
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    const auto cold = validate();
+    CHECK(cold.at("downstreamDiagnostics") == repaired.at("downstreamDiagnostics"));
 }
 
 TEST_CASE("warm font coverage matches cold recomputation after a translation edit",
@@ -389,13 +676,13 @@ TEST_CASE("warm font coverage matches cold recomputation after a translation edi
 TEST_CASE("same-size binary Asset edits cannot reuse exact generation evidence",
           "[native-disk-validation]")
 {
-    Copy project;
+    Copy project(kMinimalProject);
     const auto first = disk_validate(project.root, "project-validate");
     REQUIRE(first["ok"] == true);
     REQUIRE(first["valid"] == true);
     const auto generation = first.at("sourceGeneration");
 
-    const auto asset = project.root / "assets/images/ui-pattern.png";
+    const auto asset = project.root / "assets/data/probe.txt";
     const auto modified = std::filesystem::last_write_time(asset);
     auto contents = read(asset);
     REQUIRE(!contents.empty());
@@ -414,7 +701,7 @@ TEST_CASE("same-size binary Asset edits cannot reuse exact generation evidence",
 TEST_CASE("portable validation checks source paths without exporting unused revision maps",
           "[native-disk-validation]")
 {
-    Copy project;
+    Copy project(kMinimalProject);
     std::string error;
     auto session = noveltea::authoring::ProjectSession::open(project.root, error);
     REQUIRE(session != nullptr);

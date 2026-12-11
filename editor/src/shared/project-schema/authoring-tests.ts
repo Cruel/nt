@@ -5,9 +5,12 @@ import { featureRefSchema, type FeatureRefData } from './authoring-features';
 import { parseInteractableData } from './authoring-interactables';
 import { layoutPersistableValueSchema } from './authoring-layouts';
 import { parseRoomData } from './authoring-rooms';
+import { parseDialogueData } from './authoring-dialogues';
+import { parseSceneData } from './authoring-scenes';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { parseVerbData } from './authoring-verbs';
 import { withSchemaDocumentation } from './schema-documentation';
+import { compositionSchemas } from './authoring-composition-contract';
 
 export const testInputTypeValues = [
   'tick',
@@ -15,6 +18,7 @@ export const testInputTypeValues = [
   'fast-forward',
   'dialogue-choice',
   'scene-choice',
+  'stage-activity-outcome',
   'navigate',
   'select-subjects',
   'primary-activate',
@@ -23,6 +27,12 @@ export const testInputTypeValues = [
   'run-interaction',
   'save',
   'load',
+  'rollback',
+  'rollforward',
+  'quick-save',
+  'quick-load',
+  'set-profile-state',
+  'set-voice-locale',
   'ui-click',
 ] as const;
 export type TestInputType = (typeof testInputTypeValues)[number];
@@ -39,6 +49,11 @@ export const testExpectationTypeValues = [
   'ui-element',
   'event',
   'diagnostic',
+  'spatial-clickable',
+  'expect-rollback-available',
+  'expect-profile-unlocked',
+  'expect-profile-property',
+  'expect-seen',
 ] as const;
 export const testExpectationOperatorValues = [
   'eq',
@@ -52,6 +67,54 @@ export const testExpectationOperatorValues = [
 ] as const;
 export type TestExpectationType = (typeof testExpectationTypeValues)[number];
 export type TestExpectationOperator = (typeof testExpectationOperatorValues)[number];
+
+export const testSeenTargetSchema = z.union([
+  z
+    .object({ kind: z.literal('dialogue-line'), recordId: entityIdSchema, itemId: entityIdSchema })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('dialogue-line'),
+      recordId: entityIdSchema,
+      seenKey: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('dialogue-choice'),
+      recordId: entityIdSchema,
+      itemId: entityIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('dialogue-choice'),
+      recordId: entityIdSchema,
+      seenKey: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({ kind: z.literal('scene-text'), recordId: entityIdSchema, itemId: entityIdSchema })
+    .strict(),
+  z
+    .object({ kind: z.literal('scene-text'), recordId: entityIdSchema, seenKey: z.string().min(1) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('scene-choice'),
+      recordId: entityIdSchema,
+      stepId: entityIdSchema,
+      optionId: entityIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('scene-choice'),
+      recordId: entityIdSchema,
+      seenKey: z.string().min(1),
+    })
+    .strict(),
+]);
 
 export const testExpectationDataSchema = z
   .object({
@@ -163,6 +226,39 @@ export const testExpectationDataSchema = z
       .object({ code: z.string().default('') })
       .strict()
       .default({ code: '' }),
+    spatialClickable: z
+      .object({
+        targetKind: z.enum(['interactable', 'room-feature', 'exit']).default('interactable'),
+        targetId: z.string().default(''),
+        roomId: z.string().default(''),
+        allowInconclusive: z.boolean().default(false),
+      })
+      .strict()
+      .default({ targetKind: 'interactable', targetId: '', roomId: '', allowInconclusive: false }),
+    rollbackAvailable: z
+      .object({
+        canRollback: z.boolean(),
+        canRollforward: z.boolean(),
+        rollbackDepth: z.number().int().nonnegative().optional(),
+        rollforwardDepth: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .default({ canRollback: false, canRollforward: false }),
+    profileUnlocked: z
+      .object({ id: entityIdSchema, unlocked: z.boolean().default(true) })
+      .strict()
+      .default({ id: 'unlock', unlocked: true }),
+    profileProperty: z
+      .object({ id: entityIdSchema, value: layoutPersistableValueSchema })
+      .strict()
+      .default({ id: 'property', value: null }),
+    seenContent: z
+      .object({ target: testSeenTargetSchema, seen: z.boolean().default(true) })
+      .strict()
+      .default({
+        target: { kind: 'dialogue-line', recordId: 'dialogue', itemId: 'line' },
+        seen: true,
+      }),
   })
   .strict();
 
@@ -210,6 +306,7 @@ export const testStepDataSchema = z
     }),
     label: z.string().min(1, 'Step label is required.'),
     enabled: z.boolean().default(true),
+    verifyClickable: z.boolean().default(false),
     expectations: z.array(testExpectationDataSchema).default([]),
     tick: z
       .object({ deltaSeconds: z.number().finite().nonnegative().default(0) })
@@ -223,6 +320,14 @@ export const testStepDataSchema = z
       .object({ optionId: entityIdSchema.default('choice') })
       .strict()
       .default({ optionId: 'choice' }),
+    stageActivityOutcome: z
+      .object({
+        outcome: z.string().min(1),
+        payload: z.union([z.boolean(), z.number().finite(), z.string()]).optional(),
+        expectInputs: compositionSchemas.values.optional(),
+      })
+      .strict()
+      .optional(),
     navigate: z
       .object({ exitId: entityIdSchema.default('exit') })
       .strict()
@@ -250,6 +355,32 @@ export const testStepDataSchema = z
       .object({ slotId: testSaveSlotIdSchema.default('autosave') })
       .strict()
       .default({ slotId: 'autosave' }),
+    rollback: z
+      .object({
+        steps: z.number().int().positive().default(1),
+        clamp: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
+    rollforward: z
+      .object({
+        steps: z.number().int().positive().default(1),
+        clamp: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
+    setProfileState: z
+      .object({
+        unlocks: z.array(entityIdSchema).optional(),
+        properties: z.record(entityIdSchema, layoutPersistableValueSchema).optional(),
+        seen: z.array(testSeenTargetSchema).optional(),
+      })
+      .strict()
+      .optional(),
+    setVoiceLocale: z
+      .object({ locale: z.string().min(1).nullable() })
+      .strict()
+      .optional(),
     uiClick: z
       .object({
         documentId: withSchemaDocumentation(z.string().nullable().default('runtime_game'), {
@@ -343,7 +474,8 @@ export function defaultTestExpectation(
   operator: TestExpectationOperator = type === 'trait' ||
   type === 'layout' ||
   type === 'ui-element' ||
-  type === 'current-room'
+  type === 'current-room' ||
+  type === 'spatial-clickable'
     ? 'present'
     : 'eq',
 ): TestExpectationData {
@@ -355,6 +487,10 @@ export function defaultTestStep(input: TestInputType = 'tick', label?: string): 
     id: input === 'tick' ? 'start' : input,
     input,
     label: label ?? titleCase(input),
+    ...(input === 'stage-activity-outcome'
+      ? { stageActivityOutcome: { outcome: 'complete' } }
+      : {}),
+    ...(input === 'set-voice-locale' ? { setVoiceLocale: { locale: null } } : {}),
   });
 }
 
@@ -452,6 +588,59 @@ function validateInteractionSubject(
     );
 }
 
+function validateSeenTarget(
+  project: AuthoringProject,
+  target: z.infer<typeof testSeenTargetSchema>,
+  path: string,
+  diagnostics: TestSchemaDiagnostic[],
+) {
+  const tracked = (item: { seenTracking?: string }) => item.seenTracking !== 'never';
+  const matches = (item: { id: string; seenTracking?: string; seenKey?: string }) =>
+    tracked(item) &&
+    ('seenKey' in target
+      ? item.seenKey === target.seenKey
+      : 'itemId' in target && item.id === target.itemId);
+  let found = false;
+  if (target.kind === 'dialogue-line' || target.kind === 'dialogue-choice') {
+    const dialogue = parseDialogueData(project.dialogues[target.recordId]?.data);
+    if (!dialogue) {
+      diagnostics.push(diagnostic(`${path}/recordId`, `Missing Dialogue '${target.recordId}'.`));
+      return;
+    }
+    if (target.kind === 'dialogue-line')
+      found = dialogue.blocks.some(
+        (block) =>
+          block.type === 'sequence' &&
+          block.segments.some((segment) => segment.type === 'line' && matches(segment)),
+      );
+    else found = dialogue.edges.some((edge) => edge.kind === 'choice' && matches(edge));
+  } else {
+    const scene = parseSceneData(project.scenes[target.recordId]?.data);
+    if (!scene) {
+      diagnostics.push(diagnostic(`${path}/recordId`, `Missing Scene '${target.recordId}'.`));
+      return;
+    }
+    if (target.kind === 'scene-text')
+      found = scene.events.some(
+        (event) => event.type === 'show-text' && event.enabled && matches(event),
+      );
+    else
+      found = scene.events.some(
+        (event) =>
+          event.type === 'choice' &&
+          event.enabled &&
+          ('seenKey' in target
+            ? event.options.some((option) => tracked(option) && option.seenKey === target.seenKey)
+            : event.id === target.stepId &&
+              event.options.some((option) => option.id === target.optionId && tracked(option))),
+      );
+  }
+  if (!found)
+    diagnostics.push(
+      diagnostic(path, 'Seen target is missing or is not tracked by its authored record.'),
+    );
+}
+
 function validateExpectation(
   project: AuthoringProject,
   expectation: TestExpectationData,
@@ -461,6 +650,58 @@ function validateExpectation(
   const numeric = new Set<TestExpectationOperator>(['gt', 'gte', 'lt', 'lte']);
   const presence = new Set<TestExpectationOperator>(['present', 'absent']);
   const equality = new Set<TestExpectationOperator>(['eq', 'ne']);
+  if (expectation.type === 'expect-rollback-available' && expectation.operator !== 'eq')
+    diagnostics.push(
+      diagnostic(`${path}/operator`, 'Rollback availability expectations require eq.'),
+    );
+  if (
+    ['expect-profile-unlocked', 'expect-profile-property', 'expect-seen'].includes(
+      expectation.type,
+    ) &&
+    expectation.operator !== 'eq'
+  )
+    diagnostics.push(diagnostic(`${path}/operator`, 'Profile expectations require eq.'));
+  if (
+    expectation.type === 'expect-profile-unlocked' &&
+    expectation.profileUnlocked &&
+    !project.unlocks?.[expectation.profileUnlocked.id]
+  )
+    diagnostics.push(diagnostic(`${path}/profileUnlocked/id`, 'Missing Profile Unlock.'));
+  if (
+    expectation.type === 'expect-profile-property' &&
+    expectation.profileProperty &&
+    !project.profileProperties?.[expectation.profileProperty.id]
+  )
+    diagnostics.push(diagnostic(`${path}/profileProperty/id`, 'Missing Profile Property.'));
+  if (expectation.type === 'expect-seen' && expectation.seenContent)
+    validateSeenTarget(
+      project,
+      expectation.seenContent.target,
+      `${path}/seenContent/target`,
+      diagnostics,
+    );
+  if (expectation.type === 'spatial-clickable') {
+    const { targetKind, targetId, roomId } = expectation.spatialClickable;
+    if (expectation.operator !== 'present')
+      diagnostics.push(diagnostic(`${path}/operator`, 'Spatial clickability requires present.'));
+    if (targetKind === 'interactable') {
+      if (!project.interactableInstances[targetId])
+        diagnostics.push(
+          diagnostic(`${path}/spatialClickable/targetId`, 'Missing Interactable Instance.'),
+        );
+    } else {
+      const room = parseRoomData(project.rooms[roomId]?.data);
+      if (!room) diagnostics.push(diagnostic(`${path}/spatialClickable/roomId`, 'Missing Room.'));
+      else if (
+        !(targetKind === 'room-feature' ? room.features : room.exits).some(
+          (item) => item.id === targetId,
+        )
+      )
+        diagnostics.push(
+          diagnostic(`${path}/spatialClickable/targetId`, 'Missing Room spatial target.'),
+        );
+    }
+  }
   if (
     expectation.type === 'quantity' &&
     !numeric.has(expectation.operator) &&
@@ -716,6 +957,31 @@ function validateStep(
     validateExpectation(project, expectation, `${path}/expectations/${index}`, diagnostics),
   );
   if (!step.enabled) return;
+  if (step.input === 'set-profile-state' && step.setProfileState) {
+    step.setProfileState.unlocks?.forEach((id, index) => {
+      if (!project.unlocks?.[id])
+        diagnostics.push(
+          diagnostic(`${path}/setProfileState/unlocks/${index}`, 'Missing Profile Unlock.'),
+        );
+    });
+    for (const id of Object.keys(step.setProfileState.properties ?? {}))
+      if (!project.profileProperties?.[id])
+        diagnostics.push(
+          diagnostic(`${path}/setProfileState/properties/${id}`, 'Missing Profile Property.'),
+        );
+    step.setProfileState.seen?.forEach((target, index) =>
+      validateSeenTarget(project, target, `${path}/setProfileState/seen/${index}`, diagnostics),
+    );
+  }
+  if (step.input === 'set-voice-locale' && !step.setVoiceLocale)
+    diagnostics.push(diagnostic(`${path}/setVoiceLocale`, 'Voice locale payload is required.'));
+  if (step.verifyClickable && step.input !== 'primary-activate' && step.input !== 'open-verb-menu')
+    diagnostics.push(
+      diagnostic(
+        `${path}/verifyClickable`,
+        'verifyClickable requires primary-activate or open-verb-menu.',
+      ),
+    );
   if (step.input === 'select-subjects')
     step.selectSubjects.subjects.forEach((subject, index) =>
       validateInteractionSubject(

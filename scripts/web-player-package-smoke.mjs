@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { certifyProfilePersistence } from './web-player-profile-witness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -27,6 +29,11 @@ function parseArgs(argv) {
       options.startViaTitle = true;
     } else if (argv[index] === '--imgui') {
       options.imgui = true;
+    } else if (argv[index] === '--profile-persistence') {
+      options.profilePersistence = true;
+    } else if (argv[index] === '--fixture-d-textures') {
+      if (index + 1 >= argv.length) throw new Error('--fixture-d-textures requires an output directory');
+      options.fixtureDTextures = path.resolve(argv[++index]);
     } else {
       throw new Error(`unknown argument: ${argv[index]}`);
     }
@@ -34,6 +41,11 @@ function parseArgs(argv) {
   if (options.startViaTitle && !options.video) throw new Error('--start-via-title requires --video');
   if (options.alpha && !options.video) throw new Error('--alpha requires --video');
   if (options.imgui && options.video) throw new Error('--imgui and --video are separate smoke modes');
+  if (options.profilePersistence && (!options.packagePath || options.video || options.imgui ||
+      options.startViaTitle || options.fixtureDTextures))
+    throw new Error('--profile-persistence requires its authored fixture package and is a separate smoke mode');
+  if (options.fixtureDTextures && (!options.packagePath || options.video || options.imgui || options.startViaTitle))
+    throw new Error('--fixture-d-textures requires an explicit package and is a separate Debug player mode');
   options.buildDir = path.resolve(root, options.buildDir);
   return options;
 }
@@ -63,6 +75,11 @@ const packageSource = options.packagePath || path.join(
 );
 const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'noveltea-web-player-smoke-'));
 const required = ['player.html', 'player.js', 'player.wasm', 'player.data'];
+const fileHash = async (file) => {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+};
 
 try {
   for (const file of required) {
@@ -131,17 +148,38 @@ try {
     headless: true,
     args: ['--autoplay-policy=no-user-gesture-required',
       ...(process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND
-        ? ['--use-gl=angle', `--use-angle=${process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND}`] : [])],
+        ? ['--use-gl=angle', `--use-angle=${process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND}`] : []),
+      ...(process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND === 'swiftshader'
+        ? ['--enable-unsafe-swiftshader'] : [])],
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+    const page = await browser.newPage({
+      viewport: options.fixtureDTextures ? { width: 1280, height: 720 } : { width: 960, height: 540 },
+      deviceScaleFactor: 1,
+    });
     const pageErrors = [];
     const consoleErrors = [];
+    const profileErrors = [];
     page.on('pageerror', (error) => pageErrors.push(String(error)));
+    page.on('crash', () => pageErrors.push('Browser page crashed'));
     page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(message.text());
+      const line = message.text();
+      const nativeFailure = /(?:^|\n)(?:ERROR|CRITICAL|FATAL):|player\.web_storage_sync_failed|Aborted\(|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed/i.test(line);
+      if (message.type() === 'error' || (options.profilePersistence && nativeFailure))
+        consoleErrors.push(line);
+      if (options.profilePersistence) {
+        // Emscripten routes ordinary native stderr logs through console.error.
+        // Judge those by native severity, but still reject actual JS errors.
+        // The unfinalized template deliberately has no target license index.
+        const optional404 = /404 \(Not Found\)/.test(line) &&
+          /\/(?:assets\/system\/licenses\/index\.json|favicon\.ico)(?:$|[?#])/.test(message.location().url);
+        const nativeLog = /^(?:\[[^\]\n]+\]|(?:DEBUG|INFO|WARNING):)/.test(line);
+        if (nativeFailure || (message.type() === 'error' && !optional404 && !nativeLog &&
+            !line.includes('AudioContext was not allowed')))
+          profileErrors.push(line);
+      }
     });
-    await page.addInitScript(({ videoSmoke, startViaTitle, alphaSmoke }) => {
+    await page.addInitScript(({ videoSmoke, startViaTitle, alphaSmoke, fixtureDTextures }) => {
       globalThis.__novelteaStartViaTitle = startViaTitle;
       globalThis.__novelteaAlphaMode = alphaSmoke;
       globalThis.__novelteaLoadingRecords = [];
@@ -189,7 +227,8 @@ try {
         get() { return moduleValue; },
         set(value) {
           if (value && !value.__novelteaProgressCaptureInstalled) {
-            if (videoSmoke && !globalThis.__novelteaStartViaTitle) value.arguments = ['--smoke-run-runtime'];
+            if ((videoSmoke && !globalThis.__novelteaStartViaTitle) || fixtureDTextures)
+              value.arguments = ['--smoke-run-runtime'];
             const original = value.onNovelTeaLoadingProgress;
             value.onNovelTeaLoadingProgress = (record) => {
               globalThis.__novelteaLoadingRecords.push({
@@ -208,27 +247,54 @@ try {
           moduleValue = value;
         },
       });
-    }, { videoSmoke: Boolean(options.video), startViaTitle: Boolean(options.startViaTitle), alphaSmoke: Boolean(options.alpha) });
+    }, { videoSmoke: Boolean(options.video), startViaTitle: Boolean(options.startViaTitle), alphaSmoke: Boolean(options.alpha),
+      fixtureDTextures: Boolean(options.fixtureDTextures) });
 
+    const waitForStartup = async () => {
+      try {
+        await page.waitForFunction(() =>
+          globalThis.__novelteaLoadingRecords.some((record) =>
+            record.phase === 'LoadingStartupContent' && record.state === 'Completed'),
+        undefined, { timeout: startupTimeoutMs });
+      } catch (error) {
+        const timeoutState = await page.evaluate(() => ({
+          records: globalThis.__novelteaLoadingRecords,
+          calledRun: Boolean(globalThis.Module && globalThis.Module.calledRun),
+          loadingTitle: document.getElementById('loading-title')?.textContent,
+          loadingPhase: document.getElementById('loading-phase')?.textContent,
+          loadingDetail: document.getElementById('loading-detail')?.textContent,
+        }));
+        throw new Error(
+          `startup timeout: ${JSON.stringify(timeoutState)}; page errors: ${pageErrors.join(' | ')}; ` +
+          `console errors: ${consoleErrors.join(' | ')}; requests: ${JSON.stringify([...requests])}`,
+          { cause: error },
+        );
+      }
+    };
     await page.goto(`http://127.0.0.1:${address.port}/player.html`, { waitUntil: 'load' });
-    try {
-      await page.waitForFunction(() =>
-        globalThis.__novelteaLoadingRecords.some((record) =>
-          record.phase === 'LoadingStartupContent' && record.state === 'Completed'),
-      undefined, { timeout: startupTimeoutMs });
-    } catch (error) {
-      const timeoutState = await page.evaluate(() => ({
-        records: globalThis.__novelteaLoadingRecords,
-        calledRun: Boolean(globalThis.Module && globalThis.Module.calledRun),
-        loadingTitle: document.getElementById('loading-title')?.textContent,
-        loadingPhase: document.getElementById('loading-phase')?.textContent,
-        loadingDetail: document.getElementById('loading-detail')?.textContent,
-      }));
-      throw new Error(
-        `startup timeout: ${JSON.stringify(timeoutState)}; page errors: ${pageErrors.join(' | ')}; ` +
-        `console errors: ${consoleErrors.join(' | ')}; requests: ${JSON.stringify([...requests])}`,
-        { cause: error },
-      );
+    await waitForStartup();
+
+    if (options.profilePersistence) {
+      try {
+        const evidence = await certifyProfilePersistence(page, {
+          waitForStartup, timeoutMs: startupTimeoutMs,
+        });
+        console.log('[web-player-profile-witness] ' + JSON.stringify(evidence));
+      } catch (error) {
+        const screenshot = process.env.NOVELTEA_WEB_PROFILE_FAILURE_SCREENSHOT;
+        if (screenshot) {
+          try {
+            await page.screenshot({ path: screenshot });
+          } catch (captureError) {
+            console.error('Could not capture profile witness failure: ' + String(captureError));
+          }
+        }
+        throw new Error(
+          `Profile persistence witness failed: ${String(error)}; page errors: ${pageErrors.join(' | ')}; ` +
+          `console errors: ${consoleErrors.join(' | ')}; requests: ${JSON.stringify([...requests])}`,
+          { cause: error },
+        );
+      }
     }
 
     if (options.imgui) {
@@ -351,6 +417,73 @@ try {
       }
     }
 
+    if (options.fixtureDTextures) {
+      // This authored Room has two static, differently textured glyph spans.
+      // Compare actual browser-composited pixels rather than a second focused
+      // preview or a WebGL readback after preserveDrawingBuffer has expired.
+      await fs.mkdir(options.fixtureDTextures, { recursive: false });
+      const deadline = Date.now() + startupTimeoutMs;
+      let previous = null;
+      let stable = 0;
+      let counts = null;
+      while (Date.now() < deadline) {
+        const screenshot = await page.screenshot({ type: 'png' });
+        const sample = await page.evaluate(async (encoded) => {
+          const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${encoded}`)).blob());
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          if (canvas.width !== 1280 || canvas.height !== 720)
+            throw new Error('Fixture D capture dimensions differ from native target');
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let red = 0;
+          let green = 0;
+          for (let y = 180; y < 360; ++y) {
+            for (let x = 150; x < 1100; ++x) {
+              const i = (y * canvas.width + x) * 4;
+              const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+              if (r > 120 && r > 1.5 * Math.max(g, b)) ++red;
+              if (g > 120 && g > 1.5 * Math.max(r, b)) ++green;
+            }
+          }
+          // Transfer raw RGBA, not a PNG whose browser encoder may choose RGB.
+          let bytes = '';
+          for (let i = 0; i < pixels.length; i += 16384)
+            bytes += String.fromCharCode(...pixels.subarray(i, i + 16384));
+          return { red, green, rgba: btoa(bytes) };
+        }, screenshot.toString('base64'));
+        const pixels = Buffer.from(sample.rgba, 'base64');
+        counts = { red: sample.red, green: sample.green };
+        stable = previous?.equals(pixels) ? stable + 1 : 0;
+        previous = pixels;
+        if (stable >= 3 && Math.min(sample.red, sample.green) > 100) {
+          await fs.writeFile(path.join(options.fixtureDTextures, 'player.rgba'), pixels);
+          await fs.writeFile(path.join(options.fixtureDTextures, 'player.png'), screenshot);
+          break;
+        }
+        await page.waitForTimeout(100);
+      }
+      if (stable < 3 || !counts || Math.min(counts.red, counts.green) <= 100)
+        throw new Error(`Fixture D Web player did not present both stable sampler spans: ${JSON.stringify(counts)}`);
+      const cdp = await browser.newBrowserCDPSession();
+      const gpu = await cdp.send('SystemInfo.getInfo');
+      await cdp.detach();
+      const files = {};
+      for (const name of required) files[name] = await fileHash(path.join(stage, name));
+      await fs.writeFile(path.join(options.fixtureDTextures, 'renderer.json'), JSON.stringify({
+        backend: 'WebGL2',
+        requestedAngleBackend: process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND ?? null,
+        browser: browser.version(),
+        gpu: gpu.gpu,
+        packageSha256: checksum,
+        files,
+        counts,
+      }, null, 2) + '\n');
+    }
+
     const result = await page.evaluate(() => ({
       records: globalThis.__novelteaLoadingRecords,
       calledRun: Boolean(globalThis.Module && globalThis.Module.calledRun),
@@ -385,11 +518,11 @@ try {
     if (result.packageInVfs) throw new Error('game.ntpkg was written into Emscripten VFS');
     if (!result.configInVfs) throw new Error('player.json bootstrap metadata is missing from VFS');
     if (!result.loadingHidden) throw new Error('loading shell did not dismiss after startup');
-    if (requests.get('/game.ntpkg') !== 1) {
+    if (requests.get('/game.ntpkg') !== (options.profilePersistence ? 2 : 1)) {
       throw new Error(`game.ntpkg request count was ${requests.get('/game.ntpkg') || 0}`);
     }
     if (pageErrors.length > 0) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
-    const relevantConsoleErrors = consoleErrors.filter((line) =>
+    const relevantConsoleErrors = options.profilePersistence ? profileErrors : consoleErrors.filter((line) =>
       !line.includes('favicon.ico') &&
       !line.includes('AudioContext was not allowed') &&
       /(?:Aborted|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed)/i.test(line));

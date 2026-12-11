@@ -37,6 +37,8 @@ are:
 | ComfyUI Workflow Manifest | 1 | Importable/shareable ComfyUI workflow package manifest. |
 | Editor Runtime Protocol | 1 | Editor/runtime preview, playback, profiling, and related IPC. |
 | Runtime User Settings Format | 1 | Player-side user settings that survive game/runtime updates. |
+| Player Profile Registry Format | 1 | Per-Project profile IDs, display labels and active profile. |
+| Player Profile State Format | 1 | Cross-playthrough seen identities, Unlocks and Profile Properties. |
 | CLI JSON Protocol | 1 | Machine-readable `noveltea --json` interface. |
 | Daemon Protocol | 1 | Private standalone CLI client/broker/worker framing and compatibility identity. |
 | Benchmark Run Configuration | 1 | Portable standalone benchmark run/preset configuration consumed by the benchmark runner. |
@@ -130,7 +132,10 @@ in-memory validated aggregate and has no independent version.
 Save File Format owns the physical `.ntsav` envelope. The inner runtime save-state document is not
 independently versioned. `saveContract` is deliberately separate: the file-format version answers
 whether the runtime can decode the save file, while `saveContract` answers whether a particular
-compiled game can safely consume its contents.
+compiled game can safely consume its contents. The current development payload requires
+`revealPage` in every Dialogue position to distinguish the two sides of a page boundary.
+Older development payloads without that field are rejected, not migrated; the V1 envelope
+remains at the development version required by this policy.
 
 ### Player templates
 

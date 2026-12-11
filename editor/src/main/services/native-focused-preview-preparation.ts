@@ -1,0 +1,189 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+import {
+  focusedEditorDocumentRequestEnvelopeSchema,
+  type FocusedEditorDocumentRequestEnvelope,
+} from '../../shared/focused-preview-contracts';
+import type { ShaderVariant } from '../../shared/shader-variants';
+import type { EnginePreviewServer, FocusedAssetRegistration } from '../engine-preview-server';
+import {
+  nativeAuthoringDiagnosticSchema,
+  nativeFocusedWorkingPreparationSchema,
+  nativeFocusedWorkingRequestSchema,
+  type NativeFocusedWorkingPreparation,
+  type NativeFocusedWorkingRequest,
+} from './native-authoring-worker-contract';
+import { prepareFocusedWorkingArtifact } from './native-runtime-tool-service';
+
+export interface FocusedHostPreparationRequest {
+  expectedWorkingRevision: number;
+  snapshot: NativeFocusedWorkingPreparation;
+  request: NativeFocusedWorkingRequest;
+  projectRoot: string;
+  privateRoot: string;
+  requestId: string;
+  shaderVariant: ShaderVariant;
+}
+
+const hostResultSchema = z.discriminatedUnion('ok', [
+  z
+    .object({
+      ok: z.literal(false),
+      diagnostics: z.array(nativeAuthoringDiagnosticSchema).min(1),
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(true),
+      workingRevision: z.number().int().nonnegative().safe(),
+      admissionSourceRevision: z.string().regex(/^xxh3-128:[0-9a-f]{32}$/),
+      sourceRevision: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+      document: focusedEditorDocumentRequestEnvelopeSchema,
+      diagnostics: z.array(nativeAuthoringDiagnosticSchema),
+    })
+    .strict(),
+]);
+
+type Diagnostics = z.infer<typeof nativeAuthoringDiagnosticSchema>[];
+
+export type PreparedFocusedWorking =
+  | { status: 'blocked'; workingRevision: number; diagnostics: Diagnostics }
+  | {
+      status: 'prepared';
+      workingRevision: number;
+      document: FocusedEditorDocumentRequestEnvelope;
+      resourceRevision: string;
+      fetchPaths: Readonly<Record<string, string>>;
+      diagnostics: Diagnostics;
+    };
+
+interface Options {
+  projectSessionId: string;
+  projectRoot: string;
+  expectedWorkingRevision: number;
+  request: NativeFocusedWorkingRequest;
+  shaderVariant: ShaderVariant;
+  previewServer: Pick<EnginePreviewServer, 'captureFocusedGeneration' | 'registerFocusedAssets'>;
+  captureSnapshot(): Promise<NativeFocusedWorkingPreparation>;
+  isCurrent(): boolean;
+  invoke?: (payload: FocusedHostPreparationRequest) => Promise<unknown>;
+}
+
+/** Main-owned admission, not an editor renderer or CLI image render. The
+ * native worker owns the snapshot; the host owns lowering and staging; the
+ * existing loopback server owns the lifetime of registered bytes. */
+export async function prepareNativeFocusedWorking(
+  options: Options,
+): Promise<PreparedFocusedWorking> {
+  const request = nativeFocusedWorkingRequestSchema.parse(options.request);
+  const { projectSessionId, expectedWorkingRevision, previewServer } = options;
+  const generation = previewServer.captureFocusedGeneration(projectSessionId);
+  const assertCurrent = () => {
+    if (
+      !options.isCurrent() ||
+      previewServer.captureFocusedGeneration(projectSessionId) !== generation
+    )
+      throw new Error('Focused preparation was superseded by another edit or Project.');
+  };
+  const capture = async () => {
+    assertCurrent();
+    const snapshot = nativeFocusedWorkingPreparationSchema.parse(await options.captureSnapshot());
+    assertCurrent();
+    if (snapshot.workingRevision !== expectedWorkingRevision)
+      throw new Error('Focused preparation returned a stale working revision.');
+    return snapshot;
+  };
+  const snapshot = await capture();
+  if (!snapshot.accepted) {
+    return {
+      status: 'blocked',
+      workingRevision: expectedWorkingRevision,
+      diagnostics: snapshot.diagnostics.length
+        ? snapshot.diagnostics
+        : [
+            {
+              code: 'focused.preparation.rejected',
+              path: '/',
+              severity: 'error',
+              message: snapshot.error,
+            },
+          ],
+    };
+  }
+  const privateRoot = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-working-'));
+  let registration: FocusedAssetRegistration | undefined;
+  let published = false;
+  try {
+    assertCurrent();
+    const requestId = randomUUID();
+    const reply = hostResultSchema.parse(
+      await (options.invoke ?? prepareFocusedWorkingArtifact)({
+        expectedWorkingRevision,
+        snapshot,
+        request,
+        projectRoot: options.projectRoot,
+        privateRoot,
+        requestId,
+        shaderVariant: options.shaderVariant,
+      }),
+    );
+    assertCurrent();
+    if (!reply.ok)
+      return {
+        status: 'blocked',
+        workingRevision: expectedWorkingRevision,
+        diagnostics: reply.diagnostics,
+      };
+    const document = reply.document;
+    if (
+      reply.workingRevision !== expectedWorkingRevision ||
+      reply.admissionSourceRevision !== snapshot.sourceRevision ||
+      document.projectInstanceId !== reply.sourceRevision ||
+      document.requestId !== requestId ||
+      document.recordId !== request.recordId ||
+      document.kind !== `${request.subject}-preview` ||
+      document.applySequence !== 1 ||
+      document.resourceStageGeneration !== 1 ||
+      document.resources.some(
+        (entry) =>
+          entry.sourceKind === 'shader-compiled-output' &&
+          entry.shaderVariant !== options.shaderVariant,
+      )
+    )
+      throw new Error('Focused host preparation identity mismatch.');
+    // Both physical sources and dirty overlays can change while the host is
+    // preparing. Re-admit the same exact source evidence after registration.
+    registration = await previewServer.registerFocusedAssets({
+      projectSessionId,
+      expectedGeneration: generation,
+      privateRoot,
+      resources: document.resources,
+    });
+    assertCurrent();
+    const latest = await capture();
+    if (
+      !latest.accepted ||
+      latest.sourceRevision !== snapshot.sourceRevision ||
+      latest.graphGeneration !== snapshot.graphGeneration
+    )
+      throw new Error('Focused working source evidence changed during preparation.');
+    assertCurrent();
+    published = true;
+    return {
+      status: 'prepared',
+      workingRevision: expectedWorkingRevision,
+      document,
+      resourceRevision: document.resourceRevision,
+      fetchPaths: registration.fetchPaths,
+      diagnostics: reply.diagnostics,
+    };
+  } finally {
+    if (!published) {
+      if (registration) await registration.release();
+      else await rm(privateRoot, { recursive: true, force: true });
+    }
+  }
+}

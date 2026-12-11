@@ -5,6 +5,11 @@ import {
 } from '@/project/authoring-dependency-graph-runtime';
 import { applyJsonPatch, type JsonPatchOperation } from '@/project/json-patch';
 import { flushNativeFields } from './native-field-drafts';
+import {
+  cancelSpeculativeGesture,
+  clearSpeculativeGestures,
+  flushSpeculativeGestures,
+} from './speculative-gesture';
 import { measureProjectEdit } from './project-edit-timings';
 import { capturePendingInputCommit, usePendingInputStore } from '@/workbench/pending-input-store';
 import {
@@ -17,6 +22,14 @@ import type { JsonValue } from '@/project/json-value';
 import { cloneJsonValue, jsonValuesEqual } from '@/project/json-value';
 import { confirmProjectComments } from '@/project/project-comment-confirmation';
 import { useProjectStore } from '@/project/project-store';
+import {
+  createNativeDirtyIndex,
+  updateNativeDirtyIndex,
+  type NativeDirtyIndex,
+} from '@/project/native-dirty-index';
+import { isAuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
+import type { NativeDirtyOwnerPaths } from '../../shared/native-dirty-owner-paths';
+import type { PatchAck } from '../../main/services/native-authoring-worker-contract';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { nativeSaveUnitForPath } from '@/project/native-external-projection';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
@@ -58,7 +71,20 @@ interface CommandStoreState {
   nativeWorkingRevision: number | null;
   nativeProjectSessionId: string | null;
   nativeProjectionRevision: number | null;
+  nativeGraphPatchProof: {
+    sessionId: string;
+    instanceId: string;
+    projectRevision: number;
+    baseWorkingRevision: number;
+    workingRevision: number;
+    proof: PatchAck['graphProof'];
+  } | null;
   nativeMutationPending: boolean;
+  // The working-file watcher also observes the editor's own published mirror.
+  // An exact import probe is serialized with commands but is not yet proof of
+  // an external mutation. Do not invalidate released viewport intents until
+  // the native result establishes an actual change or uncertainty.
+  nativeWorkingSourceProbePending: boolean;
   nativeMutationFailure: string | null;
   reconcileNativeExternalAsync: (
     owners: readonly string[],
@@ -85,7 +111,10 @@ interface CommandStoreState {
   enableNativeCommandMode: (workingRevision: number) => void;
   executeCommandAsync: (
     request: CommandRequest | (() => CommandRequest),
-    options?: { bufferedField?: boolean },
+    options?: {
+      bufferedField?: boolean;
+      onPublishing?: (workingRevision: number, projectRevision: number) => void;
+    },
   ) => Promise<CommandExecutionResult>;
   saveNativeUnitAsync: (
     saveUnitIds: string | string[],
@@ -161,24 +190,13 @@ function hasUnresolvedRawInput(
   );
 }
 
-const nativeRecordFamilies = new Set([
-  'animations',
-  'archetypes',
-  'assets',
-  'characters',
-  'dialogues',
-  'interactables',
-  'interactions',
-  'layouts',
-  'maps',
-  'materials',
-  'rooms',
-  'scenes',
-  'scripts',
-  'tests',
-  'variables',
-  'verbs',
-]);
+function syncNativeDirtyOwners(result: {
+  accepted: boolean;
+  dirtyOwnerPaths?: NativeDirtyOwnerPaths;
+}) {
+  if (result.accepted && result.dirtyOwnerPaths !== undefined)
+    useProjectStore.getState().syncNativeDirtyOwners(result.dirtyOwnerPaths);
+}
 
 /** Physical trash identity is returned by the committed native journal.
  * Never synthesize a restore destination from a record ID or disk state. */
@@ -243,10 +261,10 @@ function nativeStructuralOwners(patches: readonly JsonPatchOperation[]): Record<
       if (!target) throw new Error(`Unsupported native localization owner: ${patch.path}`);
       owner = target.owner;
       relative = target.relative;
-    } else if (family && nativeRecordFamilies.has(family) && segments.length >= 2) {
+    } else if (isAuthoringCollectionKey(family) && segments.length >= 2) {
       owner = `${family}/${segments[1]}`;
       relative = segments.length === 2 ? '/' : buildJsonPointer(segments.slice(2));
-    } else if (family === 'editor' || family === 'traits') {
+    } else if (family === 'editor' || family === 'traits' || family === 'typography') {
       owner = family;
       relative = segments.length === 1 ? '/' : buildJsonPointer(segments.slice(1));
     }
@@ -363,7 +381,10 @@ async function submitNativeCommand(
   patches: readonly import('@/project/json-patch').JsonPatchOperation[],
   kind: 'command' | 'undo' | 'redo',
   layoutCopySources?: Record<string, string>,
+  onPublishing?: (workingRevision: number, projectRevision: number) => void,
+  proposalStartedAt?: number,
 ): Promise<CommandExecutionResult> {
+  const preflightStarted = performance.now();
   const state = useCommandStore.getState();
   const revision = state.nativeWorkingRevision;
   const project = useProjectStore.getState();
@@ -456,7 +477,13 @@ async function submitNativeCommand(
           discardedRecordValues.set(patch.path, cloneJsonValue(savedValue));
         continue;
       }
-      const full = patch.path.endsWith('/-') ? patch.path.slice(0, -2) : patch.path;
+      const full =
+        plan.commandType === 'room.extractInlineStage' &&
+        /^\/rooms\/[^/]+\/data\/stages$/.test(patch.path)
+          ? patch.path.slice(0, -'/data/stages'.length)
+          : patch.path.endsWith('/-')
+            ? patch.path.slice(0, -2)
+            : patch.path;
       const workingHas = hasJsonAtPointer(project.document!, full);
       const savedHas = hasJsonAtPointer(project.savedDocument, full);
       if (
@@ -581,8 +608,13 @@ async function submitNativeCommand(
   const generation = project.projectRevision;
   const instanceId = project.projectInstanceId;
   const historyAtSubmission = state.history;
-  useCommandStore.setState({ nativeMutationPending: true });
+  const pendingStarted = performance.now();
+  const preflightDetail = { path: patches[0]?.path ?? '', sequence: revision };
+  measureProjectEdit('native-command-preflight', preflightStarted, preflightDetail);
+  useCommandStore.setState({ nativeMutationPending: true, nativeGraphPatchProof: null });
+  measureProjectEdit('native-command-pending-publication', pendingStarted, preflightDetail);
   try {
+    const ipcStarted = performance.now();
     const confirmed = await confirmNativeCommand(
       busStateFromStores(state.history),
       effectiveProposal,
@@ -599,6 +631,13 @@ async function submitNativeCommand(
             : undefined,
         ),
     );
+    const timingDetail = {
+      path: patches[0]?.path ?? '',
+      sequence: revision,
+      ok: confirmed.result.ok,
+    };
+    measureProjectEdit('native-command-ipc', ipcStarted, timingDetail);
+    const publicationStarted = performance.now();
     // A rejected generic patch did not stage a structural change. In
     // particular, it must never fall through to the physical Save attempt.
     if (!confirmed.result.ok || !confirmed.result.projectChanged) {
@@ -616,6 +655,9 @@ async function submitNativeCommand(
     )
       nativeLayoutCopyByCommandId.set(effectiveProposal.historyEntry.id, layoutCopySources);
     let workingRevision = confirmed.workingRevision;
+    let dirtyIndex = confirmed.acknowledgment
+      ? updateNativeDirtyIndex(project.nativeDirtyIndex, confirmed.acknowledgment)
+      : project.nativeDirtyIndex;
     if (plan && structuralPathsByOwner) {
       let saved = await window.noveltea.nativeProjectSaveUnit(
         projectSessionId,
@@ -653,7 +695,7 @@ async function submitNativeCommand(
             `Native structural Save and rollback failed: ${saved.error}; ${restored.error}`,
           );
         assertNativeProjection(project.document!, inverse, restored);
-        let restoredRevision = restored.snapshot.workingRevision;
+        let restoredRevision = restored.workingRevision;
         const stagedImport =
           kind === 'command'
             ? plan.filesystemOperations.find(
@@ -704,6 +746,8 @@ async function submitNativeCommand(
       if (saved.assetTrashMoves?.length && effectiveProposal.historyEntry)
         nativeAssetTrashByCommandId.set(effectiveProposal.historyEntry.id, saved.assetTrashMoves);
       workingRevision = saved.snapshot.workingRevision;
+      if (saved.dirtyOwnerPaths !== undefined)
+        dirtyIndex = createNativeDirtyIndex(saved.dirtyOwnerPaths);
     }
     const current = useProjectStore.getState();
     if (
@@ -718,7 +762,8 @@ async function submitNativeCommand(
       );
     const accepted =
       kind === 'command' ? groupAcknowledgedEditSession(confirmed.result) : confirmed.result;
-    if (accepted.projectChanged && !applyBusResult(accepted, kind))
+    if (accepted.projectChanged) onPublishing?.(workingRevision, generation + 1);
+    if (accepted.projectChanged && !applyBusResult(accepted, kind, dirtyIndex))
       throw new Error('Native Project accepted a change that the editor cannot publish.');
     if (savedBaseline) {
       const remaps =
@@ -751,9 +796,23 @@ async function submitNativeCommand(
       history: accepted.state.history,
       nativeWorkingRevision: workingRevision,
       nativeProjectionRevision: useProjectStore.getState().projectRevision,
+      nativeGraphPatchProof:
+        !plan && confirmed.acknowledgment
+          ? {
+              sessionId: projectSessionId,
+              instanceId,
+              projectRevision: useProjectStore.getState().projectRevision,
+              baseWorkingRevision: confirmed.acknowledgment.baseWorkingRevision,
+              workingRevision,
+              proof: confirmed.acknowledgment.graphProof,
+            }
+          : null,
       nativeMutationPending: false,
       lastDiagnostics: confirmed.result.diagnostics,
     });
+    measureProjectEdit('native-command-publication', publicationStarted, timingDetail);
+    if (proposalStartedAt !== undefined)
+      measureProjectEdit('native-command-end-to-end', proposalStartedAt, timingDetail);
     return accepted;
   } catch (error) {
     // A lost/invalid acknowledgment may follow an accepted native mutation.
@@ -810,6 +869,7 @@ function busStateFromStores(
 function applyBusResult(
   result: ReturnType<typeof executeCommandCore>,
   kind: 'command' | 'transaction-step' | 'persistence-rollback' | 'undo' | 'redo' | 'replace',
+  dirtyIndex?: NativeDirtyIndex | null,
 ) {
   if (result.document !== undefined) {
     return useProjectStore
@@ -819,6 +879,8 @@ function applyBusResult(
         result.cursor ?? result.state.history.cursor,
         {
           kind,
+          dirtyIndex,
+          comparisonPaths: result.comparisonPaths,
           affectedPaths: result.affectedPaths ?? result.historyEntry?.affectedPaths ?? ['/'],
         },
       );
@@ -881,7 +943,9 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
   nativeWorkingRevision: null,
   nativeProjectSessionId: null,
   nativeProjectionRevision: null,
+  nativeGraphPatchProof: null,
   nativeMutationPending: false,
+  nativeWorkingSourceProbePending: false,
   nativeMutationFailure: null,
   enableNativeCommandMode: (workingRevision) => {
     if (!Number.isSafeInteger(workingRevision) || workingRevision < 0)
@@ -894,7 +958,9 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
       nativeProjectSessionId: projectSessionId,
       nativeWorkingRevision: workingRevision,
       nativeProjectionRevision: useProjectStore.getState().projectRevision,
+      nativeGraphPatchProof: null,
       nativeMutationPending: false,
+      nativeWorkingSourceProbePending: false,
       nativeMutationFailure: null,
     });
   },
@@ -914,7 +980,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeMutationFailure
       )
         return nativeOnlyResult('Native reconciliation has a stale editor projection.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       let final:
         | import('../../main/services/native-authoring-worker-contract').NativeAuthoringPatchResult
         | null = null;
@@ -945,6 +1011,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         if (final && changed.size) {
           publicationAttempted = true;
           onAcknowledged({ ...final, affectedRecords: [...changed].sort() });
+          syncNativeDirtyOwners(final);
           set({ nativeProjectionRevision: useProjectStore.getState().projectRevision });
         }
         set({ nativeMutationPending: false, lastDiagnostics: [] });
@@ -961,6 +1028,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
           try {
             publicationAttempted = true;
             onAcknowledged({ ...final, affectedRecords: [...changed].sort() });
+            syncNativeDirtyOwners(final);
             set({ nativeProjectionRevision: useProjectStore.getState().projectRevision });
           } catch {
             set({ nativeMutationFailure: 'Native reconciliation lost editor projection parity.' });
@@ -997,7 +1065,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeMutationFailure
       )
         return nativeOnlyResult('Native working-source import has a stale editor projection.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeWorkingSourceProbePending: true });
       try {
         const textBuffersBeforeImport = useProjectSourceStore.getState().buffersById;
         const { result, warnings, textSources, pendingFields } =
@@ -1010,6 +1078,16 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
           throw new Error('Working-source import was superseded by an editor command or Project.');
         if (!result.accepted || result.snapshot.workingRevision < revision)
           throw new Error(result.error || 'Native working-source import rejected.');
+        const changed =
+          result.snapshot.workingRevision !== revision ||
+          result.affectedRecords.length > 0 ||
+          Object.keys(textSources).length > 0 ||
+          Object.keys(pendingFields ?? {}).length > 0 ||
+          warnings.length > 0;
+        if (changed) {
+          clearSpeculativeGestures('Stage viewport edits invalidated by working-source changes.');
+          set({ nativeWorkingSourceProbePending: false, nativeGraphPatchProof: null });
+        }
         set({ nativeWorkingRevision: result.snapshot.workingRevision });
         if (result.affectedRecords.length) {
           try {
@@ -1023,6 +1101,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
           useProjectSourceStore
             .getState()
             .adoptNativeWorkingText(textSources, textBuffersBeforeImport);
+        syncNativeDirtyOwners(result);
         for (const [path, value] of Object.entries(pendingFields ?? {})) {
           const saveUnit = nativeSaveUnitForPath(path);
           if (value === null) usePendingInputStore.getState().clearPendingInput(saveUnit, path);
@@ -1030,6 +1109,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         }
         set({
           nativeMutationPending: false,
+          nativeWorkingSourceProbePending: false,
           nativeProjectionRevision: useProjectStore.getState().projectRevision,
           lastDiagnostics: [],
         });
@@ -1044,12 +1124,26 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Working-source import failed.';
-        set({ nativeMutationPending: false, lastDiagnostics: [{ severity: 'error', message }] });
+        if (useProjectStore.getState().projectInstanceId === instance) {
+          clearSpeculativeGestures(
+            'Stage viewport edits invalidated by failed working-source import.',
+          );
+          set({
+            nativeMutationPending: false,
+            nativeWorkingSourceProbePending: false,
+            nativeGraphPatchProof: null,
+            lastDiagnostics: [{ severity: 'error', message }],
+          });
+        }
         return nativeOnlyResult(message);
       }
     });
   },
   useNativeDiskUnitAsync: async (saveUnitId, onAcknowledged, mode = 'conflicts') => {
+    clearSpeculativeGestures(
+      'Stage viewport edits invalidated by disk reconciliation.',
+      saveUnitId,
+    );
     if (get().nativeWorkingRevision === null) return nativeOnlyResult('Not a native Project.');
     return queueNativeCommand(async () => {
       const project = useProjectStore.getState();
@@ -1068,7 +1162,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         get().nativeProjectionRevision !== project.projectRevision
       )
         return nativeOnlyResult('Native Use Disk has a stale editor projection.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const result = await window.noveltea.nativeProjectUseDiskUnit(
           session,
@@ -1092,6 +1186,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
             : [];
         try {
           onAcknowledged(result);
+          syncNativeDirtyOwners(result);
         } catch (error) {
           set({ nativeMutationFailure: 'Native Use Disk lost editor projection parity.' });
           throw error;
@@ -1148,7 +1243,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
       useProjectStore.getState().projectInstanceId !== projectInstanceId
     )
       return nativeOnlyResult('Queued native command belongs to a superseded Project session.');
-    return queueNativeCommand(() => {
+    return queueNativeCommand(async () => {
       if (get().nativeMutationFailure)
         return Promise.resolve(nativeOnlyResult(get().nativeMutationFailure!));
       if (get().history.activeTransaction)
@@ -1171,16 +1266,30 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         return Promise.resolve(
           nativeOnlyResult('Resolve incomplete field input before changing its Save unit.'),
         );
+      const proposalStarted = performance.now();
       const proposal = executeCommandCore(
         busStateFromStores(get().history, resolvedRequest),
         resolvedRequest,
       );
-      return submitNativeCommand(
+      const timingDetail = {
+        path: proposal.historyEntry?.patches[0]?.path ?? '',
+        sequence: get().nativeWorkingRevision ?? -1,
+        ok: proposal.ok,
+      };
+      measureProjectEdit('native-command-proposal', proposalStarted, timingDetail);
+      const result = await submitNativeCommand(
         proposal,
         proposal.historyEntry?.patches ?? [],
         'command',
         layoutSourceFromRequest(resolvedRequest),
+        options?.onPublishing,
+        proposalStarted,
       );
+      measureProjectEdit('native-command-completion', proposalStarted, {
+        ...timingDetail,
+        ok: result.ok,
+      });
+      return result;
     });
   },
   saveNativeUnitAsync: async (saveUnitIds, expectedProjectRevision, options, onAcknowledged) => {
@@ -1202,7 +1311,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         state.nativeProjectionRevision !== project.projectRevision
       )
         return nativeOnlyResult('Project changed before its native Save could begin.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const saved = await window.noveltea.nativeProjectSaveUnit(
           session,
@@ -1267,6 +1376,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         // still held*. Otherwise a queued native editor command could publish
         // between the physical Save acknowledgment and the recovery rebase.
         onAcknowledged?.(saved);
+        syncNativeDirtyOwners(saved);
         set({
           nativeMutationPending: false,
           nativeWorkingRevision: saved.snapshot.workingRevision,
@@ -1313,7 +1423,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         project.projectRevision !== expectedProjectRevision
       )
         return nativeOnlyResult('Project changed before its native source Save could begin.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const saved = await window.noveltea.nativeProjectSaveText(
           session,
@@ -1343,6 +1453,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
             : [{ severity: 'error', message: saved.error || 'Native source Save refused.' }],
         });
         if (!saved.accepted) return nativeOnlyResult(saved.error || 'Native source Save refused.');
+        syncNativeDirtyOwners(saved);
         return {
           ok: true,
           projectChanged: false,
@@ -1388,7 +1499,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         expectedProjectRevision !== project.projectRevision
       )
         return nativeOnlyResult('Native Project changed before source staging began.');
-      set({ nativeMutationPending: true });
+      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
       try {
         const staged = await window.noveltea.nativeProjectStageText(
           session,
@@ -1409,6 +1520,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
           throw new Error('Native source stage acknowledged an old working revision.');
         if (staged.accepted && staged.textSourceStaged === undefined)
           throw new Error('Native source stage acknowledgment lacked staging evidence.');
+        syncNativeDirtyOwners(staged);
         set({
           nativeMutationPending: false,
           nativeWorkingRevision: staged.snapshot.workingRevision,
@@ -1483,12 +1595,15 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     });
   },
   undoAsync: async () => {
+    cancelSpeculativeGesture();
     if (get().nativeWorkingRevision === null)
       return nativeOnlyResult('Native Project session is required.');
     // This starts at the renderer Undo command, *before* pending text drafts
     // are flushed. A native inverse-Patch benchmark alone cannot measure it.
     const undoStartedAt = performance.now();
     const { projectSessionId, projectInstanceId } = useProjectStore.getState();
+    await flushSpeculativeGestures();
+    clearSpeculativeGestures();
     const fieldsFlushed = await flushNativeFields();
     measureProjectEdit('undo-field-flush', undoStartedAt, {
       path: '/',
@@ -1518,9 +1633,12 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
     return result;
   },
   redoAsync: async () => {
+    cancelSpeculativeGesture();
     if (get().nativeWorkingRevision === null)
       return nativeOnlyResult('Native Project session is required.');
     const { projectSessionId, projectInstanceId } = useProjectStore.getState();
+    await flushSpeculativeGestures();
+    clearSpeculativeGestures();
     if (!(await flushNativeFields()))
       return nativeOnlyResult('A pending field edit must be resolved before Redo.');
     if (hasUnresolvedRawInput())
@@ -1572,7 +1690,11 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         nativeProjectSessionId: sameSession ? current.nativeProjectSessionId : null,
         nativeWorkingRevision: sameSession ? current.nativeWorkingRevision : null,
         nativeProjectionRevision: sameSession ? current.nativeProjectionRevision : null,
+        nativeGraphPatchProof: null,
         nativeMutationPending: sameSession ? current.nativeMutationPending : false,
+        nativeWorkingSourceProbePending: sameSession
+          ? current.nativeWorkingSourceProbePending
+          : false,
         nativeMutationFailure: sameSession ? current.nativeMutationFailure : null,
       };
     }),

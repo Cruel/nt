@@ -8,6 +8,7 @@ import {
   flowTargetSchema,
   gameplayCommandSchema,
   inlineTextContent,
+  layoutRefSchema,
   runtimeScalarSchema,
   sceneRefSchema,
   textContentSchema,
@@ -21,6 +22,8 @@ import { parseCharacterData } from './authoring-characters';
 import { parseSceneData } from './authoring-scenes';
 import {
   audioCausalityValues,
+  audioFilterMutationSchemaFor,
+  audioFilterTargetSchema,
   audioPausePolicyValues,
   audioSkipBehaviorValues,
 } from './authoring-audio';
@@ -28,6 +31,13 @@ import type { AuthoringProject, AuthoringRecordBase } from './authoring-project'
 import { validateVariableRuntimeValue } from './authoring-variable-usage';
 import { validateCondition as validateSharedCondition } from './authoring-condition-validation';
 import { withSchemaDocumentation } from './schema-documentation';
+import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
+import {
+  layoutPersistableValueSchema,
+  layoutStateShapeSchema,
+  parseLayoutData,
+  stateValueMatchesShape,
+} from './authoring-layouts';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -39,6 +49,7 @@ export const dialogueSegmentTypeValues = [
   'run-lua',
   'call-scene',
   'handoff',
+  'clear-window',
   'comment',
 ] as const;
 export type DialogueSegmentType = (typeof dialogueSegmentTypeValues)[number];
@@ -197,6 +208,14 @@ const dialogueSoundEffectCueSchema = strict({
   synchronized: z.boolean(),
   skipBehavior: z.enum(audioSkipBehaviorValues),
 });
+const dialogueAudioFilterCueSchema = audioFilterMutationSchemaFor(
+  {
+    id: entityIdSchema,
+    kind: z.literal('audio-filter'),
+    position: dialogueCuePositionSchema,
+  },
+  audioFilterTargetSchema,
+);
 const dialogueCameraEmphasisSchema = z.discriminatedUnion('kind', [
   strict({
     kind: z.literal('shake'),
@@ -240,10 +259,25 @@ export const dialogueLineCueSchema = z.discriminatedUnion('kind', [
   dialogueGestureCueSchema,
   dialogueVoiceCueSchema,
   dialogueSoundEffectCueSchema,
+  dialogueAudioFilterCueSchema,
   dialogueCameraCueSchema,
 ]);
 
+const dialogueWindowFields = {
+  presentationMode: z.string().min(1).optional(),
+  windowPolicy: z.enum(['replace', 'append']).optional(),
+  meta: z.record(z.string().min(1), layoutPersistableValueSchema).optional(),
+};
+const dialogueSeenFields = {
+  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenKey: z.string().min(1).optional(),
+};
+
 const lineSegmentSchema = strict({
+  blockRollback: z.boolean().optional(),
+  ...dialogueWindowFields,
+  ...dialogueSeenFields,
+  clearWindow: z.boolean().optional(),
   ...narrativeRefsField,
   id: entityIdSchema,
   type: z.literal('line'),
@@ -263,6 +297,7 @@ const runLuaSegmentSchema = strict({
   type: z.literal('run-lua'),
   condition: dialogueConditionDataSchema.optional(),
   source: z.string().min(1),
+  additionalDependencies: luaExplicitDependenciesSchema.optional(),
   mayYield: z.boolean(),
 });
 
@@ -295,16 +330,24 @@ const commentSegmentSchema = strict({
   type: z.literal('comment'),
   text: z.string(),
 });
+const clearWindowSegmentSchema = strict({
+  ...narrativeRefsField,
+  id: entityIdSchema,
+  type: z.literal('clear-window'),
+  condition: dialogueConditionDataSchema.optional(),
+});
 
 export const dialogueSegmentDataSchema = z.discriminatedUnion('type', [
   lineSegmentSchema,
   runLuaSegmentSchema,
   callSceneSegmentSchema,
   handoffSegmentSchema,
+  clearWindowSegmentSchema,
   commentSegmentSchema,
 ]);
 
 const sequenceBlockSchema = strict({
+  ...dialogueWindowFields,
   ...narrativeRefsField,
   id: entityIdSchema,
   type: z.literal('sequence'),
@@ -314,6 +357,7 @@ const sequenceBlockSchema = strict({
 });
 
 const choiceBlockSchema = strict({
+  ...dialogueWindowFields,
   ...narrativeRefsField,
   id: entityIdSchema,
   type: z.literal('choice'),
@@ -352,6 +396,7 @@ const nextEdgeSchema = strict({
 });
 
 const choiceEdgeSchema = strict({
+  ...dialogueSeenFields,
   ...narrativeRefsField,
   id: entityIdSchema,
   kind: z.literal('choice'),
@@ -376,6 +421,10 @@ export const dialogueSettingsDataSchema = strict({
 
 export const dialogueDataSchema = withSchemaDocumentation(
   strict({
+    ...dialogueWindowFields,
+    layout: layoutRefSchema.nullable().optional(),
+    includeChoicesInWindow: z.boolean().optional(),
+    maxWindowEntries: z.number().int().min(1).max(100000).optional(),
     kind: z.literal('dialogue'),
     displayName: z.string(),
     defaultSpeaker: dialogueCharacterRefSchema.nullable(),
@@ -464,7 +513,7 @@ export function defaultDialogueSegment<T extends DialogueSegmentType = 'line'>(
               inputs: [],
               uiPolicy: 'conceal',
             }
-          : type === 'handoff'
+          : type === 'handoff' || type === 'clear-window'
             ? { id, type }
             : { id, type, text: '' };
   return segment as Extract<DialogueSegmentData, { type: T }>;
@@ -597,6 +646,52 @@ export function validateDialogueData(
       diagnostics.push(diagnostic(path, `Missing ${String(collection)} record '${id}'.`));
     }
   };
+  if (data.layout) {
+    requireRecord('layouts', data.layout.$ref.id, `${base}/layout`);
+    const layout = parseLayoutData(project.layouts[data.layout.$ref.id]?.data);
+    if (
+      layout &&
+      (Object.keys(layout.contract.inputs).length ||
+        Object.keys(layout.contract.signals).length ||
+        layout.contract.state)
+    )
+      diagnostics.push(
+        diagnostic(
+          `${base}/layout`,
+          'Dialogue Layout overrides use the fixed Dialogue Layout contract.',
+        ),
+      );
+  }
+  const shape = layoutStateShapeSchema.safeParse(project.settings.dialogueLineMetaShape);
+  if (shape.success) {
+    for (const [index, block] of data.blocks.entries()) {
+      if (block.type === 'sequence') {
+        for (const [segmentIndex, segment] of block.segments.entries()) {
+          if (
+            segment.type === 'line' &&
+            !stateValueMatchesShape(shape.data, { ...data.meta, ...block.meta, ...segment.meta })
+          )
+            diagnostics.push(
+              diagnostic(
+                `${base}/blocks/${index}/segments/${segmentIndex}/meta`,
+                'Inherited Dialogue Window metadata does not match dialogueLineMetaShape.',
+              ),
+            );
+        }
+      } else if (
+        block.type === 'choice' &&
+        data.includeChoicesInWindow &&
+        !stateValueMatchesShape(shape.data, { ...data.meta, ...block.meta })
+      ) {
+        diagnostics.push(
+          diagnostic(
+            `${base}/blocks/${index}/meta`,
+            'Inherited Dialogue Window metadata does not match dialogueLineMetaShape.',
+          ),
+        );
+      }
+    }
+  }
   const validateCharacter = (ref: DialogueCharacterRef | null, path: string) => {
     if (ref) requireRecord('characters', ref.$ref.id, path);
   };
@@ -839,6 +934,15 @@ export function validateDialogueData(
               return;
             }
             if (cue.kind === 'speaker-expression') return;
+            if (cue.kind === 'audio-filter') {
+              if (cue.target.kind === 'instance' && cue.target.instanceOwner === 'room')
+                requireRecord(
+                  'rooms',
+                  cue.target.instanceRoom.$ref.id,
+                  `${cuePath}/target/instanceRoom`,
+                );
+              return;
+            }
             if (cue.kind === 'stage') {
               const mutation = cue.mutation;
               const slot = data.stageSlots.find((candidate) => candidate.id === mutation.slotId);
@@ -949,7 +1053,7 @@ export function validateDialogueData(
         } else if (segment.type === 'call-scene') {
           validateCondition(segment.condition, `${segmentPath}/condition`);
           validateSceneCall(segment, segmentPath);
-        } else if (segment.type === 'handoff') {
+        } else if (segment.type === 'handoff' || segment.type === 'clear-window') {
           validateCondition(segment.condition, `${segmentPath}/condition`);
         }
       });

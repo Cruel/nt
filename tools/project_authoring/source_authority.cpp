@@ -96,10 +96,11 @@ namespace {
 using Json = jsoncons::ojson;
 
 constexpr std::array fixed_sources{
-    "project.yaml",       "traits.yaml",           "editor.yaml",        "i18n/project.yaml",
-    "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml",
-    "project.json",       "traits.json",           "editor.json",        "i18n/project.json",
-    "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json", "i18n/orphans.json"};
+    "typography.yaml",   "project.yaml",       "traits.yaml",           "editor.yaml",
+    "i18n/project.yaml", "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml",
+    "i18n/orphans.yaml", "project.json",       "traits.json",           "editor.json",
+    "i18n/project.json", "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json",
+    "i18n/orphans.json"};
 
 bool is_source_extension(const std::filesystem::path& path)
 {
@@ -734,6 +735,8 @@ SourceAuthority::Capture SourceAuthority::capture(const std::set<std::string>* h
         if (!relative.ends_with(".yaml") || relative == "project.yaml")
             continue; // the manifest controls global source ownership
         const auto revision = result.revisions.at(relative);
+        if (relative == "typography.yaml" && revision == "absent")
+            continue;
         if (const auto prior = baseline_.find(relative);
             prior != baseline_.end() && prior->second == revision) {
             if (const auto invalid = std::find_if(
@@ -1009,6 +1012,32 @@ std::optional<std::filesystem::file_time_type> SourceAuthority::material_directo
 }
 #endif
 
+std::unique_ptr<SourceAuthority> SourceAuthority::fork_for_validation()
+{
+    if (!watcher_proof_available() || !fence(false))
+        return nullptr;
+    auto fork = std::make_unique<SourceAuthority>(root_);
+    fork->baseline_ = baseline_;
+    fork->watched_directories_ = watched_directories_;
+    fork->directory_members_ = directory_members_;
+    fork->asset_references_ = asset_references_;
+    fork->symlink_revisions_ = symlink_revisions_;
+    fork->invalid_sources_ = invalid_sources_;
+    fork->sources_ = sources_; // immutable, reference-counted source bytes
+    fork->initialized_ = true;
+    fork->uncertain_ = false;
+    fork->revision_generation_ = revision_generation_;
+    fork->watch_epoch_ = watch_epoch_;
+#ifdef __linux__
+    fork->material_directory_stamp_ = material_directory_stamp_;
+#endif
+    fork->arm(watched_directories_);
+    fork->native_->protect_sources(fork->baseline_);
+    if (!fork->watcher_proof_available() || !fork->fence(false) || !fence(false))
+        return nullptr;
+    return fork;
+}
+
 bool SourceAuthority::initialize(std::string& error, bool allow_invalid_sources)
 {
     try {
@@ -1035,6 +1064,7 @@ bool SourceAuthority::initialize(std::string& error, bool allow_invalid_sources)
         if (!stable)
             throw std::runtime_error("Project changed continuously during source admission.");
         baseline_ = std::move(captured.revisions);
+        ++revision_generation_;
         watched_directories_ = captured.directories;
         directory_members_ = std::move(captured.members);
         sources_ = std::move(captured.sources);
@@ -1097,7 +1127,11 @@ bool SourceAuthority::acknowledge_own_write(std::string_view relative_path,
         // existing source. Own-write evidence pins their exact new physical
         // identity; the next observation must not mistake it for an external
         // addition or leave authority permanently uncertain.
-        baseline_.insert_or_assign(path, std::move(resident_revision));
+        const auto previous = baseline_.find(path);
+        if (previous == baseline_.end() || previous->second != resident_revision) {
+            baseline_.insert_or_assign(path, std::move(resident_revision));
+            ++revision_generation_;
+        }
         hinted_paths_.insert(path);
         return true;
     } catch (...) {
@@ -1140,14 +1174,19 @@ std::optional<std::map<std::string, std::string>> SourceAuthority::verified_revi
 
 std::optional<std::map<std::string, std::string>> SourceAuthority::scoped_revisions() const
 {
-    if (initialized_ && !uncertain_)
-        return baseline_;
+    if (const auto* view = scoped_revisions_view())
+        return *view;
     return std::nullopt;
 }
 
 const std::map<std::string, std::string>* SourceAuthority::verified_revisions_view() const noexcept
 {
-    return initialized_ && !uncertain_ && invalid_sources_.empty() ? &baseline_ : nullptr;
+    return invalid_sources_.empty() ? scoped_revisions_view() : nullptr;
+}
+
+const std::map<std::string, std::string>* SourceAuthority::scoped_revisions_view() const noexcept
+{
+    return initialized_ && !uncertain_ ? &baseline_ : nullptr;
 }
 
 const VerifiedProjectSource* SourceAuthority::verified_source(std::string_view relative) const
@@ -1191,7 +1230,7 @@ std::set<std::string> SourceAuthority::affected_asset_records(const SourceDelta&
     return records;
 }
 
-bool SourceAuthority::fence()
+bool SourceAuthority::fence(bool revoke_on_pending)
 {
     if (!initialized_ || uncertain_)
         return false;
@@ -1211,7 +1250,10 @@ bool SourceAuthority::fence()
     // Material membership even if an inode watch was briefly unarmed or a
     // notification was not yet present in the drained event queue.
     if (material_directory_stamp() != material_directory_stamp_) {
-        coverage_lost();
+        if (revoke_on_pending)
+            coverage_lost();
+        else
+            hinted_paths_.insert("records/materials");
         return false;
     }
 #endif
@@ -1261,7 +1303,8 @@ bool SourceAuthority::fence()
             path == "shaders" || path.starts_with("shaders/") || path == "workflows" ||
             path.starts_with("workflows/") || path == "i18n" || path.starts_with("i18n/");
         if (tracked) {
-            coverage_lost();
+            if (revoke_on_pending)
+                coverage_lost();
             return false;
         }
     }
@@ -1359,11 +1402,17 @@ SourceObservation SourceAuthority::observe()
             throw std::runtime_error("Project changed continuously during physical observation.");
         if (observation.full_rescan)
             trace_source_proof_event("source-observation", "watcher-recovery");
+        bool revision_map_changed = baseline_.size() != captured.revisions.size();
         for (const auto& [path, revision] : captured.revisions) {
             const auto previous = baseline_.find(path);
             const auto prior = previous == baseline_.end() ? "absent" : previous->second;
+            // Absent entries are part of map identity even though they do
+            // not create an externally visible added/removed delta.
+            if (previous == baseline_.end())
+                revision_map_changed = true;
             if (revision == prior)
                 continue;
+            revision_map_changed = true;
             if (revision == "absent")
                 observation.delta.removed.push_back(path);
             else if (prior == "absent")
@@ -1386,6 +1435,11 @@ SourceObservation SourceAuthority::observe()
         observation.unchanged = observation.authoritative && observation.delta.added.empty() &&
                                 observation.delta.changed.empty() &&
                                 observation.delta.removed.empty();
+        // Include absent entries as well as externally visible deltas. The
+        // revision token replaces exact map equality, not just the nonempty
+        // added/changed/removed lists.
+        if (revision_map_changed)
+            ++revision_generation_;
         baseline_ = std::move(captured.revisions);
         watched_directories_ = captured.directories;
         directory_members_ = std::move(captured.members);

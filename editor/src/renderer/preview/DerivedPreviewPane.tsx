@@ -6,6 +6,7 @@ import {
 import { useFocusedPreviewDependencyGraphSnapshot } from '@/project/authoring-dependency-graph-runtime';
 import { nativeRendererGraphService } from '@/project/native-authoring-graph-runtime';
 import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -17,7 +18,10 @@ import { authoredPreviewEnvironment, effectivePreviewDisplay } from '../../share
 import type { PreviewDocument, PreviewMode, PreviewTarget } from '../../shared/preview-protocol';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import { projectSettingsFromProject } from '../../shared/project-schema/authoring-project-settings';
-import { FocusedPreviewFreshnessCoordinator } from './focused-preview-coordinator';
+import {
+  FocusedPreviewFreshnessCoordinator,
+  type StageOverlayRetirement,
+} from './focused-preview-coordinator';
 import { usePreviewManagerStore } from './preview-manager-store';
 
 type FocusedProps = {
@@ -32,6 +36,9 @@ type FocusedProps = {
   hostPolicy?: PreviewPanePolicy;
   enabled?: boolean;
   onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+  prepareOverlayRetirement?: (workingRevision: number) => StageOverlayRetirement | undefined;
+  onFocusedDocumentFailure?: (message: string) => void;
+  onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
 };
 
@@ -55,7 +62,13 @@ export function focusedPreviewTarget(root: PreviewRootKey): PreviewTarget {
         ? 'layouts'
         : root.kind === 'shader-preview'
           ? 'shaders'
-          : 'rooms',
+          : root.kind === 'stage-preview'
+            ? 'stages'
+            : root.kind === 'composition-preview'
+              ? 'compositions'
+              : root.kind === 'text-style-preview'
+                ? 'typography'
+                : 'rooms',
     entityId: root.recordId,
     kind: root.kind.replace('-preview', ''),
   };
@@ -91,9 +104,17 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const projectRevision = useProjectStore((state) => state.projectRevision);
+  const nativeWorkingRevision = useCommandStore((state) =>
+    projectSessionId === null ||
+    state.nativeProjectSessionId !== projectSessionId ||
+    state.nativeProjectionRevision !== projectRevision ||
+    (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
+    state.nativeMutationFailure
+      ? null
+      : state.nativeWorkingRevision,
+  );
   const publication = useProjectStore((state) => state.lastMutationPublication);
   const graph = useFocusedPreviewDependencyGraphSnapshot();
-  const sourceAnalysis = useMemo(() => [], []);
   const previousGraph = useMemo(
     () => (graph && projectInstanceId ? nativeRendererGraphService.previousSnapshot() : null),
     [graph, projectInstanceId],
@@ -109,6 +130,8 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const previewDocument = props.previewDocument;
   const resetBeforeLoad = props.resetBeforeLoad ?? false;
   const onFocusedDocumentApplied = props.root ? props.onFocusedDocumentApplied : undefined;
+  const prepareOverlayRetirement = props.root ? props.prepareOverlayRetirement : undefined;
+  const onFocusedDocumentFailure = props.root ? props.onFocusedDocumentFailure : undefined;
   const revealFocusedDocument = props.root ? (props.revealFocusedDocument ?? true) : true;
   const projectSettings = useMemo(
     () =>
@@ -136,7 +159,10 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
 
   const effectiveInputs = useMemo(
     () =>
-      root?.kind === 'layout-preview'
+      root?.kind === 'layout-preview' ||
+      root?.kind === 'stage-preview' ||
+      root?.kind === 'composition-preview' ||
+      root?.kind === 'text-style-preview'
         ? { ...(inputs as Record<string, unknown>), displayPreference: previewDisplay }
         : inputs,
     [inputs, previewDisplay, root?.kind],
@@ -148,6 +174,11 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       return nextLease;
     });
   }, []);
+  const onLease = props.root ? props.onLease : undefined;
+  useEffect(() => {
+    onLease?.(lease);
+    return () => onLease?.(null);
+  }, [lease, onLease]);
 
   useLayoutEffect(() => {
     if (!lease || !root || revealFocusedDocument) return;
@@ -161,6 +192,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       projectSessionId,
       projectInstanceId,
       projectRevision,
+      nativeWorkingRevision,
       affectedPaths:
         publication?.changeSet.projectInstanceId === projectInstanceId &&
         publication.changeSet.projectRevision === projectRevision
@@ -168,7 +200,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
           : ['/'],
       graph,
       previousGraph,
-      sourceAnalysis,
+      prepareOverlayRetirement,
       root,
       inputs: effectiveInputs,
       lease,
@@ -181,28 +213,32 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
         onFocusedDocumentApplied?.(result);
       },
       revealOnApplied: revealFocusedDocument,
-      reportBuildFailure: (message) =>
+      reportBuildFailure: (message) => {
+        onFocusedDocumentFailure?.(message);
         usePreviewManagerStore.getState().recordPreviewDiagnostic({
           severity: 'error',
           source: 'manager',
           message,
           target: focusedPreviewTarget(root),
-        }),
+        });
+      },
     });
   }, [
     effectiveInputs,
     graph,
     previousGraph,
-    sourceAnalysis,
     lease,
     project,
     projectSessionId,
     projectInstanceId,
     projectRevision,
+    nativeWorkingRevision,
     publication,
     readyRevision,
     root,
     onFocusedDocumentApplied,
+    prepareOverlayRetirement,
+    onFocusedDocumentFailure,
     revealFocusedDocument,
   ]);
 

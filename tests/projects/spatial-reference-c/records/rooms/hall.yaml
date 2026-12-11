@@ -1,0 +1,51 @@
+id: hall
+label: Fixture C Room
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Fixture C Room
+  stages:
+    - {
+        slotId: world,
+        stage: world
+      }
+    - slotId: foreground
+      stage: foreground
+      signalBindings:
+        - instance: {
+              compositionInstances: [],
+              terminal: [
+                left
+              ]
+            }
+          signalId: selected
+          target: {
+              kind: exit,
+              id: left
+            }
+        - instance: {
+              compositionInstances: [],
+              terminal: [
+                right
+              ]
+            }
+          signalId: selected
+          target: {
+              kind: exit,
+              id: right
+            }
+  exits:
+    - {
+        id: left,
+        label: Left instance selected,
+        direction: west,
+        target: left-hit
+      }
+    - {
+        id: right,
+        label: Right instance selected,
+        direction: east,
+        target: right-hit
+      }

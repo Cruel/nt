@@ -49,6 +49,8 @@ export interface OpenProjectResponse {
   repairCandidateRecognition?: 'strong' | 'weak';
   /** Present only in explicit native-edit certification launches. */
   nativeWorkingRevision?: number;
+  /** Native-authenticated dirty source owners after Open/recovery replay. */
+  nativeDirtyOwnerPaths?: import('./native-dirty-owner-paths').NativeDirtyOwnerPaths;
   /** Native-only acknowledged working content restored from a local replay checkpoint. */
   nativeRecoveredContentProject?: unknown;
   nativeRecoveredConflicts?: Record<string, { paths: string[]; revision: string }>;
@@ -72,6 +74,25 @@ export interface ValidationResponse {
   error?: string;
 }
 
+export type NativeValidationStatus =
+  | 'pending'
+  | 'skipped-stage1'
+  | 'complete'
+  | 'failed'
+  | 'superseded';
+
+export interface NativeProjectValidationResponse extends ValidationResponse {
+  projectSessionId: string;
+  workingRevision: number;
+  projectionRevision: number;
+  projectionId: string | null;
+  semanticValid: boolean;
+  compiledEligible: boolean;
+  validationStatus: NativeValidationStatus;
+  diagnosticsId?: string;
+  diagnosticsUnchanged?: true;
+}
+
 export interface PlaybackTestSummary {
   id: string;
   steps: number;
@@ -83,6 +104,19 @@ export interface TestListResponse {
   diagnostics: ToolDiagnostic[];
   error?: string;
 }
+
+/** Spatial evidence is emitted only by Test playback, never Project validation. */
+export type SpatialClickabilityReport =
+  | {
+      verdict: 'verified';
+      witness: { x: number; y: number };
+      warning?: { code: 'test.spatial.provisional'; message: string };
+    }
+  | { verdict: 'proven-unreachable' }
+  | {
+      verdict: 'inconclusive';
+      warning: { code: 'test.spatial.inconclusive'; message: string };
+    };
 
 export interface PlaybackReportResponse {
   ok: boolean;
@@ -176,6 +210,7 @@ export interface ShaderCompileDiagnostic {
   outputPath?: string;
   commandLine?: string;
   exitCode?: number;
+  line?: number;
   message: string;
   path?: string;
 }
@@ -196,7 +231,7 @@ export interface ShaderCompileOutput {
   variant: string;
   sourceIdentity: string;
   dependencies: string[];
-  dependencyRevisions: Array<{ identity: string; contentHash: `sha256:${string}` }>;
+  dependencyRevisions: Array<{ identity: string; contentHash: `sha256:${string}` | 'absent' }>;
   outputPath: string;
   runtimePath: string;
   cacheKey: string;

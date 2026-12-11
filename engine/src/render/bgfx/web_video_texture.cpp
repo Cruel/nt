@@ -76,6 +76,34 @@ public:
     {
         presented = handle;
     }
+    std::shared_ptr<const assets::VideoTextureReplayPin>
+    retain_replay_page_on_owner(std::uint16_t handle) override
+    {
+        for (std::size_t i = 0; i < textures.size(); ++i) {
+            if (!bgfx::isValid(textures[i]) || textures[i].idx != handle)
+                continue;
+            auto pin = replay_pages[i].lock();
+            if (!pin) {
+                pin = std::make_shared<assets::VideoTextureReplayPin>();
+                replay_pages[i] = pin;
+            }
+            return pin;
+        }
+        return {};
+    }
+    std::optional<unsigned> upload_page() const noexcept
+    {
+        if (!bgfx::isValid(textures[0]) || seed)
+            return 0;
+        for (unsigned i = 0; i < textures.size(); ++i)
+            if (textures[i].idx != presented && replay_pages[i].expired())
+                return i;
+        return std::nullopt;
+    }
+    bool replay_upload_available_on_owner() const noexcept override
+    {
+        return upload_page().has_value();
+    }
     std::shared_ptr<assets::VideoTextureResidencyPin>
     retain_residency(const assets::AssetLease<Texture>& lease) override
     {
@@ -119,6 +147,7 @@ public:
     std::uint64_t uploaded_epoch = no_epoch;
     std::uint64_t uploads = 0;
     std::uint16_t presented = assets::invalid_typed_asset_handle;
+    std::array<std::weak_ptr<const assets::VideoTextureReplayPin>, 2> replay_pages;
     unsigned output = 0;
     std::optional<double> last_time;
 };
@@ -224,8 +253,13 @@ public:
         }
         if (!m_session->last_time || *m_session->last_time != sample.time_ms) {
             // Discarded rewind samples must not overwrite the surface still held by presentation.
-            m_session->output =
-                !m_session->seed && m_session->textures[0].idx == m_session->presented ? 1 : 0;
+            const auto page = m_session->upload_page();
+            if (!page) {
+                m_diagnostics = error("replay_capacity",
+                                      "All video output pages are retained by presentation.");
+                return;
+            }
+            m_session->output = *page;
             if (!nt_web_video_upload(
                     m_session->browser_id,
                     static_cast<int>(m_session->native_textures[m_session->output]),

@@ -1,0 +1,4 @@
+id: resolve-hooks
+label: Layered resolve hooks
+data:
+  source: {kind: project-file, path: scripts/resolve-hooks.lua}

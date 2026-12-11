@@ -1,0 +1,15 @@
+id: hall
+label: Room hall
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Room hall
+  stages:
+    - {slotId: canvas, stage: layered}
+  exits:
+    - id: pan
+      label: Pan and zoom
+      direction: east
+      target: hall-pan

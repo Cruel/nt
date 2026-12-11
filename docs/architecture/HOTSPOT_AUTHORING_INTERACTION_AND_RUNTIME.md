@@ -42,18 +42,21 @@ owner. The editor exposes Feature authoring beside Hotspot authoring; Feature ID
 creation so references do not silently drift. Deleting a referenced Feature is surfaced through the
 normal dependency/validation diagnostics rather than by inventing a replacement identity.
 
-Room Hotspots use normalized rectangular bounds relative to the complete background source image.
-Interactable Hotspots use either current-sample Visual alpha coverage or normalized custom rectangles
-relative to the complete image/Animation Visual canvas. Custom Interactable rectangles may add
+Room geometry belongs to Stage Input Regions, including Room-owned Inline Stages. Room
+`regionBindings` identify a neutral region by mounted Stage slot, qualified node address, and
+region ID. They supply the Room-specific semantic target without changing the reusable Stage or
+Composition. A binding must resolve to an existing neutral region and must be unique within the Room.
+Interactable Visuals own their `presentation.inputRegions` directly. Both authoring surfaces support
+explicit region geometry, sampled Visual alpha, masks, and hit tolerance. Interactable rectangles may add
 motion-local tracks owned by that Hotspot. Each track names one Animation motion and contains
 strictly increasing absolute-time keys with normalized bounds, an active flag, and outgoing
 `hold`/`linear` interpolation. Before the first key and for motions without a track, static bounds
 remain authoritative. Inactive sampled intervals publish no hit target at that geometry. The
 Animation resource never owns these interaction tracks, so reuse and localization of Animation
-content do not duplicate semantic interaction data. Every Hotspot retains a stable owner-local ID, label,
-condition, input order, highlight policy, and target. `none` is a valid target for either owner kind;
-new Room geometry defaults to `none`, while new Interactable Hotspots may continue to default to the
-owner. Validation emits an informational diagnostic for the inert state instead of rejecting it.
+content do not duplicate semantic interaction data. Regions have stable identities; their applicable
+pointer-selection metadata belongs to the geometry owner. `none` is a valid explicit Room binding
+or Interactable target. An unbound neutral region has no Room-specific semantic target. Validation
+emits an informational diagnostic for an explicit inert target instead of rejecting it.
 
 The dependency graph indexes nested Feature ownership, Feature Trait/Property dependencies, Hotspot
 targets, and owner-local Room Exit targets. There are no exact-Hotspot Interaction-context edges and
@@ -70,16 +73,31 @@ unsupported image/mask combinations, incompatible highlight Materials, and inval
 
 ## Editor behavior
 
-Hotspot authoring separates geometry from semantics. The owning Room or Interactable editor keeps
-the Hotspot collection and semantic fields such as target, condition, cursor, highlight, input order,
-ID, and label. `Edit geometry` opens **Hotspot Focus**, a reusable temporary full-tab workspace over
-the owner's source image. The shared React image stage inside Hotspot Focus provides selection,
-rectangle creation, move, resize, entity deletion, zoom, pan, Fit, native 100% view, and
-image-coordinate conversion. Visual-alpha Interactables use the same focused source-image workspace
-for inspection without exposing rectangle creation. Focus derives an alpha-coverage overlay directly
-from the full-resolution source image so transparent versus interactive pixels remain visible, while
-the geometry-less visual-alpha Hotspot behavior still appears in the shared item list and can be
-selected for inspection without manufacturing a fake rectangle.
+Standalone and Room-owned Inline Canvas Stage Visuals can open the shared Hotspot Focus workspace
+from the Stage selection inspector. Inline ownership uses a qualified Stage identity
+(`room:<room-id>:<inline-id>`) and the containing Room's Save Unit. Direct editing is limited to
+authored owners; inherited archetype geometry is not an independent Room-owned Stage.
+The Focus draft owns only the selected authored node's `inputRegion` or
+`inputRegions`: rectangle and polygon editing, explicit Image masks (including indexed Nearest
+masks), logical-pixel tolerance, and HotspotOverlay Material bindings. Existing single-region
+storage is preserved; a new collection uses named regions. Local undo/redo does not edit the
+Project; Done reconciles the draft with the latest admitted owner and creates one owning Save Unit
+command. Cancel discards the draft. Mask source evidence is captured when a mask is first bound.
+
+The optional native highlight preview projects the merged draft into a private focused Stage
+snapshot and admits draft-only mask and Material dependencies via the semantic graph. Selecting a
+region invokes the runtime's undilated highlight renderer without changing saved files or working
+revision. For explicit raster masks and sampled Visual alpha, the image workspace displays the
+covered texel cells clipped to the authored shape, with a separate rounded tolerance expansion in
+neutral Visual logical pixels. Unmasked shapes retain a geometric tolerance guide.
+
+Hotspot authoring separates geometry from semantics. The Room editor owns Region Bindings; the
+Stage editor owns the selected Visual's regions. The Interactable editor owns its Visual regions
+and semantic targets. `Edit geometry` opens **Hotspot Focus**, a reusable temporary full-tab workspace
+over the owner's source image. The shared image stage provides selection, rectangle creation,
+move, resize, region deletion, zoom, pan, Fit, native 100% view, and image-coordinate conversion.
+Visual alpha is a region sampling option, not a separate authoring mode or geometry-less
+Hotspot collection.
 
 When the owner uses an Animation Visual, Hotspot Focus adds the common Animation timeline over that
 logical canvas. Authors can select any motion, play/pause, scrub, step sprite frames, jump to implicit
@@ -87,14 +105,9 @@ or authored markers, and key the selected rectangle at the playhead. Geometry ed
 playhead update the motion-local key rather than the static fallback; local undo/redo and the final
 transactional Done/Cancel boundary remain unchanged.
 
-Room Edit projects authored Room Hotspots back through the background's source-image UV mapping, so
-cover cropping, contain/center geometry, stretch, authored Camera View, and editor navigation all
-produce the same selectable screen bounds as the presented background. Hotspots use a distinct
-non-runtime overlay and participate in the Contents tree and right-click candidate list. Ordinary
-click selection remains placement-oriented when a Placement or rendered occurrence overlaps a
-Hotspot. Selecting a Hotspot opens the normal semantic inspector and never exposes Room-space move or
-resize handles. Both that inspector's `Edit geometry` action and the no-selection `Edit Hotspots`
-action enter the same owner-local Hotspot Focus session.
+Room Edit uses the mounted Stage view. Editing an Inline Stage's regions changes the authored
+Stage node, not a parallel Room background geometry collection. Diagnostics for bindings route to
+the Room's Region Bindings section, while diagnostics for Inline Stage content route to Stages.
 
 Hotspot Focus keeps view state independently per owner/source target. Its native zoom basis makes
 100% correspond to one source-image pixel per CSS pixel; first entry uses 100% when the complete
@@ -108,14 +121,7 @@ Escape cancels the active draw/move/resize/pan gesture before mouse-up can commi
 Delete/Backspace removes the selected
 rectangle from non-text-entry focus. Text-entry controls retain their ordinary editing keys.
 
-For Room backgrounds, Focus transitions the full source image from the currently authored Room
-presentation mapping (including source cropping/stretch and Camera rotation) through native-aspect
-framing into the remembered Focus camera; exit runs those endpoints in reverse. Reduced-motion
-preferences skip the animation. Entry from Preview derives this endpoint from canonical Room
-presentation/background geometry rather than Room Edit navigation, while entry from Edit uses the
-visible authored Edit presentation. Cropped Room background pixels stay clipped to the presented Room
-viewport at the Room endpoint and are only allowed to expand after the transition leaves that endpoint.
-Focus navigation remains independent from Room Edit navigation.
+Focus navigation remains independent from the underlying Stage or Interactable editor.
 
 Geometry changes are session-local. Draw, move, resize, and delete participate in a local undo/redo
 history, including Ctrl/Cmd+Z and Ctrl/Cmd+Y. While the Focus tab owns the active workbench group,
@@ -133,8 +139,8 @@ can cancel or restart against the current image. After that precondition succeed
 three-way merge against the geometry seen on entry and the latest Project geometry: untouched shapes
 preserve concurrent changes, disjoint geometry edits compose, and conflicting edits to the same
 shape—including move/resize versus concurrent deletion—fail closed. `Cancel` discards the draft.
-Successful `Done` returns Room Edit with the most recently selected/created Hotspot selected when one
-remains. Switching tabs may leave the focus session alive. Entry and exit animation work is owned by
+Successful `Done` returns to the owning editor. Switching tabs may leave the focus session alive.
+Entry and exit animation work is owned by
 the mounted Focus workspace; unmount cancels pending RAF/timers so an inactive editor instance cannot
 later commit/discard or run its return callback. Remount reconstructs the same retained session and
 return endpoint instead.
@@ -143,14 +149,14 @@ editor-session compatibility boundary; it does not define an independent draft v
 selection, active tool, and camera state are synchronized into that recovery entry while the draft is
 dirty. Recovery preserves a source-stale draft so it can still be explicitly discarded or inspected;
 the source-identity guard above continues to prevent applying it to a replacement source. Malformed
-draft payloads are discarded. Closing the owning tab requires explicit apply/discard even when
+draft payloads and retired Room-background Hotspot drafts are discarded. Closing the owning tab requires explicit apply/discard even when
 another visual tab shares the same record save unit.
 
 Hotspot semantic editing chooses a target rather than a Verb. Room targets include local Features,
 other admitted subjects, and local Exits. Interactable targets additionally include the owning
 Interactable directly. The target selector may also reference owner-qualified Features elsewhere in
-the project when that is the intended semantic subject. New Room rectangles start at the inert
-`none` target, while custom Interactable rectangles start at `owner`.
+the project when that is the intended semantic subject. Neutral Stage regions may receive a
+Room-specific binding; new Interactable regions may target `owner`.
 
 Room and Interactable editors also expose nested Feature editing: stable ID, label, compatible Trait
 attachments, and compatible Property assignments. Feature mutation uses the ordinary command bus so

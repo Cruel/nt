@@ -1,11 +1,28 @@
+import {
+  previewPlayerHandleSchema,
+  previewPlayerOperationSchema,
+  previewPlayerNativeResponseSchema,
+  type PreviewPlayerHandle,
+  type PreviewPlayerOperation,
+  type PreviewPlayerNativeResponse,
+} from './preview-player-protocol';
+import {
+  isCameraPreviewPlacement,
+  type CameraPreviewPlacement,
+} from './camera-preview-preferences';
 import type { PreviewWheelPolicy } from './preview-wheel-routing';
 import {
   appliedPreviewDocumentResultSchema,
   focusedRecordPreviewDocumentSchema,
+  stageTransformDeltaSchema,
   type AppliedPreviewDocumentResult,
   type FocusedRecordPreviewDocument,
+  type StageTransformDelta,
 } from './focused-preview-contracts';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
+import { compiledCompositionSchemas } from './project-schema/authoring-composition-contract';
+import type { StageNodeWire } from './project-schema/compiled-project';
+import { entityIdPattern } from './project-schema/authoring-common';
 import {
   isAssetProfilerWirePayload,
   isCanonicalUnsignedDecimal,
@@ -13,10 +30,521 @@ import {
 } from './asset-profiler-protocol';
 
 export const PREVIEW_PROTOCOL_VERSION = 1;
+export type FocusedControllerAction = 'play' | 'pause' | 'reset';
+export type FocusedControllerInputs = NonNullable<StageNodeWire['inputs']>;
+export type FocusedControllerState = {
+  generation: number;
+  mode: 'neutral' | 'live-play' | 'live-paused';
+  settlement?:
+    | { kind: 'finished'; outcome: string; payload?: boolean | number | string }
+    | { kind: 'cancelled' | 'faulted' };
+};
 
 export interface PreviewPosition {
   x: number;
   y: number;
+}
+
+export interface StageViewportEditConfig {
+  configurationId: string;
+  routeId: string;
+  projectInstanceId: string;
+  recordId: string;
+  ownerKind?: 'stage-preview' | 'composition-preview' | 'room-preview';
+  revision: string;
+  nodePath: string[];
+  selectionPath?: string[];
+  selectionPaths?: string[][];
+  space?: 'canvas-2d' | 'world-3d';
+  tool?: 'select' | 'move' | 'rotate' | 'scale' | 'pivot';
+  orientation?: 'local' | 'world';
+  axis?: 'free' | 'x' | 'y' | 'z';
+  hostInput?: boolean;
+  showGrid?: boolean;
+  pivotEdit?: boolean;
+  snap?: StageViewportSnapConfig;
+}
+
+export interface StageViewportSnapConfig {
+  enabled: boolean;
+  moveStep: number;
+  rotateStepDeg: number;
+  scaleStep: number;
+}
+
+/** Editor preferences, independent of the focused document and edit lease. */
+export interface WorldViewportStyle {
+  gizmoSize: number;
+  gizmoThickness: number;
+  gizmoOpacity: number;
+  pickTolerance: number;
+  selectionStyle: 'silhouette' | 'bounds' | 'both';
+  outlineWidth: number;
+  editableColor: string;
+  readOnlyColor: string;
+  occludedBounds: boolean;
+}
+
+export function defaultWorldViewportStyle(): WorldViewportStyle {
+  return {
+    gizmoSize: 80,
+    gizmoThickness: 1.5,
+    gizmoOpacity: 1,
+    pickTolerance: 0.1,
+    selectionStyle: 'both',
+    outlineWidth: 2,
+    editableColor: '#ff9d32',
+    readOnlyColor: '#b38aff',
+    occludedBounds: true,
+  };
+}
+
+export const WORLD_VIEWPORT_STYLE_RANGES = {
+  gizmoSize: [36, 200],
+  gizmoThickness: [0.25, 2.5],
+  gizmoOpacity: [0.25, 1],
+  pickTolerance: [0, 0.25],
+  outlineWidth: [1, 10],
+} as const;
+
+export function normalizeWorldViewportStyle(value: unknown): WorldViewportStyle {
+  const defaults = defaultWorldViewportStyle();
+  if (!isRecord(value)) return defaults;
+  for (const key of Object.keys(
+    WORLD_VIEWPORT_STYLE_RANGES,
+  ) as (keyof typeof WORLD_VIEWPORT_STYLE_RANGES)[]) {
+    const number = value[key];
+    const [min, max] = WORLD_VIEWPORT_STYLE_RANGES[key];
+    if (typeof number === 'number' && Number.isFinite(number))
+      defaults[key] = Math.min(max, Math.max(min, number));
+  }
+  for (const key of ['editableColor', 'readOnlyColor'] as const) {
+    const color = value[key];
+    if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color))
+      defaults[key] = color.toLowerCase();
+  }
+  if (
+    value.selectionStyle === 'silhouette' ||
+    value.selectionStyle === 'bounds' ||
+    value.selectionStyle === 'both'
+  )
+    defaults.selectionStyle = value.selectionStyle;
+  if (typeof value.occludedBounds === 'boolean') defaults.occludedBounds = value.occludedBounds;
+  return defaults;
+}
+
+export function isWorldViewportStyle(value: unknown): value is WorldViewportStyle {
+  if (!isRecord(value) || Object.keys(value).length !== 9) return false;
+  const within = (key: string, min: number, max: number) => {
+    const number = value[key];
+    return typeof number === 'number' && Number.isFinite(number) && number >= min && number <= max;
+  };
+  const color = (key: string) =>
+    typeof value[key] === 'string' && /^#[0-9a-f]{6}$/i.test(value[key]);
+  return (
+    Object.entries(WORLD_VIEWPORT_STYLE_RANGES).every(([key, [min, max]]) =>
+      within(key, min, max),
+    ) &&
+    (value.selectionStyle === 'silhouette' ||
+      value.selectionStyle === 'bounds' ||
+      value.selectionStyle === 'both') &&
+    color('editableColor') &&
+    color('readOnlyColor') &&
+    typeof value.occludedBounds === 'boolean'
+  );
+}
+
+export function defaultStageViewportSnap(
+  space: StageViewportEditConfig['space'],
+): StageViewportSnapConfig {
+  return {
+    enabled: false,
+    moveStep: space === 'world-3d' ? 0.25 : 8,
+    rotateStepDeg: 15,
+    scaleStep: 0.1,
+  };
+}
+
+export function isStageViewportSnapConfig(value: unknown): value is StageViewportSnapConfig {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    typeof value.enabled === 'boolean' &&
+    ['moveStep', 'rotateStepDeg', 'scaleStep'].every(
+      (key) =>
+        typeof value[key] === 'number' &&
+        Number.isFinite(value[key]) &&
+        Math.fround(value[key] as number) > 0 &&
+        Number.isFinite(Math.fround(value[key] as number)),
+    )
+  );
+}
+
+// High-frequency, lease/configuration-scoped input, not an acknowledged
+// command. The host owns capture; WASM owns all spatial evaluation.
+export type StageViewportInput = {
+  configurationId: string;
+  routeId: string;
+} & (
+  | {
+      kind: 'down' | 'move' | 'up';
+      point: [number, number];
+      pointerId: number;
+      button: number;
+      buttons: number;
+      shiftKey: boolean;
+      altKey?: boolean;
+      ctrlKey?: boolean;
+      metaKey?: boolean;
+      spaceKey?: boolean;
+    }
+  | { kind: 'wheel'; point: [number, number]; delta: number }
+  | { kind: 'hover-clear' }
+  | {
+      kind: 'hover';
+      point: [number, number];
+      hoverEpoch: number;
+      shiftKey: boolean;
+      ctrlKey: boolean;
+      altKey: boolean;
+      metaKey: boolean;
+      spaceKey: boolean;
+    }
+  | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
+  | { kind: 'fly'; delta: [number, number, number] }
+  | { kind: 'frame' | 'clear-selection' }
+  | { kind: 'cancel' }
+);
+
+export type ViewportTransform = {
+  position?: [number, number, number];
+  rotationDeg?: [number, number, number];
+  scale?: [number, number, number];
+  pivot?: [number, number, number];
+};
+
+export type ViewportBounds = { x: number; y: number; width: number; height: number };
+export type ViewportAttachmentGeometry =
+  | {
+      kind: 'input-box';
+      regionId: string;
+      minimum: [number, number, number];
+      maximum: [number, number, number];
+    }
+  | { kind: 'drop-plane'; bounds: ViewportBounds };
+export type ViewportGestureIntent =
+  | { kind: 'group'; transforms: { nodePath: string[]; transform: ViewportTransform }[] }
+  | { kind: 'bounds'; bounds: ViewportBounds }
+  | { kind: 'attachment'; geometry: ViewportAttachmentGeometry };
+
+// Group edits carry one common operation, expressed as local TRS fields.
+// Unlike single-node rotation and scale, they also move every root's pivot.
+export function viewportGroupTransformTool(value: unknown): 'move' | 'rotate' | 'scale' | null {
+  if (!isRecord(value) || !isFiniteVec3(value.position)) return null;
+  const keys = Object.keys(value);
+  if (keys.length === 1) return 'move';
+  if (keys.length !== 2) return null;
+  if (isFiniteVec3(value.rotationDeg)) return 'rotate';
+  if (isFiniteVec3(value.scale) && value.scale.every((component) => component !== 0))
+    return 'scale';
+  return null;
+}
+
+export type StageViewportDragEvent = {
+  version: 1;
+  type: 'stage-viewport-drag';
+  configurationId: string;
+  routeId: string;
+  dragId: string;
+  handle?: string;
+  deltaSummary?: string;
+  localFallback?: boolean;
+} & (
+  | {
+      phase: 'begin';
+      nodePath?: string[];
+      nodePaths?: never;
+      intentKind?: 'bounds' | 'attachment';
+    }
+  | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
+  | { phase: 'cancel' }
+  | {
+      phase: 'update' | 'release';
+      position: [number, number, number];
+      transform?: never;
+      intent?: never;
+    }
+  | { phase: 'update' | 'release'; transform: ViewportTransform; position?: never; intent?: never }
+  | {
+      phase: 'update' | 'release';
+      intent: ViewportGestureIntent;
+      position?: never;
+      transform?: never;
+    }
+);
+
+export type StageViewportSelectionEvent = {
+  version: 1;
+  type: 'stage-viewport-selection';
+  configurationId: string;
+  routeId: string;
+  selectionPath: string[];
+  selectionPaths?: string[][];
+};
+export type RoomViewportMount = {
+  slotId: string;
+  stageId: string;
+  compositionId?: string;
+};
+export type RoomViewportSelectionEvent = {
+  version: 1;
+  type: 'room-viewport-selection';
+  configurationId: string;
+  routeId: string;
+  revision: string;
+  mount: RoomViewportMount | null;
+  open: boolean;
+};
+export const CANVAS_DROP_MIME = 'application/x-noveltea-canvas-record';
+export type CanvasDropRecord = {
+  projectInstanceId: string;
+  collection:
+    | 'assets'
+    | 'animations'
+    | 'compositions'
+    | 'characters'
+    | 'interactables'
+    | 'materials';
+  id: string;
+};
+export function isCanvasDropRecord(value: unknown): value is CanvasDropRecord {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 3 &&
+    typeof value.projectInstanceId === 'string' &&
+    value.projectInstanceId.length > 0 &&
+    typeof value.collection === 'string' &&
+    ['assets', 'animations', 'compositions', 'characters', 'interactables', 'materials'].includes(
+      value.collection,
+    ) &&
+    typeof value.id === 'string' &&
+    /^[a-z][a-z0-9-]*$/.test(value.id)
+  );
+}
+export type StageViewportDropEvent = {
+  version: 1;
+  type: 'stage-viewport-drop';
+  routeId: string;
+  configurationId: string;
+  revision: string;
+  record: CanvasDropRecord;
+  point: [number, number];
+};
+export const STAGE_VIEWPORT_CURSORS = [
+  'default',
+  'move',
+  'grab',
+  'grabbing',
+  'ew-resize',
+  'ns-resize',
+  'nesw-resize',
+  'nwse-resize',
+  'crosshair',
+] as const;
+export type StageViewportCursor = (typeof STAGE_VIEWPORT_CURSORS)[number];
+export type StageViewportHoverEvent = {
+  version: 1;
+  type: 'stage-viewport-hover';
+  configurationId: string;
+  routeId: string;
+  hoverEpoch: number;
+  cursor: StageViewportCursor;
+};
+export function isStageViewportHoverInput(
+  value: unknown,
+): value is Extract<StageViewportInput, { kind: 'hover' }> {
+  return (
+    isRecord(value) &&
+    value.kind === 'hover' &&
+    typeof value.configurationId === 'string' &&
+    value.configurationId.length > 0 &&
+    typeof value.routeId === 'string' &&
+    value.routeId.length > 0 &&
+    typeof value.hoverEpoch === 'number' &&
+    Number.isSafeInteger(value.hoverEpoch) &&
+    value.hoverEpoch > 0 &&
+    Array.isArray(value.point) &&
+    value.point.length === 2 &&
+    value.point.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) &&
+    ['shiftKey', 'ctrlKey', 'altKey', 'metaKey', 'spaceKey'].every(
+      (key) => typeof value[key] === 'boolean',
+    )
+  );
+}
+export type StageViewportShortcutEvent = {
+  version: 1;
+  type: 'stage-viewport-shortcut';
+  configurationId: string;
+  routeId: string;
+  tool: 'select' | 'move' | 'rotate' | 'scale' | 'orientation' | 'pivot';
+};
+export type StageViewportEvent =
+  | StageViewportDragEvent
+  | StageViewportSelectionEvent
+  | RoomViewportSelectionEvent
+  | StageViewportDropEvent
+  | StageViewportHoverEvent
+  | StageViewportShortcutEvent;
+
+function isViewportPath(value: unknown, allowComposition = false): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    value.every(
+      (id) =>
+        typeof id === 'string' &&
+        (/^[a-z][a-z0-9-]*$/.test(id) || (allowComposition && id === 'composition:')),
+    )
+  );
+}
+
+function isViewportPaths(value: unknown, allowComposition = false): value is string[][] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 8192 &&
+    value.every((path) => isViewportPath(path, allowComposition)) &&
+    new Set(value.map((path) => JSON.stringify(path))).size === value.length
+  );
+}
+
+// A single public mount boundary can identify an explicitly exposed input.
+// Native overlay and CommandBus independently verify that declaration.
+function isViewportEditPath(value: unknown): value is string[] {
+  return (
+    isViewportPath(value, true) &&
+    value[0] !== 'composition:' &&
+    value.at(-1) !== 'composition:' &&
+    value.filter((id) => id === 'composition:').length <= 1
+  );
+}
+
+function isViewportBounds(value: unknown): value is ViewportBounds {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    ['x', 'y', 'width', 'height'].every(
+      (key) => typeof value[key] === 'number' && Number.isFinite(value[key]),
+    ) &&
+    (value.width as number) > 0 &&
+    (value.height as number) > 0
+  );
+}
+
+export function isViewportAttachmentGeometry(value: unknown): value is ViewportAttachmentGeometry {
+  if (!isRecord(value)) return false;
+  if (value.kind === 'drop-plane')
+    return Object.keys(value).length === 2 && isViewportBounds(value.bounds);
+  if (
+    value.kind !== 'input-box' ||
+    Object.keys(value).length !== 4 ||
+    typeof value.regionId !== 'string' ||
+    !entityIdPattern.test(value.regionId) ||
+    !isFiniteVec3(value.minimum) ||
+    !isFiniteVec3(value.maximum)
+  )
+    return false;
+  const maximum = value.maximum;
+  return value.minimum.every((component, index) => component < maximum[index]!);
+}
+
+function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
+  if (value.kind === 'bounds') return isViewportBounds(value.bounds);
+  if (value.kind === 'attachment') return isViewportAttachmentGeometry(value.geometry);
+  if (
+    value.kind !== 'group' ||
+    !Array.isArray(value.transforms) ||
+    !value.transforms.length ||
+    value.transforms.length > 8192
+  )
+    return false;
+  const tool = viewportGroupTransformTool(value.transforms[0]?.transform);
+  return (
+    tool !== null &&
+    value.transforms.every(
+      (entry) =>
+        isRecord(entry) &&
+        Object.keys(entry).length === 2 &&
+        isViewportPath(entry.nodePath) &&
+        viewportGroupTransformTool(entry.transform) === tool,
+    ) &&
+    new Set(value.transforms.map((entry) => JSON.stringify(entry.nodePath))).size ===
+      value.transforms.length
+  );
+}
+
+function isStageViewportEditConfig(value: unknown): value is StageViewportEditConfig {
+  return (
+    isRecord(value) &&
+    ['configurationId', 'routeId', 'projectInstanceId', 'recordId', 'revision'].every(
+      (key) => typeof value[key] === 'string' && (value[key] as string).length > 0,
+    ) &&
+    /^sha256:[0-9a-f]{64}$/.test(String(value.revision)) &&
+    (value.ownerKind === undefined ||
+      value.ownerKind === 'stage-preview' ||
+      value.ownerKind === 'composition-preview' ||
+      (value.ownerKind === 'room-preview' &&
+        value.tool === 'select' &&
+        Array.isArray(value.nodePath) &&
+        value.nodePath.length === 0 &&
+        value.selectionPath === undefined &&
+        value.selectionPaths === undefined)) &&
+    !Object.hasOwn(value, 'roomSemantics') &&
+    !Object.hasOwn(value, 'roomSelection') &&
+    Array.isArray(value.nodePath) &&
+    value.nodePath.length <= 128 &&
+    (value.nodePath.length === 0 || isViewportEditPath(value.nodePath)) &&
+    (value.selectionPath === undefined ||
+      (Array.isArray(value.selectionPath) &&
+        value.selectionPath.length <= 128 &&
+        value.selectionPath.every(
+          (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
+        ))) &&
+    (value.hostInput === undefined || typeof value.hostInput === 'boolean') &&
+    (value.showGrid === undefined || typeof value.showGrid === 'boolean') &&
+    (value.pivotEdit === undefined || typeof value.pivotEdit === 'boolean') &&
+    (value.snap === undefined || isStageViewportSnapConfig(value.snap)) &&
+    (value.space === undefined || value.space === 'canvas-2d' || value.space === 'world-3d') &&
+    (value.orientation === undefined ||
+      value.orientation === 'local' ||
+      value.orientation === 'world') &&
+    (value.selectionPaths === undefined || isViewportPaths(value.selectionPaths, true)) &&
+    (value.tool === undefined ||
+      (typeof value.tool === 'string' &&
+        ['select', 'move', 'rotate', 'scale', 'pivot'].includes(value.tool))) &&
+    (value.axis === undefined ||
+      (typeof value.axis === 'string' && ['free', 'x', 'y', 'z'].includes(value.axis)))
+  );
+}
+
+function isFiniteVec3(value: unknown): value is [number, number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((v) => typeof v === 'number' && Number.isFinite(v))
+  );
+}
+
+export function isViewportTransform(value: unknown): value is ViewportTransform {
+  return (
+    isRecord(value) &&
+    (Object.keys(value).length === 1 ||
+      (Object.keys(value).length === 2 && 'position' in value && 'pivot' in value)) &&
+    Object.entries(value).every(
+      ([key, v]) => ['position', 'rotationDeg', 'scale', 'pivot'].includes(key) && isFiniteVec3(v),
+    )
+  );
 }
 
 export type PreviewConnectionState =
@@ -45,6 +573,7 @@ export type PreviewMode =
   | 'material'
   | 'layout'
   | 'room'
+  | 'stage'
   | 'scene'
   | 'character'
   | 'dialogue'
@@ -58,6 +587,9 @@ export type PreviewDocument =
         | 'material-preview'
         | 'layout-preview'
         | 'room-preview'
+        | 'stage-preview'
+        | 'composition-preview'
+        | 'text-style-preview'
         | 'scene-preview'
         | 'character-preview'
         | 'dialogue-preview';
@@ -71,6 +603,9 @@ const legacyPreviewDocumentSchemas = {
   'dialogue-preview': 'noveltea.dialogue-preview',
   'scene-preview': 'noveltea.scene-preview',
   'layout-preview': 'noveltea.layout-preview',
+  'stage-preview': 'noveltea.stage-preview',
+  'composition-preview': 'noveltea.composition-preview',
+  'text-style-preview': 'noveltea.stage-preview',
 } as const;
 
 type DataPreviewDocument = Exclude<PreviewDocument, { kind: 'symbolic' }>;
@@ -529,7 +1064,62 @@ export interface DevtoolsWorldHotspotSnapshot {
   pressed: boolean;
 }
 
-export interface DevtoolsWorldSnapshot {
+export interface DevtoolsStageNodeSnapshot {
+  key: {
+    owner: {
+      kind:
+        | 'scene'
+        | 'dialogue'
+        | 'current-room'
+        | 'room'
+        | 'session'
+        | 'shell'
+        | 'continuous-stage';
+      id: string | null;
+      instance: string | null;
+    };
+    slot: string;
+    compositionInstances: string[][];
+    terminal: string[];
+  };
+  authored: { kind: 'stage' | 'composition'; record: string; path: string[] };
+  occurrence: string;
+  parent: string | null;
+  visible: boolean;
+  transient: boolean;
+  controllerState: 'neutral' | 'unmounted' | 'mounted' | 'settled' | 'faulted' | null;
+  controllerFault: string | null;
+  attachments: (
+    | 'visual'
+    | 'mesh'
+    | 'camera'
+    | 'input-region'
+    | 'layout-surface'
+    | 'text'
+    | 'controller'
+  )[];
+}
+
+export interface DevtoolsStageOutputSnapshot {
+  camera: string;
+  viewport: number[];
+  surface: string | null;
+  projection: 'canvas' | 'orthographic' | 'perspective';
+  admitsInput: boolean;
+  transforms: { occurrence: string; world: number[] }[];
+}
+
+export interface DevtoolsSpatialHit {
+  node: string;
+  region: string;
+  localPosition: number[];
+  worldPosition: number[];
+  rayDistance: number | null;
+  uv: number[] | null;
+  surfaceNormal: number[] | null;
+}
+
+export interface DevtoolsStageSnapshot {
   referenceX: number;
   referenceY: number;
   pointerValid: boolean;
@@ -538,6 +1128,10 @@ export interface DevtoolsWorldSnapshot {
   hovered: string | null;
   pressed: string | null;
   hotspots: DevtoolsWorldHotspotSnapshot[];
+  nodes: DevtoolsStageNodeSnapshot[];
+  outputs: DevtoolsStageOutputSnapshot[];
+  hit: DevtoolsSpatialHit | null;
+  controllerMode: FocusedControllerState['mode'] | null;
 }
 
 export interface DevtoolsToolingSnapshot {
@@ -552,7 +1146,7 @@ export interface DevtoolsSnapshot {
   input: DevtoolsInputSnapshot;
   rmlui: DevtoolsRmlUiContextSnapshot[];
   rmluiDebugger: { available: boolean; visible: boolean; context: string };
-  world: DevtoolsWorldSnapshot;
+  stage: DevtoolsStageSnapshot;
   tooling: DevtoolsToolingSnapshot;
   runtime: RuntimeDebugSnapshot | null;
 }
@@ -581,7 +1175,11 @@ export interface DevtoolsConsoleDelta {
   records: DevtoolsConsoleRecord[];
 }
 
-export type DevtoolsTraceRecordKind = 'input-routing' | 'debugger-mutation' | 'generation';
+export type DevtoolsTraceRecordKind =
+  | 'input-routing'
+  | 'debugger-mutation'
+  | 'generation'
+  | 'controller-preview';
 
 export interface DevtoolsTraceElementRef {
   context: string;
@@ -620,6 +1218,13 @@ export interface DevtoolsTraceInputRouting {
   worldHovered: string | null;
   worldPressed: string | null;
   worldTarget: string | null;
+  spatial: {
+    evaluated: boolean;
+    hit: DevtoolsSpatialHit | null;
+    layoutSurfaceCandidate: string | null;
+    layoutSurfaceDocuments: string[];
+    layoutSurfaceConsumed: boolean;
+  };
 }
 
 export interface DevtoolsTraceRecord {
@@ -725,6 +1330,20 @@ export type EditorToPreviewMessage =
   | { version: 1; type: 'play'; requestId: string }
   | { version: 1; type: 'stop'; requestId: string }
   | { version: 1; type: 'runtime-reset'; requestId: string }
+  | {
+      version: 1;
+      type: 'preview-player-handle';
+      requestId: string;
+      leaseId: string;
+      transportGeneration: number;
+    }
+  | {
+      version: 1;
+      type: 'preview-player-request';
+      requestId: string;
+      handle: PreviewPlayerHandle;
+      operation: PreviewPlayerOperation;
+    }
   | {
       version: 1;
       type: 'runtime-load-compiled-project';
@@ -859,8 +1478,69 @@ export type EditorToPreviewMessage =
       requestId: string;
       applySequence: number;
       document: FocusedRecordPreviewDocument;
+      retiredOverlayIds?: string[];
+    }
+  | {
+      version: 1;
+      type: 'apply-stage-transform-delta';
+      requestId: string;
+      applySequence: number;
+      delta: StageTransformDelta;
+    }
+  | {
+      version: 1;
+      type: 'set-focused-preview-sample-time';
+      requestId: string;
+      generation: number;
+      requestSeq: number;
+      sampleTimeMs: number | null;
+      textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
+    }
+  | {
+      version: 1;
+      type: 'set-focused-controller-mode';
+      requestId: string;
+      generation: number;
+      requestSeq: number;
+      action: FocusedControllerAction;
+      inputs?: FocusedControllerInputs;
     }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
+  | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
+  | {
+      version: 1;
+      type: 'set-stage-viewport-edit';
+      requestId: string;
+      configuration: StageViewportEditConfig | null;
+    }
+  | {
+      version: 1;
+      type: 'set-stage-viewport-style';
+      requestId: string;
+      style: WorldViewportStyle;
+      canvasStyle?: WorldViewportStyle;
+      showHitRegions: boolean;
+      fadeHitRegions?: boolean;
+    }
+  | {
+      version: 1;
+      type: 'set-stage-camera-preview';
+      requestId: string;
+      preferences: CameraPreviewPlacement | null;
+    }
+  | {
+      version: 1;
+      type: 'finish-stage-viewport-drag';
+      requestId: string;
+      configurationId: string;
+      dragId: string;
+    }
+  | {
+      version: 1;
+      type: 'clear-stage-viewport-overlays';
+      requestId: string;
+      configurationId: string;
+    }
   | { version: 1; type: 'request-preview-state'; requestId: string }
   | { version: 1; type: 'set-engine-settings'; requestId: string; settings: EnginePreviewSettings }
   | {
@@ -880,6 +1560,14 @@ export type EditorToPreviewMessage =
   | { version: 1; type: 'request-preview-snapshot'; requestId: string; snapshotId: string };
 
 export type PreviewToEditorMessage =
+  | StageViewportEvent
+  | {
+      version: 1;
+      type: 'stage-camera-preview-preferences';
+      configurationId: string;
+      routeId: string;
+      preferences: CameraPreviewPlacement;
+    }
   | {
       version: 1;
       type: 'ready';
@@ -898,6 +1586,20 @@ export type PreviewToEditorMessage =
       errorCode?: string;
     }
   | { version: 1; type: 'preview-state'; state: PreviewStateSnapshot }
+  | {
+      version: 1;
+      type: 'preview-player-handle-result';
+      requestId: string;
+      handle: PreviewPlayerHandle;
+    }
+  | {
+      version: 1;
+      type: 'preview-player-result';
+      requestId: string;
+      requestHandle: PreviewPlayerHandle;
+      response: PreviewPlayerNativeResponse;
+    }
+  | ({ version: 1; type: 'focused-controller-state' } & FocusedControllerState)
   | { version: 1; type: 'preview-snapshot'; snapshotId: string; dataUrl: string }
   | {
       version: 1;
@@ -1013,6 +1715,7 @@ function isPreviewMode(value: unknown): value is PreviewMode {
     'material',
     'layout',
     'room',
+    'stage',
     'scene',
     'character',
     'dialogue',
@@ -1035,6 +1738,9 @@ export function isPreviewDocument(value: unknown): value is PreviewDocument {
       'material-preview',
       'layout-preview',
       'room-preview',
+      'stage-preview',
+      'composition-preview',
+      'text-style-preview',
       'scene-preview',
       'character-preview',
       'dialogue-preview',
@@ -1587,13 +2293,13 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
     !Object.keys(value.rmluiDebugger).every((key) =>
       ['available', 'visible', 'context'].includes(key),
     ) ||
-    !isRecord(value.world) ||
+    !isRecord(value.stage) ||
     !isRecord(value.tooling)
   )
     return false;
   if (
     !Object.keys(value).every((key) =>
-      ['host', 'input', 'rmlui', 'rmluiDebugger', 'world', 'tooling', 'runtime'].includes(key),
+      ['host', 'input', 'rmlui', 'rmluiDebugger', 'stage', 'tooling', 'runtime'].includes(key),
     )
   )
     return false;
@@ -1728,8 +2434,8 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
       rmluiElement(context.focus),
   );
   const hotspotsValid =
-    Array.isArray(value.world.hotspots) &&
-    value.world.hotspots.every(
+    Array.isArray(value.stage.hotspots) &&
+    value.stage.hotspots.every(
       (hotspot) =>
         isRecord(hotspot) &&
         typeof hotspot.identity === 'string' &&
@@ -1755,6 +2461,173 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
         typeof hotspot.hovered === 'boolean' &&
         typeof hotspot.pressed === 'boolean',
     );
+  const nonempty = (entry: unknown): entry is string =>
+    typeof entry === 'string' && entry.length > 0;
+  const sequence = (entry: unknown): entry is string =>
+    typeof entry === 'string' &&
+    /^[1-9][0-9]{0,19}$/.test(entry) &&
+    (entry.length < 20 || entry <= '18446744073709551615');
+  const path = (entry: unknown) =>
+    Array.isArray(entry) && entry.length > 0 && entry.every(nonempty);
+  const vector = (entry: unknown, size: number): entry is number[] =>
+    Array.isArray(entry) && entry.length === size && entry.every(finiteNumber);
+  const exact = (entry: Record<string, unknown>, keys: string[]) =>
+    Object.keys(entry).length === keys.length && keys.every((key) => Object.hasOwn(entry, key));
+  const stage = value.stage;
+  if (
+    !exact(stage, [
+      'referenceX',
+      'referenceY',
+      'pointerValid',
+      'captureActive',
+      'underPointer',
+      'hovered',
+      'pressed',
+      'hotspots',
+      'nodes',
+      'outputs',
+      'hit',
+      'controllerMode',
+    ]) ||
+    ![null, 'neutral', 'live-play', 'live-paused'].includes(stage.controllerMode as string | null)
+  )
+    return false;
+  const occurrences = new Set<string>();
+  if (!Array.isArray(stage.nodes)) return false;
+  for (const node of stage.nodes) {
+    if (
+      !isRecord(node) ||
+      !exact(node, [
+        'key',
+        'authored',
+        'occurrence',
+        'parent',
+        'visible',
+        'attachments',
+        'transient',
+        'controllerState',
+        'controllerFault',
+      ]) ||
+      !sequence(node.occurrence) ||
+      occurrences.has(node.occurrence) ||
+      !(node.parent === null || (sequence(node.parent) && occurrences.has(node.parent))) ||
+      typeof node.visible !== 'boolean' ||
+      typeof node.transient !== 'boolean' ||
+      ![null, 'neutral', 'unmounted', 'mounted', 'settled', 'faulted'].includes(
+        node.controllerState as string | null,
+      ) ||
+      !nullableString(node.controllerFault) ||
+      (node.controllerState === 'faulted'
+        ? !nonempty(node.controllerFault)
+        : node.controllerFault !== null) ||
+      (node.controllerState !== null && stage.controllerMode === null) ||
+      (stage.controllerMode === 'neutral' &&
+        (node.transient ||
+          (node.controllerState !== null && node.controllerState !== 'neutral'))) ||
+      !Array.isArray(node.attachments) ||
+      (node.controllerState !== null && !node.attachments.includes('controller')) ||
+      !node.attachments.every((attachment) =>
+        [
+          'visual',
+          'mesh',
+          'camera',
+          'input-region',
+          'layout-surface',
+          'text',
+          'controller',
+        ].includes(attachment),
+      ) ||
+      !isRecord(node.key) ||
+      !exact(node.key, ['owner', 'slot', 'compositionInstances', 'terminal']) ||
+      !nonempty(node.key.slot) ||
+      !Array.isArray(node.key.compositionInstances) ||
+      !node.key.compositionInstances.every(path) ||
+      !path(node.key.terminal) ||
+      !isRecord(node.key.owner) ||
+      !exact(node.key.owner, ['kind', 'id', 'instance']) ||
+      ![
+        'scene',
+        'dialogue',
+        'current-room',
+        'room',
+        'session',
+        'shell',
+        'continuous-stage',
+      ].includes(node.key.owner.kind as string) ||
+      !(['session', 'shell'].includes(node.key.owner.kind as string)
+        ? node.key.owner.id === null
+        : nonempty(node.key.owner.id)) ||
+      !(['room', 'continuous-stage'].includes(node.key.owner.kind as string)
+        ? node.key.owner.instance === null
+        : sequence(node.key.owner.instance)) ||
+      !isRecord(node.authored) ||
+      !exact(node.authored, ['kind', 'record', 'path']) ||
+      !['stage', 'composition'].includes(node.authored.kind as string) ||
+      !nonempty(node.authored.record) ||
+      !path(node.authored.path)
+    )
+      return false;
+    occurrences.add(node.occurrence);
+  }
+  if (
+    !Array.isArray(stage.outputs) ||
+    !stage.outputs.every(
+      (output) =>
+        isRecord(output) &&
+        exact(output, [
+          'camera',
+          'viewport',
+          'surface',
+          'projection',
+          'admitsInput',
+          'transforms',
+        ]) &&
+        sequence(output.camera) &&
+        occurrences.has(output.camera) &&
+        vector(output.viewport, 4) &&
+        output.viewport[2] > 0 &&
+        output.viewport[3] > 0 &&
+        (output.surface === null || nonempty(output.surface)) &&
+        ['canvas', 'orthographic', 'perspective'].includes(output.projection as string) &&
+        typeof output.admitsInput === 'boolean' &&
+        Array.isArray(output.transforms) &&
+        output.transforms.every(
+          (transform) =>
+            isRecord(transform) &&
+            exact(transform, ['occurrence', 'world']) &&
+            sequence(transform.occurrence) &&
+            occurrences.has(transform.occurrence) &&
+            vector(transform.world, 16),
+        ),
+    )
+  )
+    return false;
+  const hit = stage.hit;
+  if (
+    hit !== null &&
+    !(
+      isRecord(hit) &&
+      exact(hit, [
+        'node',
+        'region',
+        'localPosition',
+        'worldPosition',
+        'rayDistance',
+        'uv',
+        'surfaceNormal',
+      ]) &&
+      sequence(hit.node) &&
+      occurrences.has(hit.node) &&
+      nonempty(hit.region) &&
+      vector(hit.localPosition, 3) &&
+      vector(hit.worldPosition, 3) &&
+      (hit.rayDistance === null ||
+        (finiteNumber(hit.rayDistance) && (hit.rayDistance as number) >= 0)) &&
+      (hit.uv === null || vector(hit.uv, 2)) &&
+      (hit.surfaceNormal === null || vector(hit.surfaceNormal, 3))
+    )
+  )
+    return false;
   return (
     typeof value.host.platform === 'string' &&
     value.host.platform.length > 0 &&
@@ -1782,19 +2655,42 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
     nullableString(value.input.governingLayout) &&
     typeof value.input.governingLayoutMode === 'string' &&
     rmluiValid &&
-    finiteNumber(value.world.referenceX) &&
-    finiteNumber(value.world.referenceY) &&
-    typeof value.world.pointerValid === 'boolean' &&
-    typeof value.world.captureActive === 'boolean' &&
-    nullableString(value.world.underPointer) &&
-    nullableString(value.world.hovered) &&
-    nullableString(value.world.pressed) &&
+    finiteNumber(stage.referenceX) &&
+    finiteNumber(stage.referenceY) &&
+    typeof stage.pointerValid === 'boolean' &&
+    typeof stage.captureActive === 'boolean' &&
+    nullableString(stage.underPointer) &&
+    nullableString(stage.hovered) &&
+    nullableString(stage.pressed) &&
     hotspotsValid &&
     typeof value.tooling.previewRunning === 'boolean' &&
     typeof value.tooling.renderPerfLogging === 'boolean' &&
     typeof value.tooling.nativeDebugUiAvailable === 'boolean' &&
     typeof value.tooling.nativeDebugUiEnabled === 'boolean' &&
     (value.runtime === null || isRuntimeDebugSnapshot(value.runtime))
+  );
+}
+
+function isDevtoolsSpatialHit(value: unknown): value is DevtoolsSpatialHit {
+  const vector = (entry: unknown, size: number) =>
+    Array.isArray(entry) &&
+    entry.length === size &&
+    entry.every((component) => typeof component === 'number' && Number.isFinite(component));
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 7 &&
+    isCanonicalUnsignedDecimal(value.node) &&
+    value.node !== '0' &&
+    typeof value.region === 'string' &&
+    value.region.length > 0 &&
+    vector(value.localPosition, 3) &&
+    vector(value.worldPosition, 3) &&
+    (value.rayDistance === null ||
+      (typeof value.rayDistance === 'number' &&
+        Number.isFinite(value.rayDistance) &&
+        value.rayDistance >= 0)) &&
+    (value.uv === null || vector(value.uv, 2)) &&
+    (value.surfaceNormal === null || vector(value.surfaceNormal, 3))
   );
 }
 
@@ -1859,7 +2755,18 @@ export function isDevtoolsTraceDelta(value: unknown): value is DevtoolsTraceDelt
         nullableString(record.input.worldHit) &&
         nullableString(record.input.worldHovered) &&
         nullableString(record.input.worldPressed) &&
-        nullableString(record.input.worldTarget));
+        nullableString(record.input.worldTarget) &&
+        isRecord(record.input.spatial) &&
+        Object.keys(record.input.spatial).length === 5 &&
+        typeof record.input.spatial.evaluated === 'boolean' &&
+        (record.input.spatial.hit === null ||
+          (record.input.spatial.evaluated && isDevtoolsSpatialHit(record.input.spatial.hit))) &&
+        nullableString(record.input.spatial.layoutSurfaceCandidate) &&
+        Array.isArray(record.input.spatial.layoutSurfaceDocuments) &&
+        record.input.spatial.layoutSurfaceDocuments.every(
+          (document) => typeof document === 'string' && document.length > 0,
+        ) &&
+        typeof record.input.spatial.layoutSurfaceConsumed === 'boolean');
     const mutationValid =
       record.debuggerMutation === null ||
       (isRecord(record.debuggerMutation) &&
@@ -1874,6 +2781,7 @@ export function isDevtoolsTraceDelta(value: unknown): value is DevtoolsTraceDelt
       (record.runtimeGeneration === null || isCanonicalUnsignedDecimal(record.runtimeGeneration)) &&
       (record.kind === 'input-routing' ||
         record.kind === 'debugger-mutation' ||
+        record.kind === 'controller-preview' ||
         record.kind === 'generation') &&
       typeof record.category === 'string' &&
       typeof record.repeatCount === 'number' &&
@@ -2179,6 +3087,18 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         typeof value.context === 'string' &&
         value.context.length > 0
       );
+    case 'preview-player-handle':
+      return (
+        typeof value.leaseId === 'string' &&
+        /^[0-9a-f-]{36}$/i.test(value.leaseId) &&
+        Number.isSafeInteger(value.transportGeneration) &&
+        Number(value.transportGeneration) > 0
+      );
+    case 'preview-player-request':
+      return (
+        previewPlayerHandleSchema.safeParse(value.handle).success &&
+        previewPlayerOperationSchema.safeParse(value.operation).success
+      );
     case 'runtime-request-asset-profiler':
       return value.mode === 'full'
         ? value.sessionId === undefined && value.afterSequence === undefined
@@ -2293,10 +3213,88 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         typeof value.applySequence === 'number' &&
         Number.isSafeInteger(value.applySequence) &&
         value.applySequence >= 0 &&
-        focusedRecordPreviewDocumentSchema.safeParse(value.document).success
+        focusedRecordPreviewDocumentSchema.safeParse(value.document).success &&
+        (value.retiredOverlayIds === undefined ||
+          (isRecord(value.document) &&
+            (value.document.kind === 'stage-preview' ||
+              value.document.kind === 'composition-preview' ||
+              value.document.kind === 'room-preview') &&
+            Array.isArray(value.retiredOverlayIds) &&
+            value.retiredOverlayIds.length <= 8192 &&
+            value.retiredOverlayIds.every(
+              (id) => typeof id === 'string' && id.length > 0 && id.length <= 16384,
+            ) &&
+            new Set(value.retiredOverlayIds).size === value.retiredOverlayIds.length))
+      );
+    case 'apply-stage-transform-delta':
+      return (
+        typeof value.applySequence === 'number' &&
+        Number.isSafeInteger(value.applySequence) &&
+        value.applySequence > 0 &&
+        stageTransformDeltaSchema.safeParse(value.delta).success
+      );
+    case 'set-focused-preview-sample-time':
+      return (
+        (value.textPlaybackAction === undefined ||
+          (value.sampleTimeMs !== null &&
+            typeof value.textPlaybackAction === 'string' &&
+            ['sample', 'advance', 'click', 'replay'].includes(value.textPlaybackAction))) &&
+        typeof value.generation === 'number' &&
+        Number.isSafeInteger(value.generation) &&
+        value.generation > 0 &&
+        typeof value.requestSeq === 'number' &&
+        Number.isSafeInteger(value.requestSeq) &&
+        value.requestSeq > 0 &&
+        (value.sampleTimeMs === null ||
+          (typeof value.sampleTimeMs === 'number' &&
+            Number.isSafeInteger(value.sampleTimeMs) &&
+            value.sampleTimeMs >= 0 &&
+            value.sampleTimeMs <= 86_400_000))
+      );
+    case 'set-focused-controller-mode':
+      return (
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'generation', 'requestSeq', 'action', 'inputs'].includes(
+            key,
+          ),
+        ) &&
+        typeof value.generation === 'number' &&
+        Number.isSafeInteger(value.generation) &&
+        value.generation > 0 &&
+        typeof value.requestSeq === 'number' &&
+        Number.isSafeInteger(value.requestSeq) &&
+        value.requestSeq > 0 &&
+        (value.action === 'play' || value.action === 'pause' || value.action === 'reset') &&
+        (value.inputs === undefined ||
+          (value.action === 'play' &&
+            isRecord(value.inputs) &&
+            Object.keys(value.inputs).length <= 8192 &&
+            Object.entries(value.inputs).every(
+              ([name, input]) =>
+                name.length <= 16384 && (typeof input !== 'string' || input.length <= 16384),
+            ) &&
+            compiledCompositionSchemas.values.safeParse(value.inputs).success))
       );
     case 'set-preview-mode':
       return isPreviewMode(value.mode);
+    case 'reset-stage-workspace-camera':
+      return true;
+    case 'set-stage-viewport-edit':
+      return value.configuration === null || isStageViewportEditConfig(value.configuration);
+    case 'set-stage-viewport-style':
+      return (
+        isWorldViewportStyle(value.style) &&
+        (value.canvasStyle === undefined || isWorldViewportStyle(value.canvasStyle)) &&
+        typeof value.showHitRegions === 'boolean' &&
+        (value.fadeHitRegions === undefined || typeof value.fadeHitRegions === 'boolean') &&
+        !(value.showHitRegions && value.fadeHitRegions)
+      );
+    case 'set-stage-camera-preview':
+      return value.preferences === null || isCameraPreviewPlacement(value.preferences);
+    case 'finish-stage-viewport-drag':
+      return typeof value.configurationId === 'string' && typeof value.dragId === 'string';
+    case 'clear-stage-viewport-overlays':
+      return typeof value.configurationId === 'string';
     case 'set-engine-settings':
       return isEnginePreviewSettings(value.settings);
     case 'set-preview-activity':
@@ -2335,6 +3333,119 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-camera-preview-preferences':
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        isCameraPreviewPlacement(value.preferences)
+      );
+    case 'stage-viewport-shortcut':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        typeof value.tool === 'string' &&
+        ['select', 'move', 'rotate', 'scale', 'orientation', 'pivot'].includes(value.tool)
+      );
+    case 'stage-viewport-hover':
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        typeof value.hoverEpoch === 'number' &&
+        Number.isSafeInteger(value.hoverEpoch) &&
+        value.hoverEpoch > 0 &&
+        typeof value.cursor === 'string' &&
+        STAGE_VIEWPORT_CURSORS.some((cursor) => cursor === value.cursor)
+      );
+    case 'stage-viewport-drop':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        typeof value.revision === 'string' &&
+        /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
+        isCanvasDropRecord(value.record) &&
+        Array.isArray(value.point) &&
+        value.point.length === 2 &&
+        value.point.every((v) => typeof v === 'number' && Number.isFinite(v))
+      );
+    case 'stage-viewport-selection':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        Array.isArray(value.selectionPath) &&
+        value.selectionPath.length <= 128 &&
+        value.selectionPath.every(
+          (id) => typeof id === 'string' && (id === 'composition:' || /^[a-z][a-z0-9-]*$/.test(id)),
+        ) &&
+        (value.selectionPaths === undefined ||
+          (isViewportPaths(value.selectionPaths, true) &&
+            JSON.stringify(value.selectionPaths.at(-1) ?? []) ===
+              JSON.stringify(value.selectionPath)))
+      );
+    case 'room-viewport-selection': {
+      const mount = value.mount;
+      const id = (candidate: unknown) =>
+        typeof candidate === 'string' && /^[a-z][a-z0-9-]*$/.test(candidate);
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        typeof value.revision === 'string' &&
+        /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
+        typeof value.open === 'boolean' &&
+        !Object.hasOwn(value, 'target') &&
+        (mount === null
+          ? !value.open
+          : isRecord(mount) &&
+            Object.keys(mount).every((key) =>
+              ['slotId', 'stageId', 'compositionId'].includes(key),
+            ) &&
+            id(mount.slotId) &&
+            (id(mount.stageId) ||
+              (typeof mount.stageId === 'string' &&
+                /^room:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(
+                  mount.stageId,
+                ) &&
+                mount.stageId.endsWith(`:${String(mount.slotId)}`))) &&
+            (mount.compositionId === undefined || id(mount.compositionId)))
+      );
+    }
+    case 'stage-viewport-drag':
+      return (
+        typeof value.configurationId === 'string' &&
+        typeof value.routeId === 'string' &&
+        typeof value.dragId === 'string' &&
+        (value.handle === undefined ||
+          (typeof value.handle === 'string' && value.handle.length <= 128)) &&
+        (value.deltaSummary === undefined ||
+          (typeof value.deltaSummary === 'string' && value.deltaSummary.length <= 256)) &&
+        (value.localFallback === undefined || typeof value.localFallback === 'boolean') &&
+        ((value.phase === 'begin' &&
+          ((value.intentKind === 'group' &&
+            value.nodePath === undefined &&
+            isViewportPaths(value.nodePaths) &&
+            value.nodePaths.length > 1) ||
+            ((value.intentKind === undefined ||
+              value.intentKind === 'bounds' ||
+              value.intentKind === 'attachment') &&
+              value.nodePaths === undefined &&
+              (value.nodePath === undefined || isViewportEditPath(value.nodePath))))) ||
+          value.phase === 'cancel' ||
+          ((value.phase === 'update' || value.phase === 'release') &&
+            ((value.intent === undefined &&
+              value.transform === undefined &&
+              isFiniteVec3(value.position)) ||
+              (value.intent === undefined &&
+                value.position === undefined &&
+                isViewportTransform(value.transform)) ||
+              (value.position === undefined &&
+                value.transform === undefined &&
+                isViewportGestureIntent(value.intent)))))
+      );
     case 'ready':
       return (
         Array.isArray(value.capabilities) &&
@@ -2352,6 +3463,17 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         Array.isArray(value.capabilities) &&
         value.capabilities.every((item) => typeof item === 'string')
       );
+    case 'preview-player-handle-result':
+      return (
+        typeof value.requestId === 'string' &&
+        previewPlayerHandleSchema.safeParse(value.handle).success
+      );
+    case 'preview-player-result':
+      return (
+        typeof value.requestId === 'string' &&
+        previewPlayerHandleSchema.safeParse(value.requestHandle).success &&
+        previewPlayerNativeResponseSchema.safeParse(value.response).success
+      );
     case 'command-result':
       return (
         typeof value.requestId === 'string' &&
@@ -2362,6 +3484,29 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         value.payload === undefined &&
         value.state === undefined
       );
+    case 'focused-controller-state': {
+      if (
+        typeof value.generation !== 'number' ||
+        !Number.isSafeInteger(value.generation) ||
+        value.generation <= 0 ||
+        (value.mode !== 'neutral' && value.mode !== 'live-play' && value.mode !== 'live-paused')
+      )
+        return false;
+      const result = value.settlement;
+      if (result === undefined) return true;
+      if (value.mode !== 'live-paused' || !isRecord(result)) return false;
+      if (result.kind === 'cancelled' || result.kind === 'faulted')
+        return result.outcome === undefined && result.payload === undefined;
+      return (
+        result.kind === 'finished' &&
+        typeof result.outcome === 'string' &&
+        result.outcome.length > 0 &&
+        (result.payload === undefined ||
+          typeof result.payload === 'boolean' ||
+          typeof result.payload === 'string' ||
+          (typeof result.payload === 'number' && Number.isFinite(result.payload)))
+      );
+    }
     case 'preview-state':
       return isPreviewStateSnapshot(value.state);
     case 'preview-snapshot':

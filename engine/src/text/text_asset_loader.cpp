@@ -237,6 +237,12 @@ TextFontAssetLoader::preparation_family_for_request(const assets::FontAssetReque
     if (alias == std::string(kSystemFontDisplayName) || alias == "runtime-ui")
         alias = std::string(kSystemFontAlias);
 
+    if (request.private_family) {
+        auto family = *request.private_family;
+        family.alias = alias;
+        return family;
+    }
+
     if (request.source_path && !request.source_path->empty()) {
         FontFamilyDesc family;
         family.alias = alias;

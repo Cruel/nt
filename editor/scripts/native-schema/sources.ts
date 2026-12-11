@@ -9,7 +9,11 @@ import { schemaSources } from '../../src/shared/project-schema/schema-reference'
 import { z } from 'zod';
 import { projectWorkspaceSourceSchemas } from './workspace-source-schemas';
 
-const title = (value: string) => value[0]!.toUpperCase() + value.slice(1);
+const title = (value: string) =>
+  value
+    .split('-')
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join('');
 
 // Certification-only witness: no currently admissible Project family has a normalized
 // record key without a yet-unimplemented family-specific semantic operation.

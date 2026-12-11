@@ -87,12 +87,47 @@ describe('editor registry', () => {
     }
   });
 
+  it('retains spatial editors and the Settings demo while their tabs are open', () => {
+    for (const type of ['stage-detail', 'composition-detail']) {
+      expect(resolveEditorPolicies(defaultEditorRegistry.resolve(type)!)).toEqual({
+        mountPolicy: 'keep-mounted-while-open',
+        previewHostPolicy: 'dedicated-while-open',
+        previewPersistence: 'derived',
+      });
+    }
+    expect(resolveEditorPolicies(defaultEditorRegistry.resolve('settings')!).mountPolicy).toBe(
+      'keep-mounted-while-open',
+    );
+  });
+
   it('builds a stable full-game preview tab descriptor', () => {
     expect(buildFullGamePreviewTab()).toMatchObject({
       id: 'tab:full-game-preview',
       title: 'Play',
       editorType: 'full-game-preview',
       resource: { stableId: 'preview:full-game' },
+    });
+  });
+
+  it('routes Stage records to a dedicated Stage editor and record Save Unit', () => {
+    const tab = buildDefaultRecordTab({
+      id: 'stage-hall',
+      label: 'Hall',
+      type: 'stage',
+      collection: 'stages',
+      entityId: 'hall',
+    } as AssetNode);
+    expect(tab).toMatchObject({
+      editorType: 'stage-detail',
+      resource: { stableId: 'record:stages:hall', collection: 'stages', entityId: 'hall' },
+    });
+    expect(defaultEditorRegistry.resolve(tab!.editorType)?.component).toBeDefined();
+    expect(resolveSaveUnitForTab(tab!, {})).toMatchObject({
+      status: 'savable',
+      descriptor: {
+        id: 'record:stages:hall',
+        ownedPaths: ['/editor/recordMetadata/stages/hall', '/stages/hall'],
+      },
     });
   });
 

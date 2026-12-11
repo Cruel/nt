@@ -64,6 +64,39 @@ function serviceOptions(spawn: TerminalPtyAdapter['spawn']) {
 }
 
 describe('TerminalService', () => {
+  it('prioritizes the editor CLI for ordinary and repair terminals without changing the parent environment', async () => {
+    const spawn = vi.fn((_options: SpawnOptions) => fakeProcess().process);
+    const directory = path.resolve('editor-bundle', 'bin');
+    const inherited = path.resolve('system-bin');
+    const repairPath = path.resolve('agent-bin');
+    const env = { PATH: inherited, NOVELTEA_CLI: path.join(inherited, 'noveltea') };
+    const executable = path.join(
+      directory,
+      process.platform === 'win32' ? 'noveltea.exe' : 'noveltea',
+    );
+    const service = new TerminalService({
+      ...serviceOptions(spawn),
+      env,
+      resolveCliExecutable: () => executable,
+    });
+    try {
+      await service.createSession();
+      expect(spawn.mock.lastCall?.[0].env.PATH).toBe([directory, inherited].join(path.delimiter));
+      expect(spawn.mock.lastCall?.[0].env.NOVELTEA_CLI).toBe(executable);
+      await service.createRepairSession(
+        '/candidate',
+        null,
+        { executable: 'agent', args: [] },
+        repairPath,
+      );
+      expect(spawn.mock.lastCall?.[0].env.PATH).toBe([directory, repairPath].join(path.delimiter));
+      expect(spawn.mock.lastCall?.[0].env.NOVELTEA_CLI).toBe(executable);
+      expect(env.PATH).toBe(inherited);
+      expect(env.NOVELTEA_CLI).toBe(path.join(inherited, 'noveltea'));
+    } finally {
+      service.dispose();
+    }
+  });
   it('launches an interactive TUI with a prompt in an isolated, reusable PTY session', async () => {
     const ordinary = fakeProcess();
     const agent = fakeProcess();
@@ -536,6 +569,79 @@ describe('TerminalService', () => {
 });
 
 describe('terminal shell integration', () => {
+  it.each(['/bin/bash', '/bin/zsh'])(
+    'keeps the editor CLI first after %s startup replaces PATH',
+    (shell) => {
+      if (process.platform === 'win32' || !fs.existsSync(shell)) return;
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-terminal-cli-'));
+      const home = path.join(root, 'home');
+      const bundled = path.join(root, "editor's bin");
+      const system = path.join(root, 'system');
+      try {
+        for (const directory of [home, bundled, system]) fs.mkdirSync(directory);
+        fs.writeFileSync(path.join(bundled, 'noveltea'), '#!/bin/sh\necho bundled\n', {
+          mode: 0o700,
+        });
+        fs.writeFileSync(path.join(system, 'noveltea'), '#!/bin/sh\necho system\n', {
+          mode: 0o700,
+        });
+        const startup = `export PATH='${system}:/usr/bin:/bin'\n`;
+        for (const name of ['.bashrc', '.zprofile', '.zshrc', '.zlogin'])
+          fs.writeFileSync(path.join(home, name), startup);
+        const prepared = prepareTerminalShell(
+          shell,
+          {
+            HOME: home,
+            PATH: `${system}:/usr/bin:/bin`,
+            NOVELTEA_CLI: path.join(bundled, 'noveltea'),
+          },
+          bundled,
+        );
+        try {
+          const result = spawnSync(
+            shell,
+            [...prepared.args, '-c', 'noveltea; /bin/sh -c noveltea'],
+            {
+              env: prepared.env,
+              encoding: 'utf8',
+              timeout: 5000,
+            },
+          );
+          expect(result.status, result.stderr).toBe(0);
+          expect(result.stdout.trim().split('\n').slice(-2)).toEqual(['bundled', 'bundled']);
+          const descendant = spawnSync(
+            shell,
+            [
+              ...prepared.args,
+              '-c',
+              '/bin/sh -c \'PATH="$HOME/../system:/usr/bin:/bin"; export PATH; noveltea; "$NOVELTEA_CLI"\'',
+            ],
+            {
+              env: prepared.env,
+              encoding: 'utf8',
+              timeout: 5000,
+            },
+          );
+          expect(descendant.status, descendant.stderr).toBe(0);
+          expect(descendant.stdout.trim().split('\n').slice(-2)).toEqual(['system', 'bundled']);
+          if (shell.endsWith('/zsh')) {
+            const login = spawnSync(shell, ['-lc', 'noveltea'], {
+              env: prepared.env,
+              encoding: 'utf8',
+              timeout: 5000,
+            });
+            expect(login.status, login.stderr).toBe(0);
+            expect(login.stdout.trim().split('\n').at(-1)).toBe('bundled');
+          }
+        } finally {
+          prepared.dispose();
+        }
+        expect(fs.readFileSync(path.join(home, '.bashrc'), 'utf8')).toBe(startup);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
   it('preserves normal zsh login and interactive startup files while injecting hooks', () => {
     const prepared = prepareTerminalShell('/bin/zsh', {
       HOME: '/home/test',

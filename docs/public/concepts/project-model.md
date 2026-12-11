@@ -46,7 +46,7 @@ NovelTea uses these terms deliberately:
 - An **Instance** is an exact gameplay identity. An Interactable Instance has one Definition and owns
   its live Location, quantity, enabled/visible state, Trait deltas, and Property state.
 - An **occurrence** is presentation of an existing semantic identity in a particular context. A Room
-  Interactable occurrence gives an exact Instance Room-local placement/presentation linkage; a Scene
+  slot claim links an exact Interactable Instance to Stage geometry; a Scene
   actor slot or Dialogue Stage Slot presents a Character without creating another Character.
 
 This boundary prevents presentation data from accidentally becoming authoritative gameplay state.

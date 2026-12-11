@@ -1,0 +1,14 @@
+id: camera-track
+label: camera-track
+data:
+  durationMs: 1000
+  clock: gameplay
+  loop: once
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: position
+    frames:
+      - {timeMs: 0, value: [1,0,6]}
+      - {timeMs: 1000, value: [-1,0,6]}

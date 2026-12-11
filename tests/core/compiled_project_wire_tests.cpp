@@ -3,10 +3,14 @@
 
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
+#include <noveltea/core/typography.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <limits>
@@ -59,6 +63,13 @@ nlohmann::json* path_member(nlohmann::json& root, std::initializer_list<std::str
     return current;
 }
 
+nlohmann::json* room_stage_node(nlohmann::json& root, std::string_view room, std::string_view node)
+{
+    auto* stage =
+        test_support::json_object_by_id(root["stages"], "room:" + std::string(room) + ":default");
+    return stage ? test_support::json_object_by_id((*stage)["nodes"], node) : nullptr;
+}
+
 std::pair<nlohmann::json*, std::size_t> property_by_id(nlohmann::json& root, std::string_view id)
 {
     auto* properties = path_member(root, {"properties"});
@@ -90,6 +101,919 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
         CHECK(document == original);
         CHECK(result.value().identity.id.text().starts_with("golden-"));
     }
+}
+
+TEST_CASE("compiled profile declarations validate typed defaults and references independently",
+          "[profile]")
+{
+    auto document = fixture("minimal");
+    const auto baseline = decode_compiled_project(document);
+    REQUIRE(baseline);
+    CHECK(baseline.value().profile_declarations().allow_multiple);
+    CHECK(baseline.value().profile_declarations().unlocks.empty());
+    document["profiles"] = {{"allowMultiple", false}};
+    document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    document["profileProperties"] = {
+        {"count",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    const auto& declarations = decoded.value().profile_declarations();
+    CHECK_FALSE(declarations.allow_multiple);
+    CHECK(declarations.unlocks.at(UnlockId::create("ending").value()).kind == UnlockKind::Ending);
+    const auto& property = declarations.properties.at(ProfilePropertyId::create("count").value());
+    CHECK(property.shape.type == LayoutStateShapeType::Integer);
+    CHECK(property.default_value == PersistableValue{std::int64_t{0}});
+    CHECK(decoded.value().save_contract() == baseline.value().save_contract());
+    SECTION("unlock-only resource is a package inclusion root")
+    {
+        auto asset = fixture("resources")["resources"]["assets"][0];
+        asset["id"] = "gallery-audio";
+        document["resources"]["assets"].push_back(asset);
+        document["unlocks"]["ending"]["asset"] = {{"kind", "asset"}, {"id", "gallery-audio"}};
+        const auto with_asset = decode_compiled_project(document);
+        REQUIRE(with_asset);
+        const auto* graph = with_asset.value().feature_contract();
+        REQUIRE(graph);
+        CHECK(graph->package_inclusion().resources.contains(
+            FeatureResource{AssetId::create("gallery-audio").value()}));
+        CHECK(with_asset.value().save_contract() == baseline.value().save_contract());
+    }
+    SECTION("missing default")
+    {
+        document["profileProperties"]["count"]["hasDefault"] = false;
+        document["profileProperties"]["count"]["defaultValue"] = nullptr;
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "player_profile.missing_default"));
+    }
+    SECTION("wrong default type")
+    {
+        document["profileProperties"]["count"]["defaultValue"] = true;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("unknown asset")
+    {
+        document["unlocks"]["ending"]["asset"] = {{"kind", "asset"}, {"id", "missing"}};
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.unresolved_asset"));
+    }
+    SECTION("unknown Message")
+    {
+        document["unlocks"]["ending"]["title"] = {{"kind", "message"}, {"id", 999999}};
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.unresolved_message"));
+    }
+    SECTION("unknown Unlock kind")
+    {
+        document["unlocks"]["ending"]["kind"] = "unknown";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
+TEST_CASE(
+    "compiled custom input actions extend the built-in catalog without changing save identity",
+    "[input-actions]")
+{
+    auto document = fixture("minimal");
+    const auto baseline = decode_compiled_project(document);
+    REQUIRE(baseline);
+    CHECK(baseline.value().input_actions().size() == builtin_input_actions().size());
+    document["inputActions"] = {
+        {"move_left", {{"keyboard", {"a", "left"}}, {"gamepad", {"gamepad_dpad_left"}}}}};
+    const auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    const auto& catalog = decoded.value().input_actions();
+    const auto& action = catalog.back();
+    CHECK(action.id == "move_left");
+    CHECK(action.contexts == (InputActionContext::Controller | InputActionContext::Modal));
+    CHECK(*action.defaults.keyboard ==
+          std::vector<DesktopInputBinding>{StageControllerKey::A, StageControllerKey::Left});
+    CHECK(*action.defaults.gamepad ==
+          std::vector<StageControllerKey>{StageControllerKey::GamepadDpadLeft});
+    CHECK(decoded.value().save_contract() == baseline.value().save_contract());
+    SECTION("reserved action ID")
+    {
+        document["inputActions"]["continue"] = nlohmann::json::object();
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("reserved F10")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"f10"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("wheel cannot be held")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"wheel_up"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("duplicate binding")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"a", "a"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("same-tier default conflict")
+    {
+        document["inputActions"]["move_right"] = {{"keyboard", {"a"}}};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("essential default conflict")
+    {
+        document["inputActions"]["move_left"]["keyboard"] = {"escape"};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
+TEST_CASE("compiled typography wire decodes strictly and resolves effective styles", "[typography]")
+{
+    auto document = fixture("minimal");
+    document["typography"] = nlohmann::json::parse(R"({
+      "defaultStyle":"child","fallbackFontStack":["sys"],"fontFamilies":{},
+      "styles":{
+        "base":{"fontFamily":"sys","size":40,"color":"#1234ab","openTypeFeatures":{"kern":1},
+                "outline":{"color":"#fff","size":2},"shadow":{"color":"#0008ff80","offset":{"x":2,"y":3},"softness":4}},
+        "child":{"extends":"base","size":32,"openTypeFeatures":{"liga":0},
+                 "localeOverrides":{"en":{"sizeScale":0.75}}}
+      }
+    })");
+    const auto result = decode_compiled_project(document);
+    REQUIRE(result);
+    const auto effective =
+        resolve_typography(result.value().typography(), result.value().localization(), "en", {});
+    REQUIRE(effective);
+    CHECK(effective.value().size == 24);
+    CHECK(effective.value().color.r == 18.0 / 255.0);
+    REQUIRE(effective.value().outline);
+    CHECK(effective.value().outline->size == 2);
+    REQUIRE(effective.value().shadow);
+    CHECK(effective.value().shadow->offset.x == 2);
+    CHECK(effective.value().open_type_features.at("kern") == 1);
+    CHECK(effective.value().open_type_features.at("liga") == 0);
+    SECTION("Unknown field")
+    {
+        document["typography"]["styles"]["child"]["unrecognized"] = true;
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.unknown_field"));
+    }
+    SECTION("Cycle")
+    {
+        document["typography"]["styles"]["base"]["extends"] = "child";
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "typography.extends_cycle"));
+    }
+    SECTION("Malformed color")
+    {
+        document["typography"]["styles"]["child"]["color"] = "#oops";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
+TEST_CASE("compiled project rejects retired text settings and Asset-based locale stacks",
+          "[typography]")
+{
+    auto document = fixture("minimal");
+    SECTION("legacy Project settings")
+    {
+        document["settings"]["text"] = {{"defaultFont", nullptr},
+                                        {"fontStack", nlohmann::json::array()}};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("legacy locale Asset reference")
+    {
+        document["localization"]["locales"][0]["fontStack"] =
+            nlohmann::json::array({{{"kind", "asset"}, {"id", "missing"}}});
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
+TEST_CASE("compiled spatial wire preserves mounts and derives optional features", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
+        {"id":"box","mesh":{"primitive":"box","size":[1,2,3]},
+         "inputRegion":{"shape":"bounds"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    REQUIRE(project.value().feature_contract());
+    CHECK(project.value().feature_contract()->required_features() ==
+          std::set<std::string>{"spatial-3d"});
+    const auto& stage = project.value().spatial()->stages.begin()->second;
+    CHECK(stage.outputs.size() == 1);
+    const auto& mesh = std::get<Mesh>(stage.nodes[1].attachments.front());
+    CHECK(mesh.size == Vec3{1, 2, 3});
+    CHECK(std::holds_alternative<InputBox>(
+        std::get<InputRegion>(stage.nodes[1].attachments.back()).shape));
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"cycle","nodes":[{"id":"self","composition":{"kind":"composition","id":"cycle"}}]}
+    ])");
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(has_code(project.error(), "spatial.composition_cycle"));
+    document.erase("compositions");
+    document["roomStageMounts"]["start"].push_back(document["roomStageMounts"]["start"][0]);
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(has_code(project.error(), "spatial.duplicate_mount"));
+}
+
+TEST_CASE("Compiled inline Stage identities are confined to their owning Room mount",
+          "[spatial][inline-stage]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"room:start:foreground","space":"canvas-2d","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"foreground","stage":{"kind":"stage","id":"room:start:foreground"}}]
+    })");
+    SECTION("owned room-local Stage")
+    {
+        auto project = decode_compiled_project(document);
+        REQUIRE(project);
+        REQUIRE(project.value().spatial());
+        const auto* stage =
+            resolve_focused_stage_identity(*project.value().spatial(), "room:start:foreground");
+        REQUIRE(stage);
+        CHECK(stage->continuity == StageContinuity::RoomLocal);
+    }
+    SECTION("orphan definition")
+    {
+        document.erase("roomStageMounts");
+        auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.invalid_inline_stage_owner"));
+    }
+    SECTION("wrong slot")
+    {
+        document["roomStageMounts"]["start"][0]["slotId"] = "other";
+        auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.invalid_inline_stage_owner"));
+    }
+    SECTION("wrong room")
+    {
+        document["roomStageMounts"]["other"] = document["roomStageMounts"]["start"];
+        auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.invalid_inline_stage_owner"));
+    }
+    SECTION("continuous inline definition")
+    {
+        document["stages"][0]["continuity"] = "continuous";
+        auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.invalid_inline_stage_owner"));
+    }
+    SECTION("malformed synthetic identity")
+    {
+        document["stages"][0]["id"] = "room:start:foreground:extra";
+        auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.invalid_inline_stage_identity"));
+    }
+}
+
+TEST_CASE("Compiled Rooms reject retired fields and missing Stage stacks",
+          "[spatial][room-contract]")
+{
+    const auto canonical = fixture("minimal");
+    REQUIRE(decode_shared_project(canonical));
+    auto missing = canonical;
+    missing.erase("roomStageMounts");
+    missing.erase("stages");
+    auto absent = decode_shared_project(missing);
+    REQUIRE_FALSE(absent);
+    CHECK(has_code(absent.error(), "spatial.room_stage_stack_required"));
+    for (const auto* field :
+         {"background", "presentationSpace", "anchors", "overlays", "cast", "interactables",
+          "props", "environments", "placements", "hotspots", "fallbackInteractablePlacementId"}) {
+        INFO(field);
+        auto mixed = canonical;
+        mixed["definitions"]["rooms"][0][field] = nullptr;
+        auto rejected = decode_shared_project(mixed);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "compiled_project.unknown_field"));
+        mixed.erase("roomStageMounts");
+        mixed.erase("stages");
+        CHECK_FALSE(decode_shared_project(mixed));
+    }
+}
+
+TEST_CASE("Stage slot claims derive one semantic placement and Interactable occurrence",
+          "[spatial][room-slot]")
+{
+    auto document = fixture("comprehensive");
+    auto* stage = test_support::json_object_by_id(document["stages"], "room:start:default");
+    REQUIRE(stage);
+    *stage = nlohmann::json::parse(R"(
+      {"id":"room:start:default","space":"canvas-2d","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1000,1000],
+          "zoom":1.1,"containment":{"x":0,"y":0,"width":1000,"height":1000}}},
+        {"id":"left-anchor","anchor":true,"bounds":{"x":100,"y":200,"width":100,"height":200}},
+        {"id":"key-slot","transform":{"position":[100,200,0]},
+         "bounds":{"x":0,"y":0,"width":200,"height":200},"painterOrder":10,
+         "canvasLayout":{"layout":{"kind":"layout","id":"hud-inline"},"mode":"bounds","order":1024}}
+      ]}
+    )");
+    document["roomStageMounts"]["start"] = nlohmann::json::parse(R"(
+      [{"slotId":"default","stage":{"kind":"stage","id":"room:start:default"},
+        "slotClaims":[{"node":["key-slot"],"placementId":"key-placement","occupants":[
+          {"id":"key","interactable":{"kind":"interactable","id":"key"},"condition":{"kind":"always"}}
+        ]}]}]
+    )");
+    SECTION("derive from Stage")
+    {
+        auto decoded = decode_compiled_project(document);
+        REQUIRE(decoded);
+        const auto* room = decoded.value().find_room(RoomId::create("start").value());
+        REQUIRE(room);
+        CHECK(room->presentation_space.size.x == 1000);
+        CHECK(room->presentation_space.default_view.zoom == Catch::Approx(1.1));
+        const auto anchor = std::ranges::find(
+            room->anchors, RoomAnchorId::create("left-anchor").value(), &compiled::RoomAnchor::id);
+        REQUIRE(anchor != room->anchors.end());
+        CHECK(anchor->bounds.x == Catch::Approx(0.1));
+        REQUIRE(room->placements.size() == 1);
+        CHECK(room->placements.front().id.text() == "key-placement");
+        REQUIRE(room->placements.front().presentation.layout);
+        CHECK(room->placements.front().presentation.layout->text() == "hud-inline");
+        CHECK(room->placements.front().presentation.layout_order == 1024);
+        CHECK(room->placements.front().bounds.x > 0.0999);
+        CHECK(room->placements.front().bounds.x < 0.1001);
+        REQUIRE(room->interactables.size() == 1);
+        CHECK(room->interactables.front().interactable.text() == "key");
+        CHECK(room->interactables.front().order == 10);
+    }
+    SECTION("reject missing node geometry")
+    {
+        auto* slot = room_stage_node(document, "start", "key-slot");
+        REQUIRE(slot);
+        slot->erase("bounds");
+        auto decoded = decode_compiled_project(document);
+        REQUIRE_FALSE(decoded);
+        CHECK(has_code(decoded.error(), "spatial.invalid_slot_geometry"));
+    }
+}
+
+TEST_CASE("Stage-owned backdrop decodes a solid color, raster crop and camera containment",
+          "[spatial][inline-stage]")
+{
+    auto document = fixture("comprehensive");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"backdrop","space":"canvas-2d","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080],
+          "containment":{"x":0,"y":0,"width":1920,"height":1080}}},
+        {"id":"background-color","visualColor":"#151827","bounds":{"x":0,"y":0,"width":1920,"height":1080}},
+        {"id":"background","visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+          "bounds":{"x":0,"y":0,"width":1920,"height":1080},
+          "sourceUv":{"x":0.125,"y":0,"width":0.75,"height":1},
+          "inputRegions":[{"id":"region","shape":"bounds","sampleVisualAlpha":true,
+            "cursor":{"kind":"system","cursor":"pointer"}}]}
+      ]}
+    ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"backdrop"}}])");
+
+    SECTION("decode")
+    {
+        auto project = decode_compiled_project(document);
+        REQUIRE(project);
+        const auto& stage =
+            project.value().spatial()->stages.at(StageId::create("backdrop").value());
+        const auto& camera = std::get<Camera>(stage.nodes[0].attachments[0]);
+        REQUIRE(camera.canvas_containment);
+        CHECK(camera.canvas_containment->width == 1920);
+        const auto& color = std::get<core::Visual>(stage.nodes[1].attachments[0]);
+        CHECK(color.color == Color::from_rgba8(21, 24, 39));
+        CHECK_FALSE(color.source);
+        const auto& visual = std::get<core::Visual>(stage.nodes[2].attachments[0]);
+        CHECK(visual.source_uv == Rect{0.125f, 0, 0.75f, 1});
+        const auto& region = std::get<InputRegion>(stage.nodes[2].attachments[1]);
+        CHECK(region.source_uv == visual.source_uv);
+        REQUIRE(region.cursor);
+        CHECK(region.cursor->system == compiled::CursorSystemName::Pointer);
+    }
+    SECTION("highlighted sub-envelope on an uncropped raster")
+    {
+        auto& node = document["stages"][0]["nodes"][2];
+        node.erase("sourceUv");
+        auto& region = node["inputRegions"][0];
+        region["shape"] = "rect";
+        region["rect"] = {{"x", 192}, {"y", 216}, {"width", 576}, {"height", 216}};
+        region["highlight"] = {{"kind", "default"}};
+        auto project = decode_compiled_project(document);
+        REQUIRE(project);
+        const auto& stage =
+            project.value().spatial()->stages.at(StageId::create("backdrop").value());
+        const auto& decoded = std::get<InputRegion>(stage.nodes[2].attachments[1]);
+        CHECK(decoded.source_uv == Rect{.1f, .2f, .3f, .2f});
+    }
+    SECTION("reject crop outside raster")
+    {
+        document["stages"][0]["nodes"][2]["sourceUv"]["width"] = 1;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("reject malformed color")
+    {
+        document["stages"][0]["nodes"][1]["visualColor"] = "#xyz";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
+TEST_CASE("Named planar Input Regions decode normalized geometry without replacing V1 shapes",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":10,"y":20,"width":100,"height":50},
+         "inputRegions":[
+           {"id":"triangle","shape":"polygon","polygon":[[0,0],[1,0],[0,1]],
+            "hitTolerance":4,"inputOrder":3},
+           {"id":"square","shape":"normalized-rect","rect":{"x":0.25,"y":0.25,"width":0.5,"height":0.5}},
+           {"id":"old-rect","shape":"rect","rect":{"x":10,"y":20,"width":10,"height":10}}
+         ]}
+      ]}
+    ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& attachments =
+        project.value().spatial()->stages.begin()->second.nodes[1].attachments;
+    REQUIRE(attachments.size() == 3);
+    const auto& triangle = std::get<InputRegion>(attachments[0]);
+    CHECK(triangle.id.text() == "triangle");
+    CHECK(triangle.polygon.size() == 3);
+    CHECK(triangle.hit_tolerance_px == 4);
+    CHECK(triangle.input_order == 3);
+    CHECK_FALSE(triangle.admits_input);
+    CHECK(triangle.canvas_bounds_linked);
+    const auto& square = std::get<InputRegion>(attachments[1]);
+    CHECK(square.polygon.size() == 4);
+    CHECK(square.polygon[0] == Vec2{0.25f, 0.25f});
+    auto& regions = document["stages"][0]["nodes"][1]["inputRegions"];
+    SECTION("duplicate region ID") { regions[1]["id"] = "triangle"; }
+    SECTION("missing region ID") { regions[0].erase("id"); }
+    SECTION("out of range UV") { regions[0]["polygon"][1][0] = 1.1; }
+    SECTION("self intersecting polygon")
+    {
+        regions[0]["polygon"] = nlohmann::json::parse("[[0,0],[1,1],[0,1],[1,0]]");
+    }
+    SECTION("negative tolerance") { regions[0]["hitTolerance"] = -1; }
+    SECTION("wrong geometry") { regions[0]["minimum"] = {0, 0, 0}; }
+    SECTION("mixed singular and plural")
+    {
+        document["stages"][0]["nodes"][1]["inputRegion"] = {{"shape", "bounds"}};
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
+TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest assets",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    const auto resources = fixture("resources");
+    auto image = resources["resources"]["assets"][4];
+    REQUIRE(image["kind"] == "image");
+    image["sampling"] = "nearest";
+    document["resources"]["assets"].push_back(image);
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","maskMode":"indexed","maskIndex":2,
+            "alphaMask":{"kind":"asset","id":"image-main"}},
+           {"id":"second","shape":"bounds","maskMode":"indexed","maskIndex":3,
+            "alphaMask":{"kind":"asset","id":"image-main"}}
+         ]}
+      ]}
+    ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& region = std::get<InputRegion>(
+        project.value().spatial()->stages.begin()->second.nodes[1].attachments[0]);
+    CHECK(region.mask_mode == InputMaskMode::Indexed);
+    CHECK(region.mask_index == 2);
+    REQUIRE(project.value().feature_contract());
+    const auto mask = AssetId::create("image-main").value();
+    const auto stage = StageId::create("canvas").value();
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().explicit_region_masks.contains(mask));
+    const std::array<StageId, 1> predicted{stage};
+    const auto closure = graph.speculative_prefetch(predicted);
+    REQUIRE(closure);
+    CHECK(closure.value().explicit_region_masks.contains(mask));
+    auto& regions = document["stages"][0]["nodes"][1]["inputRegions"];
+    SECTION("linear sampling")
+    {
+        document["resources"]["assets"][0]["sampling"] = "linear";
+        const auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.indexed_mask_requires_nearest"));
+    }
+    SECTION("duplicate key") { regions[1]["maskIndex"] = 2; }
+    SECTION("missing key") { regions[1].erase("maskIndex"); }
+    SECTION("background key") { regions[1]["maskIndex"] = 0; }
+    SECTION("key outside byte range") { regions[1]["maskIndex"] = 256; }
+    SECTION("missing mask") { regions[1].erase("alphaMask"); }
+    SECTION("mixed visual and explicit coverage") { regions[1]["sampleVisualAlpha"] = true; }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
+TEST_CASE("Explicit Input Region highlight masks have tolerance-independent graph identity",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    auto image = fixture("resources")["resources"]["assets"][4];
+    REQUIRE(image["kind"] == "image");
+    image["sampling"] = "nearest";
+    document["resources"]["assets"].push_back(image);
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","maskMode":"indexed","maskIndex":2,
+            "alphaMask":{"kind":"asset","id":"image-main"},
+            "highlight":{"kind":"default"},"hitTolerance":4},
+           {"id":"second","shape":"bounds","maskMode":"indexed","maskIndex":3,
+            "alphaMask":{"kind":"asset","id":"image-main"},
+            "highlight":{"kind":"default"}}
+         ]}
+      ]}
+    ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& graph = *project.value().feature_contract();
+    const auto& masks = graph.package_inclusion().region_highlight_masks;
+    REQUIRE(masks.size() == 2);
+    const auto asset = AssetId::create("image-main").value();
+    CHECK(masks.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+    CHECK(masks.contains({asset, {InputMaskMode::Indexed, .5f, 3}}));
+    const std::array predicted{StageId::create("canvas").value()};
+    const auto closure = graph.speculative_prefetch(predicted);
+    REQUIRE(closure);
+    CHECK(closure.value().region_highlight_masks == masks);
+    auto& node = document["stages"][0]["nodes"][1];
+    node["inputRegions"][0]["hitTolerance"] = 64;
+    auto changed = decode_compiled_project(document);
+    REQUIRE(changed);
+    CHECK(changed.value().feature_contract()->package_inclusion().region_highlight_masks == masks);
+    SECTION("misaligned owner") { node.erase("visual"); }
+    SECTION("polygon highlight preserves mask identity")
+    {
+        node["inputRegions"][0]["shape"] = "polygon";
+        node["inputRegions"][0]["polygon"] = {{0, 0}, {1, 0}, {0, 1}};
+        const auto polygon = decode_compiled_project(document);
+        REQUIRE(polygon);
+        CHECK(polygon.value().feature_contract()->package_inclusion().region_highlight_masks ==
+              masks);
+        return;
+    }
+    SECTION("visual alpha source becomes a threshold mask dependency")
+    {
+        auto& region = node["inputRegions"][0];
+        region.erase("alphaMask");
+        region.erase("maskIndex");
+        region["maskMode"] = "alpha";
+        region["sampleVisualAlpha"] = true;
+        region["alphaThreshold"] = .75;
+        const auto visual_alpha = decode_compiled_project(document);
+        REQUIRE(visual_alpha);
+        const auto& coverage =
+            visual_alpha.value().feature_contract()->package_inclusion().region_highlight_masks;
+        CHECK(coverage.contains({asset, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+        CHECK_FALSE(coverage.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
+    SECTION("analytic highlight needs no derived Image mask")
+    {
+        auto& region = node["inputRegions"][0];
+        region.erase("alphaMask");
+        region.erase("maskIndex");
+        region.erase("maskMode");
+        const auto analytic = decode_compiled_project(document);
+        REQUIRE(analytic);
+        CHECK_FALSE(
+            analytic.value()
+                .feature_contract()
+                ->package_inclusion()
+                .region_highlight_masks.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
+TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
+        {"id":"box","mesh":{"primitive":"box"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })");
+    const auto stage_id = StageId::create("world").value();
+    const auto room_id = RoomId::create("start").value();
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    CHECK(project.value().spatial()->stages.at(stage_id).continuity == StageContinuity::RoomLocal);
+    CHECK_FALSE(project.value().spatial()->room_mounts.at(room_id).front().camera);
+    document["stages"][0]["continuity"] = "continuous";
+    document["roomStageMounts"]["start"][0]["camera"] = "cam";
+    project = decode_compiled_project(document);
+    REQUIRE(project);
+    CHECK(project.value().spatial()->stages.at(stage_id).continuity == StageContinuity::Continuous);
+    CHECK(project.value().spatial()->room_mounts.at(room_id).front().camera ==
+          StageNodeId::create("cam").value());
+    SECTION("inherit")
+    {
+        document["roomStageMounts"]["start"][0]["camera"] = "inherit";
+        project = decode_compiled_project(document);
+        REQUIRE(project);
+        CHECK_FALSE(project.value().spatial()->room_mounts.at(room_id).front().camera);
+    }
+    SECTION("Camera node ID cannot shadow inherit policy")
+    {
+        document["roomStageMounts"]["start"][0]["camera"] = "inherit";
+        document["stages"][0]["nodes"][0]["id"] = "inherit";
+        project = decode_compiled_project(document);
+        REQUIRE_FALSE(project);
+        CHECK(has_code(project.error(), "spatial.reserved_camera_id"));
+        document["stages"][0]["nodes"][0]["id"] = "cam";
+        document["stages"][0]["nodes"][1]["id"] = "inherit";
+        CHECK(decode_compiled_project(document));
+    }
+    SECTION("a distinct alias cannot duplicate a continuous Stage")
+    {
+        auto mount = document["roomStageMounts"]["start"][0];
+        mount["slotId"] = "second";
+        document["roomStageMounts"]["start"].push_back(mount);
+        project = decode_compiled_project(document);
+        REQUIRE_FALSE(project);
+        CHECK(has_code(project.error(), "spatial.duplicate_continuous_mount"));
+        document["stages"][0]["continuity"] = "room-local";
+        CHECK(decode_compiled_project(document));
+    }
+    SECTION("a non-Camera target fails closed")
+    {
+        document["roomStageMounts"]["start"][0]["camera"] = "box";
+        project = decode_compiled_project(document);
+        REQUIRE_FALSE(project);
+        CHECK(has_code(project.error(), "spatial.invalid_mount_camera"));
+    }
+    SECTION("unknown continuity fails closed")
+    {
+        document["stages"][0]["continuity"] = "shared";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
+TEST_CASE("Compiled Room region bindings require unique neutral occurrence addresses", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"panel","composition":{"kind":"composition","id":"panel"}}
+      ]}
+    ])");
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"panel","nodes":[{"id":"leaf","bounds":{"x":0,"y":0,"width":10,"height":10},
+        "inputRegions":[{"id":"touch","shape":"bounds"}]}]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"},"regionBindings":[
+        {"node":{"compositionInstances":[["panel"]],"terminal":["leaf"]},"regionId":"touch","target":{"kind":"none"}}
+      ]}]
+    })");
+    const auto accepted = decode_compiled_project(document);
+    REQUIRE(accepted);
+    const auto room = RoomId::create("start").value();
+    REQUIRE(
+        accepted.value().spatial()->room_mounts.find(room)->second.front().region_bindings.size() ==
+        1);
+    auto& bindings = document["roomStageMounts"]["start"][0]["regionBindings"];
+    SECTION("duplicate address") { bindings.push_back(bindings.front()); }
+    SECTION("missing region") { bindings[0]["regionId"] = "missing"; }
+    SECTION("missing Composition occurrence")
+    {
+        bindings[0]["node"]["compositionInstances"][0][0] = "missing";
+    }
+    SECTION("missing exit")
+    {
+        bindings[0]["target"] = {{"kind", "exit"}, {"exitId", "missing"}};
+        const auto rejected = decode_compiled_project(document);
+        REQUIRE_FALSE(rejected);
+        CHECK(has_code(rejected.error(), "spatial.invalid_region_target"));
+        return;
+    }
+    const auto rejected = decode_compiled_project(document);
+    REQUIRE_FALSE(rejected);
+    CHECK(has_code(rejected.error(), "spatial.invalid_region_binding"));
+}
+
+TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"component","inputs":{"offset":{"type":"vec3","default":[1,2,0]},
+         "shown":{"type":"boolean","default":true}},
+       "signals":{"selected":{"shown":{"type":"boolean"}}},
+       "nodes":[{"id":"body","bindings":{"transform.position":"offset","visible":"shown"},
+          "inputRegion":{"shape":"bounds","signal":{"name":"selected",
+             "payload":{"shown":{"input":"shown"}}}}}]}
+    ])");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+         {"id":"mount","composition":{"kind":"composition","id":"component"},
+          "inputs":{"shown":false}}]}
+    ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& definitions = *project.value().spatial();
+    CHECK(definitions.compositions.begin()->second.contract.inputs.size() == 2);
+    CHECK(definitions.compositions.begin()->second.contract.signals.size() == 1);
+    document["stages"][0]["nodes"][0]["inputs"]["body.visible"] = false;
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
+    }));
+    // Wire record order is not a semantic constraint. The domain sorts IDs,
+    // but errors still identify the actual offending wire array position.
+    document["stages"].push_back(
+        {{"id", "before"}, {"space", "canvas-2d"}, {"nodes", nlohmann::json::array()}});
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/stages/0/nodes/0/inputs/body.visible";
+    }));
+    document["stages"][0]["nodes"][0]["inputs"].erase("body.visible");
+    document["compositions"][0]["inputs"]["shown"]["default"] = "not a boolean";
+    document["compositions"].push_back({{"id", "before"}, {"nodes", nlohmann::json::array()}});
+    project = decode_compiled_project(document);
+    REQUIRE_FALSE(project);
+    CHECK(std::ranges::any_of(project.error(), [](const Diagnostic& d) {
+        return d.json_pointer == "/compositions/0/inputs/shown/default";
+    }));
+}
+
+TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependencies",
+          "[spatial][stage][controller]")
+{
+    auto document = fixture("resources");
+    const auto controller_stage = nlohmann::json::parse(R"([
+      {"id":"controller-stage","space":"canvas-2d","nodes":[{"id":"root",
+       "controller":{"script":{"kind":"script","id":"inline-module"},
+         "dependencies":{"assets":[{"kind":"asset","id":"binary-blob"}]},
+         "inferredDependencies":{"assets":[{"kind":"asset","id":"image-main"}],
+                                  "audio":[{"kind":"asset","id":"audio-voice"}]},
+         "requiresSpatial3D":true}}]}
+    ])");
+    document["stages"].push_back(controller_stage.front());
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    CHECK(project.value().required_features().contains("spatial-3d"));
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().resources.contains(AssetId::create("binary-blob").value()));
+    auto& controller = document["stages"].back()["nodes"][0]["controller"];
+    SECTION("Unknown script module") { controller["script"]["id"] = "missing-module"; }
+    SECTION("Unknown inferred image")
+    {
+        controller["inferredDependencies"]["assets"][0]["id"] = "missing-image";
+    }
+    SECTION("Image literal resolves to an audio asset")
+    {
+        controller["inferredDependencies"]["assets"][0]["id"] = "audio-voice";
+    }
+    SECTION("Audio literal resolves to an image asset")
+    {
+        controller["inferredDependencies"]["audio"][0]["id"] = "image-main";
+    }
+    SECTION("Missing explicit dynamic dependency")
+    {
+        controller["dependencies"]["assets"][0]["id"] = "missing-asset";
+    }
+    SECTION("Missing explicit Stage dependency")
+    {
+        controller["dependencies"]["stages"] =
+            nlohmann::json::parse(R"([{"kind":"stage","id":"absent-stage"}])");
+    }
+    SECTION("Duplicate activity owners")
+    {
+        controller["activityContract"] = nlohmann::json::parse(R"({"outcomes":{"complete":{}}})");
+        document["stages"].back()["nodes"].push_back(
+            {{"id", "second"}, {"controller", controller}});
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
+TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
+{
+    auto document = fixture("minimal");
+    const auto track = nlohmann::json::parse(R"({
+      "id":"bob","durationMs":1000,"loop":"ping-pong","blend":"additive",
+      "markers":[{"timeMs":500,"name":"middle","payload":true},
+                 {"timeMs":501,"name":"integer","payload":9007199254740993},
+                 {"timeMs":502,"name":"negative","payload":-7},
+                 {"timeMs":503,"name":"fraction","payload":1.25}],
+      "root":{"type":"keyframes","durationMs":1000,"target":"self",
+        "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+        {"timeMs":1000,"value":[0,4,0]}]}})");
+    document["motionTracks"] = nlohmann::json::array({track});
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[{"id":"body"}]}
+    ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
+    auto inline_track = track;
+    inline_track["root"]["target"] = nlohmann::json::array({"body"});
+    document["stages"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    document["compositions"] =
+        nlohmann::json::parse(R"([{"id":"component","nodes":[{"id":"body"}]}])");
+    document["compositions"][0]["motionTracks"] = nlohmann::json::array({inline_track});
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    REQUIRE(project.value().spatial());
+    const auto& definitions = *project.value().spatial();
+    REQUIRE(definitions.motion_tracks.size() == 1);
+    const auto& markers = definitions.motion_tracks.begin()->second.markers;
+    REQUIRE(markers.size() == 4);
+    CHECK(std::get<bool>(*markers[0].payload));
+    CHECK(std::get<std::int64_t>(*markers[1].payload) == 9007199254740993LL);
+    CHECK(std::get<std::int64_t>(*markers[2].payload) == -7);
+    CHECK(std::get<double>(*markers[3].payload) == 1.25);
+    REQUIRE(project.value().feature_contract());
+    CHECK(project.value().feature_contract()->package_inclusion().reachable.contains(
+        definitions.motion_tracks.begin()->first));
+    const auto sample = evaluate_motion_track(definitions.motion_tracks.begin()->second, 1500);
+    REQUIRE(sample);
+    CHECK(std::get<Vec3>(sample.value().channels.begin()->second.value) == Vec3{0, 2, 0});
+    REQUIRE(definitions.stages.begin()->second.motion_tracks.size() == 1);
+    REQUIRE(definitions.compositions.begin()->second.motion_tracks.size() == 1);
+
+    document["motionTracks"][0]["markers"][1]["payload"] =
+        std::numeric_limits<std::uint64_t>::max();
+    CHECK_FALSE(decode_compiled_project(document));
+    document["motionTracks"][0] = track;
+    document["motionTracks"][0]["root"]["frames"][1]["timeMs"] = 0;
+    auto invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.invalid_keyframes"));
+    document["motionTracks"][0] = track;
+    document["stages"][0]["motionTracks"][0]["root"]["target"] = nlohmann::json::array({"missing"});
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "motion.missing_target"));
+    document["stages"][0]["motionTracks"][0] = inline_track;
+    document["motionTracks"][0]["root"]["unknown"] = true;
+    invalid = decode_compiled_project(document);
+    REQUIRE_FALSE(invalid);
+    CHECK(has_code(invalid.error(), "compiled_project.unknown_field"));
 }
 
 TEST_CASE("compiled Material integers preserve the exact float-backed ABI boundary")
@@ -138,13 +1062,74 @@ TEST_CASE("compiled project settings require the current interaction presentatio
     REQUIRE_FALSE(result);
 }
 
+TEST_CASE("Room Transition Material declarations retain their author sampler dependencies",
+          "[room-navigation][transition-material]")
+{
+    auto document = fixture("minimal");
+    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
+                                               {"id", "rule"},
+                                               {"kind", "image"},
+                                               {"path", "assets/rule.png"},
+                                               {"sampling", "linear"},
+                                               {"width", 2},
+                                               {"height", 1}});
+    document["resources"]["materialInterfaces"].push_back(
+        {{"id", "wipe"},
+         {"role", "transition"},
+         {"parameters", nlohmann::json::array()},
+         {"textureAssets", {{{"kind", "asset"}, {"id", "rule"}}}}});
+    document["settings"]["roomNavigationTransition"] = {
+        {"kind", "material"},
+        {"durationMs", 300},
+        {"color", nullptr},
+        {"skippable", true},
+        {"material", {{"kind", "material"}, {"id", "wipe"}}},
+        {"easing", "ease-in-out"}};
+    const auto project = decode_compiled_project(document);
+    if (!project)
+        for (const auto& issue : project.error())
+            INFO(issue.code << ": " << issue.message << " at " << issue.json_pointer);
+    REQUIRE(project);
+    const auto material = MaterialId::create("wipe").value();
+    const auto rule = AssetId::create("rule").value();
+    const auto& policy = project.value().settings().room_navigation_transition;
+    CHECK(policy.kind == TransitionKind::Material);
+    CHECK(policy.material == material);
+    CHECK(policy.easing == TransitionEasing::EaseInOut);
+    REQUIRE(project.value().feature_contract());
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().resources.contains(material));
+    CHECK(graph.package_inclusion().resources.contains(rule));
+    const std::array<FeatureDependency, 1> roots{material};
+    const auto demand = graph.runtime_demand(roots);
+    REQUIRE(demand);
+    CHECK(demand.value().resources.contains(rule));
+    SECTION("Missing authored rule Asset is rejected")
+    {
+        document["resources"]["assets"].clear();
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Incompatible Material role is rejected")
+    {
+        document["resources"]["materialInterfaces"][0]["role"] = "engine-2d";
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.transition_material_role_mismatch"));
+    }
+    SECTION("Material policy requires a reference")
+    {
+        document["settings"]["roomNavigationTransition"].erase("material");
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("compiled project shared decoder retains representative declarations and definitions")
 {
     auto result = decode_shared_project(fixture("comprehensive"), "comprehensive.json");
     REQUIRE(result);
     const auto& project = result.value();
     CHECK(project.identity.name == "Golden Comprehensive");
-    CHECK(project.save_contract == "sc1:ef6ecb1dbe74341782e191cdf03103bb");
+    CHECK(project.save_contract == "sc2:cfa7d84a99813324731affba77c8ab58");
     CHECK(project.properties.size() == 14);
     CHECK(project.assets.size() == 7);
     CHECK(project.layouts.size() == 2);
@@ -168,7 +1153,11 @@ TEST_CASE("compiled project shared decoder retains representative declarations a
     CHECK(project.settings.display.world_raster_policy == WorldRasterPolicy::Capped);
     CHECK(project.settings.accessibility.ui_scale.enabled);
     CHECK(project.settings.accessibility.text_scale.maximum == 2.0);
-    CHECK(project.rooms.front().placements.front().id.text() == "coin-placement");
+    REQUIRE(project.spatial);
+    const auto& hall_mount =
+        project.spatial->room_mounts.find(RoomId::create("hall").value())->second.front();
+    REQUIRE(hall_mount.slot_claims.size() == 1);
+    CHECK(hall_mount.slot_claims.front().placement.text() == "coin-placement");
     REQUIRE(project.maps.front().connections.front().exits.size() == 1);
     CHECK(project.maps.front().connections.front().exits.front().exit_id.text() == "north-exit");
     CHECK(project.localization.source_locale == "en");
@@ -914,10 +1903,16 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
         CHECK(diagnostic->json_pointer == "/saveContract");
 
         auto malformed = fixture("minimal");
-        malformed["saveContract"] = "sc1:NOT-CANONICAL";
+        malformed["saveContract"] = "sc2:NOT-CANONICAL";
         auto malformed_result = decode_shared_project(malformed, "minimal.json");
         REQUIRE_FALSE(malformed_result);
         CHECK(has_code(malformed_result.error(), "compiled_project.invalid_save_contract"));
+
+        auto retired = fixture("minimal");
+        retired["saveContract"] = "sc1:3e2bc723ef4551d5aa259413e78cae29";
+        auto retired_result = decode_shared_project(retired, "minimal.json");
+        REQUIRE_FALSE(retired_result);
+        CHECK(has_code(retired_result.error(), "compiled_project.invalid_save_contract"));
     }
 
     SECTION("unsupported schema and version")
@@ -1031,13 +2026,7 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
     SECTION("non-finite number")
     {
         auto document = fixture("comprehensive");
-        auto* rooms = path_member(document, {"definitions", "rooms"});
-        REQUIRE(rooms != nullptr);
-        auto* room = json_access::element(*rooms, 0);
-        REQUIRE(room != nullptr);
-        auto* placements = json_access::member(*room, "placements");
-        REQUIRE(placements != nullptr);
-        auto* placement = json_access::element(*placements, 0);
+        auto* placement = room_stage_node(document, "hall", "coin-placement");
         REQUIRE(placement != nullptr);
         auto* bounds = json_access::member(*placement, "bounds");
         REQUIRE(bounds != nullptr);
@@ -1396,8 +2385,8 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     SECTION("hotspot Feature targets require a non-null stable Feature ID")
     {
         auto document = fixture("interaction-program");
-        auto* feature_id = path_member(
-            document, {"definitions", "rooms", "1", "hotspots", "0", "target", "featureId"});
+        auto* feature_id = path_member(document, {"roomStageMounts", "start", "0", "regionBindings",
+                                                  "0", "target", "featureId"});
         REQUIRE(feature_id != nullptr);
         *feature_id = nullptr;
         auto result =
@@ -1409,11 +2398,11 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     SECTION("Room presentation order is unique within a Presentation Plane")
     {
         auto document = fixture("comprehensive");
-        auto* placement =
-            path_member(document, {"definitions", "rooms", "0", "placements", "0", "presentation"});
+        auto* placement = room_stage_node(document, "hall", "coin-placement");
         REQUIRE(placement != nullptr);
-        (*placement)["layout"] = {{"kind", "layout"}, {"id", "hud-inline"}};
-        (*placement)["layoutOrder"] = 0;
+        (*placement)["canvasLayout"] = {{"layout", {{"kind", "layout"}, {"id", "hud-inline"}}},
+                                        {"mode", "bounds"},
+                                        {"order", 0}};
         auto result =
             noveltea::core::decode_compiled_project(document, "room-presentation-order.json");
         REQUIRE_FALSE(result);
@@ -1423,35 +2412,35 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     SECTION("Room presentation order rejects values outside signed 32-bit range")
     {
         auto document = fixture("comprehensive");
-        auto* order =
-            path_member(document, {"definitions", "rooms", "0", "overlays", "0", "order"});
-        REQUIRE(order != nullptr);
-        *order = 2147483648LL;
+        auto* overlay = room_stage_node(document, "hall", "hall-overlay");
+        REQUIRE(overlay != nullptr);
+        (*overlay)["canvasLayout"]["order"] = 2147483648LL;
         auto result =
             noveltea::core::decode_compiled_project(document, "room-presentation-order-range.json");
         REQUIRE_FALSE(result);
     }
 
-    SECTION("hotspot rectangles cannot cross normalized image bounds")
+    SECTION("Stage Input Region rectangles require positive extents")
     {
         auto document = fixture("interaction-program");
-        auto* bounds = path_member(
-            document, {"definitions", "rooms", "1", "hotspots", "0", "shape", "bounds"});
+        auto* background = room_stage_node(document, "start", "background");
+        REQUIRE(background);
+        auto* bounds = path_member(*background, {"inputRegions", "0", "rect"});
         REQUIRE(bounds != nullptr);
-        (*bounds)["x"] = 0.9;
-        (*bounds)["width"] = 0.2;
+        (*bounds)["width"] = -1;
         auto result = noveltea::core::decode_compiled_project(document, "hotspot-bounds.json");
         REQUIRE_FALSE(result);
-        CHECK(has_code(result.error(), "compiled_project.invalid_number"));
+        CHECK_FALSE(result.error().empty());
     }
 
-    SECTION("Room hotspot rectangles reject Interactable motion tracks")
+    SECTION("Stage regions reject legacy Hotspot shape objects")
     {
         auto document = fixture("interaction-program");
-        auto* shape =
-            path_member(document, {"definitions", "rooms", "1", "hotspots", "0", "shape"});
+        auto* background = room_stage_node(document, "start", "background");
+        REQUIRE(background);
+        auto* shape = path_member(*background, {"inputRegions", "0", "shape"});
         REQUIRE(shape != nullptr);
-        (*shape)["motionTracks"] = nlohmann::json::array();
+        *shape = {{"kind", "rect"}, {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}}};
         auto result =
             noveltea::core::decode_compiled_project(document, "room-hotspot-motion-tracks.json");
         REQUIRE_FALSE(result);
@@ -1463,7 +2452,7 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto* coin =
             test_support::json_object_by_id(document["definitions"]["interactables"], "coin");
         REQUIRE(coin != nullptr);
-        auto* shape = path_member(*coin, {"presentation", "hotspots", "hotspots", "0", "shape"});
+        auto* shape = path_member(*coin, {"presentation", "inputRegions", "0", "shape"});
         REQUIRE(shape != nullptr);
         shape->erase("motionTracks");
         auto result = noveltea::core::decode_compiled_project(
@@ -1471,27 +2460,33 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         REQUIRE_FALSE(result);
     }
 
-    SECTION("Room hotspot IDs are unique within their owner")
+    SECTION("Stage Input Region IDs are unique within their node")
     {
         auto document = fixture("interaction-program");
-        auto* second = path_member(document, {"definitions", "rooms", "1", "hotspots", "1"});
-        REQUIRE(second != nullptr);
-        (*second)["id"] = "inspect-door";
+        auto* background = room_stage_node(document, "start", "background");
+        REQUIRE(background);
+        auto* regions = path_member(*background, {"inputRegions"});
+        REQUIRE(regions != nullptr);
+        REQUIRE(regions->size() >= 2);
+        const auto duplicate = regions->at(0);
+        regions->push_back(duplicate);
         auto result = noveltea::core::decode_compiled_project(document, "hotspot-duplicate.json");
         REQUIRE_FALSE(result);
-        CHECK(has_code(result.error(), "compiled_project.duplicate_id"));
+        for (const auto& diagnostic : result.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        CHECK(has_code(result.error(), "spatial.invalid_input_region"));
     }
 
     SECTION("Room hotspot exit target is owner-local")
     {
         auto document = fixture("interaction-program");
         auto* exit_id = path_member(
-            document, {"definitions", "rooms", "1", "hotspots", "1", "target", "exitId"});
+            document, {"roomStageMounts", "start", "0", "regionBindings", "1", "target", "exitId"});
         REQUIRE(exit_id != nullptr);
         *exit_id = "east-exit";
         auto result = noveltea::core::decode_compiled_project(document, "hotspot-exit.json");
         REQUIRE_FALSE(result);
-        CHECK(has_code(result.error(), "compiled_project.unresolved_nested_reference"));
+        CHECK(has_code(result.error(), "spatial.invalid_region_target"));
     }
 
     SECTION("Room exit directions are unique within their owner")
@@ -1511,20 +2506,20 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     {
         auto room = fixture("interaction-program");
         auto* room_feature = path_member(
-            room, {"definitions", "rooms", "1", "hotspots", "0", "target", "featureId"});
+            room, {"roomStageMounts", "start", "0", "regionBindings", "0", "target", "featureId"});
         REQUIRE(room_feature != nullptr);
         *room_feature = "missing";
         auto room_result =
             noveltea::core::decode_compiled_project(room, "hotspot-room-feature.json");
         REQUIRE_FALSE(room_result);
-        CHECK(has_code(room_result.error(), "compiled_project.unresolved_nested_reference"));
+        CHECK(has_code(room_result.error(), "spatial.invalid_region_target"));
 
         auto interactable = fixture("interaction-program");
         auto* key =
             test_support::json_object_by_id(interactable["definitions"]["interactables"], "key");
         REQUIRE(key != nullptr);
         auto* interactable_feature =
-            path_member(*key, {"presentation", "hotspots", "hotspot", "target", "featureId"});
+            path_member(*key, {"presentation", "inputRegions", "0", "target", "featureId"});
         REQUIRE(interactable_feature != nullptr);
         *interactable_feature = "missing";
         auto interactable_result = noveltea::core::decode_compiled_project(
@@ -1537,13 +2532,17 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
     SECTION("hotspot source assets must be present images")
     {
         auto room = fixture("interaction-program");
-        auto* background = path_member(room, {"definitions", "rooms", "1", "background", "asset"});
+        auto* background = room_stage_node(room, "start", "background");
         REQUIRE(background != nullptr);
-        *background = nullptr;
+        background->erase("visual");
+        background->erase("materialApplication");
+        background->erase("sourceUv");
         auto room_result =
             noveltea::core::decode_compiled_project(room, "hotspot-room-source.json");
         REQUIRE_FALSE(room_result);
-        CHECK(has_code(room_result.error(), "compiled_project.hotspot_source_image_required"));
+        for (const auto& diagnostic : room_result.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        CHECK(has_code(room_result.error(), "spatial.invalid_region_highlight_owner"));
 
         auto interactable = fixture("interaction-program");
         auto* key =
@@ -1566,7 +2565,7 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
             test_support::json_object_by_id(document["definitions"]["interactables"], "key");
         REQUIRE(key != nullptr);
         (*key)["presentation"]["visual"] = nullptr;
-        (*key)["presentation"]["hotspots"] = nlohmann::json{{"kind", "none"}};
+        (*key)["presentation"]["inputRegions"] = nlohmann::json::array();
 
         auto result = noveltea::core::decode_compiled_project(document, "hotspot-none.json");
         REQUIRE(result);
@@ -1583,9 +2582,14 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
             (*key)["presentation"].erase("visual");
             (*key)["presentation"]["sprite"] = {{"kind", "asset"}, {"id", "image-main"}};
         }
-        SECTION("old alpha discriminator")
+        SECTION("mixed legacy Hotspots and Input Regions")
         {
-            (*key)["presentation"]["hotspots"]["kind"] = "sprite-alpha";
+            (*key)["presentation"]["hotspots"] = {{"kind", "none"}};
+        }
+        SECTION("legacy-only Hotspots")
+        {
+            (*key)["presentation"].erase("inputRegions");
+            (*key)["presentation"]["hotspots"] = {{"kind", "none"}};
         }
         CHECK_FALSE(
             noveltea::core::decode_compiled_project(document, "replaced-interactable-shape.json"));
@@ -1620,7 +2624,7 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto* key =
             test_support::json_object_by_id(document["definitions"]["interactables"], "key");
         REQUIRE(key != nullptr);
-        (*key)["presentation"]["hotspots"] = nlohmann::json{{"kind", "none"}};
+        (*key)["presentation"]["inputRegions"] = nlohmann::json::array();
         (*key)["presentation"]["visual"] = nlohmann::json{
             {"kind", "image"}, {"image", {{"id", "audio-voice"}, {"kind", "asset"}}}};
 

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
@@ -7,6 +7,13 @@ import { NativeAuthoringSessionBridge } from '../../main/services/native-authori
 import { NativeAuthoringWorkingProject } from '../../main/services/native-authoring-working-project';
 import { createInitialCommandBusState, executeCommand } from '../commands/command-bus';
 import type { JsonValue } from '../project/json-value';
+import { fixturePatchAck } from '../test-support/patch-ack-fixture';
+import {
+  projectNativeGraphDelta,
+  projectNativeGraphForRenderer,
+  type NativeRendererGraphSnapshot,
+} from '../project/native-authoring-graph-projection';
+import { stampNativeGraph } from '../project/native-authoring-graph-delta';
 
 const initial = {
   workingRevision: 0,
@@ -56,6 +63,90 @@ class FakeWorker extends EventEmitter {
 }
 
 describe('native worker session bridge (main-owned authority)', () => {
+  it.each([
+    'wrong-base',
+    'skipped-revision',
+    'extra-owner',
+    'legacy-shape',
+    'missing-diagnostics-proof',
+  ])('fails closed on invalid PatchAck continuity: %s', async (failure) => {
+    const worker = new FakeWorker();
+    const bridge = new NativeAuthoringSessionBridge(
+      { requireActiveProjectRoot: () => '/trusted/project', isCurrent: () => true },
+      { addonPath: '/trusted/addon.node', createWorker: () => worker },
+    );
+    const opening = bridge.open('A');
+    worker.emit('message', {
+      type: 'snapshot',
+      sessionId: 'A',
+      generation: 1,
+      sequence: 0,
+      snapshot: initial,
+    });
+    await opening;
+    const requested = bridge.request({
+      operation: 'patch',
+      expectedRevision: 0,
+      patches: [{ operation: 'replace', path: '/project/name', value: 'Changed' }],
+    });
+    const lifecycle = {
+      accepted: true,
+      error: '',
+      affectedRecords: ['project'],
+      snapshot: { ...initial, workingRevision: 1, dirty: true },
+      diagnosticsAdded: [],
+      diagnosticsRemoved: [],
+    };
+    const ack = fixturePatchAck(lifecycle, 0);
+    const invalid =
+      failure === 'wrong-base'
+        ? { ...ack, baseWorkingRevision: 3 }
+        : failure === 'skipped-revision'
+          ? { ...ack, workingRevision: 2 }
+          : failure === 'extra-owner'
+            ? { ...ack, affectedSnapshots: { ...ack.affectedSnapshots, 'rooms/untouched': null } }
+            : failure === 'missing-diagnostics-proof'
+              ? { ...ack, projectDiagnostics: null }
+              : lifecycle;
+    worker.emit('message', {
+      type: 'response',
+      sessionId: 'A',
+      generation: 1,
+      requestId: 1,
+      result: invalid,
+    });
+    await expect(requested).rejects.toThrow(/PatchAck/);
+    expect(worker.terminated).toBe(true);
+    await bridge.closeAndWait();
+  });
+
+  it('allows an ordinary command response to overtake detached validation', async () => {
+    const worker = new FakeWorker();
+    const bridge = new NativeAuthoringSessionBridge(
+      { requireActiveProjectRoot: () => '/trusted/project', isCurrent: () => true },
+      { addonPath: '/trusted/addon.node', createWorker: () => worker },
+    );
+    const opening = bridge.open('A');
+    const envelope = { sessionId: 'A', generation: 1 };
+    worker.emit('message', { ...envelope, type: 'snapshot', sequence: 0, snapshot: initial });
+    await opening;
+    const validation = bridge.request({ operation: 'validateWorking', expectedRevision: 0 });
+    const rejected = expect(validation).rejects.toThrow('obsolete validation');
+    const observed = bridge.request({ operation: 'observe' });
+    worker.emit('message', { ...envelope, type: 'response', requestId: 2, result: observation });
+    await expect(observed).resolves.toMatchObject(observation);
+    worker.emit('message', {
+      ...envelope,
+      type: 'requestFailure',
+      requestId: 1,
+      code: 'editor.native-validation.source-conflict',
+      error: 'obsolete validation',
+    });
+    await rejected;
+    expect(worker.terminated).toBe(false);
+    await bridge.closeAndWait();
+  });
+
   it('requests cooperative shutdown and waits for worker exit before cleanup', async () => {
     const worker = new FakeWorker();
     let forced = false;
@@ -126,6 +217,8 @@ describe('native worker session bridge (main-owned authority)', () => {
         generation: 1,
         workingRevision: 0,
         sourceRevisions: { 'project.yaml': 'sha256:' + '1'.repeat(64) },
+        mode: 'full',
+        graphGeneration: 1,
         textSourceRevisions: {},
         complete: true,
         incompleteOwners: [],
@@ -344,6 +437,106 @@ const compiledWorker = path.resolve(
   'dist-electron/authoring-worker/native-authoring-worker.cjs',
 );
 describe.skipIf(!addon)('native Node-API addon through real Electron-compatible worker', () => {
+  it('projects actual native unchanged and bounded delta replies identically to fresh full snapshots', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-graph-transport-'));
+    let bridge: NativeAuthoringSessionBridge | undefined;
+    try {
+      await cp(path.resolve(process.cwd(), '../tests/projects/feature-lab'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      await mkdir(path.join(root, 'records/stages'), { recursive: true });
+      await writeFile(
+        path.join(root, 'records/stages/graph-probe.yaml'),
+        [
+          'id: graph-probe',
+          'label: Graph probe',
+          'data:',
+          '  space: world-3d',
+          '  nodes:',
+          '    - id: camera',
+          '      camera:',
+          '        projection: perspective-3d',
+          '    - id: box',
+          '      transform:',
+          '        position: [0, 0, 0]',
+          '      mesh:',
+          '        primitive: box',
+          '',
+        ].join('\n'),
+      );
+      bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => root, isCurrent: () => true },
+        { addonPath: path.resolve(addon!), workerScript: compiledWorker, pollIntervalMs: 0 },
+      );
+      const working = new NativeAuthoringWorkingProject(bridge);
+      await working.open('graph-transport');
+      const initial = await working.semanticGraph();
+      const project = (graph: typeof initial) =>
+        projectNativeGraphForRenderer(graph, 'instance', graph.workingRevision, {
+          readOnlyScopedPreview: true,
+        });
+      const contents = (snapshot: NativeRendererGraphSnapshot) => ({
+        native: snapshot.nativeGraph,
+        nodes: [...snapshot.graph.nodesByKey],
+        edges: [...snapshot.graph.edgesById],
+        incoming: [...snapshot.graph.incomingEdgeIdsByNodeKey],
+        outgoing: [...snapshot.graph.outgoingEdgeIdsByNodeKey],
+        owned: [...snapshot.graph.sourceNodeKeysByOwnedPath],
+        diagnostics: snapshot.graph.diagnostics,
+      });
+      let resident = project(initial);
+      const position = '/stages/graph-probe/data/nodes/1/transform/position';
+      const transformed = await working.applyAction(
+        [{ op: 'replace', path: position, value: [10, 20, 0] }],
+        [{ op: 'replace', path: position, value: [0, 0, 0] }],
+      );
+      expect(transformed.accepted, transformed.error).toBe(true);
+      expect(transformed.graphProof.graphGeneration).toBe(initial.graphGeneration);
+      const unchanged = await working.semanticGraph(initial.graphGeneration);
+      expect(unchanged.mode).toBe('unchanged');
+      resident = {
+        ...resident,
+        projectRevision: 1,
+        nativeGraph: stampNativeGraph(resident.nativeGraph, 1),
+      };
+      expect(contents(resident)).toEqual(contents(project(await working.semanticGraph())));
+      const label = '/stages/graph-probe/label';
+      for (const [from, to] of [
+        ['Graph probe', 'Renamed probe'],
+        ['Renamed probe', 'Graph probe'],
+      ] as const) {
+        const edited = await working.applyAction(
+          [{ op: 'replace', path: label, value: to }],
+          [{ op: 'replace', path: label, value: from }],
+        );
+        expect(edited.accepted, edited.error).toBe(true);
+        const reply = await working.semanticGraph(resident.nativeGraph.graphGeneration);
+        expect(reply.mode).toBe('delta');
+        if (reply.mode !== 'delta') throw new Error('Expected a bounded native delta.');
+        resident = projectNativeGraphDelta(resident, reply, reply.workingRevision);
+        expect(contents(resident)).toEqual(contents(project(await working.semanticGraph())));
+      }
+      const scriptPath = 'scripts/feature-lab-bootstrap.lua';
+      const original = await readFile(path.join(root, scriptPath), 'utf8');
+      const staged = await working.stageTextSource(
+        scriptPath,
+        original + '\nlocal graphProbe = "graph-probe"\n',
+      );
+      expect(staged.accepted, staged.error).toBe(true);
+      const textReply = await working.semanticGraph(resident.nativeGraph.graphGeneration);
+      expect(textReply.mode).not.toBe('unchanged');
+      resident =
+        textReply.mode === 'delta'
+          ? projectNativeGraphDelta(resident, textReply, textReply.workingRevision)
+          : project(await working.semanticGraph());
+      expect(contents(resident)).toEqual(contents(project(await working.semanticGraph())));
+    } finally {
+      await bridge?.closeAndWait();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30000);
+
   it('mirrors existing multi-owner editor actions, undo, invalid input and conflict-safe replay', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-working-'));
     const fixture = path.resolve(process.cwd(), '../tests/projects/feature-lab');
@@ -385,6 +578,13 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(Object.isFrozen(graph)).toBe(true);
       expect(Object.isFrozen(graph.nodes)).toBe(true);
       expect(Object.isFrozen(graph.nodes[0])).toBe(true);
+      expect(await working.semanticGraph(graph.graphGeneration)).toEqual({
+        mode: 'unchanged',
+        projectSessionId: graph.projectSessionId,
+        generation: graph.generation,
+        workingRevision: 0,
+        graphGeneration: graph.graphGeneration,
+      });
       expect(graph).toMatchObject({
         projectSessionId: 'working-certification',
         workingRevision: 0,
@@ -435,13 +635,29 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(edited).toMatchObject({
         accepted: true,
         affectedRecords: ['maps/world', 'project', owner],
-        snapshot: { workingRevision: 1, dirty: true, valid: true },
+        baseWorkingRevision: 0,
+        workingRevision: 1,
+        projectDirty: true,
+        projectValid: true,
       });
       expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
         label: 'Changed in editor',
       });
       expect(working.snapshot()?.recordSnapshots?.['maps/world']?.source).toMatchObject({
         label: 'Changed Map',
+      });
+      const changedGraph = await working.semanticGraph(graph.graphGeneration);
+      expect(changedGraph.mode).not.toBe('unchanged');
+      expect(changedGraph.graphGeneration).toBeGreaterThan(graph.graphGeneration);
+      expect(changedGraph.workingRevision).toBe(1);
+      if (changedGraph.mode === 'delta')
+        expect(changedGraph.nodes.added).toEqual(
+          expect.arrayContaining([expect.objectContaining({ label: 'Changed in editor' })]),
+        );
+      expect(await working.semanticGraph(changedGraph.graphGeneration)).toMatchObject({
+        mode: 'unchanged',
+        workingRevision: 1,
+        graphGeneration: changedGraph.graphGeneration,
       });
       const dirtyValidation = await working.validateWorking();
       expect(dirtyValidation.workingRevision).toBe(1);
@@ -463,10 +679,15 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         error: expect.stringContaining('Cannot partially save dirty native Project owner'),
       });
       expect(await readFile(roomPath, 'utf8')).toBe(originalRoomSource);
-      expect((await working.undo()).snapshot.workingRevision).toBe(2);
+      const beforeUndoDiagnostics = working.snapshot()?.diagnostics;
+      const undo = await working.undo();
+      expect(undo.workingRevision).toBe(2);
+      expect(undo.diagnosticsGeneration).toBe(edited.diagnosticsGeneration);
+      expect(undo.projectDiagnostics).toBeNull();
+      expect(working.snapshot()?.diagnostics).toBe(beforeUndoDiagnostics);
       expect(working.snapshot()?.dirty).toBe(false);
       expect(working.historyCursor()).toBe(0);
-      expect((await working.redo()).snapshot.workingRevision).toBe(3);
+      expect((await working.redo()).workingRevision).toBe(3);
       expect(working.historyCursor()).toBe(1);
       const duplicateAdd = await working.applyAction(
         [{ op: 'add', path: roomLabel, value: 'Invalid duplicate add' }],
@@ -486,25 +707,45 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(working.historyCursor()).toBe(1);
 
       working.setPendingFieldText(
-        '/rooms/room-lifecycle-roundtrip/data/presentationSpace/size/width',
+        '/rooms/room-lifecycle-roundtrip/data/stages/0/inline/nodes/0/camera/referenceSize/0',
         'not-a-number',
       );
       expect(
         working.pendingFieldText(
-          '/rooms/room-lifecycle-roundtrip/data/presentationSpace/size/width',
+          '/rooms/room-lifecycle-roundtrip/data/stages/0/inline/nodes/0/camera/referenceSize/0',
         ),
       ).toBe('not-a-number');
       expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-        data: { presentationSpace: { size: { width: 1920 } } },
+        data: {
+          stages: [
+            expect.objectContaining({
+              inline: expect.objectContaining({
+                nodes: expect.arrayContaining([
+                  expect.objectContaining({
+                    camera: expect.objectContaining({ referenceSize: [1920, 1080] }),
+                  }),
+                ]),
+                cast: expect.arrayContaining([
+                  expect.objectContaining({ id: 'guide', character: 'pilot-guide' }),
+                ]),
+              }),
+            }),
+          ],
+        },
       });
-      const width = '/rooms/room-lifecycle-roundtrip/data/presentationSpace/size/width';
+      const width =
+        '/rooms/room-lifecycle-roundtrip/data/stages/0/inline/nodes/0/camera/referenceSize/0';
       const invalid = await working.applyAction(
         [{ op: 'replace', path: width, value: -1 }],
         [{ op: 'replace', path: width, value: 1920 }],
       );
-      expect(invalid).toMatchObject({ accepted: true, snapshot: { valid: false } });
-      expect(invalid.snapshot.diagnostics.some((entry) => entry.path === width)).toBe(true);
-      expect((await working.undo()).snapshot.valid).toBe(true);
+      expect(invalid).toMatchObject({ accepted: true, projectValid: false });
+      expect(invalid.projectDiagnostics?.some((entry) => entry.path === width)).toBe(true);
+      const repaired = await working.undo();
+      expect(repaired.projectValid).toBe(true);
+      expect(repaired.diagnosticsGeneration).toBeGreaterThan(invalid.diagnosticsGeneration);
+      expect(repaired.projectDiagnostics).not.toBeNull();
+      expect(working.snapshot()?.diagnostics).toEqual(repaired.projectDiagnostics);
       const beforeRejected = working.snapshot();
       const rejected = await working.applyAction(
         [
@@ -530,7 +771,22 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(replayed.workingRevision).toBeGreaterThan(0);
       expect(replayed.recordSnapshots?.[owner]?.source).toMatchObject({
         label: 'Changed in editor',
-        data: { presentationSpace: { size: { width: 1920 } } },
+        data: {
+          stages: [
+            expect.objectContaining({
+              inline: expect.objectContaining({
+                nodes: expect.arrayContaining([
+                  expect.objectContaining({
+                    camera: expect.objectContaining({ referenceSize: [1920, 1080] }),
+                  }),
+                ]),
+                cast: expect.arrayContaining([
+                  expect.objectContaining({ id: 'guide', character: 'pilot-guide' }),
+                ]),
+              }),
+            }),
+          ],
+        },
       });
       expect(replayed.recordSnapshots?.['maps/world']?.source).toMatchObject({
         label: 'Changed Map',
@@ -560,13 +816,21 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(fromExistingCommand).toMatchObject({
         accepted: true,
         affectedRecords: [owner],
-        snapshot: {
-          recordSnapshots: { [owner]: { source: { label: 'Existing command handler' } } },
-        },
+        affectedSnapshots: { [owner]: { source: { label: 'Existing command handler' } } },
       });
-      expect((await working.undo()).snapshot.recordSnapshots?.[owner]?.source).toMatchObject({
+      expect(Object.keys(fromExistingCommand.affectedSnapshots)).toEqual([owner]);
+      expect(fromExistingCommand).not.toHaveProperty('snapshot');
+      expect(fromExistingCommand.affectedSnapshots).not.toHaveProperty('project');
+      const captured = working.recoverySnapshot()!;
+      const priorManifestEvidence = working.dirtyCheckpoint().ownerEvidence?.project;
+      expect(priorManifestEvidence).toBeDefined();
+      expect((await working.undo()).affectedSnapshots[owner]?.source).toMatchObject({
         label: 'Changed in editor',
       });
+      expect(captured.recordSnapshots?.[owner]?.source).toMatchObject({
+        label: 'Existing command handler',
+      });
+      expect(working.dirtyCheckpoint().ownerEvidence?.project).toBe(priorManifestEvidence);
       const prepared = await working.prepareWorking();
       expect(prepared).toMatchObject({
         accepted: true,
@@ -713,7 +977,8 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       const unchanged = bridge.request({ operation: 'observe' });
       await expect(modified).resolves.toMatchObject({
         accepted: true,
-        snapshot: { workingRevision: 1, dirty: true },
+        workingRevision: 1,
+        projectDirty: true,
       });
       await expect(unchanged).resolves.toMatchObject({
         authoritative: true,
@@ -727,7 +992,7 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       });
       await expect(outOfDate).resolves.toMatchObject({
         accepted: false,
-        snapshot: { workingRevision: 1 },
+        workingRevision: 1,
       });
       const originalRoom = await readFile(roomPath, 'utf8');
       expect(originalRoom).toContain('direction: east');

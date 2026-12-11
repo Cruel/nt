@@ -159,7 +159,7 @@ node scripts/native-coverage.mjs reset build/linux-coverage
 mkdir -p build/reports/coverage/cpp/feature-lab
 NOVELTEA_FFMPEG="$PWD/build/coverage-media/tools/ffmpeg/bin/ffmpeg" \
 NOVELTEA_NATIVE_TOOL_BRIDGE="$PWD/build/linux-coverage/tools/editor_tool/noveltea-tooling-bridge" \
-NOVELTEA_UI_TEST_RUNNER="$PWD/build/linux-coverage/tools/editor_tool/noveltea-ui-test-runner" \
+NOVELTEA_ENGINE_WORKER="$PWD/build/linux-coverage/tools/editor_tool/noveltea-engine-worker" \
   xvfb-run -a build/linux-coverage/tools/editor_tool/native-cli/noveltea \
     --no-daemon --project tests/projects/feature-lab --json test run \
     > build/reports/coverage/cpp/feature-lab/test-results.json

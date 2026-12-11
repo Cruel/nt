@@ -99,21 +99,11 @@ struct RoomDefinition {
     TextContent display_name;
     std::vector<OwnerPropertyContract> properties;
     TextContent description;
-    BackgroundPresentation background;
-    WorldPresentationSpace presentation_space;
-    std::vector<RoomAnchor> anchors;
     RoomLifecycle lifecycle;
-    std::vector<RoomOverlay> overlays;
-    std::vector<RoomCastEntry> cast;
-    std::vector<RoomInteractableEntry> interactables;
-    std::optional<RoomPlacementId> fallback_interactable_placement;
-    std::vector<RoomProp> props;
-    std::vector<RoomEnvironment> environments;
     std::vector<RoomScriptHookMapping> script_hooks;
-    std::vector<RoomPlacement> placements;
     std::vector<RoomExit> exits;
     std::vector<FeatureDefinition> features;
-    std::vector<RoomHotspot> hotspots;
+    std::vector<ReachabilityRule> reachability = {};
 };
 
 struct InteractableDefinition {
@@ -191,6 +181,10 @@ struct DialogueDefinition {
     DialogueProgram program;
     DialogueSettings settings;
     FlowTarget completion;
+    std::optional<LayoutId> layout = std::nullopt;
+    DialogueWindowPresentation window = {};
+    bool include_choices_in_window = false;
+    std::size_t max_window_entries = 100;
 };
 struct MapDefinition {
     DefinitionIdentity<MapId> identity;
@@ -211,13 +205,14 @@ struct RuntimeSettings {
     DisplaySettings display;
     AccessibilitySettings accessibility;
     std::vector<SystemLayout> system_layouts;
-    TextSettings text;
     TitleScreenSettings title_screen;
     RoomNavigationTransition room_navigation_transition;
     AudioMixSettings audio;
     InventorySettings inventory;
     InteractionPresentationSettings interaction;
     CursorSettings cursors;
+    std::optional<LayoutStateShape> dialogue_line_meta_shape = std::nullopt;
+    compiled::RollbackSettings rollback = {};
 };
 
 struct SharedProject {
@@ -247,6 +242,10 @@ struct SharedProject {
     std::vector<SceneDefinition> scenes;
     std::vector<DialogueDefinition> dialogues;
     std::vector<MapDefinition> maps;
+    std::shared_ptr<const SpatialDefinitions> spatial = {};
+    Typography typography = {};
+    ProfileDeclarations profile_declarations = {};
+    ProjectInputActions input_actions = {};
 };
 
 [[nodiscard]] Result<SharedProject, Diagnostics>

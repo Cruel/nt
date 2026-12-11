@@ -1,5 +1,10 @@
 #include <noveltea/core/compiled_project.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/presentation_contracts.hpp>
+#include <noveltea/core/session_state.hpp>
+#include <noveltea/core/spatial_stage.hpp>
+
+#include <algorithm>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -85,11 +90,10 @@ compiled::CompiledProjectInput project_input()
                       compiled::WorldRasterPolicy::Capped},
                      {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
                      {},
-                     {std::nullopt},
                      {true, true, "Start", "", std::nullopt}},
         .entrypoint = child_id,
         .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc1:00000000000000000000000000000000",
+        .save_contract = "sc2:00000000000000000000000000000000",
         .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
         .properties = std::move(properties),
         .traits = std::move(traits),
@@ -122,18 +126,102 @@ TEST_CASE("compiled wire identity families remain strongly separated")
     STATIC_REQUIRE(!std::is_convertible_v<MapLocationId, MapConnectionId>);
 }
 
+TEST_CASE("Continuous Stage identity follows the Stage across Room mount aliases", "[spatial]")
+{
+    auto input = project_input();
+    const auto area = id<RoomId>("area");
+    const auto atrium = id<RoomId>("atrium");
+    const auto absent = id<RoomId>("empty");
+    const auto continuous = id<StageId>("shared");
+    const auto local = id<StageId>("local");
+    const auto a = id<StageMountSlotId>("a");
+    const auto b = id<StageMountSlotId>("b");
+    const auto local_slot = id<StageMountSlotId>("local");
+    const auto leaf = id<StageNodeId>("leaf");
+    const StageNodeAddress address{{}, {leaf}};
+    auto spatial = std::make_shared<SpatialDefinitions>();
+    spatial->stages.emplace(
+        continuous,
+        Stage{
+            continuous, StageSpace::Canvas2D, {{.id = leaf}}, {}, {}, StageContinuity::Continuous});
+    spatial->stages.emplace(local, Stage{local, StageSpace::Canvas2D, {{.id = leaf}}, {}});
+    spatial->room_mounts.emplace(area,
+                                 std::vector<RoomStageMount>{{a, continuous}, {local_slot, local}});
+    spatial->room_mounts.emplace(atrium,
+                                 std::vector<RoomStageMount>{{local_slot, local}, {b, continuous}});
+    spatial->room_mounts.emplace(absent, std::vector<RoomStageMount>{});
+    input.rooms.push_back(room(absent));
+    input.spatial = spatial;
+    auto project = CompiledProject::create(std::move(input));
+    REQUIRE(project);
+    auto state = SessionState::create(project.value());
+    REQUIRE(state);
+    REQUIRE(state.value().commit_room_entry(project.value(), area));
+    const auto first = state.value().current_room_presentation_owner();
+    REQUIRE(first);
+    const StageNodeKey shared_key{continuous_stage_mount_key(continuous), address};
+    const StageNodeKey first_local{{*first, local_slot}, address};
+    CHECK(normalize_room_stage_mount(*spatial, *first, a) == shared_key.mount);
+    CHECK(normalize_room_stage_mount(*spatial, *first, local_slot) == first_local.mount);
+    const TransformOverride transform{.position = noveltea::Vec3{10, 0, 0}};
+    REQUIRE(state.value().set_stage_node_transform(project.value(), shared_key, transform));
+    REQUIRE(state.value().set_stage_node_transform(project.value(), first_local, transform));
+    REQUIRE_FALSE(state.value().set_stage_node_transform(
+        project.value(), {{shared_key.mount.owner, a}, address}, transform));
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*spatial,
+                                  {{shared_key.mount, continuous}, {first_local.mount, local}}));
+    const auto original = occurrences.resolve(shared_key)->occurrence;
+    const auto original_local = occurrences.resolve(first_local)->occurrence;
+
+    REQUIRE(state.value().commit_room_entry(project.value(), atrium));
+    const auto second = state.value().current_room_presentation_owner();
+    REQUIRE(second);
+    const StageNodeKey second_local{{*second, local_slot}, address};
+    CHECK(normalize_room_stage_mount(*spatial, *second, b) == shared_key.mount);
+    CHECK(state.value().stage_desired_state().contains(shared_key));
+    CHECK_FALSE(state.value().stage_desired_state().contains(first_local));
+    REQUIRE(occurrences.recompose(*spatial,
+                                  {{second_local.mount, local}, {shared_key.mount, continuous}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence == original);
+    CHECK(occurrences.resolve(second_local)->occurrence != original_local);
+
+    REQUIRE(state.value().commit_room_entry(project.value(), atrium));
+    CHECK(state.value().stage_desired_state().contains(shared_key));
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence == original);
+    REQUIRE(state.value().commit_room_entry(project.value(), atrium, std::nullopt, true));
+    CHECK_FALSE(state.value().stage_desired_state().contains(shared_key));
+    const auto reset = state.value().continuous_stage_reset();
+    REQUIRE(reset);
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous, reset}}));
+    const auto reset_occurrence = occurrences.resolve(shared_key)->occurrence;
+    CHECK(reset_occurrence != original);
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous, reset}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence == reset_occurrence);
+    REQUIRE(state.value().set_stage_node_transform(project.value(), shared_key, transform));
+
+    REQUIRE(state.value().commit_room_entry(project.value(), absent));
+    CHECK_FALSE(state.value().stage_desired_state().contains(shared_key));
+    CHECK_FALSE(state.value().presentation_owner_is_active(shared_key.mount.owner));
+    REQUIRE(occurrences.recompose(*spatial, {}));
+    REQUIRE(state.value().commit_room_entry(project.value(), area));
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence != original);
+}
+
 TEST_CASE("compiled project vocabulary exposes every closed wire family")
 {
     STATIC_REQUIRE(std::variant_size_v<compiled::Entrypoint> == 3);
     STATIC_REQUIRE(std::variant_size_v<compiled::LayoutSource> == 2);
     STATIC_REQUIRE(std::variant_size_v<compiled::ScriptSource> == 2);
     STATIC_REQUIRE(std::variant_size_v<compiled::InteractableLocation> == 3);
-    STATIC_REQUIRE(std::variant_size_v<GameplayCommand::Value> == 26);
+    STATIC_REQUIRE(std::variant_size_v<GameplayCommand::Value> == 29);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::guard), Condition>);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::priority), std::int64_t>);
     STATIC_REQUIRE(std::variant_size_v<compiled::SubjectSelector> == 7);
-    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 26);
-    STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 4);
+    STATIC_REQUIRE(std::variant_size_v<compiled::SceneInstruction> == 33);
+    STATIC_REQUIRE(std::variant_size_v<compiled::DialogueSegment> == 5);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueBlock> == 3);
     STATIC_REQUIRE(std::variant_size_v<compiled::DialogueEdge> == 2);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::MapLocation::regions),
@@ -193,7 +281,21 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<24, compiled::SceneInstruction>,
                                   compiled::PostprocessEffectInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<25, compiled::SceneInstruction>,
+                                  compiled::StageMotionInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<26, compiled::SceneInstruction>,
                                   compiled::TransitionGroupInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<27, compiled::SceneInstruction>,
+                                  compiled::SetCompositionInputsInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<28, compiled::SceneInstruction>,
+                                  compiled::WaitCompositionSignalInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<29, compiled::SceneInstruction>,
+                                  compiled::MountStageInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<30, compiled::SceneInstruction>,
+                                  compiled::UnmountStageInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<31, compiled::SceneInstruction>,
+                                  compiled::RunStageActivityInstruction>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<32, compiled::SceneInstruction>,
+                                  compiled::AudioFilterInstruction>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<0, compiled::DialogueSegment>,
                                   compiled::DialogueLineSegment>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<1, compiled::DialogueSegment>,
@@ -222,6 +324,12 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
         std::is_same_v<std::variant_alternative_t<24, GameplayCommand::Value>, RunLuaCommand>);
     STATIC_REQUIRE(
         std::is_same_v<std::variant_alternative_t<25, GameplayCommand::Value>, IfGameplayCommand>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<26, GameplayCommand::Value>,
+                                  UnlockProfileEntryCommand>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<27, GameplayCommand::Value>,
+                                  SetProfilePropertyCommand>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<28, GameplayCommand::Value>,
+                                  ClearProfilePropertyCommand>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<0, compiled::DialogueBlock>,
                                   compiled::DialogueSequenceBlock>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<1, compiled::DialogueBlock>,
@@ -436,6 +544,66 @@ TEST_CASE("compiled project resolves localized physical Assets through explicit 
     CHECK(project.resolve_asset(base_id, "es")->id == base_id);
 }
 
+TEST_CASE("compiled project resolves audio by purpose without confusing source and absence")
+{
+    auto input = project_input();
+    for (const auto* locale : {"fr", "de", "es"}) {
+        input.localization.locales.push_back({locale, std::nullopt, true, {}});
+        input.localization.catalogs.push_back({locale, {}});
+    }
+    input.localization.audio_locales = {"ja"};
+    const auto base = id<AssetId>("localized-audio");
+    const auto french = id<AssetId>("localized-audio-fr");
+    const auto japanese = id<AssetId>("localized-audio-ja");
+    input.assets.push_back(compiled::AssetResource{
+        .id = base,
+        .kind = compiled::AssetKind::Audio,
+        .path = "assets/localized-audio.ogg",
+        .localized = {{"fr", compiled::LocalizedAssetRealizationState::Variant, french},
+                      {"ja", compiled::LocalizedAssetRealizationState::Variant, japanese},
+                      {"de", compiled::LocalizedAssetRealizationState::Source, std::nullopt}},
+    });
+    input.assets.push_back(compiled::AssetResource{
+        .id = french, .kind = compiled::AssetKind::Audio, .path = "assets/localized-audio-fr.ogg"});
+    input.assets.push_back(compiled::AssetResource{.id = japanese,
+                                                   .kind = compiled::AssetKind::Audio,
+                                                   .path = "assets/localized-audio-ja.ogg"});
+    const auto result = CompiledProject::create(std::move(input));
+    REQUIRE(result);
+    const auto& project = result.value();
+    using Purpose = compiled::AudioPurpose;
+    REQUIRE(project.find_asset_realization(base, "de"));
+    CHECK(project.find_asset_realization(base, "de")->id == base);
+    CHECK_FALSE(project.find_asset_realization(base, "es"));
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "ja")->id == japanese);
+    CHECK(project.resolve_audio_asset(base, Purpose::SoundEffect, "fr", "ja")->id == french);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "es")->id == french);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "de")->id == base);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr")->id == french);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "en", "es")->id == base);
+}
+
+TEST_CASE("compiled project rejects invalid voice-only locale declarations")
+{
+    auto input = project_input();
+    input.localization.audio_locales = {"ja"};
+    CHECK_FALSE(CompiledProject::create(input));
+    input.assets.push_back(compiled::AssetResource{
+        .id = id<AssetId>("localized-image"),
+        .kind = compiled::AssetKind::Image,
+        .path = "assets/localized-image.png",
+        .sampling = compiled::ImageSampling::Linear,
+        .width = 64,
+        .height = 64,
+        .localized = {{"ja", compiled::LocalizedAssetRealizationState::Source, std::nullopt}}});
+    CHECK_FALSE(CompiledProject::create(input));
+    input.assets.pop_back();
+    input.localization.audio_locales = {input.localization.source_locale};
+    CHECK_FALSE(CompiledProject::create(input));
+    input.localization.audio_locales = {"ja", "ja"};
+    CHECK_FALSE(CompiledProject::create(std::move(input)));
+}
+
 TEST_CASE("compiled project rejects an invalid project default Room transition")
 {
     auto input = project_input();
@@ -444,6 +612,59 @@ TEST_CASE("compiled project rejects an invalid project default Room transition")
     auto result = CompiledProject::create(std::move(input));
     REQUIRE_FALSE(result);
     CHECK(result.error().front().code == "compiled_project.invalid_navigation_transition");
+}
+
+TEST_CASE("Typography resource roots retain faces, inheritance, and locale families",
+          "[typography]")
+{
+    auto input = project_input();
+    const auto regular = id<AssetId>("regular");
+    const auto bold = id<AssetId>("bold");
+    const auto alternate = id<AssetId>("alternate");
+    const auto family = id<FontFamilyId>("family");
+    const auto fallback = id<FontFamilyId>("fallback");
+    const auto body = id<TextStyleId>("body");
+    const auto child = id<TextStyleId>("child");
+    for (const auto& asset : {regular, bold, alternate})
+        input.assets.push_back(
+            {asset, compiled::AssetKind::Font, "fonts/" + asset.text() + ".ttf"});
+    input.typography.font_families.emplace(family, compiled::FontFamilyDefinition{regular, bold});
+    input.typography.font_families.emplace(fallback, compiled::FontFamilyDefinition{alternate});
+    input.typography.styles[body].fields.font_family = family;
+    input.typography.styles[child].extends = body;
+    input.typography.styles[child].locale_overrides["en"].font_family = fallback;
+    input.typography.default_style = child;
+
+    const auto result = CompiledProject::create(input);
+    REQUIRE(result);
+    const auto* graph = result.value().feature_contract();
+    REQUIRE(graph);
+    const std::vector<FeatureDependency> roots{child};
+    const auto demand = graph->runtime_demand(roots);
+    REQUIRE(demand);
+    for (const auto& resource :
+         {FeatureResource{regular}, FeatureResource{bold}, FeatureResource{alternate},
+          FeatureResource{family}, FeatureResource{fallback}, FeatureResource{body},
+          FeatureResource{child}}) {
+        CHECK(demand.value().resources.contains(resource));
+        CHECK(graph->package_inclusion().resources.contains(resource));
+    }
+
+    SECTION("Missing face")
+    {
+        input.typography.font_families.at(family).bold = id<AssetId>("missing");
+        CHECK_FALSE(CompiledProject::create(std::move(input)));
+    }
+    SECTION("Style cycle")
+    {
+        input.typography.styles[body].extends = child;
+        CHECK_FALSE(CompiledProject::create(std::move(input)));
+    }
+    SECTION("Unknown locale")
+    {
+        input.typography.styles[child].locale_overrides["xx"].font_family = fallback;
+        CHECK_FALSE(CompiledProject::create(std::move(input)));
+    }
 }
 
 TEST_CASE("compiled project construction rejects structurally invalid public input")
@@ -538,6 +759,51 @@ TEST_CASE("compiled project construction rejects structurally invalid public inp
     });
     REQUIRE_FALSE(invalid_global);
     CHECK(invalid_global.error().front().code == "domain.invalid_property_definition");
+}
+
+TEST_CASE("compiled project rejects invalid typed Audio Filter targets")
+{
+    auto input = project_input();
+    const auto step = id<SceneStepId>("filter");
+    input.scenes.push_back(compiled::SceneDefinition{
+        .identity = {id<SceneId>("filter-scene")},
+        .display_name = "Filter",
+        .stage = compiled::InheritedSceneStage{},
+        .inputs = {},
+        .outcomes = {},
+        .program = {{compiled::AudioFilterInstruction{
+                        .id = step,
+                        .condition = std::nullopt,
+                        .owner = compiled::ScenePresentationOwner::Invocation,
+                        .filter = {compiled::AudioFilterBusSelector{compiled::AudioPurpose::Music},
+                                   AudioFilterKind::LowPass, AudioPassFilter{}, 0}}},
+                    {{step, {}, {}, false}}},
+        .terminal = compiled::ReturnSceneTerminal{std::nullopt}});
+    REQUIRE(CompiledProject::create(input));
+    auto& filter = std::get<compiled::AudioFilterInstruction>(
+                       input.scenes.front().program.instructions.front())
+                       .filter;
+    SECTION("UI bus")
+    {
+        filter.target = compiled::AudioFilterBusSelector{compiled::AudioPurpose::UiSound};
+    }
+    SECTION("missing named Room")
+    {
+        filter.target = compiled::AudioFilterInstanceSelector{
+            id<DesiredAudioInstanceId>("radio"), compiled::AudioFilterOwnerSelector::Room,
+            std::nullopt};
+    }
+    SECTION("unexpected named Room")
+    {
+        filter.target = compiled::AudioFilterInstanceSelector{
+            id<DesiredAudioInstanceId>("radio"), compiled::AudioFilterOwnerSelector::Session,
+            id<RoomId>("atrium")};
+    }
+    auto rejected = CompiledProject::create(std::move(input));
+    REQUIRE_FALSE(rejected);
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "compiled_project.invalid_audio_filter";
+    }));
 }
 
 TEST_CASE("compiled project construction rejects duplicate and invalid Trait attachments")
@@ -636,4 +902,55 @@ TEST_CASE("compiled project scopes exact-owner Property identity by owner and ke
     auto duplicate_result = CompiledProject::create(std::move(duplicate));
     REQUIRE_FALSE(duplicate_result);
     CHECK(duplicate_result.error().front().code == "compiled.invalid_model");
+}
+
+TEST_CASE("Compiled spatial attachment references are validated through nested Compositions",
+          "[spatial]")
+{
+    using noveltea::Rect;
+    auto input = project_input();
+    const auto image = id<AssetId>("texture");
+    const auto room_id = id<RoomId>("atrium");
+    const auto exit_id = id<RoomExitId>("travel");
+    input.assets.push_back({.id = image, .kind = compiled::AssetKind::Audio, .path = "music.ogg"});
+    auto spatial = std::make_shared<SpatialDefinitions>();
+    const auto outer_id = id<CompositionId>("outer");
+    const auto inner_id = id<CompositionId>("inner");
+    spatial->compositions.emplace(
+        outer_id,
+        Composition{outer_id, {{.id = id<StageNodeId>("nested"), .composition = inner_id}}});
+    StageNode piece{
+        .id = id<StageNodeId>("piece"),
+        .attachments = {Mesh{.primitive = MeshPrimitive::Plane, .texture = image},
+                        InputRegion{.id = id<InputRegionId>("region"),
+                                    .shape = Rect{0, 0, 1, 1},
+                                    .target = compiled::RoomExitRef{room_id, exit_id}}}};
+    spatial->compositions.emplace(
+        inner_id, Composition{inner_id, {{.id = id<StageNodeId>("group"), .children = {piece}}}});
+    input.spatial = spatial;
+
+    const auto rejected = CompiledProject::create(input);
+    REQUIRE_FALSE(rejected);
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "compiled_project.invalid_asset_kind" &&
+               diagnostic.json_pointer.ends_with("/children/0/mesh/texture");
+    }));
+    CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {
+        return diagnostic.code == "compiled_project.unresolved_nested_reference" &&
+               diagnostic.json_pointer.ends_with("/children/0/inputRegion/target/exit");
+    }));
+
+    input.assets.front().kind = compiled::AssetKind::Image;
+    input.assets.front().path = "assets/texture.png";
+    input.assets.front().sampling = compiled::ImageSampling::Linear;
+    input.assets.front().width = 16;
+    input.assets.front().height = 16;
+    input.rooms.back().exits.push_back({.id = exit_id,
+                                        .condition = Always{},
+                                        .direction = compiled::RoomExitDirection::Custom,
+                                        .label = text("Travel"),
+                                        .target = id<RoomId>("area")});
+    const auto admitted = CompiledProject::create(std::move(input));
+    REQUIRE(admitted);
+    CHECK(admitted.value().required_features().contains("spatial-3d"));
 }

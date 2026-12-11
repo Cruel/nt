@@ -52,6 +52,12 @@ export const rendererRuntimeArtifactPaths: RuntimeArtifactPathAdapter = {
     return Promise.all(
       entries.map(async ({ assetId, projectRelativePath, expectedContentHash }) => {
         const result = byKey.get(assetId);
+        if (
+          expectedContentHash === 'absent' &&
+          result?.status === 'unavailable' &&
+          result.code === 'source-absent'
+        )
+          return { status: 'absent' as const, assetId };
         if (result?.status !== 'ready') return { status: 'unavailable' as const, assetId };
         const contentHash = await sha256TextSourceBytes(result.text, result.hadUtf8Bom);
         if (expectedContentHash !== null && contentHash !== expectedContentHash)

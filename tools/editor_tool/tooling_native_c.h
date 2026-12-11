@@ -15,6 +15,8 @@ uint64_t noveltea_tooling_run_test_suite_json(const uint8_t* request, uint64_t r
                                               uint8_t* response, uint64_t response_capacity);
 uint64_t noveltea_tooling_run_ui_test_json(const uint8_t* request, uint64_t request_size,
                                            uint8_t* response, uint64_t response_capacity);
+uint64_t noveltea_tooling_compiled_project_features_json(
+    const uint8_t* request, uint64_t request_size, uint8_t* response, uint64_t response_capacity);
 uint64_t noveltea_tooling_export_package_json(const uint8_t* request, uint64_t request_size,
                                               uint8_t* response, uint64_t response_capacity);
 uint64_t noveltea_tooling_validate_font_coverage_json(const uint8_t* request, uint64_t request_size,

@@ -1,0 +1,2681 @@
+#include "noveltea/stage_presentation.hpp"
+#include "noveltea/core/spatial_region_coverage.hpp"
+#include "noveltea/active_text_layout.hpp"
+#include "stage_realizers.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/render/material_parameter_value.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <set>
+
+namespace noveltea {
+using namespace stage_detail;
+namespace {
+
+bool same_hotspot_owner(const core::compiled::HotspotRef& left,
+                        const core::compiled::HotspotRef& right)
+{
+    return std::visit(
+        [&](const auto& lhs) {
+            const auto* rhs = std::get_if<std::decay_t<decltype(lhs)>>(&right);
+            if (!rhs)
+                return false;
+            if constexpr (requires { lhs.room; })
+                return lhs.room == rhs->room;
+            else
+                return lhs.interactable == rhs->interactable;
+        },
+        left);
+}
+
+std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv)
+{
+    if (!texture || !texture->alpha_coverage)
+        return std::nullopt;
+    return assets::sample_texture_alpha_coverage(*texture->alpha_coverage, uv.x, uv.y);
+}
+
+std::optional<core::InputRegionRasterCoverage> texture_raster(const assets::TextureAsset* texture,
+                                                              float threshold)
+{
+    if (!texture || !texture->alpha_coverage)
+        return std::nullopt;
+    return core::InputRegionRasterCoverage{
+        texture->alpha_coverage->width, texture->alpha_coverage->height,
+        [texture](Vec2 uv) { return coverage_alpha(texture, uv); },
+        [index = texture->alpha_coverage->spatial_index,
+         threshold](auto x, auto y, auto side) -> std::optional<bool> {
+            return index ? index->classify(x, y, side, threshold) : std::nullopt;
+        }};
+}
+
+template<class Video> core::InputRegionRasterCoverage video_raster(const Video& video)
+{
+    const auto extent = video->alpha_extent();
+    return {extent[0], extent[1], [video](Vec2 uv) { return video->alpha_at(uv.x, uv.y); }};
+}
+
+std::optional<core::compiled::NormalizedRect>
+sample_region(const core::compiled::RectHotspotShape& shape, const StageSpriteResource* sprite)
+{
+    return sprite ? core::compiled::sample_hotspot_shape(shape, sprite->resource.animation_motion,
+                                                         sprite->motion_phase_ms)
+                  : std::optional{shape.bounds};
+}
+
+void map_sampled_transform(core::CanvasInputTarget& target, Rect bounds,
+                           const std::array<Vec2, 4>& corners)
+{
+    if (bounds.width <= 0 || bounds.height <= 0)
+        return;
+    const auto inverse_world = core::inverse_affine(target.world);
+    if (!inverse_world)
+        return;
+    auto projected = core::identity_matrix;
+    projected[0] = (corners[1].x - corners[0].x) / bounds.width;
+    projected[1] = (corners[1].y - corners[0].y) / bounds.width;
+    projected[4] = (corners[3].x - corners[0].x) / bounds.height;
+    projected[5] = (corners[3].y - corners[0].y) / bounds.height;
+    projected[12] = corners[0].x - projected[0] * bounds.x - projected[4] * bounds.y;
+    projected[13] = corners[0].y - projected[1] * bounds.x - projected[5] * bounds.y;
+    target.view = core::multiply(projected, *inverse_world);
+}
+
+void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect shape, Rect owner,
+                       Rect uv)
+{
+    const auto shape_left = static_cast<float>(shape.x);
+    const auto shape_top = static_cast<float>(shape.y);
+    const auto left = std::max(shape_left, uv.x);
+    const auto top = std::max(shape_top, uv.y);
+    const auto source_right = static_cast<float>(shape.x + shape.width);
+    const auto source_bottom = static_cast<float>(shape.y + shape.height);
+    const auto right = std::min(source_right, uv.x + uv.width);
+    const auto bottom = std::min(source_bottom, uv.y + uv.height);
+    region.admits_input = region.admits_input && left < right && top < bottom;
+    if (!region.admits_input)
+        return;
+    region.source_uv = {left, top, right - left, bottom - top};
+    // Use the same realized float endpoints for both remaps: mixing rounded
+    // endpoints with authored doubles can produce a tiny negative crop origin.
+    region.polygon_uv = {(left - shape_left) / (source_right - shape_left),
+                         (top - shape_top) / (source_bottom - shape_top),
+                         (right - left) / (source_right - shape_left),
+                         (bottom - top) / (source_bottom - shape_top)};
+    region.shape =
+        Rect{owner.x + (left - uv.x) * owner.width / uv.width,
+             owner.y + (top - uv.y) * owner.height / uv.height,
+             (right - left) * owner.width / uv.width, (bottom - top) * owner.height / uv.height};
+    region.include_max_x = right < source_right || source_right >= 1;
+    region.include_max_y = bottom < source_bottom || source_bottom >= 1;
+}
+
+// Both hit testing and the overlay consume the exact same sampled envelope.
+// A finite motion sample on this output takes precedence over the live sprite.
+void sample_canvas_region(core::InputRegion& region, const core::compiled::RectHotspotShape& shape,
+                          const core::CanvasSpriteDraw& draw, const RealizedStageFrame& frame,
+                          const RealizedStageOutput& output)
+{
+    const StageSpriteKey key{draw.node, draw.attachment_index};
+    const auto sprite = frame.sprites.find(key);
+    const auto motion = output.motion_samples.find(key);
+    const auto bounds =
+        motion == output.motion_samples.end()
+            ? sample_region(shape, sprite == frame.sprites.end() ? nullptr : &sprite->second)
+            : core::compiled::sample_hotspot_shape(shape, motion->second.motion,
+                                                   motion->second.phase_ms);
+    if (bounds)
+        map_region_bounds(region, *bounds, draw.visual.bounds, draw.visual.source_uv);
+    else
+        region.admits_input = false;
+}
+
+using RegionTriangles = std::vector<std::array<Vec2, 3>>;
+std::optional<RegionTriangles> highlight_triangles_in_owner_uv(const core::InputRegion& region,
+                                                               Rect owner_uv)
+{
+    auto triangles = core::input_region_highlight_triangles(region);
+    if (triangles)
+        for (auto& triangle : *triangles)
+            for (auto& point : triangle) {
+                point.x = (region.source_uv.x + point.x * region.source_uv.width - owner_uv.x) /
+                          owner_uv.width;
+                point.y = (region.source_uv.y + point.y * region.source_uv.height - owner_uv.y) /
+                          owner_uv.height;
+            }
+    return triangles;
+}
+
+core::Result<void, core::Diagnostics>
+evaluate_frame_ambient_samples(RealizedStageFrame& frame,
+                               const std::optional<core::RuntimeClockUpdate>& clock,
+                               bool initialize_epochs)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    StageMotionNodeSamples samples;
+    for (const auto& [key, text] : frame.texts)
+        samples.eval.text_effect_padding.emplace(key.node, text.effect_padding);
+    for (auto& [occ, motion] : frame.ambient_motions) {
+        (void)occ;
+        const auto stage = std::ranges::find_if(
+            frame.snapshot->stages, [&](const auto& s) { return s.key == motion.mount; });
+        if (stage == frame.snapshot->stages.end())
+            continue;
+        double elapsed_ms = 0.0;
+        if (clock) {
+            const auto now = clock_time(*clock, motion.track.clock);
+            if (initialize_epochs && !motion.started_at)
+                motion.started_at = now;
+            if (motion.started_at)
+                elapsed_ms =
+                    std::chrono::duration<double, std::milli>(elapsed_since(now, motion.started_at))
+                        .count();
+        }
+        auto evaluated = motion.prepared.sample_at(elapsed_ms);
+        if (!evaluated)
+            return Result::failure(std::move(evaluated).error());
+        // Ambient tracks are visual-only and never dispatch gameplay marker signals.
+        accumulate_motion_track_sample(*stage, motion.binding_node, motion.track_kind,
+                                       evaluated.value(), false, samples);
+    }
+    frame.ambient_samples = std::move(samples);
+    return Result::success();
+}
+
+Vec3 rotation_degrees(core::Quaternion rotation)
+{
+    core::Transform pose;
+    pose.rotation = rotation;
+    const auto matrix = core::local_matrix(pose);
+    if (!matrix)
+        return {};
+    const auto& m = *matrix;
+    const float x = std::asin(std::clamp(-m[9], -1.0f, 1.0f));
+    const bool singular = std::abs(m[9]) >= 0.999999f;
+    const float y = singular ? std::atan2(-m[2], m[0]) : std::atan2(m[8], m[10]);
+    const float z = singular ? 0 : std::atan2(m[1], m[5]);
+    constexpr float degrees = 180 / std::numbers::pi_v<float>;
+    return {x * degrees, y * degrees, z * degrees};
+}
+
+Vec3 transform_channel(const core::Transform& pose, core::ReactiveProperty property)
+{
+    using P = core::ReactiveProperty;
+    switch (property) {
+    case P::Position:
+        return pose.position;
+    case P::Rotation:
+        return rotation_degrees(pose.rotation);
+    case P::Scale:
+        return pose.scale;
+    case P::Pivot:
+        return pose.pivot;
+    case P::MaterialParameter:
+        return {};
+    }
+    return {};
+}
+
+void apply_reactive_offset(core::Transform& pose, core::ReactiveProperty property, Vec3 offset)
+{
+    if (offset == Vec3{})
+        return;
+    const auto add = [&](Vec3 value) {
+        return Vec3{value.x + offset.x, value.y + offset.y, value.z + offset.z};
+    };
+    auto candidate = pose;
+    using P = core::ReactiveProperty;
+    switch (property) {
+    case P::Position:
+        candidate.position = add(pose.position);
+        break;
+    case P::Rotation: {
+        core::TransformOverride rotation{};
+        rotation.rotation = core::euler_yxz_degrees(offset);
+        if (const auto rotated = core::evaluate_transform(pose, {}, {}, {}, rotation, {}))
+            candidate.rotation = rotated->local.rotation;
+        break;
+    }
+    case P::Scale:
+        candidate.scale = add(pose.scale);
+        break;
+    case P::Pivot:
+        candidate.pivot = add(pose.pivot);
+        break;
+    case P::MaterialParameter:
+        return;
+    }
+    // A disposable offset must not invalidate an otherwise admissible pose.
+    if (core::local_matrix(candidate))
+        pose = candidate;
+}
+
+std::optional<float> numeric_uniform(const QuadCommand& command, std::string_view name)
+{
+    const auto found =
+        std::ranges::find(command.material_uniform_overrides, name, &MaterialUniformOverride::name);
+    if (found != command.material_uniform_overrides.end())
+        if (const auto* scalar = std::get_if<float>(&found->value))
+            return *scalar;
+    return std::nullopt;
+}
+
+void add_uniform_offset(QuadCommand& command, std::string_view name, double offset)
+{
+    const auto found =
+        std::ranges::find(command.material_uniform_overrides, name, &MaterialUniformOverride::name);
+    if (found == command.material_uniform_overrides.end())
+        return;
+    if (const auto* scalar = std::get_if<float>(&found->value)) {
+        const double result = *scalar + offset;
+        if (std::isfinite(result) && std::abs(result) <= std::numeric_limits<float>::max())
+            found->value = static_cast<float>(result);
+    }
+}
+
+using ReactiveMatrices = std::map<core::StageOccurrenceId, core::Mat4>;
+
+void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
+                           const core::Mat4& neutral_projected, const core::Mat4& projected)
+{
+    if (neutral_projected == projected)
+        return;
+    const auto planar = [](const core::Mat4& matrix) {
+        auto result = core::identity_matrix;
+        for (const auto index : {0, 1, 4, 5, 12, 13})
+            result[index] = matrix[index];
+        return result;
+    };
+    const auto inverse = core::inverse_affine(planar(neutral_projected));
+    if (!inverse)
+        return;
+    const auto mapping = core::multiply(planar(projected), *inverse);
+    const auto map = [&](std::array<Vec2, 4>& corners) {
+        for (auto& corner : corners) {
+            const auto point = core::transform_point(mapping, {corner.x, corner.y, 0});
+            corner = {point.x, point.y};
+        }
+    };
+    map(draw.corners);
+    draw.projected = core::multiply(mapping, draw.projected);
+    if (command.text) {
+        command.text->transform = core::multiply(mapping, command.text->transform);
+        command.text->culled = false;
+    }
+    auto corners = command.affine_corners.value_or(draw.corners);
+    if (command.affine_corners)
+        map(corners);
+    command.affine_corners = corners;
+    command.rect = {corners[0].x, corners[0].y,
+                    std::hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y),
+                    std::hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)};
+}
+
+} // namespace
+
+void DirectCanvasDemand::add_quads(std::size_t count) noexcept
+{
+    quads = count > SIZE_MAX - quads ? SIZE_MAX : quads + count;
+}
+
+void DirectCanvasDemand::add_text_quads(std::size_t count) noexcept
+{
+    text_quads = count > SIZE_MAX - text_quads ? SIZE_MAX : text_quads + count;
+}
+
+void DirectCanvasDemand::add(const QuadBatch& batch, std::size_t extra)
+{
+    add_quads(batch.commands().size());
+    add_quads(extra);
+    if (!batch.empty() && std::ranges::find(batches, &batch) == batches.end())
+        batches.push_back(&batch);
+}
+
+void DirectCanvasDemand::add_frame(const RealizedStageFrame& frame)
+{
+    std::size_t highlight_quads = frame.highlights.empty() ? 0 : 1;
+    for (const auto& [selection, highlight] : frame.region_highlights) {
+        highlight_quads = std::max(
+            highlight_quads, highlight.triangles ? highlight.triangles->size() : std::size_t{1});
+        if (frame.animated_regions.contains(selection))
+            for (const auto& stage : frame.snapshot->stages)
+                for (const auto& node : stage.nodes)
+                    if (node.occurrence == selection.node)
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                                region && region->id == selection.region)
+                                // Clipping one triangle to four half planes
+                                // yields at most seven vertices (five triangles).
+                                highlight_quads = std::max(
+                                    highlight_quads,
+                                    5 * (std::max<std::size_t>(4, region->polygon.size()) - 2));
+    }
+    for (const auto& output : frame.outputs)
+        if (direct_canvas_output(output))
+            add_output(frame, output, output.geometry.admits_input ? highlight_quads : 0);
+}
+
+void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
+                                    const RealizedStageOutput& output, std::size_t extra)
+{
+    add(output.batch, extra);
+    // Budget for every Text occurrence in this mount, not only the currently
+    // visible subset: visibility and reveal tracks can expose it without a
+    // new structural publication. Each glyph can emit fill, shadow, underline
+    // and strike quads. Repeated transition endpoints count independently.
+    if (frame.snapshot && !frame.texts.empty()) {
+        const auto stage = std::ranges::find(frame.snapshot->stages, output.geometry.stage,
+                                             &core::MountedStage::key);
+        if (stage != frame.snapshot->stages.end()) {
+            for (const auto& node : stage->nodes) {
+                auto text = frame.texts.lower_bound({node.occurrence, 0});
+                for (; text != frame.texts.end() && text->first.node == node.occurrence; ++text)
+                    if (text->second.layout) {
+                        auto glyphs = text->second.layout->glyphs.size();
+                        if (text->second.preview_pages)
+                            for (const auto& page : text->second.preview_pages->layouts)
+                                glyphs = std::max(glyphs, page->glyphs.size());
+                        add_text_quads(glyphs > SIZE_MAX / 4 ? SIZE_MAX : 4 * glyphs);
+                    }
+            }
+        }
+    }
+    const auto entry = std::pair{&frame, &output};
+    if (std::ranges::find(outputs, entry) == outputs.end())
+        outputs.push_back(entry);
+}
+
+core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
+StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> snapshot,
+                                  Size viewport, core::PresentationSnapshotRevision revision,
+                                  const RealizedStageFrame* previous, bool refresh_resources,
+                                  const core::RuntimePresentationSnapshot* metadata,
+                                  bool workspace_viewport)
+{
+    using Result = core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>;
+    if (!snapshot || !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+        viewport.width <= 0 || viewport.height <= 0)
+        return failure<std::shared_ptr<RealizedStageFrame>>("stage.invalid_viewport",
+                                                            "Invalid Stage snapshot or viewport");
+    auto candidate = std::make_shared<RealizedStageFrame>();
+    candidate->snapshot = std::move(snapshot);
+    candidate->viewport = viewport;
+    candidate->workspace_viewport = workspace_viewport;
+    const Rect full_viewport{0, 0, viewport.width, viewport.height};
+    // A structural transient edit must not reset the admitted pose of retained
+    // occurrences while rebuilding the render and picking data.
+    std::map<core::StageOccurrenceId, core::StageControllerSample> retained_controllers;
+    if (previous)
+        for (const auto& stage : candidate->snapshot->stages)
+            for (const auto& node : stage.nodes)
+                if (const auto sample =
+                        previous->ambient_samples.eval.controllers.find(node.occurrence);
+                    sample != previous->ambient_samples.eval.controllers.end() &&
+                    m_controller_samples.contains(node.occurrence))
+                    retained_controllers.emplace(sample->first, sample->second);
+
+    // Multiple occurrences of the same resolved authored definition share compiled
+    // data, with separate evaluator storage and clocks.
+    std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
+    for (const auto& stage : candidate->snapshot->stages) {
+        for (const auto& node : stage.nodes) {
+            for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                const auto* text = std::get_if<core::StageText>(&node.attachments[i]);
+                if (!text)
+                    continue;
+                auto resolved_text = *text;
+                if (const auto sample = retained_controllers.find(node.occurrence);
+                    sample != retained_controllers.end() && sample->second.text_content)
+                    resolved_text.content = {core::InlineText{*sample->second.text_content},
+                                             core::TextMarkup::Plain};
+                auto prepared = m_resources.resolve_stage_text(resolved_text, "stage/text");
+                if (!prepared)
+                    return Result::failure(std::move(prepared).error());
+                candidate->ambient_samples.eval.text_effect_padding.emplace(
+                    node.occurrence, prepared.value().effect_padding);
+                candidate->texts.emplace(StageSpriteKey{node.occurrence, i},
+                                         std::move(prepared).value());
+            }
+            auto resolved = resolve_node_ambient_motion(*candidate->snapshot, stage, node);
+            if (!resolved)
+                return Result::failure(std::move(resolved).error());
+            if (!resolved.value())
+                continue;
+            auto& [track, kind] = *resolved.value();
+            auto targets = validate_text_reveal_targets(stage, node.occurrence, kind, track);
+            if (!targets)
+                return Result::failure(std::move(targets).error());
+            RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
+                                                    kind,      std::nullopt,    {}};
+            if (previous) {
+                if (const auto prev = previous->ambient_motions.find(node.occurrence);
+                    prev != previous->ambient_motions.end() && prev->second.track == entry.track &&
+                    prev->second.track_kind == entry.track_kind) {
+                    entry.started_at = prev->second.started_at;
+                    entry.prepared = prev->second.prepared;
+                }
+            }
+            if (!entry.prepared) {
+                const auto [begin, end] = prepared_tracks.equal_range(entry.track.id);
+                for (auto it = begin; it != end; ++it) {
+                    if (it->second->track == entry.track) {
+                        entry.prepared = it->second->prepared;
+                        break;
+                    }
+                }
+            }
+            if (!entry.prepared) {
+                auto prepared = core::prepare_motion_track(entry.track);
+                if (!prepared)
+                    return Result::failure(std::move(prepared).error());
+                entry.prepared = std::move(prepared).value();
+            }
+            const auto [inserted, _] =
+                candidate->ambient_motions.emplace(node.occurrence, std::move(entry));
+            prepared_tracks.emplace(inserted->second.track.id, &inserted->second);
+        }
+    }
+    if (!candidate->ambient_motions.empty()) {
+        auto sampled = evaluate_frame_ambient_samples(*candidate, m_clock, false);
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+    }
+    candidate->ambient_samples.eval.controllers = std::move(retained_controllers);
+
+    for (const auto& output : candidate->snapshot->outputs) {
+        const auto* destination = std::get_if<core::ViewportOutput>(&output.target);
+        if (destination && !destination->visible)
+            continue;
+        const auto stage =
+            std::ranges::find_if(candidate->snapshot->stages,
+                                 [&](const auto& value) { return value.key == output.stage; });
+        if (stage == candidate->snapshot->stages.end())
+            return failure<std::shared_ptr<RealizedStageFrame>>("stage.missing_mount",
+                                                                "Output has no mounted Stage");
+        // Drop masks are mandatory CPU samples, not rendered Input Regions.
+        const auto retain_drop_mask = [&](const core::AssetId& asset,
+                                          bool depth) -> core::Result<void, core::Diagnostics> {
+            auto& masks = candidate->explicit_region_masks;
+            auto found = masks.find(asset);
+            if (found == masks.end() && previous && !refresh_resources) {
+                const auto old = previous->explicit_region_masks.find(asset);
+                if (old != previous->explicit_region_masks.end())
+                    found = masks.emplace(old->first, old->second).first;
+            }
+            if (found == masks.end()) {
+                auto resolved = m_resources.resolve_region_mask(asset, "stage/drop-mask");
+                if (!resolved)
+                    return core::Result<void, core::Diagnostics>::failure(resolved.error());
+                found = masks.emplace(asset, std::move(resolved).value()).first;
+            }
+            const auto& resource = found->second;
+            const auto coverage =
+                resource.texture ? resource.texture->region_mask_coverage : nullptr;
+            if (!resource.texture_lease || !coverage || !coverage->valid() ||
+                (depth && coverage->luminance.size() != coverage->coverage.size()))
+                return core::Result<void, core::Diagnostics>::failure(
+                    {core::Diagnostic{.code = "stage.invalid_drop_mask",
+                                      .message = "Drop Surface mask has no valid CPU samples"}});
+            return core::Result<void, core::Diagnostics>::success();
+        };
+        for (const auto& node : stage->nodes)
+            for (const auto& attachment : node.attachments)
+                if (const auto* drop = std::get_if<core::DropSurface>(&attachment)) {
+                    auto retained = std::visit(
+                        [&](const auto& geometry) {
+                            using T = std::decay_t<decltype(geometry)>;
+                            if constexpr (std::is_same_v<T, core::CanvasDropRegion> ||
+                                          std::is_same_v<T, core::WorldDropPlane>) {
+                                if (geometry.region.mask) {
+                                    auto result = retain_drop_mask(*geometry.region.mask, false);
+                                    if (!result)
+                                        return result;
+                                }
+                            }
+                            if constexpr (std::is_same_v<T, core::CanvasDropRegion>)
+                                if (geometry.depth)
+                                    return retain_drop_mask(geometry.depth->image, true);
+                            return core::Result<void, core::Diagnostics>::success();
+                        },
+                        drop->geometry);
+                    if (!retained)
+                        return Result::failure(retained.error());
+                }
+        std::optional<core::WorldStageOutputFrame> world;
+        core::CanvasStageOutputFrame geometry{stage->key, output.camera, full_viewport, false, {},
+                                              {}};
+        std::vector<std::pair<StageSpriteKey, core::Visual>> visuals;
+        std::set<StageSpriteKey> panel_material_keys;
+        std::vector<const core::InputRegion*> regions;
+        // Controllers can reveal any descendant without a structural publication.
+        // Admit those authored resources before the occurrence begins executing.
+        std::set<core::StageOccurrenceId> controlled;
+        std::set<core::StageOccurrenceId> potentially_visible;
+        core::StageEvaluationSamples force_visible;
+        for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
+            force_visible.visibility.emplace(occ, true);
+        for (const auto& node : stage->nodes) {
+            if ((node.parent && controlled.contains(*node.parent)) ||
+                std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                    return std::holds_alternative<core::StageControllerAttachment>(attachment);
+                })) {
+                controlled.insert(node.occurrence);
+                force_visible.visibility.insert_or_assign(node.occurrence, true);
+            }
+            if ((node.visible || force_visible.visibility.contains(node.occurrence)) &&
+                (!node.parent || potentially_visible.contains(*node.parent)))
+                potentially_visible.insert(node.occurrence);
+        }
+        if (stage->space == core::StageSpace::World3D) {
+            // Prepare visual/mesh leases for all nodes that ambient visibility tracks can reveal
+            // so toggling visible=true later always finds resident leases.
+            if (!force_visible.visibility.empty()) {
+                auto base_eval = core::evaluate_world_output(
+                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
+                if (!base_eval)
+                    return Result::failure(std::move(base_eval).error());
+                auto collected = collect_world_sprites(
+                    base_eval.value(), visuals, panel_material_keys, candidate->layout_surfaces,
+                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
+                if (!collected)
+                    return Result::failure(std::move(collected).error());
+            }
+            auto evaluated = core::evaluate_world_output(*stage, output, full_viewport,
+                                                         candidate->snapshot->desired,
+                                                         candidate->ambient_samples.eval);
+            if (!evaluated)
+                return Result::failure(std::move(evaluated).error());
+            world = std::move(evaluated).value();
+            geometry.viewport = world->viewport;
+            geometry.admits_input = world->admits_input;
+            if (force_visible.visibility.empty()) {
+                auto collected = collect_world_sprites(
+                    *world, visuals, panel_material_keys, candidate->layout_surfaces,
+                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
+                if (!collected)
+                    return Result::failure(std::move(collected).error());
+            }
+            for (const auto& target : world->regions)
+                regions.push_back(&target.region);
+        } else {
+            if (!force_visible.visibility.empty()) {
+                auto base_eval = core::evaluate_canvas_output(
+                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible,
+                    nullptr, workspace_viewport);
+                if (!base_eval)
+                    return Result::failure(std::move(base_eval).error());
+                for (const auto& draw : base_eval.value().sprites)
+                    if (!draw.text)
+                        visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
+                                             draw.visual);
+            }
+            auto evaluated = core::evaluate_canvas_output(
+                *stage, output, full_viewport, candidate->snapshot->desired,
+                candidate->ambient_samples.eval, nullptr, workspace_viewport);
+            if (!evaluated)
+                return Result::failure(std::move(evaluated).error());
+            geometry = std::move(evaluated).value();
+            if (force_visible.visibility.empty()) {
+                for (const auto& draw : geometry.sprites)
+                    if (!draw.text)
+                        visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
+                                             draw.visual);
+            }
+            for (const auto& target : geometry.regions)
+                regions.push_back(&target.region);
+        }
+        for (const auto& [key, visual] : visuals) {
+            auto prepared = prepare_sprite(
+                candidate->sprites, previous ? &previous->sprites : nullptr,
+                previous ? &previous->dormant_motions : nullptr, key, visual, world.has_value(),
+                panel_material_keys.contains(key), m_resources, refresh_resources, m_clock);
+            if (!prepared)
+                return Result::failure(std::move(prepared).error());
+        }
+        // Both target types use the same occurrence and region contract.
+        // Keep the lookup non-generic: MSVC 14.52 crashes instantiating the
+        // nested generic range predicates in the combined target lambda.
+        const auto validate_alpha =
+            [&](const core::StageOccurrenceId& node,
+                const core::InputRegion& region) -> core::Result<void, core::Diagnostics> {
+            if (!region.admits_input || !region.sample_visual_alpha)
+                return core::Result<void, core::Diagnostics>::success();
+            for (auto sprite = candidate->sprites.rbegin(); sprite != candidate->sprites.rend();
+                 ++sprite) {
+                if (sprite->first.node != node || !sprite->second.visual.source)
+                    continue;
+                const auto& resource = sprite->second.resource;
+                bool covered = false;
+                if (resource.video_stream)
+                    covered = resource.video_stream->has_alpha_mask();
+                else if (resource.animation_frames.empty())
+                    covered = resource.texture && resource.texture->alpha_coverage.has_value();
+                else {
+                    covered = true;
+                    for (const auto& frame : resource.animation_frames)
+                        if (!frame.texture.alpha_coverage.has_value()) {
+                            covered = false;
+                            break;
+                        }
+                }
+                if (covered)
+                    return core::Result<void, core::Diagnostics>::success();
+                // As before, the last owning Visual is authoritative.
+                break;
+            }
+            return failure<void>("presentation.visual_alpha_coverage_unavailable",
+                                 "Input Region requires resident coverage for its owning Visual");
+        };
+        if (world) {
+            for (const auto& target : world->regions) {
+                auto alpha = validate_alpha(target.node, target.region);
+                if (!alpha)
+                    return Result::failure(std::move(alpha).error());
+            }
+        } else {
+            for (const auto& target : geometry.regions) {
+                auto alpha = validate_alpha(target.node, target.region);
+                if (!alpha)
+                    return Result::failure(std::move(alpha).error());
+            }
+        }
+        for (const auto& node : stage->nodes)
+            if (controlled.contains(node.occurrence) &&
+                potentially_visible.contains(node.occurrence))
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                        region && region->sample_visual_alpha) {
+                        auto enabled = *region;
+                        enabled.admits_input = true;
+                        auto alpha = validate_alpha(node.occurrence, enabled);
+                        if (!alpha)
+                            return Result::failure(std::move(alpha).error());
+                    }
+        // A hidden node can become visible through an ambient track without a
+        // presentation rebuild. Pin and validate its explicit masks now.
+        for (const auto& node : stage->nodes)
+            for (const auto& attachment : node.attachments)
+                if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                    region && (region->admits_input || controlled.contains(node.occurrence)) &&
+                    (region->uses_explicit_mask_coverage() || region->highlight_mask() ||
+                     (controlled.contains(node.occurrence) && region->alpha_mask)))
+                    regions.push_back(region);
+        for (const auto* input : regions) {
+            const auto& region = *input;
+            // When a region follows a visual's alpha, its current animation/video
+            // sample is authoritative even if lowering also named a source image.
+            if (!region.alpha_mask || region.sample_visual_alpha)
+                continue;
+            if (region.uses_explicit_mask_coverage()) {
+                auto& masks = candidate->explicit_region_masks;
+                auto found = masks.find(*region.alpha_mask);
+                if (found == masks.end()) {
+                    if (previous && !refresh_resources) {
+                        const auto old = previous->explicit_region_masks.find(*region.alpha_mask);
+                        if (old != previous->explicit_region_masks.end())
+                            found = masks.emplace(old->first, old->second).first;
+                    }
+                    if (found == masks.end()) {
+                        auto resolved =
+                            m_resources.resolve_region_mask(*region.alpha_mask, "stage/input-mask");
+                        if (!resolved)
+                            return Result::failure(std::move(resolved).error());
+                        found =
+                            masks.emplace(*region.alpha_mask, std::move(resolved).value()).first;
+                    }
+                }
+                const auto& resource = found->second;
+                if (!resource.texture_lease || !resource.texture ||
+                    !resource.texture->region_mask_coverage ||
+                    !resource.texture->region_mask_coverage->valid())
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.region_mask_missing", "Explicit Input Region mask has no coverage");
+                if (region.mask_index &&
+                    (resource.texture->sampler != MaterialTextureSampler::ClampNearest ||
+                     !resource.texture->region_mask_coverage->has_index(*region.mask_index)))
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.indexed_mask_invalid",
+                        "Indexed mask requires Nearest sampling and a present nonzero key");
+                continue;
+            }
+            if (candidate->alpha_masks.contains(*region.alpha_mask))
+                continue;
+            if (previous && !refresh_resources) {
+                const auto old = previous->alpha_masks.find(*region.alpha_mask);
+                if (old != previous->alpha_masks.end()) {
+                    candidate->alpha_masks.emplace(old->first, old->second);
+                    continue;
+                }
+            }
+            auto resolved =
+                m_resources.resolve(*region.alpha_mask, std::nullopt, "stage/input-mask");
+            if (!resolved)
+                return Result::failure(std::move(resolved).error());
+            if (!resolved.value().texture || !resolved.value().texture_lease ||
+                !resolved.value().texture->alpha_coverage)
+                return failure<std::shared_ptr<RealizedStageFrame>>(
+                    "stage.alpha_mask_missing", "Input Region alpha mask has no resident coverage");
+            candidate->alpha_masks.emplace(*region.alpha_mask, std::move(resolved).value());
+        }
+        // Prepare every highlighted occurrence, including nodes an ambient
+        // track can reveal later. Candidate leases are never acquired on hover.
+        for (const auto& node : stage->nodes) {
+            for (const auto& attachment : node.attachments) {
+                const auto* region = std::get_if<core::InputRegion>(&attachment);
+                if (!region || (!region->admits_input && !controlled.contains(node.occurrence)) ||
+                    !region->has_highlight())
+                    continue;
+                const auto mask = region->highlight_mask();
+                const StageHotspotSelection selection{node.occurrence, region->id};
+                if (candidate->region_highlights.contains(selection))
+                    continue;
+                const auto owner = core::input_region_highlight_owner(*region, node.attachments);
+                if (!owner)
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.region_highlight_owner_missing",
+                        "Input Region has no aligned Visual");
+                std::optional<std::vector<std::array<Vec2, 3>>> triangles;
+                const auto* visual = std::get_if<core::Visual>(&node.attachments[*owner]);
+                const Rect owner_uv = visual ? visual->source_uv : Rect{0, 0, 1, 1};
+                if (!region->polygon.empty() || region->source_uv != owner_uv) {
+                    triangles = highlight_triangles_in_owner_uv(*region, owner_uv);
+                    if (!triangles)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.region_highlight_geometry_invalid",
+                            "Input Region highlight polygon cannot be triangulated");
+                }
+                const auto owner_index = *owner;
+                if (!region->sample_visual_alpha && previous && !refresh_resources) {
+                    const auto old = previous->region_highlights.find(selection);
+                    if (old != previous->region_highlights.end() &&
+                        old->second.dependency == mask &&
+                        old->second.definition == region->highlight &&
+                        old->second.owner_attachment == owner_index) {
+                        auto retained = old->second;
+                        retained.triangles = std::move(triangles);
+                        candidate->region_highlights.emplace(selection, std::move(retained));
+                        continue;
+                    }
+                }
+                std::map<std::string, PreparedRegionHighlight> prepared_masks;
+                const auto add_mask =
+                    [&](const std::string& path,
+                        const std::optional<core::InputRegionMaskDependency>& dependency)
+                    -> core::Result<void, core::Diagnostics> {
+                    if (prepared_masks.contains(path))
+                        return core::Result<void, core::Diagnostics>::success();
+                    auto prepared = m_resources.resolve_region_highlight(
+                        dependency, region->highlight, region->id.text());
+                    if (!prepared)
+                        return core::Result<void, core::Diagnostics>::failure(
+                            std::move(prepared).error());
+                    prepared_masks.emplace(path, std::move(prepared).value());
+                    return core::Result<void, core::Diagnostics>::success();
+                };
+                if (!region->sample_visual_alpha) {
+                    auto prepared = add_mask("", mask);
+                    if (!prepared)
+                        return Result::failure(std::move(prepared).error());
+                } else {
+                    const StageSpriteKey key{node.occurrence, owner_index};
+                    const auto sprite = candidate->sprites.find(key);
+                    // Hidden, structurally inactive owners need no texture until
+                    // a later candidate mounts them. Ambient-visible owners
+                    // already have their sprite resources prepared above.
+                    if (sprite == candidate->sprites.end())
+                        continue;
+                    auto& resource = sprite->second.resource;
+                    const auto source =
+                        core::input_region_highlight_source(node.attachments[owner_index]);
+                    const core::InputRegionMaskSelection alpha{
+                        core::InputMaskMode::Alpha, region->alpha_threshold, std::nullopt};
+                    if (!source)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.region_visual_alpha_highlight_unavailable",
+                            "Visual-alpha highlights require a raster owner");
+                    if (const auto* image = std::get_if<core::compiled::ImageVisual>(&*source)) {
+                        if (!resource.texture || !resource.texture->alpha_coverage)
+                            return failure<std::shared_ptr<RealizedStageFrame>>(
+                                "stage.region_visual_alpha_highlight_unavailable",
+                                "Visual-alpha highlight owner has no retained alpha");
+                        auto prepared =
+                            add_mask(resource.texture->path,
+                                     core::InputRegionMaskDependency{image->image, alpha});
+                        if (!prepared)
+                            return Result::failure(std::move(prepared).error());
+                    } else {
+                        // Preflight the overlay Material independently of the
+                        // occurrence-owned mask, also for finite video switches.
+                        auto video_material = add_mask("", std::nullopt);
+                        if (!video_material)
+                            return Result::failure(std::move(video_material).error());
+                        if (resource.video_stream) {
+                            std::string error;
+                            auto pages = resource.video_stream->prepare_alpha_highlight(
+                                region->alpha_threshold, error);
+                            if (!pages)
+                                return failure<std::shared_ptr<RealizedStageFrame>>(
+                                    "stage.region_visual_alpha_highlight_unavailable", error);
+                            resource.video_highlights.insert_or_assign(region->alpha_threshold,
+                                                                       std::move(pages));
+                        }
+                        if (!resource.video_stream)
+                            for (const auto& frame : resource.animation_frames) {
+                                if (!frame.image_id || !frame.texture.alpha_coverage)
+                                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                                        "stage.region_visual_alpha_highlight_unavailable",
+                                        "Visual-alpha highlight frame has no resident image "
+                                        "coverage");
+                                auto prepared = add_mask(
+                                    frame.texture.path,
+                                    core::InputRegionMaskDependency{*frame.image_id, alpha});
+                                if (!prepared)
+                                    return Result::failure(std::move(prepared).error());
+                            }
+                        for (const auto& image : resource.animation_images) {
+                            auto visual =
+                                m_resources.resolve(image, std::nullopt, region->id.text());
+                            if (!visual)
+                                return Result::failure(std::move(visual).error());
+                            const auto& texture = visual.value().texture;
+                            if (!texture || !texture->alpha_coverage)
+                                return failure<std::shared_ptr<RealizedStageFrame>>(
+                                    "stage.region_visual_alpha_highlight_unavailable",
+                                    "Selectable Animation frame has no retained alpha coverage");
+                            auto prepared = add_mask(texture->path,
+                                                     core::InputRegionMaskDependency{image, alpha});
+                            if (!prepared)
+                                return Result::failure(std::move(prepared).error());
+                        }
+                    }
+                    if (prepared_masks.empty() ||
+                        (!resource.video_stream && prepared_masks.size() == 1 &&
+                         prepared_masks.contains("")))
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.region_visual_alpha_highlight_unavailable",
+                            "Visual-alpha highlight has no realized frames");
+                }
+                candidate->region_highlights.emplace(
+                    selection,
+                    RealizedStageFrame::RegionHighlight{
+                        mask, region->highlight, owner_index, std::move(prepared_masks),
+                        m_clock ? std::optional{m_clock->gameplay_time} : std::nullopt,
+                        m_clock ? std::optional{m_clock->unscaled_presentation_time} : std::nullopt,
+                        std::move(triangles),
+                        region->sample_visual_alpha ? std::optional{region->alpha_threshold}
+                                                    : std::nullopt});
+            }
+        }
+        RealizedStageOutput realized{std::move(geometry), {}};
+        if (world) {
+            auto prepared = prepare_world(realized, std::move(*world), output, m_depth_surfaces);
+            if (!prepared)
+                return Result::failure(std::move(prepared).error());
+        } else {
+            auto prepared =
+                prepare_canvas(realized, *stage, output,
+                               previous ? std::span<const RealizedStageOutput>{previous->outputs}
+                                        : std::span<const RealizedStageOutput>{},
+                               m_resources, m_surfaces);
+            if (!prepared)
+                return Result::failure(std::move(prepared).error());
+        }
+        candidate->outputs.push_back(std::move(realized));
+    }
+    // A staged Scene can hide the live continuous Room stack without unmounting it.
+    // Keep compatible leases and sprite clocks, but do not produce hidden output passes.
+    if (previous && !refresh_resources) {
+        for (const auto& stage : candidate->snapshot->stages) {
+            if (!std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner))
+                continue;
+            const auto old_stage =
+                std::ranges::find_if(previous->snapshot->stages,
+                                     [&](const auto& value) { return value.key == stage.key; });
+            if (old_stage == previous->snapshot->stages.end())
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto old_node =
+                    std::ranges::find_if(old_stage->nodes, [&](const auto& value) {
+                        return value.occurrence == node.occurrence;
+                    });
+                if (old_node == old_stage->nodes.end() || old_node->attachments != node.attachments)
+                    continue;
+                for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                    const StageSpriteKey key{node.occurrence, i};
+                    if (const auto old = previous->sprites.find(key);
+                        old != previous->sprites.end())
+                        candidate->sprites.try_emplace(key, old->second);
+                }
+            }
+        }
+    }
+    prepare_dormant_motions(candidate->dormant_motions, candidate->sprites, *candidate->snapshot,
+                            previous ? &previous->sprites : nullptr,
+                            previous ? &previous->dormant_motions : nullptr);
+    if (metadata && !metadata->hotspots.empty()) {
+        auto prepared =
+            prepare_highlights(*candidate, refresh_resources ? nullptr : previous, *metadata);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+    }
+    rebuild_batches(*candidate, false);
+    return Result::success(std::move(candidate));
+}
+
+core::Result<void, core::Diagnostics>
+StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
+                                             const RealizedStageFrame* previous,
+                                             const core::RuntimePresentationSnapshot& metadata)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& output : frame.outputs) {
+        if (!output.geometry.admits_input)
+            continue;
+        for (const auto& target : output.geometry.regions) {
+            const StageHotspotSelection selection{target.node, target.region.id};
+            if (frame.highlights.contains(selection))
+                continue;
+            const core::SpatialHitResult hit{selection.node, selection.region, {},          {},
+                                             std::nullopt,   std::nullopt,     std::nullopt};
+            const auto* hotspot =
+                core::RoomStageProjection::semantic_hotspot(*frame.snapshot, metadata, hit);
+            if (!hotspot)
+                continue;
+            if (const auto* shape = std::get_if<core::compiled::RectHotspotShape>(&hotspot->shape);
+                shape && !shape->motion_tracks.empty())
+                frame.animated_regions.try_emplace(selection, *shape);
+            if (std::holds_alternative<core::compiled::NoHotspotHighlight>(hotspot->highlight) ||
+                std::ranges::none_of(output.geometry.sprites, [&](const auto& draw) {
+                    return draw.node == selection.node && draw.visual.source.has_value();
+                }))
+                continue;
+            if (previous) {
+                const auto old = previous->highlights.find(selection);
+                if (old != previous->highlights.end() && old->second.definition == *hotspot) {
+                    frame.highlights.emplace(selection, old->second);
+                    continue;
+                }
+            }
+            std::vector<core::PresentationHotspot> owner_hotspots;
+            for (const auto& candidate : metadata.hotspots)
+                if (same_hotspot_owner(hotspot->ref, candidate.ref))
+                    owner_hotspots.push_back(candidate);
+            auto resources =
+                m_resources.resolve_hotspot(*hotspot, owner_hotspots, selection.region.text());
+            if (!resources)
+                return Result::failure(std::move(resources).error());
+            frame.highlights.emplace(
+                selection,
+                RealizedStageFrame::HotspotHighlight{
+                    *hotspot, std::move(resources).value(),
+                    m_clock ? std::optional{m_clock->gameplay_time} : std::nullopt,
+                    m_clock ? std::optional{m_clock->unscaled_presentation_time} : std::nullopt});
+        }
+    }
+    return Result::success();
+}
+
+void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
+{
+    frame.ambient_samples.evaluated_material_parameters.clear();
+    const bool controllers = std::ranges::any_of(frame.snapshot->stages, [](const auto& stage) {
+        return std::ranges::any_of(stage.nodes, [](const auto& node) {
+            return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<core::StageControllerAttachment>(attachment);
+            });
+        });
+    });
+    const StageMotionNodeSamples* motion =
+        frame.ambient_motions.empty() && frame.ambient_samples.eval.controllers.empty()
+            ? nullptr
+            : &frame.ambient_samples;
+    for (auto& output : frame.outputs) {
+        output.material_readback.reset();
+        if (controllers)
+            output.material_readback.emplace();
+        auto* readback = output.material_readback ? &*output.material_readback : nullptr;
+        output.batch.clear();
+        output.input_transforms_sampled = false;
+        if (output.world)
+            rebuild_world(output, frame.sprites, frame.texts, frame.layout_surfaces,
+                          frame.layout_surface_materials, m_clock, motion, readback);
+        else
+            rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
+                           m_diagnostics, sample_media, motion, readback);
+        if (readback && !output.groups.empty())
+            (void)compose_canvas_groups(output, nullptr, readback);
+        if (readback)
+            for (const auto& [node, parameters] : *readback)
+                frame.ambient_samples.evaluated_material_parameters.try_emplace(node, parameters);
+    }
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
+                                    core::PresentationSnapshotRevision revision, Size viewport,
+                                    const Admission& admit)
+{
+    return reconcile(std::move(snapshot), revision, viewport, admit, nullptr);
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
+                                    core::PresentationSnapshotRevision revision, Size viewport,
+                                    const Admission& admit,
+                                    const core::RuntimePresentationSnapshot* metadata)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const auto* previous = frame();
+    const auto* previous_metadata = m_revision ? this->snapshot(*m_revision) : nullptr;
+    const bool hotspots_changed =
+        metadata && !metadata->hotspots.empty()
+            ? !previous_metadata || previous_metadata->hotspots != metadata->hotspots ||
+                  previous_metadata->mode != metadata->mode ||
+                  previous_metadata->current_room != metadata->current_room
+            : previous && (!previous->highlights.empty() || !previous->animated_regions.empty());
+    const bool has_surfaces =
+        previous && std::ranges::any_of(previous->outputs, [](const auto& output) {
+            return output.world || output.surface || !output.groups.empty();
+        });
+    // A predecessor and a destination may be sampled differently in the same
+    // transition frame. They cannot alias writable surface generations.
+    const bool unchanged =
+        previous && snapshot && !m_resources_dirty && !hotspots_changed &&
+        previous->viewport == viewport && (!has_surfaces || m_revision == revision) &&
+        std::ranges::all_of(
+            previous->ambient_samples.eval.controllers,
+            [&](const auto& sample) { return m_controller_samples.contains(sample.first); }) &&
+        (previous->snapshot == snapshot || *previous->snapshot == *snapshot);
+    std::shared_ptr<RealizedStageFrame> candidate;
+    if (unchanged) {
+        const auto current = m_frames.find(*m_revision);
+        candidate = current->second;
+    } else {
+        auto prepared =
+            prepare(std::move(snapshot), viewport, revision, previous, m_resources_dirty, metadata);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+        candidate = std::move(prepared).value();
+    }
+    if (admit) {
+        auto admitted = admit(*candidate);
+        if (!admitted)
+            return Result::failure(std::move(admitted).error());
+    }
+    const bool changed = !unchanged || m_revision != revision;
+    std::vector<std::shared_ptr<RealizedStageFrame>> retired;
+    if (const auto old = m_frames.find(revision);
+        old != m_frames.end() && old->second != candidate) {
+        ++m_retained_structure_rebuilds;
+        retired.push_back(old->second);
+    }
+    m_frames.insert_or_assign(revision, std::move(candidate));
+    m_revision = revision;
+    if (changed && !m_reactive.empty())
+        prune_reactive(*frame()->snapshot);
+    m_resources_dirty = false;
+    if (changed) {
+        m_input_sample.clear();
+        m_input_sample_resources.reset();
+        if (m_generation != std::numeric_limits<std::uint64_t>::max())
+            ++m_generation;
+    }
+    retire_unreferenced_streams(retired);
+    return Result::success(changed);
+}
+
+const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
+{
+    return m_revision ? frame(*m_revision) : nullptr;
+}
+
+core::Result<RealizedStageFrame, core::Diagnostics>
+StagePresentationBackend::sample_disposable(const core::StageTransformSamples& transforms,
+                                            const core::StageViewOverrides& views,
+                                            const core::StageBoundsSamples& bounds)
+{
+    const auto* committed = frame();
+    if (!committed)
+        return failure<RealizedStageFrame>("stage.preview_sample_missing",
+                                           "No committed Stage frame to sample");
+    return sample_disposable(*committed, transforms, views, bounds);
+}
+
+core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
+    const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
+    const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds,
+    std::optional<Size> camera_preview_viewport,
+    const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface)
+{
+    using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
+    if (!source.snapshot)
+        return failure<RealizedStageFrame>("stage.preview_sample_missing",
+                                           "No Stage snapshot to sample");
+    auto sampled = source;
+    if (!bounds.empty()) {
+        // Clone only for bounds gestures. Transform-only sampling retains
+        // the committed snapshot and its existing fast path.
+        auto snapshot = std::make_shared<core::StageSnapshot>(*source.snapshot);
+        for (auto& stage : snapshot->stages) {
+            for (auto& node : stage.nodes) {
+                const auto found = bounds.find(node.occurrence);
+                if (found == bounds.end())
+                    continue;
+                const auto& rect = found->second;
+                if (!std::isfinite(rect.x) || !std::isfinite(rect.y) ||
+                    !std::isfinite(rect.width) || !std::isfinite(rect.height) || rect.width <= 0 ||
+                    rect.height <= 0)
+                    return failure<RealizedStageFrame>("stage.preview_bounds_invalid",
+                                                       "Invalid disposable Canvas bounds");
+                bool text_bounds = false;
+                for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                    auto* text = std::get_if<core::StageText>(&node.attachments[i]);
+                    if (!text)
+                        continue;
+                    text->bounds = rect;
+                    auto prepared = m_resources.resolve_stage_text(*text, "stage/text");
+                    if (!prepared)
+                        return Result::failure(std::move(prepared).error());
+                    sampled.ambient_samples.eval.text_effect_padding.insert_or_assign(
+                        node.occurrence, prepared.value().effect_padding);
+                    sampled.texts.insert_or_assign(StageSpriteKey{node.occurrence, i},
+                                                   std::move(prepared).value());
+                    text_bounds = true;
+                }
+                if (text_bounds || stage.space != core::StageSpace::Canvas2D || !node.canvas_bounds)
+                    continue;
+                const auto old = *node.canvas_bounds;
+                node.canvas_bounds = rect;
+                for (auto& attachment : node.attachments) {
+                    if (auto* visual = std::get_if<core::Visual>(&attachment))
+                        visual->bounds = rect;
+                    else if (auto* region = std::get_if<core::InputRegion>(&attachment);
+                             region && region->canvas_bounds_linked)
+                        region->shape = rect;
+                    else if (auto* region = std::get_if<core::InputRegion>(&attachment);
+                             region && node.room_authoring_target && old.width > 0 &&
+                             old.height > 0) {
+                        // Room Regions are derived from the owning normalized
+                        // placement, including custom cropped hotspot rectangles.
+                        if (auto* shape = std::get_if<Rect>(&region->shape))
+                            *shape = {rect.x + (shape->x - old.x) / old.width * rect.width,
+                                      rect.y + (shape->y - old.y) / old.height * rect.height,
+                                      shape->width / old.width * rect.width,
+                                      shape->height / old.height * rect.height};
+                    }
+                }
+            }
+        }
+        sampled.snapshot = std::move(snapshot);
+    }
+    const Rect source_viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
+    if (camera_preview_viewport) {
+        sampled.viewport = *camera_preview_viewport;
+        sampled.workspace_viewport = false;
+    }
+    const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
+    auto evaluation = sampled.ambient_samples.eval;
+    evaluation.disposable = transforms;
+    for (auto& output : sampled.outputs) {
+        const auto& snapshot = *sampled.snapshot;
+        const auto stage = std::ranges::find_if(
+            snapshot.stages, [&](const auto& item) { return item.key == output.geometry.stage; });
+        const auto definition = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
+            if (item.stage != output.geometry.stage || item.camera != output.geometry.camera)
+                return false;
+            if (output.surface_id)
+                return item.target == std::variant<core::ViewportOutput, core::RenderSurfaceId>{
+                                          *output.surface_id};
+            const auto* target = std::get_if<core::ViewportOutput>(&item.target);
+            return target && target->visible &&
+                   output.geometry.viewport == Rect{target->bounds.x * source_viewport.width,
+                                                    target->bounds.y * source_viewport.height,
+                                                    target->bounds.width * source_viewport.width,
+                                                    target->bounds.height * source_viewport.height};
+        });
+        if (stage == snapshot.stages.end() || definition == snapshot.outputs.end())
+            return failure<RealizedStageFrame>("stage.preview_sample_missing",
+                                               "Committed output definition is missing");
+        // Workspace views affect viewport outputs only. Authored offscreen
+        // RenderSurface camera producers retain their own projection.
+        const auto view = views.find(output.geometry.camera);
+        const auto* override_view =
+            !output.surface && view != views.end() ? &view->second : nullptr;
+        const Rect target = output.surface ? output.geometry.viewport : viewport;
+        if (output.world) {
+            auto geometry = core::evaluate_world_output(
+                *stage, *definition, target, snapshot.desired, evaluation, override_view);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            output.world->geometry = std::move(geometry).value();
+            std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                output.world->geometry.matrices;
+        } else {
+            auto geometry =
+                core::evaluate_canvas_output(*stage, *definition, target, snapshot.desired,
+                                             evaluation, override_view, sampled.workspace_viewport);
+            if (!geometry)
+                return Result::failure(std::move(geometry).error());
+            output.geometry = std::move(geometry).value();
+        }
+        if (camera_preview_viewport && !output.surface) {
+            if (output.world) {
+                output.geometry.viewport = output.world->geometry.viewport;
+                output.world->pass.viewport = output.geometry.viewport;
+                output.world->pass.target = camera_preview_surface(output.geometry.viewport, true);
+                if (!output.world->pass.target)
+                    return failure<RealizedStageFrame>("stage.camera_preview_surface",
+                                                       "Camera preview surface unavailable");
+            }
+            for (auto& group : output.groups) {
+                group.surface = camera_preview_surface(output.geometry.viewport, false);
+                if (!group.surface)
+                    return failure<RealizedStageFrame>("stage.camera_preview_surface",
+                                                       "Camera preview group surface unavailable");
+                group.composite.surface_source = group.surface->surface;
+            }
+        }
+    }
+    rebuild_batches(sampled, false);
+    return Result::success(std::move(sampled));
+}
+
+core::Result<void, core::Diagnostics> StagePresentationBackend::apply_focused_transform_snapshot(
+    std::shared_ptr<const core::StageSnapshot> snapshot)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_focused_replacement || !m_revision || !snapshot || m_resources_dirty)
+        return failure<void>("stage.preview_transform_unavailable",
+                             "No compatible committed focused Stage");
+    const auto current = m_frames.find(*m_revision);
+    const auto metadata = m_snapshots.find(*m_revision);
+    if (current == m_frames.end() || metadata == m_snapshots.end())
+        return failure<void>("stage.preview_transform_unavailable",
+                             "No committed focused Stage snapshot");
+    auto source = *current->second;
+    source.snapshot = std::move(snapshot);
+    source.direct_replay.reset();
+    source.direct_input_sample.reset();
+    auto sampled = sample_disposable(source, {}, {});
+    if (!sampled)
+        return Result::failure(std::move(sampled).error());
+    metadata->second.stages = source.snapshot;
+    current->second = std::make_shared<RealizedStageFrame>(std::move(sampled).value());
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics> StagePresentationBackend::sample_track(
+    core::PresentationSnapshotRevision revision, StageSpriteKey key, std::string_view id,
+    std::uint64_t elapsed_ms, const core::CanvasSpriteDraw& draw, QuadCommand& command)
+{
+    const auto frame = m_frames.find(revision);
+    if (frame == m_frames.end())
+        return failure<void>("stage.track_revision_missing",
+                             "Sprite track revision is unavailable");
+    return sample_sprite_track(frame->second->sprites, key, id, elapsed_ms, draw, command);
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::reconcile(const core::RuntimePresentationSnapshot& snapshot,
+                                    Size viewport, const Admission& admit)
+{
+    auto result = reconcile(snapshot.stages, snapshot.revision, viewport, admit, &snapshot);
+    if (result)
+        m_snapshots.insert_or_assign(snapshot.revision, snapshot);
+    return result;
+}
+
+const core::RuntimePresentationSnapshot*
+StagePresentationBackend::snapshot(core::PresentationSnapshotRevision revision) const noexcept
+{
+    const auto found = m_snapshots.find(revision);
+    return found == m_snapshots.end() ? nullptr : &found->second;
+}
+
+core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
+StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
+                                              const core::RuntimePresentationSnapshot& snapshot,
+                                              Size viewport, const Admission& admit,
+                                              std::optional<std::uint64_t> sample_time_ms)
+{
+    using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
+    auto candidate =
+        std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
+    candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
+                                        : (m_fixed_sample ? std::nullopt : m_clock);
+    auto prepared =
+        candidate->prepare(snapshot.stages, viewport, snapshot.revision,
+                           sample_time_ms || m_fixed_sample ? nullptr : frame(), true, &snapshot);
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    candidate->m_frames.emplace(snapshot.revision, std::move(prepared).value());
+    candidate->m_snapshots.emplace(snapshot.revision, snapshot);
+    candidate->m_revision = snapshot.revision;
+    if (sample_time_ms) {
+        // The candidate seed already contains the requested media sample.
+        // Establish deterministic epochs without seeking to time zero first.
+        auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
+        for (auto& [_, text] : frame.texts)
+            if (text.preview_pages) {
+                text.preview_playback.seek(text.preview_pages->pacing, *sample_time_ms);
+                text.layout = text.preview_pages->layouts[text.preview_playback.page];
+            }
+        seed_fixed_sprite_epochs(frame.sprites);
+        for (auto& [_, motion] : frame.ambient_motions)
+            motion.started_at = std::chrono::microseconds{0};
+        for (auto& output : frame.outputs)
+            for (auto& group : output.groups)
+                group.started_at = std::chrono::microseconds{0};
+        for (auto& [_, highlight] : frame.highlights)
+            highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+        for (auto& [_, highlight] : frame.region_highlights)
+            highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = clock.unscaled_presentation_time =
+            std::chrono::milliseconds(*sample_time_ms);
+        candidate->realize(clock);
+        if (!fixed_sprite_sample_ready(frame.sprites, *sample_time_ms))
+            return failure<std::unique_ptr<StagePresentationBackend>>(
+                "stage.preview_sample_unready", "Fixed Stage video sample is not ready.");
+        auto diagnostics = candidate->take_diagnostics();
+        if (!diagnostics.empty())
+            return Result::failure(std::move(diagnostics));
+        candidate->m_fixed_sample = true;
+    }
+    if (admit) {
+        auto admitted = admit(*candidate->frame());
+        if (!admitted)
+            return Result::failure(std::move(admitted).error());
+    }
+    return Result::success(std::move(candidate));
+}
+
+bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std::uint64_t> time_ms)
+{
+    if (!m_focused_replacement || !m_revision || (time_ms && *time_ms > 86'400'000))
+        return false;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end())
+        return false;
+    auto& frame = *found->second;
+    if (!time_ms && !m_fixed_sample)
+        return true;
+    reset_reactive();
+    m_fixed_sample = false;
+    const auto epoch = time_ms ? std::optional{std::chrono::microseconds{0}} : std::nullopt;
+    for (auto& [_, sprite] : frame.sprites) {
+        sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
+            sprite.scroll_started_at = sprite.automatic_started_at = epoch;
+        sprite.motion_anchor_ms.reset();
+        sprite.motion_paused = false;
+    }
+    for (auto& [_, motion] : frame.ambient_motions)
+        motion.started_at = epoch;
+    for (auto& [_, motion] : frame.dormant_motions)
+        motion.started_at = epoch;
+    for (auto& output : frame.outputs)
+        for (auto& group : output.groups)
+            group.started_at = epoch;
+    for (auto& [_, highlight] : frame.highlights)
+        highlight.gameplay_start = highlight.unscaled_start = epoch;
+    for (auto& [_, highlight] : frame.region_highlights)
+        highlight.gameplay_start = highlight.unscaled_start = epoch;
+    if (time_ms) {
+        core::RuntimeClockUpdate clock;
+        clock.gameplay_time = clock.unscaled_presentation_time =
+            std::chrono::milliseconds(*time_ms);
+        realize(clock);
+        m_fixed_sample = true;
+    } else {
+        // The next live frame establishes fresh epochs in the live clock domain.
+        m_clock.reset();
+    }
+    return true;
+}
+
+bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_ms, bool seek,
+                                                            bool click)
+{
+    if (!m_focused_replacement || !m_revision || time_ms > 86'400'000)
+        return false;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end())
+        return false;
+    bool sampled = false;
+    for (auto& [_, text] : found->second->texts) {
+        if (!text.preview_pages)
+            continue;
+        if (seek)
+            text.preview_playback.seek(text.preview_pages->pacing, time_ms);
+        else
+            text.preview_playback.advance(text.preview_pages->pacing, time_ms, click);
+        text.layout = text.preview_pages->layouts[text.preview_playback.page];
+        sampled = true;
+    }
+    return sampled && set_focused_preview_sample_time(time_ms);
+}
+
+void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)
+{
+    reset_reactive();
+    const auto predecessor = m_revision;
+    const auto revision = *prepared.m_revision;
+    m_frames.merge(prepared.m_frames);
+    m_snapshots.merge(prepared.m_snapshots);
+    m_revision = revision;
+    m_fixed_sample = prepared.m_fixed_sample;
+    m_focused_replacement = true;
+    m_clock = prepared.m_clock;
+    m_resources_dirty = false;
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
+    if (m_generation != std::numeric_limits<std::uint64_t>::max())
+        ++m_generation;
+    ++m_retained_structure_rebuilds;
+    const std::array retained{predecessor.value_or(revision), revision};
+    retain_only(retained);
+}
+
+const RealizedStageFrame*
+StagePresentationBackend::frame(core::PresentationSnapshotRevision revision) const noexcept
+{
+    const auto found = m_frames.find(revision);
+    return found == m_frames.end() ? nullptr : found->second.get();
+}
+
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admission& admit,
+                                 bool current_only, std::optional<bool> workspace_viewport)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    const bool needs_surfaces =
+        raster_changed && std::ranges::any_of(m_frames, [](const auto& entry) {
+            return std::ranges::any_of(entry.second->outputs, [](const auto& output) {
+                return output.world || output.surface || !output.groups.empty();
+            });
+        });
+    if (!frame() || (frame()->viewport == viewport && !needs_surfaces &&
+                     (!workspace_viewport || frame()->workspace_viewport == *workspace_viewport)))
+        return Result::success(false);
+    std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> candidates;
+    std::map<const RealizedStageFrame*, std::shared_ptr<RealizedStageFrame>> prepared;
+    for (const auto& [revision, previous] : m_frames) {
+        if (current_only && revision != m_revision) {
+            candidates.emplace(revision, previous);
+            continue;
+        }
+        const auto found = prepared.find(previous.get());
+        if (found != prepared.end()) {
+            candidates.emplace(revision, found->second);
+            continue;
+        }
+        auto candidate =
+            prepare(previous->snapshot, viewport, revision, previous.get(), false,
+                    snapshot(revision), workspace_viewport.value_or(previous->workspace_viewport));
+        if (!candidate)
+            return Result::failure(std::move(candidate).error());
+        if (admit) {
+            auto admitted = admit(*candidate.value());
+            if (!admitted)
+                return Result::failure(std::move(admitted).error());
+        }
+        prepared.emplace(previous.get(), candidate.value());
+        candidates.emplace(revision, std::move(candidate).value());
+    }
+    m_frames.swap(candidates);
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
+    // An editor projection change is not a new authoring document generation.
+    if (!workspace_viewport && m_generation != std::numeric_limits<std::uint64_t>::max())
+        ++m_generation;
+    return Result::success(true);
+}
+
+bool StagePresentationBackend::restore_revision(
+    core::PresentationSnapshotRevision revision) noexcept
+{
+    if (!m_frames.contains(revision))
+        return false;
+    reset_reactive();
+    if (m_revision != revision) {
+        if (m_generation != std::numeric_limits<std::uint64_t>::max())
+            ++m_generation;
+        m_input_sample.clear();
+        m_input_sample_resources.reset();
+    }
+    m_revision = revision;
+    return true;
+}
+
+void StagePresentationBackend::retire_unreferenced_streams(
+    const std::vector<std::shared_ptr<RealizedStageFrame>>& retired)
+{
+    std::set<SpriteVideoStream*> live;
+    const auto visit = [](const RealizedStageFrame& frame, const auto& callback) {
+        for (const auto& [_, sprite] : frame.sprites) {
+            if (sprite.resource.video_stream)
+                callback(sprite.resource.video_stream.get());
+            for (const auto& track : sprite.tracks)
+                for (const auto& pose : track.frames)
+                    if (pose.replacement && pose.replacement->video_stream)
+                        callback(pose.replacement->video_stream.get());
+        }
+    };
+    for (const auto& [_, frame] : m_frames)
+        visit(*frame, [&](auto* stream) { live.insert(stream); });
+    for (const auto& frame : retired)
+        visit(*frame, [&](auto* stream) {
+            if (live.insert(stream).second)
+                stream->suspend();
+        });
+}
+
+void StagePresentationBackend::retain_only(
+    std::span<const core::PresentationSnapshotRevision> revisions)
+{
+    std::vector<std::shared_ptr<RealizedStageFrame>> retired;
+    for (auto it = m_frames.begin(); it != m_frames.end();) {
+        if (it->first == m_revision || std::ranges::find(revisions, it->first) != revisions.end()) {
+            ++it;
+            continue;
+        }
+        retired.push_back(std::move(it->second));
+        m_snapshots.erase(it->first);
+        it = m_frames.erase(it);
+    }
+    retire_unreferenced_streams(retired);
+}
+
+void StagePresentationBackend::reset() noexcept
+{
+    reset_reactive();
+    m_controller_samples.clear();
+    std::vector<std::shared_ptr<RealizedStageFrame>> retired;
+    for (auto& [_, frame] : m_frames)
+        retired.push_back(std::move(frame));
+    m_frames.clear();
+    m_snapshots.clear();
+    m_input_sample.clear();
+    m_input_sample_resources.reset();
+    retire_unreferenced_streams(retired);
+    m_revision.reset();
+    m_clock.reset();
+    m_fixed_sample = false;
+    m_focused_replacement = false;
+    m_diagnostics.clear();
+    m_resources_dirty = false;
+    if (m_generation != std::numeric_limits<std::uint64_t>::max())
+        ++m_generation;
+}
+
+void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_clock)
+{
+    // A resident video seek may finish asynchronously. Keep sampling the
+    // fixed clock until the selected frame is ready, never the host clock.
+    if (m_fixed_sample) {
+        const auto* current = frame();
+        if (!current || !m_clock ||
+            fixed_sprite_sample_ready(
+                current->sprites,
+                static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(m_clock->gameplay_time)
+                        .count())))
+            return;
+    }
+    const auto clock = m_fixed_sample ? *m_clock : live_clock;
+    m_clock = clock;
+    // Aliased revisions of an unchanged Stage share one realized frame.
+    std::set<RealizedStageFrame*> visited;
+    SpriteClockSample sprite_sample;
+    for (auto& [revision, frame] : m_frames) {
+        if (m_focused_replacement && revision != m_revision)
+            continue;
+        if (!visited.insert(frame.get()).second)
+            continue;
+        for (auto& [_, epoch] : frame->dormant_motions)
+            if (!epoch.started_at)
+                epoch.started_at = clock_time(clock, epoch.clock);
+        for (auto& [key, highlight] : frame->highlights) {
+            if (!highlight.gameplay_start)
+                highlight.gameplay_start = clock.gameplay_time;
+            if (!highlight.unscaled_start)
+                highlight.unscaled_start = clock.unscaled_presentation_time;
+        }
+        for (auto& [_, highlight] : frame->region_highlights) {
+            if (!highlight.gameplay_start)
+                highlight.gameplay_start = clock.gameplay_time;
+            if (!highlight.unscaled_start)
+                highlight.unscaled_start = clock.unscaled_presentation_time;
+        }
+        for (auto& output : frame->outputs)
+            sample_canvas_groups(output, clock);
+        bool changed =
+            sprite_sample.advance(frame->sprites, clock, m_diagnostics) || !frame->texts.empty();
+        if (!frame->ambient_samples.evaluated_material_parameters.empty())
+            changed |= std::ranges::any_of(
+                frame->outputs, [](const auto& output) { return !output.groups.empty(); });
+        const auto& previous_controllers = frame->ambient_samples.eval.controllers;
+        std::map<core::StageOccurrenceId, core::StageControllerSample> controller_samples;
+        if (!m_controller_samples.empty())
+            for (const auto& stage : frame->snapshot->stages)
+                for (const auto& node : stage.nodes) {
+                    const auto sample = m_controller_samples.find(node.occurrence);
+                    if (sample != m_controller_samples.end())
+                        controller_samples.emplace(sample->first, sample->second);
+                }
+        if (previous_controllers != controller_samples) {
+            // Text shaping is performed once per changed literal, not every tick.
+            for (const auto& stage : frame->snapshot->stages)
+                for (const auto& node : stage.nodes) {
+                    const auto content =
+                        [&](const auto& samples) -> const std::optional<std::string>& {
+                        static const std::optional<std::string> empty;
+                        const auto found = samples.find(node.occurrence);
+                        return found != samples.end() ? found->second.text_content : empty;
+                    };
+                    const auto& next = content(controller_samples);
+                    if (next == content(previous_controllers))
+                        continue;
+                    for (std::size_t i = 0; i < node.attachments.size(); ++i)
+                        if (const auto* authored =
+                                std::get_if<core::StageText>(&node.attachments[i])) {
+                            auto text = *authored;
+                            if (next)
+                                text.content = {core::InlineText{*next}, core::TextMarkup::Plain};
+                            auto prepared = m_resources.resolve_stage_text(text, "controller/text");
+                            if (prepared)
+                                frame->texts.insert_or_assign(StageSpriteKey{node.occurrence, i},
+                                                              std::move(prepared).value());
+                            else
+                                core::append_diagnostics(m_diagnostics,
+                                                         std::move(prepared).error());
+                        }
+                }
+        }
+        if (!frame->ambient_motions.empty() || previous_controllers != controller_samples) {
+            auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
+            if (!sampled) {
+                core::append_diagnostics(m_diagnostics, std::move(sampled).error());
+            } else {
+                frame->ambient_samples.eval.controllers = std::move(controller_samples);
+                const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
+                for (auto& output : frame->outputs) {
+                    const auto stage =
+                        std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
+                            return item.key == output.geometry.stage;
+                        });
+                    const auto definition =
+                        std::ranges::find_if(frame->snapshot->outputs, [&](const auto& item) {
+                            if (item.stage != output.geometry.stage ||
+                                item.camera != output.geometry.camera)
+                                return false;
+                            if (output.surface_id)
+                                return item.target ==
+                                       std::variant<core::ViewportOutput, core::RenderSurfaceId>{
+                                           *output.surface_id};
+                            const auto* target = std::get_if<core::ViewportOutput>(&item.target);
+                            return target && target->visible &&
+                                   output.geometry.viewport ==
+                                       Rect{target->bounds.x * full_viewport.width,
+                                            target->bounds.y * full_viewport.height,
+                                            target->bounds.width * full_viewport.width,
+                                            target->bounds.height * full_viewport.height};
+                        });
+                    if (stage == frame->snapshot->stages.end() ||
+                        definition == frame->snapshot->outputs.end())
+                        continue;
+                    const Rect target = output.surface ? output.geometry.viewport : full_viewport;
+                    if (output.world) {
+                        auto geometry = core::evaluate_world_output(*stage, *definition, target,
+                                                                    frame->snapshot->desired,
+                                                                    frame->ambient_samples.eval);
+                        if (geometry) {
+                            output.world->geometry = std::move(geometry).value();
+                            std::get<WorldMeshBatch>(output.world->pass.content).camera =
+                                output.world->geometry.matrices;
+                        } else {
+                            core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                        }
+                    } else {
+                        auto geometry = core::evaluate_canvas_output(
+                            *stage, *definition, target, frame->snapshot->desired,
+                            frame->ambient_samples.eval, nullptr, frame->workspace_viewport);
+                        if (geometry)
+                            output.geometry = std::move(geometry).value();
+                        else
+                            core::append_diagnostics(m_diagnostics, std::move(geometry).error());
+                    }
+                }
+                changed = true;
+            }
+        }
+        if (changed) {
+            rebuild_batches(*frame);
+            ++m_clock_batch_rebuilds;
+        }
+    }
+}
+
+void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapshot)
+{
+    std::set<std::pair<core::StageOccurrenceId, std::size_t>> live;
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i)
+                live.emplace(node.occurrence, i);
+    std::erase_if(m_reactive, [&](const auto& entry) { return !live.contains(entry.first); });
+}
+
+std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
+    const RealizedStageFrame& source, const std::vector<RealizedStageOutput>& neutral,
+    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer)
+{
+    if (m_fixed_sample || !source.snapshot)
+        return std::nullopt;
+    const auto& stages = source.snapshot->stages;
+    if (std::ranges::none_of(stages, [](const auto& stage) {
+            return std::ranges::any_of(
+                stage.nodes, [](const auto& node) { return !node.reactive_drivers.empty(); });
+        }))
+        return std::nullopt;
+
+    auto sampled = source;
+    sampled.outputs = neutral;
+    sampled.direct_replay.reset();
+    sampled.direct_input_sample.reset();
+    // A driver advances once per mounted occurrence, not once per output.
+    std::map<std::pair<core::StageOccurrenceId, std::size_t>, core::ReactiveValue> offsets;
+    std::set<core::StageOccurrenceId> sampled_panels;
+    for (auto& output : sampled.outputs) {
+        output.reactive_visual_only = true;
+        const auto stage =
+            std::ranges::find(stages, output.geometry.stage, &core::MountedStage::key);
+        if (stage == stages.end())
+            continue;
+        const auto& evaluated =
+            output.world ? output.world->geometry.evaluated_nodes : output.geometry.evaluated_nodes;
+        if (evaluated.size() != stage->nodes.size())
+            continue;
+        const auto& viewport = output.geometry.viewport;
+        Vec2 normalized{};
+        // The topmost visible viewport containing the pointer owns the sample for this Stage.
+        for (auto it = neutral.rbegin(); pointer && it != neutral.rend(); ++it) {
+            const auto& bounds = it->geometry.viewport;
+            if (it->geometry.stage == stage->key && !it->surface && bounds.contains(*pointer)) {
+                normalized = {2 * (pointer->x - bounds.x) / bounds.width - 1,
+                              2 * (pointer->y - bounds.y) / bounds.height - 1};
+                break;
+            }
+        }
+        const auto step = [&](const core::MountedStageNode& node, std::size_t index,
+                              core::ReactiveValue base) -> core::ReactiveValue {
+            const auto key = std::pair{node.occurrence, index};
+            if (const auto found = offsets.find(key); found != offsets.end())
+                return found->second;
+            const auto& driver = node.reactive_drivers[index];
+            const auto time = clock_time(clock, driver.clock);
+            auto [it, inserted] = m_reactive.try_emplace(key, ReactiveEpoch{driver, {}, time});
+            auto& epoch = it->second;
+            if (epoch.driver != driver || time < epoch.time)
+                epoch = {driver, {}, time};
+            const double dt = std::chrono::duration<double>(time - epoch.time).count();
+            epoch.time = time;
+            auto value = core::step_reactive_driver(driver, epoch.filter, base, normalized, dt,
+                                                    core::reactive_driver_seed(node.key, index));
+            return offsets.emplace(key, value).first->second;
+        };
+        ReactiveMatrices pre, post;
+        std::map<core::StageOccurrenceId, core::Transform> poses;
+        std::map<core::StageOccurrenceId, const core::MountedStageNode*> nodes;
+        for (std::size_t i = 0; i < stage->nodes.size(); ++i) {
+            const auto& node = stage->nodes[i];
+            if (evaluated[i].occurrence != node.occurrence)
+                return std::nullopt;
+            const auto& base = evaluated[i].transform.local;
+            auto pose = base;
+            for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
+                const auto& driver = node.reactive_drivers[j];
+                if (driver.property != core::ReactiveProperty::MaterialParameter)
+                    apply_reactive_offset(
+                        pose, driver.property,
+                        std::get<Vec3>(step(node, j, transform_channel(base, driver.property))));
+            }
+            const auto pre_local = core::local_matrix(base);
+            const auto post_local = core::local_matrix(pose);
+            if (!pre_local || !post_local)
+                return std::nullopt;
+            const auto parent = node.parent ? pre.find(*node.parent) : pre.end();
+            const auto visual_parent = node.parent ? post.find(*node.parent) : post.end();
+            const auto pre_world = core::multiply(
+                parent == pre.end() ? core::identity_matrix : parent->second, *pre_local);
+            const auto post_world = core::multiply(
+                visual_parent == post.end() ? core::identity_matrix : visual_parent->second,
+                *post_local);
+            if (!core::inverse_affine(post_world))
+                return std::nullopt;
+            pre.emplace(node.occurrence, pre_world);
+            post.emplace(node.occurrence, post_world);
+            poses.emplace(node.occurrence, pose);
+            nodes.emplace(node.occurrence, &node);
+        }
+        const auto camera = output.geometry.camera;
+        const auto old_camera =
+            output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
+        const auto camera_pre = pre.find(camera);
+        const auto camera_post = post.find(camera);
+        if (camera_pre == pre.end() || camera_post == post.end())
+            continue;
+        auto camera_world = old_camera;
+        if (camera_post->second != camera_pre->second) {
+            const auto inverse = core::inverse_affine(camera_pre->second);
+            if (!inverse)
+                return std::nullopt;
+            camera_world =
+                core::multiply(core::multiply(camera_post->second, *inverse), old_camera);
+        }
+        const auto material = [&](core::StageOccurrenceId occurrence, QuadCommand& command) {
+            const auto found = nodes.find(occurrence);
+            if (found == nodes.end())
+                return;
+            const auto& node = *found->second;
+            std::map<std::string, float> bases;
+            for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+                const auto& driver = node.reactive_drivers[i];
+                if (driver.property != core::ReactiveProperty::MaterialParameter)
+                    continue;
+                const auto value = numeric_uniform(command, driver.parameter);
+                if (!value)
+                    continue;
+                const auto base = bases.try_emplace(driver.parameter, *value).first->second;
+                add_uniform_offset(command, driver.parameter,
+                                   std::get<double>(step(node, i, static_cast<double>(base))));
+            }
+        };
+        if (output.world) {
+            auto& world = output.world->geometry;
+            auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
+            const auto matrices = core::camera_matrices(world.projection, camera_world, viewport);
+            if (!matrices)
+                return std::nullopt;
+            world.camera_world = camera_world;
+            world.matrices = batch.camera = *matrices;
+            std::vector<core::StageDrawItem> ordering;
+            for (std::size_t i = 0; i < world.draws.size(); ++i) {
+                auto& draw = world.draws[i];
+                const auto found = post.find(draw.node);
+                if (found == post.end() || i >= batch.commands.size())
+                    return std::nullopt;
+                const auto sampled_pose = poses.find(draw.node);
+                const auto definition = nodes.find(draw.node);
+                if (sampled_pose == poses.end() || definition == nodes.end())
+                    return std::nullopt;
+                const auto& pose = sampled_pose->second;
+                const auto matrix = core::billboard_matrix(
+                    found->second, pose.billboard, camera_world, world.projection, pose.pivot);
+                if (!matrix)
+                    return std::nullopt;
+                draw.world = batch.commands[i].world = *matrix;
+                if (auto& paint = batch.commands[i].text) {
+                    const auto& text = std::get<core::StageText>(draw.attachment);
+                    auto logical_to_world = core::identity_matrix;
+                    logical_to_world[0] = static_cast<float>(1 / text.pixels_per_meter);
+                    logical_to_world[5] = -logical_to_world[0];
+                    paint->transform = core::multiply(*matrix, logical_to_world);
+                    // Reactive pose sampling can bring an otherwise culled
+                    // quad into the view; do not reuse its stale cull flag.
+                    paint->culled = false;
+                }
+                const auto center =
+                    batch.commands[i].text
+                        ? Vec3{}
+                        : std::visit(
+                              [](const auto& shape) -> Vec3 {
+                                  using S = std::decay_t<decltype(shape)>;
+                                  if constexpr (std::is_same_v<S, Rect>)
+                                      return {shape.x + shape.width / 2, shape.y + shape.height / 2,
+                                              0};
+                                  else
+                                      return {(shape.minimum.x + shape.maximum.x) / 2,
+                                              (shape.minimum.y + shape.maximum.y) / 2,
+                                              (shape.minimum.z + shape.maximum.z) / 2};
+                              },
+                              draw.shape);
+                ordering.push_back(
+                    {definition->second->canvas,
+                     -core::transform_point(matrices->view, core::transform_point(*matrix, center))
+                          .z,
+                     draw.transparent, pose.billboard});
+            }
+            const auto order = core::stage_draw_order(stage->space, ordering);
+            if (!order)
+                return std::nullopt;
+            auto draws = std::move(world.draws);
+            auto commands = std::move(batch.commands);
+            for (const auto index : order.value()) {
+                world.draws.push_back(std::move(draws[index]));
+                batch.commands.push_back(std::move(commands[index]));
+            }
+            for (auto& [occurrence, pass] : sampled.layout_surface_materials) {
+                if (!nodes.contains(occurrence) || !sampled_panels.insert(occurrence).second)
+                    continue;
+                if (const auto finite = output.world->layout_material_samples.find(occurrence);
+                    finite != output.world->layout_material_samples.end())
+                    pass = finite->second;
+                auto& original = std::get<LayoutSurfaceMaterialBatch>(pass.content).batch;
+                QuadBatch adjusted;
+                for (auto command : original.commands()) {
+                    material(occurrence, command);
+                    adjusted.draw(std::move(command));
+                }
+                original = std::move(adjusted);
+                output.world->layout_material_samples.insert_or_assign(occurrence, pass);
+            }
+        } else {
+            auto& geometry = output.geometry;
+            // Canvas cameras support planar views only. Reject an invalid disposable
+            // camera offset without suppressing the other drivers in this output.
+            if (!core::canvas_view_matrix(geometry.projection, camera_world, viewport, 0, 1))
+                camera_world = old_camera;
+            geometry.camera_world = camera_world;
+            QuadBatch batch;
+            const auto& commands = output.batch.commands();
+            for (std::size_t i = 0; i < commands.size(); ++i) {
+                auto command = commands[i];
+                if (i < geometry.sprites.size()) {
+                    auto& draw = geometry.sprites[i];
+                    if (const auto found = post.find(draw.node); found != post.end()) {
+                        const auto view =
+                            core::canvas_view_matrix(geometry.projection, camera_world, viewport,
+                                                     draw.canvas.zpos, draw.canvas.zzoom);
+                        if (!view)
+                            return std::nullopt;
+                        const auto neutral_matrix = pre.find(draw.node);
+                        if (neutral_matrix == pre.end())
+                            return std::nullopt;
+                        if (found->second != neutral_matrix->second || camera_world != old_camera) {
+                            const auto neutral_view =
+                                core::canvas_view_matrix(geometry.projection, old_camera, viewport,
+                                                         draw.canvas.zpos, draw.canvas.zzoom);
+                            if (!neutral_view)
+                                return std::nullopt;
+                            reproject_canvas_draw(
+                                draw, command,
+                                core::multiply(*neutral_view, neutral_matrix->second),
+                                core::multiply(*view, found->second));
+                        }
+                        material(draw.node, command);
+                    }
+                }
+                batch.draw(std::move(command));
+            }
+            output.batch = std::move(batch);
+            for (auto& group : output.groups)
+                material(group.node, group.composite);
+        }
+    }
+    return sampled;
+}
+
+core::Result<StageMotionPosition, StageMotionControlError>
+StagePresentationBackend::motion_position(StageSpriteKey key,
+                                          const core::RuntimeClockUpdate& clock) const
+{
+    using Result = core::Result<StageMotionPosition, StageMotionControlError>;
+    const auto* current = frame();
+    if (!current)
+        return Result::failure(StageMotionControlError::MissingOccurrence);
+    const auto found = current->sprites.find(key);
+    if (found == current->sprites.end())
+        return Result::failure(StageMotionControlError::MissingOccurrence);
+    return sprite_motion_position(found->second, clock);
+}
+
+core::Result<bool, StageMotionControlError>
+StagePresentationBackend::control_motion(StageSpriteKey key, const StageMotionControl& control,
+                                         const core::RuntimeClockUpdate& clock)
+{
+    using Result = core::Result<bool, StageMotionControlError>;
+    const auto position = motion_position(key, clock);
+    if (!position)
+        return Result::failure(position.error());
+    if (m_fixed_sample)
+        return Result::failure(StageMotionControlError::Unsupported);
+    const auto& current = frame()->sprites.find(key)->second;
+    const auto anchor = sprite_motion_anchor(current, position.value(), control, clock);
+    if (!anchor)
+        return Result::failure(anchor.error());
+    // Retained compatible revisions share occurrence playback, including
+    // decoder ownership. Updating them together prevents a stale revision
+    // from resampling a shared decoder at a different phase.
+    for (auto& [_, retained] : m_frames) {
+        const auto found = retained->sprites.find(key);
+        if (found != retained->sprites.end())
+            apply_sprite_motion_anchor(found->second, current, anchor.value());
+    }
+    realize(clock);
+    return Result::success(true);
+}
+
+std::optional<CanvasHighlight>
+StagePresentationBackend::highlight(core::PresentationSnapshotRevision revision,
+                                    const RealizedStageOutput& output,
+                                    const StageHotspotSelection& selection, bool pressed) const
+{
+    const auto* source = frame(revision);
+    if (!source)
+        return std::nullopt;
+    return highlight(*source, output, selection, pressed);
+}
+
+std::optional<CanvasHighlight>
+StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
+                                    const RealizedStageOutput& output,
+                                    const StageHotspotSelection& selection, bool pressed) const
+{
+    const auto* source = &source_frame;
+    if (!output.geometry.admits_input)
+        return std::nullopt;
+    if (const auto found = source->region_highlights.find(selection);
+        found != source->region_highlights.end()) {
+        const auto& highlight = found->second;
+        const auto matches = [&](const auto& draw) {
+            return draw.node == selection.node &&
+                   draw.attachment_index == highlight.owner_attachment;
+        };
+        const auto region_matches = [&](const auto& target) {
+            return target.node == selection.node && target.region.id == selection.region &&
+                   target.region.admits_input;
+        };
+        QuadCommand command;
+        Rect region_uv;
+        std::optional<RegionTriangles> sampled_triangles;
+        std::size_t index = 0;
+        if (output.world) {
+            const auto& world = *output.world;
+            const auto region = std::ranges::find_if(world.geometry.regions, region_matches);
+            if (region == world.geometry.regions.end())
+                return std::nullopt;
+            region_uv = region->region.source_uv;
+            const auto draw = std::ranges::find_if(world.geometry.draws, matches);
+            if (draw == world.geometry.draws.end())
+                return std::nullopt;
+            index = static_cast<std::size_t>(draw - world.geometry.draws.begin());
+            const auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+            if (index >= commands.size())
+                return std::nullopt;
+            const auto& mesh = commands[index];
+            const auto* rect = std::get_if<Rect>(&mesh.shape);
+            if (!rect || mesh.surface_source || mesh.text)
+                return std::nullopt;
+            command.rect = *rect;
+            command.uv = mesh.uv;
+            command.color = mesh.color;
+            command.texture = mesh.texture;
+            command.texture_sampler = mesh.texture_sampler;
+        } else {
+            const auto region = std::ranges::find_if(output.geometry.regions, region_matches);
+            if (region == output.geometry.regions.end())
+                return std::nullopt;
+            region_uv = region->region.source_uv;
+            const auto draw = std::ranges::find_if(output.geometry.sprites, matches);
+            if (draw == output.geometry.sprites.end())
+                return std::nullopt;
+            index = static_cast<std::size_t>(draw - output.geometry.sprites.begin());
+            if (index >= output.batch.commands().size())
+                return std::nullopt;
+            command = output.batch.commands()[index];
+            if (const auto shape = source->animated_regions.find(selection);
+                shape != source->animated_regions.end()) {
+                auto sampled = region->region;
+                sample_canvas_region(sampled, shape->second, *draw, *source, output);
+                if (!sampled.admits_input)
+                    return std::nullopt;
+                region_uv = sampled.source_uv;
+                sampled_triangles =
+                    highlight_triangles_in_owner_uv(sampled, draw->visual.source_uv);
+                if (!sampled_triangles || sampled_triangles->empty())
+                    return std::nullopt;
+            }
+        }
+        if (!command.texture.valid())
+            return std::nullopt;
+        const StageSpriteKey key{selection.node, highlight.owner_attachment};
+        const auto sprite = source->sprites.find(key);
+        if (sprite == source->sprites.end())
+            return std::nullopt;
+        const auto* texture = displayed_texture(sprite->second);
+        const auto motion = output.motion_samples.find(key);
+        if (motion != output.motion_samples.end() && motion->second.texture)
+            texture = &motion->second.texture->asset();
+        if (!texture || !texture->width || !texture->height)
+            return std::nullopt;
+        const bool video_alpha = highlight.visual_alpha_threshold && command.video_alpha_required;
+        const auto bindings = highlight.resources.find(
+            highlight.visual_alpha_threshold && !video_alpha ? texture->path : "");
+        if (bindings == highlight.resources.end())
+            return std::nullopt;
+        command.material = bindings->second.material;
+        command.material_texture_overrides = bindings->second.texture_bindings;
+        command.material_uniform_overrides.clear();
+        if (const auto* authored =
+                std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight.definition)) {
+            for (const auto& parameter : authored->material_parameters) {
+                std::optional<ShaderUniformValue> value;
+                if (const auto* literal =
+                        std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                            &parameter.source))
+                    value = render_material_parameter_value(literal->value);
+                else if (const auto* standard =
+                             std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
+                                 &parameter.source)) {
+                    float scalar = 0;
+                    using Facet = core::compiled::MaterialApplicationStandardFacet;
+                    switch (standard->facet) {
+                    case Facet::OccurrenceTime:
+                        if (m_clock)
+                            scalar =
+                                std::chrono::duration<float>(
+                                    elapsed_since(m_clock->gameplay_time, highlight.gameplay_start))
+                                    .count();
+                        break;
+                    case Facet::PaintWidth:
+                        scalar = command.rect.width;
+                        break;
+                    case Facet::PaintHeight:
+                        scalar = command.rect.height;
+                        break;
+                    case Facet::ViewportWidth:
+                        scalar = output.geometry.viewport.width;
+                        break;
+                    case Facet::ViewportHeight:
+                        scalar = output.geometry.viewport.height;
+                        break;
+                    case Facet::CameraZoom:
+                        scalar = output.geometry.camera_zoom;
+                        break;
+                    }
+                    value = ShaderUniformValue{scalar};
+                }
+                if (value)
+                    command.material_uniform_overrides.push_back({parameter.name, *value});
+            }
+        }
+        command.hotspot_bounds = region_uv;
+        command.hotspot_image_dimensions = {static_cast<float>(texture->width),
+                                            static_cast<float>(texture->height)};
+        if (video_alpha) {
+            if (!command.video_alpha_mask)
+                return std::nullopt;
+            const auto& masks = motion != output.motion_samples.end()
+                                    ? motion->second.video_highlights
+                                    : sprite->second.resource.video_highlights;
+            const auto mask = masks.find(*highlight.visual_alpha_threshold);
+            if (mask == masks.end())
+                return std::nullopt;
+            command.hotspot_mask = mask->second->mask(*command.video_alpha_mask);
+            if (!command.hotspot_mask)
+                return std::nullopt;
+            command.hotspot_unit_coverage = false;
+            command.hotspot_mask_dimensions = command.hotspot_image_dimensions;
+        } else if (bindings->second.mask) {
+            const auto& mask = bindings->second.mask->asset();
+            command.hotspot_mask = Texture{mask.handle};
+            command.hotspot_mask_dimensions = {static_cast<float>(mask.width),
+                                               static_cast<float>(mask.height)};
+        } else {
+            command.hotspot_mask.reset();
+            command.hotspot_unit_coverage = true;
+            command.hotspot_mask_dimensions = {1, 1};
+        }
+        command.hotspot_hovered = !pressed;
+        command.hotspot_pressed = pressed;
+        const auto& triangles = sampled_triangles ? sampled_triangles : highlight.triangles;
+        if (triangles) {
+            if (triangles->empty())
+                return std::nullopt;
+            command.overlay_triangle = triangles->front();
+            CanvasHighlight result{index, command};
+            for (std::size_t i = 1; i < triangles->size(); ++i) {
+                command.overlay_triangle = (*triangles)[i];
+                result.additional_commands.push_back(command);
+            }
+            return result;
+        }
+        return CanvasHighlight{index, std::move(command)};
+    }
+    const auto highlight = source->highlights.find(selection);
+    if (highlight == source->highlights.end())
+        return std::nullopt;
+    const auto& commands = output.batch.commands();
+    auto index = std::min(commands.size(), output.geometry.sprites.size());
+    while (index > 0) {
+        --index;
+        if (output.geometry.sprites[index].node != selection.node ||
+            !commands[index].texture.valid())
+            continue;
+        const auto& [definition, resources, gameplay_start, unscaled_start] = highlight->second;
+        auto command = commands[index];
+        command.material = resources.material;
+        command.material_texture_overrides.clear();
+        for (const auto& texture : definition.material_texture_overrides)
+            command.material_texture_overrides.push_back({texture.name, texture.source});
+        command.material_uniform_overrides.clear();
+        for (const auto& parameter : definition.material_parameters) {
+            std::optional<ShaderUniformValue> value;
+            if (parameter.value) {
+                value = render_material_parameter_value(*parameter.value);
+            } else if (parameter.standard_facet) {
+                float scalar = 0;
+                switch (*parameter.standard_facet) {
+                case core::MaterialStandardFacet::OccurrenceTime:
+                    if (m_clock) {
+                        const bool unscaled =
+                            parameter.clock == core::MaterialClockPolicy::UnscaledPresentation;
+                        scalar = std::chrono::duration<float>(
+                                     elapsed_since(unscaled ? m_clock->unscaled_presentation_time
+                                                            : m_clock->gameplay_time,
+                                                   unscaled ? unscaled_start : gameplay_start))
+                                     .count();
+                    }
+                    break;
+                case core::MaterialStandardFacet::PaintWidth:
+                    scalar = command.rect.width;
+                    break;
+                case core::MaterialStandardFacet::PaintHeight:
+                    scalar = command.rect.height;
+                    break;
+                case core::MaterialStandardFacet::ViewportWidth:
+                    scalar = output.geometry.viewport.width;
+                    break;
+                case core::MaterialStandardFacet::ViewportHeight:
+                    scalar = output.geometry.viewport.height;
+                    break;
+                case core::MaterialStandardFacet::CameraZoom:
+                    scalar = output.geometry.camera_zoom;
+                    break;
+                }
+                value = ShaderUniformValue{scalar};
+            }
+            if (value)
+                command.material_uniform_overrides.push_back({parameter.name, *value});
+        }
+        command.hotspot_bounds = {0, 0, 1, 1};
+        if (const auto* rect = std::get_if<core::compiled::RectHotspotShape>(&definition.shape)) {
+            const auto& draw = output.geometry.sprites[index];
+            const StageSpriteKey key{draw.node, draw.attachment_index};
+            const auto sprite = source->sprites.find(key);
+            const auto motion = output.motion_samples.find(key);
+            const auto bounds =
+                motion == output.motion_samples.end()
+                    ? sample_region(*rect,
+                                    sprite != source->sprites.end() ? &sprite->second : nullptr)
+                    : core::compiled::sample_hotspot_shape(*rect, motion->second.motion,
+                                                           motion->second.phase_ms);
+            if (!bounds)
+                return std::nullopt;
+            command.hotspot_bounds = {static_cast<float>(bounds->x), static_cast<float>(bounds->y),
+                                      static_cast<float>(bounds->width),
+                                      static_cast<float>(bounds->height)};
+        }
+        command.hotspot_image_dimensions = {static_cast<float>(definition.source_width),
+                                            static_cast<float>(definition.source_height)};
+        if (resources.mask) {
+            command.hotspot_mask = Texture{resources.mask->handle};
+            command.hotspot_mask_dimensions = {static_cast<float>(resources.mask->width),
+                                               static_cast<float>(resources.mask->height)};
+        }
+        command.hotspot_hovered = !pressed;
+        command.hotspot_pressed = pressed;
+        return CanvasHighlight{index, std::move(command)};
+    }
+    return std::nullopt;
+}
+
+core::Result<QuadBatch, core::Diagnostics>
+StagePresentationBackend::direct_canvas_binding_samples(const DirectCanvasDemand& demand) const
+{
+    using Result = core::Result<QuadBatch, core::Diagnostics>;
+    QuadBatch samples;
+    for (const auto& [frame, output] : demand.outputs) {
+        const auto& commands = output->batch.commands();
+        for (std::size_t i = 0; i < std::min(commands.size(), output->geometry.sprites.size());
+             ++i) {
+            const auto& draw = output->geometry.sprites[i];
+            const auto found = frame->sprites.find({draw.node, draw.attachment_index});
+            if (found == frame->sprites.end() || found->second.tracks.empty())
+                continue;
+            auto sampled = append_sprite_binding_samples(samples, found->second, draw, commands[i]);
+            if (!sampled)
+                return Result::failure(std::move(sampled).error());
+        }
+        for (const auto& [selection, _] : frame->highlights)
+            if (auto selected = highlight(*frame, *output, selection, false))
+                samples.draw(std::move(selected->command));
+        for (const auto& [selection, _] : frame->region_highlights)
+            if (auto selected = highlight(*frame, *output, selection, false)) {
+                samples.draw(std::move(selected->command));
+                for (auto& command : selected->additional_commands)
+                    samples.draw(std::move(command));
+            }
+    }
+    return Result::success(std::move(samples));
+}
+
+std::optional<float> sample_stage_draw_alpha(const RealizedStageFrame& frame,
+                                             const RealizedStageOutput& output, StageSpriteKey key,
+                                             Vec2 uv)
+{
+    const auto found = frame.sprites.find(key);
+    if (found == frame.sprites.end())
+        return std::nullopt;
+    const auto& sprite = found->second;
+    float opacity = 1.f;
+    bool texture_bound = false;
+    std::uint16_t texture_handle = UINT16_MAX;
+    MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
+    std::optional<Texture> video_mask;
+    const auto remap_uv = [&](Rect source, Rect sampled) {
+        if (source.width == 0 || source.height == 0)
+            return false;
+        uv = {sampled.x + (uv.x - source.x) / source.width * sampled.width,
+              sampled.y + (uv.y - source.y) / source.height * sampled.height};
+        return std::isfinite(uv.x) && std::isfinite(uv.y);
+    };
+    if (output.world) {
+        const auto& world = *output.world;
+        const auto draw = std::ranges::find_if(world.geometry.draws, [&](const auto& item) {
+            return item.node == key.node && item.attachment_index == key.attachment;
+        });
+        const auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+        const auto index = static_cast<std::size_t>(draw - world.geometry.draws.begin());
+        if (draw == world.geometry.draws.end() || index >= commands.size() ||
+            commands[index].surface_source)
+            return std::nullopt;
+        opacity = commands[index].color.a;
+        texture_bound = commands[index].texture.valid();
+        texture_handle = commands[index].texture.handle;
+        sampler = commands[index].texture_sampler;
+        const auto* visual = std::get_if<core::Visual>(&draw->attachment);
+        if (!remap_uv(visual ? visual->source_uv : Rect{0, 0, 1, 1}, commands[index].uv))
+            return std::nullopt;
+    } else {
+        const auto draw = std::ranges::find_if(output.geometry.sprites, [&](const auto& item) {
+            return item.node == key.node && item.attachment_index == key.attachment;
+        });
+        const auto& commands = output.batch.commands();
+        const auto index = static_cast<std::size_t>(draw - output.geometry.sprites.begin());
+        if (draw == output.geometry.sprites.end() || index >= commands.size() ||
+            commands[index].surface_source || output.sprite_groups.contains(key.node))
+            return std::nullopt;
+        const auto& command = commands[index];
+        opacity = command.color.a;
+        texture_bound = command.texture.valid();
+        texture_handle = command.texture.handle;
+        sampler = command.texture_sampler;
+        video_mask = command.video_alpha_mask;
+        if (!remap_uv(draw->visual.source_uv, command.uv))
+            return std::nullopt;
+    }
+    // A custom material may replace the raster's alpha entirely.
+    if (sprite.visual.material)
+        return std::nullopt;
+    if (opacity <= 0)
+        return 0.f;
+    if (sampler == MaterialTextureSampler::RepeatNearest ||
+        sampler == MaterialTextureSampler::RepeatLinear)
+        uv = {uv.x - std::floor(uv.x), uv.y - std::floor(uv.y)};
+    if (video_mask) {
+        if (const auto page = frame.replay_video_alpha.find(video_mask->handle);
+            page != frame.replay_video_alpha.end()) {
+            const auto alpha = page->second->alpha_at(uv.x, uv.y);
+            return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+        }
+    }
+    if (const auto motion = output.motion_samples.find(key);
+        motion != output.motion_samples.end()) {
+        if (motion->second.stream && motion->second.stream->has_alpha_mask() &&
+            (!video_mask || (motion->second.stream->alpha_mask() &&
+                             motion->second.stream->alpha_mask()->handle == video_mask->handle))) {
+            const auto alpha = motion->second.stream->alpha_at(uv.x, uv.y);
+            return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+        }
+        if (motion->second.texture && motion->second.texture->asset().handle == texture_handle) {
+            const auto alpha = coverage_alpha(&motion->second.texture->asset(), uv);
+            return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+        }
+    }
+    if (const auto& video = sprite.resource.video_stream;
+        video && video->has_alpha_mask() &&
+        (!video_mask ||
+         (video->alpha_mask() && video->alpha_mask()->handle == video_mask->handle))) {
+        const auto alpha = video->alpha_at(uv.x, uv.y);
+        return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+    }
+    if (video_mask)
+        return std::nullopt;
+    if (!texture_bound)
+        return opacity;
+    const auto* texture = displayed_texture(sprite);
+    if (!texture || texture->handle != texture_handle)
+        return std::nullopt;
+    const auto alpha = coverage_alpha(texture, uv);
+    return alpha ? std::optional{opacity * *alpha} : std::nullopt;
+}
+
+void StagePresentationBackend::set_input_sample(std::vector<RealizedStageOutput> outputs,
+                                                std::shared_ptr<const RealizedStageFrame> resources)
+{
+    if (std::ranges::any_of(outputs, &RealizedStageOutput::reactive_visual_only))
+        return;
+    m_input_sample = std::move(outputs);
+    m_input_sample_resources = std::move(resources);
+    m_input_sample_generation = m_generation;
+}
+
+std::span<const RealizedStageOutput> StagePresentationBackend::input_outputs() const noexcept
+{
+    if (!m_input_sample.empty() && m_input_sample_generation == m_generation)
+        return m_input_sample;
+    if (const auto* current = frame())
+        return current->direct_input_sample ? current->direct_input_sample->outputs
+                                            : current->outputs;
+    return {};
+}
+
+std::optional<core::StageMotionNodeSamples>
+StagePresentationBackend::controller_motion_sample() const
+{
+    const auto* current = frame();
+    if (!current)
+        return std::nullopt;
+    auto samples = current->ambient_samples;
+    const auto outputs = input_outputs();
+    if (std::ranges::any_of(
+            outputs, [](const auto& output) { return output.material_readback.has_value(); })) {
+        samples.evaluated_material_parameters.clear();
+        for (const auto& output : outputs)
+            if (output.material_readback)
+                for (const auto& [node, parameters] : *output.material_readback)
+                    samples.evaluated_material_parameters.try_emplace(node, parameters);
+    }
+    return samples;
+}
+
+const RealizedStageFrame* StagePresentationBackend::input_resource_frame() const noexcept
+{
+    const auto* live = frame();
+    return m_input_sample_generation == m_generation && m_input_sample_resources
+               ? m_input_sample_resources.get()
+           : live && live->direct_input_sample ? live->direct_input_sample.get()
+                                               : live;
+}
+
+std::optional<core::SpatialHitResult>
+StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
+                               bool screen_consumed) const
+{
+    const auto* current = input_resource_frame();
+    if (!current || screen_ui == core::LayoutInputMode::BlockGameplay ||
+        screen_ui == core::LayoutInputMode::Modal ||
+        (screen_ui == core::LayoutInputMode::Normal && screen_consumed))
+        return std::nullopt;
+    const auto outputs = input_outputs();
+    const auto selected = core::pick_admitting_stage_stack(
+        current->snapshot.get(), outputs.size(), point,
+        [&](std::size_t index) {
+            const auto& geometry = outputs[index].geometry;
+            return core::StageStackInputOutput{geometry.stage, geometry.viewport,
+                                               geometry.admits_input};
+        },
+        [&](std::size_t index) -> std::optional<core::SpatialHitResult> {
+            const auto* it = &outputs[index];
+            const auto mask_raster = [&](const core::InputRegion& region)
+                -> std::optional<core::InputRegionRasterCoverage> {
+                if (region.alpha_mask) {
+                    if (region.uses_explicit_mask_coverage()) {
+                        const auto mask = current->explicit_region_masks.find(*region.alpha_mask);
+                        if (mask == current->explicit_region_masks.end() ||
+                            !mask->second.texture_lease)
+                            return std::nullopt;
+                        const auto& coverage =
+                            mask->second.texture_lease->asset().region_mask_coverage;
+                        if (!coverage)
+                            return std::nullopt;
+                        return core::InputRegionRasterCoverage{
+                            coverage->width, coverage->height,
+                            [coverage, threshold = region.alpha_threshold,
+                             key = region.mask_index](Vec2 uv) -> std::optional<float> {
+                                return assets::sample_region_mask_coverage(*coverage, uv.x, uv.y,
+                                                                           threshold, key)
+                                           ? std::optional{1.f}
+                                           : std::nullopt;
+                            },
+                            [index = coverage->spatial_index, threshold = region.alpha_threshold,
+                             key = region.mask_index](auto x, auto y,
+                                                      auto side) -> std::optional<bool> {
+                                return index ? index->classify(x, y, side, threshold, key, true)
+                                             : std::nullopt;
+                            }};
+                    }
+                    const auto mask = current->alpha_masks.find(*region.alpha_mask);
+                    if (mask != current->alpha_masks.end() && mask->second.texture_lease)
+                        return texture_raster(&mask->second.texture_lease->asset(),
+                                              region.alpha_threshold);
+                }
+                return std::nullopt;
+            };
+            if (it->world) {
+                const auto& world = it->world->geometry;
+                return core::pick_world_output(
+                    world, point,
+                    [&](auto node,
+                        const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
+                        if (!region.sample_visual_alpha)
+                            return mask_raster(region);
+                        for (auto draw = world.draws.rbegin(); draw != world.draws.rend(); ++draw) {
+                            if (draw->node != node)
+                                continue;
+                            const auto found =
+                                current->sprites.find({node, draw->attachment_index});
+                            if (found == current->sprites.end())
+                                continue;
+                            const auto& sprite = found->second;
+                            if (const auto& video = sprite.resource.video_stream;
+                                video && video->has_alpha_mask())
+                                return video_raster(video);
+                            if (sprite.visual.source)
+                                return texture_raster(displayed_texture(sprite),
+                                                      region.alpha_threshold);
+                        }
+                        return std::nullopt;
+                    });
+            }
+            const auto& geometry = it->geometry;
+            std::optional<core::CanvasStageOutputFrame> animated_geometry;
+            if (!current->animated_regions.empty() || it->input_transforms_sampled) {
+                animated_geometry.emplace(
+                    geometry.stage, geometry.camera, geometry.viewport, geometry.admits_input,
+                    std::vector<core::CanvasSpriteDraw>{}, geometry.regions, geometry.camera_zoom);
+                for (auto& target : animated_geometry->regions) {
+                    const auto shape =
+                        current->animated_regions.find({target.node, target.region.id});
+                    if (shape == current->animated_regions.end() && !it->input_transforms_sampled)
+                        continue;
+                    const auto highlight =
+                        current->region_highlights.find({target.node, target.region.id});
+                    const auto draw = std::ranges::find_if(
+                        geometry.sprites.rbegin(), geometry.sprites.rend(),
+                        [&](const auto& sprite) {
+                            return sprite.node == target.node && sprite.visual.source &&
+                                   (highlight == current->region_highlights.end() ||
+                                    sprite.attachment_index == highlight->second.owner_attachment);
+                        });
+                    if (draw == geometry.sprites.rend())
+                        continue;
+                    const auto index =
+                        static_cast<std::size_t>(draw.base() - geometry.sprites.begin() - 1);
+                    if (it->input_transforms_sampled && index < it->batch.commands().size()) {
+                        const auto& command = it->batch.commands()[index];
+                        if (command.affine_corners)
+                            map_sampled_transform(target, draw->visual.bounds,
+                                                  *command.affine_corners);
+                    }
+                    if (shape == current->animated_regions.end())
+                        continue;
+                    sample_canvas_region(target.region, shape->second, *draw, *current, *it);
+                }
+            }
+            return core::pick_canvas_output(
+                animated_geometry ? *animated_geometry : geometry, point,
+                [&](auto node,
+                    const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
+                    if (region.sample_visual_alpha) {
+                        // The frontmost raster Visual on the node supplies the sample.
+                        for (auto draw = it->geometry.sprites.rbegin();
+                             draw != it->geometry.sprites.rend(); ++draw) {
+                            if (draw->node != node || !draw->visual.source)
+                                continue;
+                            const auto index = static_cast<std::size_t>(
+                                draw.base() - it->geometry.sprites.begin() - 1);
+                            if (index < it->batch.commands().size()) {
+                                const auto& command = it->batch.commands()[index];
+                                if (command.video_alpha_mask) {
+                                    const auto page = current->replay_video_alpha.find(
+                                        command.video_alpha_mask->handle);
+                                    if (page != current->replay_video_alpha.end())
+                                        return video_raster(page->second);
+                                }
+                            }
+                            const StageSpriteKey key{node, draw->attachment_index};
+                            const auto motion = it->motion_samples.find(key);
+                            if (motion != it->motion_samples.end()) {
+                                const auto& sample = motion->second;
+                                if (sample.stream && sample.stream->has_alpha_mask())
+                                    return video_raster(sample.stream);
+                                if (sample.texture)
+                                    return texture_raster(&sample.texture->asset(),
+                                                          region.alpha_threshold);
+                            }
+                            const auto sprite = current->sprites.find(key);
+                            if (sprite == current->sprites.end())
+                                continue;
+                            if (const auto& video = sprite->second.resource.video_stream;
+                                video && video->has_alpha_mask())
+                                return video_raster(video);
+                            return texture_raster(displayed_texture(sprite->second),
+                                                  region.alpha_threshold);
+                        }
+                        return std::nullopt;
+                    }
+                    return mask_raster(region);
+                });
+        });
+    return selected ? std::optional{selected->hit} : std::nullopt;
+}
+
+} // namespace noveltea

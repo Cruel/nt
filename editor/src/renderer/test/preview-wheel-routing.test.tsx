@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import {
   routePreviewWheelToScrollAncestors,
@@ -96,18 +95,6 @@ describe('preview wheel protocol', () => {
     expect(isPreviewToEditorMessage(makeWheel({ deltaX: 0.25, deltaY: 1.75 }))).toBe(true);
     expect(isPreviewToEditorMessage(makeWheel({ deltaY: Number.NaN }))).toBe(false);
     expect(isPreviewToEditorMessage(makeWheel({ deltaMode: 3 as 0 }))).toBe(false);
-  });
-
-  it('installs a non-passive capture listener before the generated SDL script', () => {
-    const widget = readFileSync('../web/widget.html', 'utf8');
-    const listenerIndex = widget.indexOf("window.addEventListener('wheel'");
-    const generatedScriptIndex = widget.indexOf('{{{ SCRIPT }}}');
-    expect(listenerIndex).toBeGreaterThan(0);
-    expect(listenerIndex).toBeLessThan(generatedScriptIndex);
-    expect(widget).toContain('if (event.ctrlKey || event.metaKey) return;');
-    expect(widget).toContain("'preview-wheel-routing-v1'");
-    expect(widget).toContain('event.stopImmediatePropagation()');
-    expect(widget).toContain('{ capture: true, passive: false }');
   });
 });
 

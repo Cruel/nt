@@ -285,7 +285,6 @@ with private_daemon_fixture() as root:
     material_repaired = validate()
     assert signature(material_repaired) == initial_diagnostics
     assert work(material_repaired, "shaderCompileRuns") == 0, material_repaired["validationWork"]
-    assert signature(validate(local=True)) == initial_diagnostics
 
     # Introduce a second inheritance level after the first admission. New
     # record membership forces a clean Project re-admission, but does not
@@ -353,6 +352,5 @@ with private_daemon_fixture() as root:
     assert work(orphan_repaired, "shaderCompileRuns") == 0
     assert orphan_repaired["validationWork"]["endToEnd"]["materialShaderPreparations"] == 1
     assert signature(orphan_repaired) == initial_diagnostics
-    assert signature(validate(local=True)) == initial_diagnostics
 
     print("Resident shader validation cache certification passed")

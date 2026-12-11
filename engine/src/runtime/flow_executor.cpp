@@ -290,53 +290,6 @@ void assign_position(FlowFrame& frame, FlowFramePosition position)
 
 } // namespace
 
-const FlowFrameId& flow_frame_id(const FlowFrame& frame) noexcept
-{
-    return std::visit([](const auto& value) -> const FlowFrameId& { return value.frame_id; },
-                      frame);
-}
-
-const ReturnDestination& flow_return_destination(const FlowFrame& frame) noexcept
-{
-    return std::visit(
-        [](const auto& value) -> const ReturnDestination& { return value.destination; }, frame);
-}
-
-FlowFramePosition flow_frame_position(const FlowFrame& frame)
-{
-    return std::visit([](const auto& value) -> FlowFramePosition { return value.position; }, frame);
-}
-
-const FlowFrameId& flow_blocker_owner(const FlowBlocker& blocker) noexcept
-{
-    return std::visit([](const auto& value) -> const FlowFrameId& { return value.owner; }, blocker);
-}
-
-AnyFlowBlockerHandle flow_blocker_handle(const FlowBlocker& blocker)
-{
-    return std::visit([](const auto& value) -> AnyFlowBlockerHandle { return value.handle; },
-                      blocker);
-}
-
-FlowBlockerKind flow_blocker_kind(const FlowBlocker& blocker) noexcept
-{
-    return std::visit(
-        [](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, InputFlowBlocker>)
-                return FlowBlockerKind::Input;
-            else if constexpr (std::is_same_v<T, DurationFlowBlocker>)
-                return FlowBlockerKind::Duration;
-            else if constexpr (std::is_same_v<T, PresentationFlowBlocker>)
-                return FlowBlockerKind::Presentation;
-            else if constexpr (std::is_same_v<T, AudioFlowBlocker>)
-                return FlowBlockerKind::Audio;
-            else
-                return FlowBlockerKind::Script;
-        },
-        blocker);
-}
-
 const compiled::RoomDefinition* FlowExecutor::room_definition(const RoomId& room) const noexcept
 {
     return m_world->resolved_configuration(room);
@@ -480,6 +433,13 @@ Result<void, Diagnostics> FlowExecutor::validate_position(const FlowFrame& frame
                            (!pending->next_step || has_scene_step(*scene, *pending->next_step));
                 if (!candidate->next_step)
                     return false;
+                if (std::holds_alternative<SceneActivityPreEntryPosition>(candidate->substate))
+                    return std::ranges::any_of(
+                        scene->program.instructions, [&](const auto& instruction) {
+                            const auto* activity =
+                                std::get_if<compiled::RunStageActivityInstruction>(&instruction);
+                            return activity && activity->id == *candidate->next_step;
+                        });
                 const auto* instruction =
                     find_scene_choice_instruction(*scene, *candidate->next_step);
                 if (instruction == nullptr)
@@ -624,6 +584,17 @@ public:
     ScopedExecutionContext(FlowExecutor& executor, ExecutionContext next) noexcept
         : m_executor(executor), m_previous(executor.take_execution_context())
     {
+        if (!m_previous.detached && next.detached) {
+            auto& owners = m_executor.m_state.m_audio_filter_foreground_owners;
+            owners.clear();
+            for (const auto& frame : m_previous.flow_stack) {
+                if (const auto* scene = std::get_if<SceneFrame>(&frame))
+                    owners.emplace_back(ScenePresentationOwner{scene->frame_id, scene->scene});
+                else if (const auto* dialogue = std::get_if<DialogueFrame>(&frame))
+                    owners.emplace_back(
+                        DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
+            }
+        }
         m_executor.install_execution_context(std::move(next));
     }
     ScopedExecutionContext(const ScopedExecutionContext&) = delete;
@@ -644,6 +615,8 @@ private:
     {
         if (m_restored)
             return;
+        if (!m_previous.detached)
+            m_executor.m_state.m_audio_filter_foreground_owners.clear();
         m_executor.install_execution_context(std::move(m_previous));
         m_restored = true;
     }

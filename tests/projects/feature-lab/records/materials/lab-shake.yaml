@@ -1,0 +1,8 @@
+id: lab-shake
+label: lab-shake
+data:
+  base:
+    kind: preset
+    preset: shake
+  parameters: {}
+  textures: {}

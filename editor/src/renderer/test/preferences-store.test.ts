@@ -43,6 +43,124 @@ describe('preferences-store', () => {
     expect(usePreferencesStore.getState().theme).toBe('dark');
   });
 
+  it('persists Problems filters independently and restores their defaults', async () => {
+    expect(usePreferencesStore.getState().problemsSeverityFilters).toEqual({
+      error: true,
+      warning: true,
+      info: false,
+    });
+    usePreferencesStore.getState().toggleProblemsSeverity('warning');
+    usePreferencesStore.getState().toggleProblemsSeverity('info');
+    const persisted = localStorage.getItem('noveltea-preferences')!;
+    expect(JSON.parse(persisted).state.problemsSeverityFilters).toEqual({
+      error: true,
+      warning: false,
+      info: true,
+    });
+    usePreferencesStore.getState().resetToDefaults();
+    localStorage.setItem('noveltea-preferences', persisted);
+    await usePreferencesStore.persist.rehydrate();
+    expect(usePreferencesStore.getState().problemsSeverityFilters).toEqual({
+      error: true,
+      warning: false,
+      info: true,
+    });
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(false);
+    usePreferencesStore.getState().resetToDefaults();
+    expect(usePreferencesStore.getState().problemsSeverityFilters).toEqual({
+      error: true,
+      warning: true,
+      info: false,
+    });
+  });
+
+  it('normalizes viewport preferences and resets only their category', () => {
+    const state = usePreferencesStore.getState();
+    state.setTheme('dark');
+    state.setWorldViewportStyle({ gizmoSize: 999, pickTolerance: -1, editableColor: 'invalid' });
+    expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
+      gizmoSize: 200,
+      pickTolerance: 0,
+      editableColor: '#ff9d32',
+    });
+    expect(
+      JSON.parse(localStorage.getItem('noveltea-preferences')!).state.worldViewportStyle,
+    ).toBeUndefined();
+    state.setCanvasViewportStyle({ gizmoSize: 60 });
+    state.resetWorldViewportStyle();
+    expect(usePreferencesStore.getState().canvasViewportStyle.gizmoSize).toBe(60);
+    expect(usePreferencesStore.getState().worldViewportStyle.gizmoSize).toBe(80);
+    expect(usePreferencesStore.getState().theme).toBe('dark');
+  });
+
+  it('restores viewport style and coalesces its durable writes', async () => {
+    vi.mocked(window.noveltea.loadUserPreferences).mockResolvedValueOnce({
+      worldViewportStyle: {
+        gizmoOpacity: 0.5,
+        outlineWidth: 99,
+        readOnlyColor: '#ABCDEF',
+        showHitRegions: true,
+      },
+    });
+    const dispose = await initializeSharedPreferencesPersistence();
+    const save = vi.mocked(window.noveltea.saveUserPreferences);
+    save.mockClear();
+    expect(usePreferencesStore.getState().worldViewportStyle).toMatchObject({
+      gizmoOpacity: 0.5,
+      outlineWidth: 10,
+      readOnlyColor: '#abcdef',
+    });
+    expect(usePreferencesStore.getState().canvasViewportStyle).toEqual(
+      usePreferencesStore.getState().worldViewportStyle,
+    );
+    expect(usePreferencesStore.getState().worldViewportStyle).not.toHaveProperty('showHitRegions');
+    for (const gizmoSize of [85, 90, 100])
+      usePreferencesStore.getState().setWorldViewportStyle({ gizmoSize });
+    usePreferencesStore.getState().setCanvasViewportStyle({ gizmoSize: 60 });
+    expect(save).not.toHaveBeenCalled();
+    dispose();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        worldViewportStyle: expect.objectContaining({ gizmoSize: 100 }),
+        canvasViewportStyle: expect.objectContaining({ gizmoSize: 60 }),
+      }),
+    );
+  });
+
+  it('migrates shared camera visibility and persists separate 2D and 3D flags', async () => {
+    const load = vi.mocked(window.noveltea.loadUserPreferences);
+    const save = vi.mocked(window.noveltea.saveUserPreferences);
+    load.mockResolvedValueOnce({
+      cameraPreview: { enabled: true, size: 40, edge: 'left', offset: 0.25 },
+    });
+    const dispose = await initializeSharedPreferencesPersistence();
+    expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+      canvasEnabled: true,
+      worldEnabled: true,
+      size: 40,
+      edge: 'left',
+      offset: 0.25,
+    });
+    expect(usePreferencesStore.getState().cameraPreview).not.toHaveProperty('enabled');
+    save.mockClear();
+    usePreferencesStore.getState().setCameraPreview({ canvasEnabled: false });
+    const saved = save.mock.calls.at(-1)![0];
+    expect(saved.cameraPreview).toMatchObject({
+      canvasEnabled: false,
+      worldEnabled: true,
+      size: 40,
+      edge: 'left',
+      offset: 0.25,
+    });
+    dispose();
+    usePreferencesStore.getState().resetToDefaults();
+    load.mockResolvedValueOnce(saved);
+    const disposeReloaded = await initializeSharedPreferencesPersistence();
+    expect(usePreferencesStore.getState().cameraPreview).toEqual(saved.cameraPreview);
+    disposeReloaded();
+  });
+
   it('detects defaults and resets all preferences without clearing the recent project', () => {
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
     usePreferencesStore.getState().setTheme('dark');

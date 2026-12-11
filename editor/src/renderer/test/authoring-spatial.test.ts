@@ -1,0 +1,736 @@
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  compositionRecordSchema,
+  roomRecordSchema,
+  stageRecordSchema,
+  motionTrackRecordSchema,
+  materialRecordSchema,
+} from '../../shared/project-schema/authoring-records';
+import { defaultRoomData, validateRoomData } from '../../shared/project-schema/authoring-rooms';
+import {
+  defaultInteractableData,
+  defaultInteractableInstanceData,
+} from '../../shared/project-schema/authoring-interactables';
+import {
+  inlineStageDataSchema,
+  normalizeInlineStage,
+  roomInlineStageMountSchema,
+  roomStageSlotId,
+  stageDataSchema,
+  compositionDataSchema,
+} from '../../shared/project-schema/authoring-spatial';
+import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
+
+const stageSource = `id: classroom-3d
+label: Classroom
+data:
+  space: world-3d
+  nodes:
+    - id: main-cam
+      transform: { position: [0, 1.5, 4], rotationDeg: [0, 0, 0] }
+      camera: { projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100 }
+    - id: desk-box
+      mesh: { primitive: box, size: [1, 1, 1], texture: desk-tex }
+      inputRegion: { shape: bounds, target: { kind: feature, room: classroom, feature: desk } }
+    - id: lantern-a
+      composition: hanging-lantern
+      children:
+        - id: light
+          visual: { kind: image, image: lantern-sprite }
+`;
+
+describe('spatial authoring source', () => {
+  it('round-trips Controller declarations and enforces activity ownership', () => {
+    const record = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: activity
+label: Activity
+data:
+  space: canvas-2d
+  nodes:
+    - id: root
+      controller:
+        script: activity-script
+        clock: unscaled
+        fixedStepMs: 16
+        maxTransientNodes: 128
+        escapeBehavior: cancel-activity
+        dependencies:
+          assets: [sprite]
+          textStyles: [caption]
+        activityContract:
+          allowCancel: true
+          inputs:
+            difficulty: {type: integer}
+          outcomes:
+            complete:
+              payload: {type: number}
+            failed: {}
+`,
+      ),
+    );
+    const root = record.data.nodes[0]!;
+    expect(root.controller?.script).toEqual({
+      $ref: { collection: 'scripts', id: 'activity-script' },
+    });
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', record)),
+      ),
+    ).toEqual(record);
+    expect(compositionDataSchema.safeParse({ kind: 'composition', nodes: [root] }).success).toBe(
+      false,
+    );
+    expect(
+      stageDataSchema.safeParse({
+        ...record.data,
+        nodes: [root, { ...root, id: 'second' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      stageDataSchema.safeParse({
+        ...record.data,
+        nodes: [{ ...root, controller: { ...root.controller, fixedStepMs: 7 } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      stageDataSchema.safeParse({
+        ...record.data,
+        nodes: [{ ...root, controller: { ...root.controller, activityContract: undefined } }],
+      }).success,
+    ).toBe(false);
+  });
+  it('lowers claimed Stage slots and preserves their localized labels without legacy placements', () => {
+    const source = `id: hall
+label: Hall
+data:
+  displayName: Hall
+  stages:
+    - inline:
+        nodes:
+          - id: key-slot
+            transform: {position: [100, 200, 0]}
+            bounds: {x: 0, "y": 0, width: 200, height: 200}
+            painterOrder: 10
+      slotClaims:
+        - node: [key-slot]
+          placementId: key-slot
+          label:
+            markup: plain
+            source: {kind: inline, text: Key slot}
+          occupants:
+            - id: key
+              interactable: {$ref: {registry: interactableInstances, id: key}}
+              condition: {kind: always}
+`;
+    const project = createAuthoringProject();
+    const room = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source));
+    project.rooms.hall = room;
+    project.interactables.key = { id: 'key', label: 'Key', data: defaultInteractableData('Key') };
+    project.interactableInstances.key = defaultInteractableInstanceData('key', 'key');
+    project.entrypoint = { kind: 'room', id: 'hall' };
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.roomStageMounts?.hall?.[0]?.slotClaims).toMatchObject([
+      {
+        node: ['key-slot'],
+        placementId: 'key-slot',
+        label: { markup: 'plain', source: { kind: 'message' } },
+        occupants: [
+          {
+            id: 'key',
+            interactable: { kind: 'interactable', id: 'key' },
+            condition: { kind: 'always' },
+          },
+        ],
+      },
+    ]);
+    const mount = room.data.stages![0]!;
+    mount.slotClaims![0]!.occupants!.push(mount.slotClaims![0]!.occupants![0]!);
+    expect(validateRoomData(project, 'hall', room)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'spatial.duplicate_slot_occupant' }),
+      ]),
+    );
+  });
+
+  it('does not let a retired placement bypass Stage slot geometry or ownership checks', () => {
+    const project = createAuthoringProject();
+    const data = defaultRoomData('Hall');
+    data.stages = [
+      {
+        inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'slot' }] },
+        slotClaims: [
+          { node: ['slot'], placementId: 'slot' },
+          { node: ['slot'], placementId: 'slot' },
+        ],
+      },
+    ];
+    const room = { id: 'hall', label: 'Hall', data };
+    project.rooms.hall = room;
+    expect(validateRoomData(project, 'hall', room)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'spatial.invalid_slot_geometry' }),
+        expect.objectContaining({ code: 'spatial.duplicate_slot_claim' }),
+      ]),
+    );
+  });
+  it('round-trips Stage cast occurrence selections and painter order', () => {
+    const source = `id: hall
+label: Hall
+data:
+  displayName: Hall
+  stages:
+    - inline:
+        nodes:
+          - id: guide
+            transform: {position: [960, 972, 0]}
+            painterOrder: 10
+        cast:
+          - id: guide
+            node: [guide]
+            character: pilot-guide
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: smile
+            appearanceId: uniform
+            idleId: bob-game
+`;
+    const room = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source));
+    const mount = room.data.stages![0]!;
+    if (!('inline' in mount)) throw new Error('Expected Inline Stage.');
+    expect(mount.inline.nodes[0]?.painterOrder).toBe(10);
+    expect(mount.inline.cast?.[0]).toMatchObject({
+      profileId: 'stage',
+      poseId: 'standing',
+      expressionId: 'smile',
+      appearanceId: 'uniform',
+      idleId: 'bob-game',
+    });
+    expect(
+      roomRecordSchema.parse(decodeSparseRecordYaml('rooms', encodeSparseRecordYaml('rooms', room)))
+        .data.stages,
+    ).toEqual(room.data.stages);
+  });
+  it('round-trips a Stage-owned VN backdrop with solid fill, raster crop and camera containment', () => {
+    const source = `id: hall
+label: Hall
+data:
+  displayName: Hall
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            visualColor: "#151827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            visual: {kind: image, image: wall}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.1, "y": 0, width: 0.8, height: 1}
+`;
+    const room = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source));
+    const mount = room.data.stages![0]!;
+    if (!('inline' in mount)) throw new Error('Expected Inline Stage.');
+    const stage = normalizeInlineStage(mount.inline);
+    expect(stage.nodes[0]?.camera).toMatchObject({
+      containment: { x: 0, y: 0, width: 1920, height: 1080 },
+    });
+    expect(stage.nodes[1]?.visualColor).toBe('#151827');
+    expect(stage.nodes[2]?.sourceUv).toEqual({ x: 0.1, y: 0, width: 0.8, height: 1 });
+    const roundTrip = roomRecordSchema.parse(
+      decodeSparseRecordYaml('rooms', encodeSparseRecordYaml('rooms', room)),
+    );
+    expect(roundTrip.data.stages).toEqual(room.data.stages);
+    expect(
+      stageDataSchema.safeParse({ ...stage, nodes: [{ id: 'bad', visualColor: '#badcolor' }] })
+        .success,
+    ).toBe(false);
+    expect(
+      stageDataSchema.safeParse({
+        ...stage,
+        nodes: [{ id: 'bad', sourceUv: { x: 0.8, y: 0, width: 0.5, height: 1 } }],
+      }).success,
+    ).toBe(false);
+  });
+  it('normalizes compact inline Stage source into the standalone Stage node vocabulary', () => {
+    const { inline } = roomInlineStageMountSchema.parse({
+      inline: {
+        background: {
+          visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'wall' } } },
+        },
+        nodes: [{ id: 'note' }],
+      },
+    });
+    expect(inline.id).toBe('default');
+    const stage = normalizeInlineStage(inline);
+    expect(stageDataSchema.parse(stage)).toEqual(stage);
+    expect(stage).toMatchObject({
+      kind: 'stage',
+      continuity: 'room-local',
+      space: 'canvas-2d',
+      nodes: [
+        { id: 'background', bounds: { x: 0, y: 0, width: 1920, height: 1080 } },
+        { id: 'camera', camera: { projection: 'canvas-2d' } },
+        { id: 'note' },
+      ],
+    });
+    expect(inlineStageDataSchema.safeParse({ continuity: 'continuous' }).success).toBe(false);
+    expect(roomInlineStageMountSchema.safeParse({ inline, stage: 'other' }).success).toBe(false);
+  });
+
+  it('preserves explicit cameras and rejects shorthand identity collisions', () => {
+    const inline = inlineStageDataSchema.parse({
+      id: 'foreground',
+      background: {},
+      nodes: [{ id: 'lens', camera: { projection: 'canvas-2d', referenceSize: [800, 600] } }],
+    });
+    expect(normalizeInlineStage(inline).nodes).toMatchObject([
+      { id: 'background', bounds: { x: 0, y: 0, width: 800, height: 600 } },
+      { id: 'lens' },
+    ]);
+    expect(() => normalizeInlineStage({ ...inline, nodes: [{ id: 'background' }] })).toThrow();
+    expect(() => normalizeInlineStage({ ...inline, nodes: [{ id: 'camera' }] })).toThrow();
+    expect(() => normalizeInlineStage({ ...inline, space: 'world-3d' })).toThrow();
+  });
+
+  it('reserves inherit for the Room camera handoff policy, not Camera node IDs', () => {
+    const record = decodeSparseRecordYaml(
+      'stages',
+      stageSource.replace('id: main-cam', 'id: inherit'),
+    );
+    expect(stageRecordSchema.safeParse(record).success).toBe(false);
+    expect(
+      stageRecordSchema.safeParse(
+        decodeSparseRecordYaml('stages', stageSource.replace('id: desk-box', 'id: inherit')),
+      ).success,
+    ).toBe(true);
+  });
+  it('round-trips named normalized Input Regions and lowers their geometry', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    const stage = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: regions
+label: Regions
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: visual
+      bounds: {x: 0, "y": 0, width: 100, height: 100}
+      inputRegions:
+        - {id: triangle, shape: polygon, polygon: [[0, 0], [1, 0], [0, 1]], hitTolerance: 4, inputOrder: 2}
+        - {id: square, shape: normalized-rect, rect: {x: 0.2, "y": 0.2, width: 0.6, height: 0.6}}
+`,
+      ),
+    );
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', stage)),
+      ),
+    ).toEqual(stage);
+    project.stages.regions = stage;
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.stages?.[0]?.nodes[1]?.inputRegions).toEqual(
+      stage.data.nodes[1]?.inputRegions,
+    );
+  });
+  it('lowers a named indexed mask and its custom HotspotOverlay Material', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    project.assets.mask = {
+      id: 'mask',
+      label: 'Mask',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/mask.png' },
+        aliases: [],
+        extension: '.png',
+        sampling: 'nearest',
+        imageMetadata: { width: 4, height: 1, hasAlpha: true, orientation: 1 },
+      },
+    };
+    project.materials.overlay = {
+      id: 'overlay',
+      label: 'Overlay',
+      data: defaultMaterialData('Overlay', 'hotspot-overlay-custom'),
+    };
+    const stage = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: regions
+label: Regions
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: visual
+      visual: {kind: image, image: mask}
+      bounds: {x: 0, "y": 0, width: 100, height: 100}
+      inputRegions:
+        - id: masked
+          shape: bounds
+          alphaMask: mask
+          maskMode: indexed
+          maskIndex: 2
+          hitTolerance: 4
+          highlight: {kind: material, materialApplication: {material: overlay}}
+`,
+      ),
+    );
+    project.stages.regions = stage;
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', stage)),
+      ),
+    ).toEqual(stage);
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.stages?.[0]?.nodes[1]?.inputRegions?.[0]).toMatchObject({
+      id: 'masked',
+      maskMode: 'indexed',
+      maskIndex: 2,
+      hitTolerance: 4,
+      alphaMask: { kind: 'asset', id: 'mask' },
+      highlight: { kind: 'material', material: { kind: 'material', id: 'overlay' } },
+    });
+  });
+  it('lowers a driven custom float Material default without changing unrelated interfaces', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    const material = materialRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'materials',
+        `id: driven
+label: Driven
+data:
+  base: {kind: preset, preset: engine-2d}
+  displayName: Driven
+  shader:
+    fragment: {kind: project, path: shaders/driven.fs.sc}
+  parameters:
+    u_strength: {type: float, value: 0.25}
+    u_other: {type: float, value: 0.5}
+  textures: {}
+`,
+      ),
+    );
+    project.materials.driven = material;
+    const stage = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: driven-stage
+label: Driven Stage
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: quad
+      materialApplication: {material: driven}
+      reactiveDrivers:
+        - {type: pointer-parallax, property: materialParameter, parameter: u_strength, axisScale: 0.25, maxOffset: 1}
+`,
+      ),
+    );
+    project.stages['driven-stage'] = stage;
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.stages?.[0]?.nodes[1]?.materialApplication?.parameters).toEqual([
+      {
+        name: 'u_strength',
+        type: 'float',
+        source: { kind: 'literal', value: { type: 'float', value: 0.25 } },
+      },
+    ]);
+    const declaration = result.project.resources.materialInterfaces.find(
+      (entry) => entry.id === 'driven',
+    );
+    expect(declaration?.parameters).toContainEqual({
+      name: 'u_strength',
+      type: 'float',
+      rendererBinding: null,
+    });
+    expect(declaration?.parameters.some((entry) => entry.name === 'u_other')).toBe(false);
+  });
+  it('round-trips standalone motion track source and lowers it into compiled projects', () => {
+    const source = `id: bob
+label: Bob
+data:
+  durationMs: 1000
+  loop: ping-pong
+  root:
+    type: oscillate
+    durationMs: 1000
+    target: self
+    kind: vertical
+    amplitude: 10
+    periodMs: 1000
+`;
+    const record = motionTrackRecordSchema.parse(decodeSparseRecordYaml('motion-tracks', source));
+    expect(record.data.kind).toBe('motion-track');
+    expect(
+      motionTrackRecordSchema.parse(
+        decodeSparseRecordYaml('motion-tracks', encodeSparseRecordYaml('motion-tracks', record)),
+      ),
+    ).toEqual(record);
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    project['motion-tracks'].bob = record;
+    const compiled = compileAuthoringProjectValue(project);
+    expect(compiled.ok).toBe(true);
+    if (compiled.ok)
+      expect(compiled.project.motionTracks).toMatchObject([
+        { id: 'bob', root: { kind: 'vertical' } },
+      ]);
+  });
+  it('round-trips Stage nodes, typed references, and recursive children', () => {
+    const stage = stageRecordSchema.parse(decodeSparseRecordYaml('stages', stageSource));
+    expect(stage.data.nodes[1]?.mesh?.texture).toEqual({
+      $ref: { collection: 'assets', id: 'desk-tex' },
+    });
+    expect(stage.data.nodes[2]?.composition).toEqual({
+      $ref: { collection: 'compositions', id: 'hanging-lantern' },
+    });
+    expect(stage.data.nodes[2]?.children?.[0]?.visual).toEqual({
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'lantern-sprite' } },
+    });
+    const encoded = encodeSparseRecordYaml('stages', stage);
+    expect(encoded).not.toContain('$ref');
+    expect(stageRecordSchema.parse(decodeSparseRecordYaml('stages', encoded))).toEqual(stage);
+  });
+
+  it('admits Composition records without treating them as Stages', () => {
+    const source =
+      'id: lantern\nlabel: Lantern\ndata:\n  nodes:\n    - id: body\n      visual: { kind: image, image: lantern-sprite }\n';
+    const composition = compositionRecordSchema.parse(
+      decodeSparseRecordYaml('compositions', source),
+    );
+    expect(composition.data.kind).toBe('composition');
+    expect(
+      compositionRecordSchema.parse(
+        decodeSparseRecordYaml('compositions', encodeSparseRecordYaml('compositions', composition)),
+      ),
+    ).toEqual(composition);
+    expect(stageRecordSchema.safeParse(composition).success).toBe(false);
+  });
+
+  it('requires an ordered Stage stack and rejects every retired Room source field', () => {
+    const room = { id: 'classroom', label: 'Classroom', data: defaultRoomData('Classroom') };
+    const source = encodeSparseRecordYaml('rooms', room);
+    expect(roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source)).data.stages).toEqual(
+      room.data.stages,
+    );
+    const base = 'id: classroom\nlabel: Classroom\ndata:\n  displayName: Classroom\n';
+    expect(() => decodeSparseRecordYaml('rooms', base)).toThrow('/data/stages');
+    for (const field of [
+      'background',
+      'presentationSpace',
+      'anchors',
+      'overlays',
+      'cast',
+      'interactables',
+      'fallbackInteractablePlacementId',
+      'fallbackInteractablePlacement',
+      'props',
+      'environments',
+      'placements',
+      'hotspots',
+    ]) {
+      expect(() => decodeSparseRecordYaml('rooms', base + `  ${field}: null\n`)).toThrow(
+        '/data/' + field,
+      );
+      expect(() => decodeSparseRecordYaml('rooms', source + `  ${field}: null\n`)).toThrow(
+        '/data/' + field,
+      );
+    }
+    const mounted = roomRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'rooms',
+        base +
+          '  stages:\n    - { slotId: world, stage: classroom-3d }\n    - { slotId: foreground, stage: classroom-fg }\n',
+      ),
+    );
+    expect(mounted.data.stages?.map(roomStageSlotId)).toEqual(['world', 'foreground']);
+    expect(
+      roomRecordSchema.parse(
+        decodeSparseRecordYaml('rooms', encodeSparseRecordYaml('rooms', mounted)),
+      ),
+    ).toEqual(mounted);
+  });
+
+  it('round-trips inline Room Stage YAML and lowers an ordered mixed mount stack', () => {
+    const project = createAuthoringProject();
+    const source =
+      'id: classroom\nlabel: Classroom\ndata:\n  displayName: Classroom\n' +
+      '  stages:\n    - { slotId: world, stage: classroom-3d }\n' +
+      '    - inline:\n        id: foreground\n        nodes:\n          - id: note\n';
+    const room = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', source));
+    expect(room.data.stages?.map(roomStageSlotId)).toEqual(['world', 'foreground']);
+    const encoded = encodeSparseRecordYaml('rooms', room);
+    expect(roomRecordSchema.parse(decodeSparseRecordYaml('rooms', encoded))).toEqual(room);
+    project.rooms.classroom = room;
+    room.data.regionBindings = [
+      {
+        slotId: 'foreground',
+        node: { compositionInstances: [], terminal: ['note'] },
+        regionId: 'note',
+        target: { kind: 'none' },
+      },
+    ];
+    const local = room.data.stages![1]!;
+    if (!('inline' in local)) throw new Error('Expected inline Stage.');
+    local.inline.nodes[0]!.bounds = { x: 0, y: 0, width: 10, height: 10 };
+    local.inline.nodes[0]!.inputRegion = { shape: 'bounds' };
+    expect(
+      roomRecordSchema.parse(
+        decodeSparseRecordYaml('rooms', encodeSparseRecordYaml('rooms', room)),
+      ),
+    ).toEqual(room);
+    project.stages['classroom-3d'] = {
+      id: 'classroom-3d',
+      label: 'World',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'camera', camera: { projection: 'perspective-3d' } }],
+      },
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected mixed Room Stage lowering.');
+    expect(result.project).toMatchObject({
+      stages: [
+        { id: 'classroom-3d', space: 'world-3d' },
+        {
+          id: 'room:classroom:foreground',
+          continuity: 'room-local',
+          space: 'canvas-2d',
+          nodes: [{ id: 'camera' }, { id: 'note' }],
+        },
+      ],
+      roomStageMounts: {
+        classroom: [
+          { slotId: 'world', stage: { kind: 'stage', id: 'classroom-3d' } },
+          {
+            slotId: 'foreground',
+            stage: { kind: 'stage', id: 'room:classroom:foreground' },
+            regionBindings: [
+              {
+                node: { compositionInstances: [], terminal: ['note'] },
+                regionId: 'note',
+                target: { kind: 'none' },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it('rejects unknown fields rather than silently stripping them', () => {
+    expect(
+      stageRecordSchema.safeParse(
+        decodeSparseRecordYaml(
+          'stages',
+          stageSource.replace('primitive: box', 'primitive: sphere'),
+        ),
+      ).success,
+    ).toBe(false);
+    expect(
+      stageRecordSchema.safeParse(
+        decodeSparseRecordYaml(
+          'stages',
+          stageSource.replace('id: desk-box', 'id: desk-box\n      unknown: true'),
+        ),
+      ).success,
+    ).toBe(false);
+  });
+
+  it('compiles spatial definitions and ordered mounts into the Save Contract', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    const baseline = compileAuthoringProjectValue(project);
+    expect(baseline.ok).toBe(true);
+    project.stages['classroom-3d'] = {
+      id: 'classroom-3d',
+      label: 'World',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          { id: 'camera', camera: { projection: 'perspective-3d', fovDeg: 50 } },
+          { id: 'box', mesh: { primitive: 'box', size: [1, 2, 3] } },
+        ],
+      },
+    };
+    project.rooms.classroom.data.stages = [
+      { slotId: 'world', stage: { $ref: { collection: 'stages', id: 'classroom-3d' } } },
+    ];
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok || !baseline.ok)
+      throw new Error('Expected compiled spatial and baseline projects.');
+    expect(result.project).toMatchObject({
+      stages: [
+        {
+          id: 'classroom-3d',
+          space: 'world-3d',
+          nodes: [{ id: 'camera' }, { id: 'box', mesh: { primitive: 'box', size: [1, 2, 3] } }],
+        },
+      ],
+      roomStageMounts: {
+        classroom: [{ slotId: 'world', stage: { kind: 'stage', id: 'classroom-3d' } }],
+      },
+    });
+    expect(result.project.saveContract).not.toEqual(baseline.project.saveContract);
+  });
+});

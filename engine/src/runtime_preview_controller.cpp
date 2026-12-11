@@ -2,6 +2,8 @@
 
 #include "host/preview_host.hpp"
 #include "noveltea/preview_bridge.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -196,6 +198,7 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
 {
     const auto& view = publication.gameplay_ui;
     const auto& presentation = publication.presentation;
+    const auto counts = core::stage_semantic_counts(presentation.stages.get());
     const auto* checkpoint = published_checkpoint(publication);
     nlohmann::json choices = nlohmann::json::array();
     nlohmann::json dialogue_stage_slots = nlohmann::json::array();
@@ -448,10 +451,10 @@ nlohmann::json encode_preview_debug_snapshot(const runtime::RuntimePublication& 
          {{"revision", publication.revision.number()},
           {"presentationRevision", presentation.revision.number()},
           {"observationCount", publication.observations.values.size()},
-          {"actorCount", presentation.actors.size()},
-          {"interactableCount", presentation.interactables.size()},
-          {"propCount", presentation.props.size()},
-          {"environmentCount", presentation.environments.size()},
+          {"actorCount", counts.characters},
+          {"interactableCount", counts.interactables},
+          {"propCount", counts.props},
+          {"environmentCount", counts.environments},
           {"layoutCount", presentation.layouts.size()},
           {"desiredAudioCount", presentation.desired_audio.size()},
           {"gameplayInstances", std::move(gameplay_instances)}}},
@@ -513,6 +516,37 @@ bool RuntimePreviewController::dispatch(RuntimePreviewHandle handle,
         return false;
     return m_preview_host->dispatch(
         {.session_generation = *session, .backend_generation = *backend}, std::move(input));
+}
+
+std::string RuntimePreviewController::player_request(std::string_view request_text)
+{
+    auto decoded = core::editor::decode_preview_player_request_text(request_text);
+    auto result = decoded ? m_preview_host->player_request(*decoded.value_if())
+                          : core::Result<host::PreviewPlayerReply, core::Diagnostics>::failure(
+                                std::move(decoded).error());
+    const auto handle = runtime_handle();
+    nlohmann::json response{{"schema", core::editor::preview_player_response_schema},
+                            {"version", core::editor::editor_runtime_protocol_version},
+                            {"sessionGeneration", handle.session_generation},
+                            {"backendGeneration", handle.backend_generation},
+                            {"ok", static_cast<bool>(result)},
+                            {"diagnostics", nlohmann::json::array()}};
+    if (result) {
+        response["result"] = nlohmann::json::object();
+        if (const auto& rollback = result.value().rollback)
+            response["result"] = {{"enabled", rollback->enabled},
+                                  {"canRollback", rollback->rollback_depth > 0},
+                                  {"canRollforward", rollback->rollforward_depth > 0},
+                                  {"rollbackDepth", rollback->rollback_depth},
+                                  {"rollforwardDepth", rollback->rollforward_depth},
+                                  {"retainedBytes", rollback->retained_bytes},
+                                  {"memoryBudgetBytes", rollback->memory_budget_bytes}};
+    } else
+        for (const auto& diagnostic : result.error())
+            response["diagnostics"].push_back({{"code", diagnostic.code},
+                                               {"message", diagnostic.message},
+                                               {"path", diagnostic.source_path}});
+    return response.dump();
 }
 
 bool RuntimePreviewController::continue_dialogue() { return m_preview_host->continue_dialogue(); }
@@ -653,6 +687,19 @@ bool RuntimePreviewController::apply_focused_editor_document(
     core::editor::FocusedEditorDocumentRequest request)
 {
     return m_preview_host->apply_focused_editor_document(std::move(request));
+}
+
+bool RuntimePreviewController::begin_tracked_focused_apply(
+    core::editor::FocusedEditorDocumentRequest request)
+{
+    return m_preview_host->begin_tracked_focused_apply(std::move(request));
+}
+
+std::optional<core::editor::FocusedApplyResult>
+RuntimePreviewController::poll_focused_apply(std::string_view request_id,
+                                             std::uint64_t apply_sequence)
+{
+    return m_preview_host->poll_focused_apply(request_id, apply_sequence);
 }
 
 bool RuntimePreviewController::request_screenshot(std::string path)

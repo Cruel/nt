@@ -4,6 +4,9 @@
 #include <noveltea/core/message_realization.hpp>
 #include <noveltea/core/property_resolver.hpp>
 #include <noveltea/presentation/room_presentation.hpp>
+#include <noveltea/presentation/runtime_presentation.hpp>
+#include <noveltea/presentation/room_stage_projection.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 #include <noveltea/core/save_state.hpp>
 #include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/runtime/runtime_world.hpp>
@@ -189,27 +192,42 @@ TEST_CASE("SaveState persists desired Camera View but no finite interpolation pr
 
     auto snapshot = make_save_state(project, state);
     REQUIRE(snapshot);
-    REQUIRE(snapshot.value().camera_views.size() == 1);
-    CHECK(snapshot.value().camera_views.front().view == desired.view);
+    REQUIRE(std::ranges::distance(
+                stage_features<SavedCameraView>(snapshot.value().stage_features)) == 1);
+    CHECK(stage_features<SavedCameraView>(snapshot.value().stage_features).front().view ==
+          desired.view);
 
     auto encoded = encode_save_state(project, snapshot.value());
     REQUIRE(encoded);
-    REQUIRE(encoded.value()["presentation"]["cameraViews"].size() == 1);
+    REQUIRE(encoded.value()["presentation"]["stageNodes"].size() == 1);
+    const auto& record = encoded.value()["presentation"]["stageNodes"][0];
+    CHECK(record["slot"] == "default");
+    CHECK(record["address"]["terminal"] == nlohmann::json::array({"camera"}));
+    CHECK(record["feature"]["kind"] == "camera");
+    CHECK(record["transform"].is_null());
+    CHECK_FALSE(encoded.value()["presentation"].contains("cameraViews"));
+    auto wrong_address = encoded.value();
+    wrong_address["presentation"]["stageNodes"][0]["address"]["terminal"] =
+        nlohmann::json::array({"other"});
+    CHECK_FALSE(decode_save_state_wire(wrong_address, "mismatched-camera-node.json"));
     CHECK(encoded.value()["presentation"].find("cameraInterpolation") ==
           encoded.value()["presentation"].end());
 
     auto retired_shape = encoded.value();
-    retired_shape["presentation"].erase("cameraViews");
+    retired_shape["presentation"].erase("stageNodes");
+    retired_shape["presentation"]["cameraViews"] = nlohmann::json::array();
     CHECK_FALSE(decode_save_state_wire(retired_shape, "camera-view-retired-shape.json"));
 
     auto decoded = decode_save_state(project, encoded.value(), "camera-view-save.json");
     REQUIRE(decoded);
-    REQUIRE(decoded.value().camera_views.size() == 1);
-    CHECK(decoded.value().camera_views.front().view == desired.view);
+    REQUIRE(std::ranges::distance(
+                stage_features<SavedCameraView>(decoded.value().stage_features)) == 1);
+    CHECK(stage_features<SavedCameraView>(decoded.value().stage_features).front().view ==
+          desired.view);
 
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
-    REQUIRE(restored.value().camera_views().size() == 1);
+    REQUIRE(std::ranges::distance(restored.value().camera_views()) == 1);
     CHECK(restored.value().camera_views().front().view == desired.view);
 }
 
@@ -513,6 +531,9 @@ TEST_CASE("Dialogue Stage and Media Slot state round-trips through save restore"
     REQUIRE(encoded);
     auto decoded = decode_save_state(project, encoded.value(), "dialogue-presentation-save.json");
     REQUIRE(decoded);
+    auto old_frame_shape = encoded.value();
+    old_frame_shape["flowStack"][0].erase("window");
+    CHECK_FALSE(decode_save_state(project, old_frame_shape, "missing-dialogue-window.json"));
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
     REQUIRE(restored.value().flow_stack().size() == 1);
@@ -615,6 +636,7 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
     REQUIRE(encoded.value()["flowStack"].size() == 1);
     CHECK(encoded.value()["flowStack"][0]["position"]["nextCue"] == 1);
     CHECK(encoded.value()["flowStack"][0]["position"]["revealProgress"] == 0.4);
+    CHECK(encoded.value()["flowStack"][0]["position"]["revealPage"] == 0);
 
     auto decoded = decode_save_state(project, encoded.value(), "dialogue-cue-cursor-save.json");
     REQUIRE(decoded);
@@ -624,6 +646,10 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
     REQUIRE(restored_frame != nullptr);
     CHECK(restored_frame->position.next_cue == 1);
     CHECK(restored_frame->position.reveal_progress == Catch::Approx(0.4));
+    CHECK(restored_frame->position.reveal_page == 0);
+    auto legacy = encoded.value();
+    legacy["flowStack"][0]["position"].erase("revealPage");
+    CHECK_FALSE(decode_save_state(project, legacy, "missing-dialogue-page.json"));
 
     auto locale_shifted_cursor = encoded.value();
     locale_shifted_cursor["flowStack"][0]["position"]["nextCue"] = 2;
@@ -639,6 +665,27 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
     auto invalid_progress = encoded.value();
     invalid_progress["flowStack"][0]["position"]["revealProgress"] = 1.1;
     CHECK_FALSE(decode_save_state(project, invalid_progress, "dialogue-cue-invalid-progress.json"));
+
+    // Moving to the next page may leave the normalized codepoint cursor unchanged.
+    // Preserve that semantic mutation through encoding and session reconstruction.
+    REQUIRE(state.present_text(
+        project, {.text = "AB[page][pause 1s lock]CDE", .markup = TextMarkup::ActiveText}));
+    REQUIRE(flow.advance_dialogue_reveal(dialogue, frame->position, 1, 0.4, 1));
+    auto page_snapshot = make_save_state(project, state);
+    REQUIRE(page_snapshot);
+    auto page_encoded = encode_save_state(project, page_snapshot.value());
+    REQUIRE(page_encoded);
+    CHECK(page_encoded.value()["flowStack"][0]["position"]["revealPage"] == 1);
+    auto page_decoded = decode_save_state(project, page_encoded.value(), "dialogue-page-save.json");
+    REQUIRE(page_decoded);
+    auto page_restored = test_support::restore_session(project, page_decoded.value());
+    REQUIRE(page_restored);
+    const auto* page_frame = std::get_if<DialogueFrame>(&page_restored.value().flow_stack().back());
+    REQUIRE(page_frame);
+    CHECK(page_frame->position.reveal_page == 1);
+    CHECK(page_frame->position.reveal_progress == Catch::Approx(0.4));
+    page_encoded.value()["flowStack"][0]["position"]["revealPage"] = 2;
+    CHECK_FALSE(decode_save_state(project, page_encoded.value(), "invalid-dialogue-page.json"));
 }
 
 TEST_CASE("current save-state round-trips the Project undefined Interaction fallback stage")
@@ -912,14 +959,18 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
 
         auto saved = make_save_state(project, state);
         REQUIRE(saved);
-        REQUIRE(saved.value().actors.size() == 1);
-        REQUIRE(std::holds_alternative<SavedSceneActorKey>(saved.value().actors.front().key));
+        REQUIRE(std::ranges::distance(
+                    stage_features<SavedActorPresentation>(saved.value().stage_features)) == 1);
+        REQUIRE(std::holds_alternative<SavedSceneActorKey>(
+            stage_features<SavedActorPresentation>(saved.value().stage_features).front().key));
         CHECK(saved.value().presented_text->text == "Retained text");
         auto duplicate = saved.value();
-        duplicate.actors.push_back(duplicate.actors.front());
+        auto wrong_key = duplicate.stage_features.begin()->first;
+        wrong_key.address.terminal.push_back(id<StageNodeId>("wrong"));
+        duplicate.stage_features.emplace(wrong_key, duplicate.stage_features.begin()->second);
         auto duplicate_valid = validate_save_state(project, duplicate, "duplicate-presentation");
         REQUIRE_FALSE(duplicate_valid);
-        CHECK(duplicate_valid.error().front().code == "save_codec.duplicate_presentation_record");
+        CHECK_FALSE(duplicate_valid.error().empty());
 
         auto encoded = encode_save_state_text(project, saved.value());
         REQUIRE(encoded);
@@ -929,7 +980,7 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
         REQUIRE(restored);
         CHECK(restored.value().presentation_session_id() != state.presentation_session_id());
         CHECK(restored.value().shell_presentation_owner() != state.shell_presentation_owner());
-        REQUIRE(restored.value().actors().size() == 1);
+        REQUIRE(std::ranges::distance(restored.value().actors()) == 1);
         const auto* restored_key =
             std::get_if<SceneActorKey>(&restored.value().actors().front().key);
         REQUIRE(restored_key);
@@ -962,13 +1013,17 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
 
         auto saved = make_save_state(project, state);
         REQUIRE(saved);
-        REQUIRE(saved.value().presentation_environments.size() == 3);
+        REQUIRE(std::ranges::distance(stage_features<SavedPresentationEnvironment>(
+                    saved.value().stage_features)) == 3);
         CHECK(std::holds_alternative<SavedCurrentRoomPresentationOwner>(
-            saved.value().presentation_environments.front().owner));
+            stage_features<SavedPresentationEnvironment>(saved.value().stage_features)
+                .front()
+                .owner));
         auto encoded = encode_save_state(project, saved.value());
         REQUIRE(encoded);
-        REQUIRE(encoded.value()["presentation"]["environments"].size() == 3);
-        const auto& encoded_environment = encoded.value()["presentation"]["environments"][0];
+        REQUIRE(encoded.value()["presentation"]["stageNodes"].size() == 3);
+        const auto& encoded_environment =
+            encoded.value()["presentation"]["stageNodes"][0]["feature"];
         CHECK(encoded_environment["stopKey"] == "rain-loop");
         CHECK(encoded_environment["material"] == "sprite-material");
         CHECK(encoded_environment["scrollPerSecond"]["x"] == 0.1);
@@ -978,25 +1033,25 @@ TEST_CASE("desired presentation save restore remaps Scene and current Room owner
         CHECK_FALSE(encoded_environment.contains("backend"));
         auto restored = test_support::restore_session(project, saved.value());
         REQUIRE(restored);
-        REQUIRE(restored.value().presentation_environments().size() == 3);
+        REQUIRE(std::ranges::distance(restored.value().presentation_environments()) == 3);
+        auto records = restored.value().presentation_environments();
         const auto restored_record = std::find_if(
-            restored.value().presentation_environments().begin(),
-            restored.value().presentation_environments().end(),
+            records.begin(), records.end(),
             [&shared_environment](const DesiredPresentationEnvironment& value) {
                 return value.instance == shared_environment &&
                        std::holds_alternative<CurrentRoomPresentationOwner>(value.owner);
             });
-        REQUIRE(restored_record != restored.value().presentation_environments().end());
+        REQUIRE(restored_record != records.end());
         const auto* restored_owner =
-            std::get_if<CurrentRoomPresentationOwner>(&restored_record->owner);
+            std::get_if<CurrentRoomPresentationOwner>(&(*restored_record).owner);
         REQUIRE(restored_owner);
         CHECK(restored_owner->room == original_owner->room);
         CHECK(restored_owner->visit != original_owner->visit);
         CHECK(restored.value().presentation_owner_is_active(*restored_owner));
-        CHECK(restored_record->stop_key == id<PresentationEnvironmentStopKey>("rain-loop"));
-        CHECK(restored_record->material == id<MaterialId>("sprite-material"));
-        CHECK(restored_record->scroll_per_second.x == Catch::Approx(0.1));
-        CHECK(restored_record->opacity == Catch::Approx(0.8));
+        CHECK((*restored_record).stop_key == id<PresentationEnvironmentStopKey>("rain-loop"));
+        CHECK((*restored_record).material == id<MaterialId>("sprite-material"));
+        CHECK((*restored_record).scroll_per_second.x == Catch::Approx(0.1));
+        CHECK((*restored_record).opacity == Catch::Approx(0.8));
     }
 }
 
@@ -1071,6 +1126,94 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     CHECK(music->fade_out == std::chrono::milliseconds{250});
 }
 
+TEST_CASE("Audio Filter save V1 preserves declaring and target owners and rejects retired shapes")
+{
+    const auto project = load_fixture("scene-program.json");
+    auto state = make_state(project);
+    const PresentationOwner session = state.session_presentation_owner();
+    const auto scene = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner scene_owner = ScenePresentationOwner{scene.frame_id, scene.scene};
+    const auto radio = id<DesiredAudioInstanceId>("radio");
+    const AudioFilterTarget target = AudioFilterInstanceTarget{session, radio};
+    const AudioFilterTarget bus = AudioFilterBusTarget{compiled::AudioPurpose::Voice};
+    auto empty = make_save_state(project, state);
+    REQUIRE(empty);
+    auto empty_wire = encode_save_state(project, empty.value());
+    REQUIRE(empty_wire);
+    CHECK(empty_wire.value()["presentation"]["desiredAudioFilters"] == nlohmann::json::array());
+
+    REQUIRE(state.upsert_desired_audio_filter(
+        project, {session, target, AudioFilterKind::LowPass, AudioPassFilter{1600.0, 2, 0.8}}));
+    REQUIRE(state.upsert_desired_audio_filter(
+        project, {scene_owner, target, AudioFilterKind::LowPass, AudioPassFilter{240.0, 4, 0.9}}));
+    REQUIRE(state.upsert_desired_audio_filter(project, {scene_owner, bus, AudioFilterKind::Reverb,
+                                                        AudioReverbFilter{0.6, 0.2, 0.4, 0.7}}));
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    const auto& rows = encoded.value()["presentation"]["desiredAudioFilters"];
+    REQUIRE(rows.size() == 3);
+    for (const auto& row : rows) {
+        CHECK(row.size() == 4);
+        CHECK(row.contains("owner"));
+        CHECK(row.contains("target"));
+        CHECK(row.contains("filterKind"));
+        CHECK(row.contains("params"));
+        CHECK_FALSE(row.contains("fadeMs"));
+    }
+    CHECK(encoded.value()["metadata"]["saveContract"] ==
+          empty_wire.value()["metadata"]["saveContract"]);
+    auto decoded = decode_save_state(project, encoded.value(), "audio-filter-save.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    auto& restored_state = restored.value();
+    const PresentationOwner restored_session = restored_state.session_presentation_owner();
+    const auto restored_scene = std::get<SceneFrame>(restored_state.flow_stack().back());
+    const PresentationOwner restored_owner =
+        ScenePresentationOwner{restored_scene.frame_id, restored_scene.scene};
+    const AudioFilterTarget restored_target = AudioFilterInstanceTarget{restored_session, radio};
+    REQUIRE(restored_state.desired_audio_filters().size() == 3);
+    CHECK(restored_state.effective_audio_filter(restored_target, AudioFilterKind::LowPass) ==
+          nullptr);
+    REQUIRE(restored_state.upsert_desired_audio(
+        project,
+        {.instance = radio, .owner = restored_session, .asset = id<AssetId>("audio-voice")}));
+    const auto* effective =
+        restored_state.effective_audio_filter(restored_target, AudioFilterKind::LowPass);
+    REQUIRE(effective);
+    CHECK(effective->owner == restored_owner);
+    CHECK(effective->params == AudioFilterParameters{AudioPassFilter{240.0, 4, 0.9}});
+    restored_state.remove_presentation_owned_by(restored_owner);
+    effective = restored_state.effective_audio_filter(restored_target, AudioFilterKind::LowPass);
+    REQUIRE(effective);
+    CHECK(effective->params == AudioFilterParameters{AudioPassFilter{1600.0, 2, 0.8}});
+
+    auto malformed = encoded.value();
+    malformed["presentation"].erase("desiredAudioFilters");
+    CHECK_FALSE(decode_save_state_wire(malformed, "missing-audio-filters.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"] = nullptr;
+    CHECK_FALSE(decode_save_state_wire(malformed, "null-audio-filters.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["filterKind"] = "all";
+    CHECK_FALSE(decode_save_state_wire(malformed, "all-audio-filters.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["target"] = {{"kind", "bus"},
+                                                                     {"purpose", "ui-sound"}};
+    CHECK_FALSE(decode_save_state_wire(malformed, "ui-audio-filter.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["params"]["wet"] = 2.0;
+    CHECK_FALSE(decode_save_state_wire(malformed, "invalid-audio-filter-params.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"][0]["fadeMs"] = 10;
+    CHECK_FALSE(decode_save_state_wire(malformed, "retired-audio-filter-shape.json"));
+    malformed = encoded.value();
+    malformed["presentation"]["desiredAudioFilters"].push_back(rows[0]);
+    CHECK_FALSE(decode_save_state(project, malformed, "duplicate-audio-filter.json"));
+}
+
 TEST_CASE("actor idle selection persists while loop phase remains backend local")
 {
     const auto project = load_fixture("scene-program.json", [](nlohmann::json& document) {
@@ -1098,16 +1241,18 @@ TEST_CASE("actor idle selection persists while loop phase remains backend local"
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
-    REQUIRE(saved.value().actors.size() == 1);
-    CHECK(saved.value().actors.front().idle == id<CharacterIdleId>("breathing"));
+    REQUIRE(std::ranges::distance(
+                stage_features<SavedActorPresentation>(saved.value().stage_features)) == 1);
+    CHECK(stage_features<SavedActorPresentation>(saved.value().stage_features).front().idle ==
+          id<CharacterIdleId>("breathing"));
     auto encoded = encode_save_state(project, saved.value());
     REQUIRE(encoded);
-    CHECK(encoded.value()["presentation"]["actors"][0]["idle"] == "breathing");
-    CHECK_FALSE(encoded.value()["presentation"]["actors"][0].contains("phase"));
+    CHECK(encoded.value()["presentation"]["stageNodes"][0]["feature"]["idle"] == "breathing");
+    CHECK_FALSE(encoded.value()["presentation"]["stageNodes"][0]["feature"].contains("phase"));
 
     auto restored = test_support::restore_session(project, saved.value());
     REQUIRE(restored);
-    REQUIRE(restored.value().actors().size() == 1);
+    REQUIRE(std::ranges::distance(restored.value().actors()) == 1);
     CHECK(restored.value().actors().front().idle == id<CharacterIdleId>("breathing"));
 }
 
@@ -1125,22 +1270,137 @@ TEST_CASE("invalid environment restoration is failure atomic")
     SECTION("missing image resource")
     {
         auto invalid = saved.value();
-        invalid.presentation_environments.front().asset = id<AssetId>("missing-image");
+        stage_features<SavedPresentationEnvironment>(invalid.stage_features).front().asset =
+            id<AssetId>("missing-image");
         CHECK_FALSE(test_support::restore_session(project, invalid));
-        REQUIRE(state.presentation_environments().size() == 1);
+        REQUIRE(std::ranges::distance(state.presentation_environments()) == 1);
         CHECK(state.presentation_environments().front().asset == id<AssetId>("image-main"));
     }
 
     SECTION("stale Room owner")
     {
         auto invalid = saved.value();
-        invalid.presentation_environments.front().owner =
+        stage_features<SavedPresentationEnvironment>(invalid.stage_features).front().owner =
             SavedRoomPresentationOwner{id<RoomId>("missing-room")};
         CHECK_FALSE(test_support::restore_session(project, invalid));
-        REQUIRE(state.presentation_environments().size() == 1);
+        REQUIRE(std::ranges::distance(state.presentation_environments()) == 1);
         CHECK(state.presentation_environments().front().owner ==
               PresentationOwner{state.session_presentation_owner()});
     }
+}
+
+TEST_CASE(
+    "Session Stage mounts preserve canonical equal-order sequence across save and Room visits")
+{
+    const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {
+        auto stage = document["stages"][0];
+        stage["id"] = "compass";
+        const auto camera = std::ranges::find_if(
+            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].end());
+        const auto camera_node = *camera;
+        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage.erase("cast");
+        stage.erase("motionTracks");
+        document["stages"].push_back(std::move(stage));
+        document["sessionStages"] = nlohmann::json::parse(R"([
+            {"slotId":"z-first","stage":{"kind":"stage","id":"compass"},"order":4,
+             "bounds":{"x":0.75,"y":0,"width":0.25,"height":0.25}},
+            {"slotId":"a-second","stage":{"kind":"stage","id":"compass"},"order":4}
+        ])");
+    });
+    auto state = make_state(project);
+    FlowExecutor flow(project, state);
+    finish_initial_room_transition(flow);
+    REQUIRE(state.desired_mounted_stages().size() == 2);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start")));
+    auto replacement = state.desired_mounted_stages().front();
+    replacement.admits_input = false;
+    REQUIRE(state.upsert_mounted_stage(project, replacement));
+    CHECK(state.desired_mounted_stages().size() == 2);
+    const RoomStageCatalog catalog{{1920, 1080}, {}, {}, {}};
+    StageOccurrences empty;
+    auto first = RoomStageProjection::prepare(empty, catalog, {}, *project.spatial(), {},
+                                              state.desired_mounted_stages());
+    REQUIRE(first);
+    const auto& before = first.value().snapshot();
+    REQUIRE(before.stages.size() == 2);
+    CHECK(before.stages[0].key.slot.text() == "z-first");
+    CHECK(before.stages[1].key.slot.text() == "a-second");
+    CHECK_FALSE(std::get<ViewportOutput>(before.outputs[0].target).admits_input);
+    CHECK(std::get<ViewportOutput>(before.outputs[0].target).bounds ==
+          noveltea::Rect{0.75f, 0, 0.25f, 0.25f});
+    const auto visit_owner = state.current_room_presentation_owner();
+    REQUIRE(visit_owner);
+    REQUIRE(state.upsert_mounted_stage(
+        project, {{*visit_owner, id<StageMountSlotId>("visit-only")}, id<StageId>("compass")}));
+    const compiled::RoomExitRef exit{id<RoomId>("start"), id<RoomExitId>("north-exit")};
+    REQUIRE(flow.start_navigation(id<RoomId>("hall"), exit));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::ExitCondition));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::TargetCanEnter));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::BeforeLeave));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::BeforeEnter));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::CommitRoomSwitch));
+    const auto hall = id<RoomId>("hall");
+    const auto start = id<RoomId>("start");
+    const RoomPresentationResolution destination{
+        .presentation = {.visit = {hall, start, exit, RoomEntryCause::NavigationAttempt, 2, 1},
+                         .background = {},
+                         .actors = {},
+                         .interactables = {},
+                         .props = {},
+                         .environments = {},
+                         .overlays = {},
+                         .hotspots = {}},
+        .view = {hall, 1, "", TextMarkup::Plain, {}, {}, {}, {}, {}},
+        .eligible_subjects = {}};
+    REQUIRE(state.commit_room_navigation(project, destination));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::AfterLeave));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::AfterEnter));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::Complete));
+    REQUIRE(flow.complete_room_transition());
+    REQUIRE(state.desired_mounted_stages().size() == 2);
+    auto next = RoomStageProjection::prepare(first.value(), catalog, {}, *project.spatial(), {},
+                                             state.desired_mounted_stages());
+    REQUIRE(next);
+    CHECK(next.value().snapshot().stages[0].nodes[0].occurrence ==
+          before.stages[0].nodes[0].occurrence);
+    CHECK(next.value().snapshot().stages[1].nodes[0].occurrence ==
+          before.stages[1].nodes[0].occurrence);
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    if (!encoded)
+        for (const auto& diagnostic : encoded.error())
+            WARN(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(encoded);
+    auto& mounts = encoded.value()["presentation"]["desiredMountedStages"];
+    REQUIRE(mounts.size() == 2);
+    CHECK(mounts[0].size() == 8);
+    CHECK(mounts[0]["slot"] == "z-first");
+    CHECK(mounts[1]["slot"] == "a-second");
+    auto missing = encoded.value();
+    missing["presentation"].erase("desiredMountedStages");
+    CHECK_FALSE(decode_save_state_wire(missing, "missing-mounts.json"));
+    auto unknown = encoded.value();
+    unknown["presentation"]["desiredMountedStages"][0]["mountSequence"] = 0;
+    CHECK_FALSE(decode_save_state_wire(unknown, "unknown-mount-field.json"));
+    auto duplicate = encoded.value();
+    duplicate["presentation"]["desiredMountedStages"].push_back(mounts[0]);
+    CHECK_FALSE(decode_save_state(project, duplicate, "duplicate-mount.json"));
+    auto decoded = decode_save_state(project, encoded.value(), "stage-mounts.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    const auto& restored_mounts = restored.value().desired_mounted_stages();
+    REQUIRE(restored_mounts.size() == 2);
+    CHECK(restored_mounts[0].mount_sequence == 0);
+    CHECK(restored_mounts[1].mount_sequence == 1);
+    auto loaded =
+        RoomStageProjection::prepare(empty, catalog, {}, *project.spatial(), {}, restored_mounts);
+    REQUIRE(loaded);
+    CHECK(loaded.value().snapshot().stages[0].key.slot == before.stages[0].key.slot);
+    CHECK(loaded.value().snapshot().stages[1].key.slot == before.stages[1].key.slot);
 }
 
 TEST_CASE("immutable Room loops and Character idles reconstruct after load without save records")
@@ -1159,30 +1419,20 @@ TEST_CASE("immutable Room loops and Character idles reconstruct after load witho
         });
         REQUIRE(room != rooms.end());
         (*room)["scriptHooks"] = nlohmann::json::array();
-        (*room)["cast"] =
-            nlohmann::json::array({{{"id", "hero-cast"},
-                                    {"character", {{"kind", "character"}, {"id", "hero"}}},
-                                    {"condition", {{"kind", "always"}}},
-                                    {"placementId", "key-placement"},
-                                    {"profileId", nullptr},
-                                    {"poseId", nullptr},
-                                    {"expressionId", nullptr},
-                                    {"appearanceId", nullptr},
-                                    {"idleId", nullptr},
-                                    {"visible", true},
-                                    {"order", 1024}}});
-        (*room)["environments"] = nlohmann::json::array(
-            {{{"id", "rain"},
-              {"condition", {{"kind", "always"}}},
-              {"visual", {{"kind", "image"}, {"image", {{"id", "image-main"}, {"kind", "asset"}}}}},
-              {"material", {{"id", "sprite-material"}, {"kind", "material"}}},
-              {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-              {"plane", "world-overlay"},
-              {"order", 4},
-              {"clock", "gameplay"},
-              {"scrollPerSecond", {{"x", 0.0}, {"y", 0.1}}},
-              {"opacity", 0.6},
-              {"visible", true}}});
+        auto stage = std::ranges::find_if(document["stages"], [](const auto& value) {
+            return value["id"] == "room:start:default";
+        });
+        REQUIRE(stage != document["stages"].end());
+        (*stage)["cast"] = nlohmann::json::parse(R"([
+            {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
+                "condition":{"kind":"always"}}
+        ])");
+        (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+            "id":"rain","visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+            "materialApplication":{"material":{"kind":"material","id":"sprite-material"},"parameters":[],"textures":[]},
+            "bounds":{"x":0,"y":0,"width":1920,"height":1080},"plane":"world-overlay",
+            "painterOrder":4,"visualClock":"gameplay","scrollPerSecond":[0,0.1],"visualOpacity":0.6
+        })"));
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -1191,21 +1441,51 @@ TEST_CASE("immutable Room loops and Character idles reconstruct after load witho
     REQUIRE(state.move_character(project, id<CharacterId>("hero"),
                                  compiled::RoomLocation{id<RoomId>("start")}));
     const auto before = resolve_room(project, state);
-    REQUIRE(before.environments.size() == 1);
-    REQUIRE(before.actors.size() == 1);
-    CHECK(before.actors.front().idle == id<CharacterIdleId>("breathing"));
+    const auto inspect_loop = [&](SessionState& session, const ResolvedRoomPresentation& room) {
+        RuntimeWorld world(project, session);
+        StageOccurrences previous;
+        StageProjectionTransaction transaction{previous};
+        auto publication =
+            PresentationProjector::prepare(project, world, session, &room, nullptr, &transaction);
+        REQUIRE(publication);
+        REQUIRE(transaction.candidate);
+        const auto& snapshot = transaction.candidate->snapshot();
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (node.key.address.terminal.size() == 1 &&
+                    node.key.address.terminal.front().text() == "rain")
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* visual = std::get_if<Visual>(&attachment)) {
+                            CHECK(visual->scroll_per_second.y == Catch::Approx(0.1));
+                            CHECK(visual->clock == LayoutClockDomain::Gameplay);
+                            REQUIRE(visual->color);
+                            CHECK(visual->color->a == Catch::Approx(0.6));
+                            return;
+                        }
+        FAIL("authored Stage loop was not mounted");
+    };
+    const auto check_idle = [&](SessionState& session, const ResolvedRoomPresentation& resolved) {
+        RuntimeWorld world(project, session);
+        auto owner = session.current_room_presentation_owner();
+        REQUIRE(owner);
+        auto visuals =
+            build_stage_cast_visuals(project, world, session, *owner, resolved.stage_drafts);
+        REQUIRE(visuals);
+        REQUIRE(visuals.value().size() == 1);
+        REQUIRE(visuals.value().front().actor.idle);
+        CHECK(visuals.value().front().actor.idle->id == id<CharacterIdleId>("breathing"));
+    };
+    inspect_loop(state, before);
+    check_idle(state, before);
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
-    CHECK(saved.value().presentation_environments.empty());
+    CHECK(stage_features<SavedPresentationEnvironment>(saved.value().stage_features).empty());
     auto restored = test_support::restore_session(project, saved.value());
     REQUIRE(restored);
     const auto after = resolve_room(project, restored.value());
-    REQUIRE(after.environments.size() == 1);
-    CHECK(after.environments.front().environment == id<RoomEnvironmentId>("rain"));
-    CHECK(after.environments.front().scroll_per_second.y == Catch::Approx(0.1));
-    REQUIRE(after.actors.size() == 1);
-    CHECK(after.actors.front().idle == id<CharacterIdleId>("breathing"));
+    inspect_loop(restored.value(), after);
+    check_idle(restored.value(), after);
 }
 
 TEST_CASE("save preflight permits logical blockers and rejects unsafe session states")
@@ -1263,6 +1543,28 @@ TEST_CASE("save preflight permits logical blockers and rejects unsafe session st
         auto snapshot = make_save_state(project, state);
         REQUIRE_FALSE(snapshot);
         CHECK(snapshot.error().front().code == "save.opaque_script_suspension");
+    }
+
+    SECTION("an active Stage Activity is never persisted")
+    {
+        auto state = make_state(project);
+        FlowExecutor flow(project, state);
+        auto before = make_save_state(project, state);
+        REQUIRE(before);
+        auto encoded = encode_save_state(project, before.value());
+        REQUIRE(encoded);
+        encoded.value()["blocker"] = {{"kind", "stage-activity"}, {"owner", 1}};
+        CHECK_FALSE(decode_save_state_wire(encoded.value(), "illegal-activity-save.json"));
+        REQUIRE(flow.block_top(FlowBlockerKind::StageActivity));
+        auto snapshot = make_save_state(project, state);
+        REQUIRE_FALSE(snapshot);
+        CHECK(snapshot.error().front().code == "save.stage_activity_active");
+        const auto active = std::get<StageActivityFlowBlocker>(*state.blocker());
+        CHECK(flow_blocker_kind(*state.blocker()) == FlowBlockerKind::StageActivity);
+        REQUIRE(flow.resume_blocker(active.owner, active.handle));
+        REQUIRE(flow.block_top(FlowBlockerKind::StageActivity));
+        CHECK_FALSE(flow.resume_blocker(active.owner, active.handle));
+        CHECK(std::holds_alternative<StageActivityFlowBlocker>(*state.blocker()));
     }
 
     SECTION("execution faults are rejected deterministically")
@@ -1331,7 +1633,7 @@ TEST_CASE("typed save codec strictly decodes and links a save against its Compil
     SECTION("Save Contract mismatch and missing contract data reject the entire candidate")
     {
         auto mismatched = encoded.value();
-        mismatched["metadata"]["saveContract"] = "sc1:00000000000000000000000000000000";
+        mismatched["metadata"]["saveContract"] = "sc2:00000000000000000000000000000000";
         auto rejected = decode_save_state(project, mismatched, "save-fixture.json");
         REQUIRE_FALSE(rejected);
         CHECK(std::any_of(
@@ -1703,15 +2005,15 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
         DesiredBackgroundOverride{owner, compiled::BackgroundPresentation{
                                              std::nullopt, std::string{"#ffffff"},
                                              compiled::BackgroundFit::Cover, sprite_material}}));
-    const MaterialOccurrence background = BackgroundMaterialOccurrence{};
+    const MaterialParameterTarget background = stage_background_material();
     CHECK_FALSE(state.upsert_material_parameter(
         project, DesiredMaterialParameter{owner, background, sprite_material, "u_removed", 0.2,
                                           std::nullopt, MaterialClockPolicy::Gameplay}));
 
-    const MaterialOccurrence material_scope = MaterialWideMaterialOccurrence{};
-    const MaterialOccurrence definition_scope =
+    const MaterialParameterTarget material_scope = MaterialWideMaterialOccurrence{};
+    const MaterialParameterTarget definition_scope =
         InteractableDefinitionMaterialOccurrence{id<InteractableDefinitionId>("key")};
-    const MaterialOccurrence interactable_scope =
+    const MaterialParameterTarget interactable_scope =
         InteractableMaterialOccurrence{id<InteractableInstanceId>("key")};
     const MaterialSelectionTarget definition_selection =
         InteractableDefinitionMaterialOccurrence{id<InteractableDefinitionId>("key")};
@@ -1746,7 +2048,7 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
                                           {},
                                           {},
                                           true}));
-    const MaterialOccurrence effect = PostprocessMaterialOccurrence{effect_id};
+    const MaterialParameterTarget effect = PostprocessMaterialOccurrence{effect_id};
     REQUIRE(state.upsert_material_parameter(
         project,
         DesiredMaterialParameter{owner, effect, postprocess_material, "u_tint",
@@ -1795,7 +2097,8 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
           compiled::MaterialColorValue{0.65, 0.65, 0.65, 1.0});
     CHECK(restored_parameter->clock == MaterialClockPolicy::UnscaledPresentation);
 
-    const auto restored_scoped_value = [&](const MaterialOccurrence& occurrence, double expected) {
+    const auto restored_scoped_value = [&](const MaterialParameterTarget& occurrence,
+                                           double expected) {
         const auto found = std::ranges::find_if(
             restored.value().material_parameters(), [&](const auto& parameter) {
                 return parameter.occurrence == occurrence &&
@@ -1830,7 +2133,7 @@ TEST_CASE("saved Material integers reject values outside the exact Shader range"
     });
     auto state = make_state(project);
     const PresentationOwner owner{state.session_presentation_owner()};
-    const MaterialOccurrence occurrence = MaterialWideMaterialOccurrence{};
+    const MaterialParameterTarget occurrence = MaterialWideMaterialOccurrence{};
     const auto material = id<MaterialId>("sprite-material");
     REQUIRE(state.upsert_material_parameter(
         project, DesiredMaterialParameter{owner, occurrence, material, "u_index",

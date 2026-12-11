@@ -1,5 +1,10 @@
 {
   "sources": {
+    "noveltea-active-text-v1": {
+      "kind": "repository",
+      "repository": "https://github.com/Cruel/nt.git",
+      "revision": "cd668349084c63a7e2e48a94771ea4f5570e0391"
+    },
     "noveltea-motion-policy-397": {
       "kind": "repository",
       "repository": "https://github.com/Cruel/nt.git",
@@ -64,13 +69,25 @@
       "kind": "repository",
       "repository": "https://github.com/mikke89/RmlUiDoc.git",
       "revision": "23cc335d8c67c12c706dee4b8ddec9416e4c4280"
+    },
+    "noveltea-room-stage-cutover": {
+      "kind": "repository",
+      "repository": "https://github.com/Cruel/nt.git",
+      "revision": "756c4290d77037463c20b64803d14d71076ae99f"
     }
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-09",
       "strategy": "Route agents through shared concepts, generated compact reference, one agent-only workflow, and focused technical authoring references without restoring a parallel domain manual.",
       "sources": [
+        {
+          "source": "noveltea-active-text-v1",
+          "areas": [
+            "tools/editor_tool/native_cli_agent.cpp",
+            "docs/rendering/TEXT_IMPLEMENTATION.md"
+          ]
+        },
         {
           "source": "noveltea-agent-kit-composition",
           "areas": [
@@ -78,6 +95,14 @@
             "editor/src/cli/agent-kit.ts",
             "editor/src/cli/agent-sync.ts",
             "editor/src/shared/project-schema/schema-reference.ts"
+          ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
           ]
         }
       ]
@@ -105,7 +130,7 @@
       ]
     },
     "concepts/interactions.md": {
-      "reviewed": "2026-10-03",
+      "reviewed": "2026-12-09",
       "strategy": "Extract author-visible discovery, resolution, eligibility, fallback, and Builder contracts from the post-#253 engine audit; keep exact shapes in generated metadata and testing procedure in the agent workflow.",
       "sources": [
         {
@@ -126,11 +151,19 @@
             "engine/src/runtime/runtime_executor_interaction.cpp",
             "tests/script/typed_interaction_execution_tests.cpp"
           ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
         }
       ]
     },
     "concepts/overview.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-09",
       "strategy": "Share one audience-neutral overview of NovelTea's public authoring concepts and the authored/runtime/presentation boundaries used by both humans and coding agents.",
       "sources": [
         {
@@ -140,13 +173,28 @@
             "docs/engine/OVERVIEW.md",
             "docs/engine/PROJECT.md"
           ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
         }
       ]
     },
     "concepts/presentation-and-localization.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-09",
       "strategy": "Share the stable public boundaries among Layout presentation, Assets/Materials, and localization identity while leaving RmlUi, shader, and localization workflow details to focused references.",
       "sources": [
+        {
+          "source": "noveltea-active-text-v1",
+          "areas": [
+            "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+            "docs/rendering/TEXT_IMPLEMENTATION.md"
+          ]
+        },
         {
           "source": "noveltea-shared-concepts",
           "areas": [
@@ -155,11 +203,15 @@
             "docs/engine/ASSET.md",
             "docs/editor/project/PROJECT_WORKSPACE_FORMAT.md"
           ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": ["editor/src/shared/project-schema/authoring-spatial.ts"]
         }
       ]
     },
     "concepts/project-model.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-09",
       "strategy": "Share the canonical public ownership and identity model for Projects, Definitions, Instances, occurrences, Archetypes, Traits, Properties, and authored versus runtime state.",
       "sources": [
         {
@@ -170,11 +222,19 @@
             "docs/engine/VARIABLE.md",
             "editor/src/shared/project-schema/"
           ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
         }
       ]
     },
     "concepts/story.md": {
-      "reviewed": "2026-10-03",
+      "reviewed": "2026-12-09",
       "strategy": "Share the canonical public relationship among persistent Characters, Dialogue conversation graphs, ordered Scene orchestration, exact Interaction subjects, and detached Scene lifetime ownership without reproducing record variants.",
       "sources": [
         {
@@ -190,11 +250,19 @@
             "tests/projects/feature-lab/records/scenes/director-flow-child.json",
             "tests/projects/feature-lab/records/scenes/background-stories.json"
           ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
         }
       ]
     },
     "concepts/world-and-objects.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-09",
       "strategy": "Share the canonical public world-object model for Rooms, exact Interactable Instances, Features, Inventories, Location, quantity, and Map projection without agent-specific editing recipes.",
       "sources": [
         {
@@ -204,6 +272,28 @@
             "docs/engine/MAP.md",
             "editor/src/shared/project-schema/authoring-rooms.ts",
             "editor/src/shared/project-schema/authoring-inventories.ts"
+          ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
+        }
+      ]
+    },
+    "technical/ACTIVE_TEXT.md": {
+      "reviewed": "2026-12-07",
+      "strategy": "Document the strict author-visible markup grammar and reference constraints not expressible by YAML schemas.",
+      "sources": [
+        {
+          "source": "noveltea-active-text-v1",
+          "areas": [
+            "engine/src/core/rich_text.cpp",
+            "engine/src/core/compiled_project_validation.cpp",
+            "docs/rendering/TEXT_IMPLEMENTATION.md"
           ]
         }
       ]
@@ -249,7 +339,7 @@
       ]
     },
     "technical/LUA.md": {
-      "reviewed": "2026-10-05",
+      "reviewed": "2026-12-09",
       "strategy": "Treat NovelTea's exact Lua 5.5.0 dependency, sandbox initialization, Script Module helper/Bootstrap lifecycle, runtime bindings, capability profiles, owner-scoped desired Material/motion policy, and Runtime UI Lua bindings as the authoring authority; use the Lua 5.5 manual only for upstream language/library semantics and omit ordinary Lua tutorial material.",
       "sources": [
         {
@@ -305,6 +395,14 @@
             "engine/include/noveltea/core/motion_policy.hpp",
             "docs/runtime/LUA_RUNTIME.md",
             "docs/engine/ANIMATION.md"
+          ]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "tests/projects/spatial-reference-e/scripts/resolve-hooks.lua",
+            "engine/src/",
+            "docs/engine/ROOM.md"
           ]
         }
       ]
@@ -508,7 +606,7 @@
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-10-14",
+      "reviewed": "2026-12-09",
       "strategy": "Keep one concise coding-agent operating procedure for file-first inspection/editing, canonical record initialization, transaction choice, workspace safety, localization mutation, coherent validation, and authored-Test execution.",
       "sources": [
         {
@@ -533,6 +631,28 @@
         {
           "source": "noveltea-feature-lab-256-followup",
           "areas": ["docs/editor/CLI.md", "tests/projects/feature-lab/README.md"]
+        },
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "tests/projects/feature-lab/",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
+        }
+      ]
+    },
+    "concepts/spatial-presentation.md": {
+      "reviewed": "2026-12-09",
+      "strategy": "Explain spatial ownership, geometry, lifetime, and gameplay links; leave exact shapes and examples to generated references.",
+      "sources": [
+        {
+          "source": "noveltea-room-stage-cutover",
+          "areas": [
+            "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
+            "editor/src/shared/project-schema/authoring-spatial.ts",
+            "editor/src/shared/project-schema/authoring-rooms.ts"
+          ]
         }
       ]
     }

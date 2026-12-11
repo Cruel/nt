@@ -5,6 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
+#include <locale>
+#include <sstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -348,6 +352,292 @@ call_arguments(const std::vector<Token>& tokens, std::size_t opening)
     return std::nullopt;
 }
 
+// Return only direct named fields whose complete expression is a string
+// literal. Delimiters inside strings, nested tables and calls are not fields.
+std::map<std::string, std::size_t> controller_literal_fields(const std::vector<Token>& tokens,
+                                                             Argument arg)
+{
+    std::map<std::string, std::size_t> result;
+    const auto symbol = [&](std::size_t i, std::string_view s) {
+        return i < tokens.size() && tokens[i].kind == Token::Kind::Punctuation &&
+               tokens[i].text == s;
+    };
+    if (arg.last < arg.first + 2 || !symbol(arg.first, "{") || !symbol(arg.last - 1, "}"))
+        return result;
+    std::vector<std::string> closers;
+    std::size_t start = arg.first + 1;
+    const auto field = [&](std::size_t end) {
+        if (end == start + 3 && tokens[start].kind == Token::Kind::Identifier &&
+            symbol(start + 1, "=") && tokens[start + 2].kind == Token::Kind::String)
+            result.insert_or_assign(tokens[start].text, start + 2);
+    };
+    for (std::size_t i = start; i < arg.last - 1; ++i) {
+        const auto& token = tokens[i];
+        if (token.kind == Token::Kind::Identifier && token.text == "function" && closers.empty())
+            // A bare function expression can contain arbitrary statements
+            // with commas; do not treat those as constructor fields.
+            return {};
+        if (token.kind != Token::Kind::Punctuation)
+            continue;
+        if (token.text == "(" || token.text == "{" || token.text == "[") {
+            closers.push_back(token.text == "(" ? ")" : token.text == "{" ? "}" : "]");
+        } else if (!closers.empty() && token.text == closers.back()) {
+            closers.pop_back();
+        } else if (closers.empty() && (token.text == "," || token.text == ";")) {
+            field(i);
+            start = i + 1;
+        } else if (token.text == ")" || token.text == "}" || token.text == "]") {
+            return {};
+        }
+    }
+    if (!closers.empty())
+        return {};
+    field(arg.last - 1);
+    return result;
+}
+
+std::optional<ProfileLuaLiteral> profile_literal(const std::vector<Token>& tokens, Argument arg,
+                                                 std::string_view source, unsigned depth = 0)
+{
+    using Literal = ProfileLuaLiteral;
+    using Kind = Literal::Kind;
+    if (arg.first >= arg.last || depth > 128)
+        return std::nullopt;
+    const auto is = [&](std::size_t i, std::string_view s) {
+        return i < arg.last && tokens[i].kind != Token::Kind::String && tokens[i].text == s;
+    };
+    if (arg.last == arg.first + 1) {
+        const auto& t = tokens[arg.first];
+        if (t.kind == Token::Kind::String)
+            return Literal{Kind::String, {}};
+        if (t.text == "true" || t.text == "false")
+            return Literal{Kind::Boolean, {}};
+        if (t.text == "nil" && depth == 0)
+            return Literal{Kind::Null, {}};
+    }
+    if (arg.last == arg.first + 3 && is(arg.first, "Data") && is(arg.first + 1, ".") &&
+        is(arg.first + 2, "null"))
+        return Literal{Kind::Null, {}};
+    if (is(arg.first, "{") && is(arg.last - 1, "}")) {
+        Literal table{Kind::Table, {}};
+        std::set<std::string> keys;
+        std::size_t start = arg.first + 1;
+        std::vector<std::string_view> closers;
+        const auto add = [&](std::size_t end) -> bool {
+            if (start == end)
+                return false;
+            std::optional<std::string> key;
+            auto value_start = start;
+            if (start + 2 < end && tokens[start].kind == Token::Kind::Identifier &&
+                is(start + 1, "=")) {
+                key = tokens[start].text;
+                value_start += 2;
+            } else if (start + 4 < end && is(start, "[") &&
+                       tokens[start + 1].kind == Token::Kind::String && is(start + 2, "]") &&
+                       is(start + 3, "=")) {
+                key = tokens[start + 1].text;
+                value_start += 4;
+            }
+            // Duplicate keys have Lua overwrite semantics; leave these to runtime.
+            if (key && !keys.insert(*key).second)
+                return false;
+            auto value = profile_literal(tokens, {value_start, end}, source, depth + 1);
+            if (!value)
+                return false;
+            table.fields.emplace_back(std::move(key), std::move(*value));
+            return true;
+        };
+        for (auto i = start; i < arg.last - 1; ++i) {
+            if (tokens[i].kind == Token::Kind::String)
+                continue;
+            const auto& s = tokens[i].text;
+            if (s == "(" || s == "{" || s == "[") {
+                closers.push_back(s == "(" ? ")" : s == "{" ? "}" : "]");
+            } else if (!closers.empty() && s == closers.back()) {
+                closers.pop_back();
+            } else if (s == ")" || s == "}" || s == "]") {
+                return std::nullopt;
+            } else if (closers.empty() && (s == "," || s == ";")) {
+                if (!add(i))
+                    return std::nullopt;
+                start = i + 1;
+            }
+        }
+        if (!closers.empty() || (start < arg.last - 1 && !add(arg.last - 1)))
+            return std::nullopt;
+        return table;
+    }
+    // Parse complete decimal numerals only. Do not mistake a concatenation,
+    // arithmetic expression, hexadecimal expression or identifier for a literal.
+    auto raw =
+        source.substr(tokens[arg.first].begin, tokens[arg.last - 1].end - tokens[arg.first].begin);
+    if (raw.empty() || !(std::isdigit(static_cast<unsigned char>(raw.front())) ||
+                         raw.front() == '-' || raw.front() == '.'))
+        return std::nullopt;
+    std::int64_t integer = 0;
+    const auto parsed_integer = std::from_chars(raw.data(), raw.data() + raw.size(), integer);
+    if (parsed_integer.ec == std::errc{} && parsed_integer.ptr == raw.data() + raw.size())
+        return Literal{Kind::Integer, {}};
+    double number = 0;
+    std::istringstream stream{std::string(raw)};
+    stream.imbue(std::locale::classic());
+    if (!(stream >> number) || stream.peek() != std::char_traits<char>::eof() ||
+        !std::isfinite(number))
+        return std::nullopt;
+    return Literal{std::trunc(number) == number && number >= -0x1p63 && number < 0x1p63
+                       ? Kind::Integer
+                       : Kind::Number,
+                   {}};
+}
+
+void analyze_profile_calls(SourceAnalysis& output, const std::vector<Token>& tokens,
+                           std::string_view source, std::size_t base_line, std::size_t base_column)
+{
+    const auto is = [&](std::size_t i, std::string_view s) {
+        return i < tokens.size() && tokens[i].kind != Token::Kind::String && tokens[i].text == s;
+    };
+    for (std::size_t i = 0; i + 5 < tokens.size(); ++i) {
+        if ((!is(i, "Game") && !is(i, "noveltea")) || (i && (is(i - 1, ".") || is(i - 1, ":"))) ||
+            !is(i + 1, ".") || !is(i + 2, "profile") || !is(i + 3, ".") || !is(i + 5, "(") ||
+            tokens[i + 4].kind != Token::Kind::Identifier)
+            continue;
+        const auto& method = tokens[i + 4].text;
+        const bool unlock = method == "unlock" || method == "is_unlocked";
+        if (!unlock && method != "get" && method != "set" && method != "clear")
+            continue;
+        const auto call = call_arguments(tokens, i + 5);
+        if (!call || call->first.size() != (method == "set" ? 2u : 1u))
+            continue;
+        const auto id = call->first.front();
+        if (id.last != id.first + 1 || tokens[id.first].kind != Token::Kind::String)
+            continue;
+        const auto& token = tokens[id.first];
+        const auto [line, column] = location(source, token.begin);
+        output.profile_references.push_back({
+            unlock ? "unlocks" : "profileProperties",
+            token.text,
+            method == "set" ? profile_literal(tokens, call->first[1], source) : std::nullopt,
+            base_line + line - 1,
+            line == 1 ? base_column + column - 1 : column,
+        });
+    }
+}
+
+void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& tokens,
+                              std::string_view source, std::size_t base_line,
+                              std::size_t base_column, std::size_t base_utf16_offset,
+                              bool collect_lexical_literals)
+{
+    const auto matches = [&](std::size_t i, std::initializer_list<std::string_view> pattern) {
+        if (i + pattern.size() > tokens.size() ||
+            (i && tokens[i - 1].kind == Token::Kind::Punctuation &&
+             (tokens[i - 1].text == "." || tokens[i - 1].text == ":")))
+            return false;
+        for (const auto expected : pattern)
+            if (tokens[i].kind == Token::Kind::String || tokens[i++].text != expected)
+                return false;
+        return true;
+    };
+    const auto literal = [&](Argument argument) -> std::optional<std::size_t> {
+        if (argument.last == argument.first + 1 &&
+            tokens[argument.first].kind == Token::Kind::String)
+            return argument.first;
+        return std::nullopt;
+    };
+    const auto add = [&](std::string_view family, std::size_t index) {
+        const auto& token = tokens[index];
+        const auto [line, column] = location(source, token.begin);
+        const auto physical_line = base_line + line - 1;
+        const auto physical_column = line == 1 ? base_column + column - 1 : column;
+        output.controller_references.push_back(
+            {std::string(family), token.text, physical_line, physical_column});
+        if (!collect_lexical_literals || family == "scripts" || family == "inputActions")
+            return;
+        const bool quoted = source[token.begin] == '\'' || source[token.begin] == '"';
+        const auto inner = source.substr(token.begin + 1, token.end - token.begin - 2);
+        const bool safe = quoted && inner == token.text;
+        output.recognized_references.push_back({
+            .collection = family == "images" || family == "audio" ? "assets" : std::string(family),
+            .id = token.text,
+            .recognized_by = "noveltea.stage-controller-resource",
+            .start_utf16 =
+                base_utf16_offset + utf16_offset(source.substr(0, token.begin)) + (safe ? 1 : 0),
+            .end_utf16 =
+                base_utf16_offset + utf16_offset(source.substr(0, token.end)) - (safe ? 1 : 0),
+            .line = physical_line,
+            .column = physical_column,
+            .expected_text = safe ? std::optional<std::string>(token.text) : std::nullopt,
+        });
+    };
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].kind != Token::Kind::Identifier)
+            continue;
+        if (matches(i, {"ctx", ".", "input", ":", "is_action_down", "("})) {
+            const auto call = call_arguments(tokens, i + 5);
+            if (call && call->first.size() == 1)
+                if (auto index = literal(call->first.front()))
+                    add("inputActions", *index);
+            continue;
+        }
+        if (matches(i, {"import", "("})) {
+            const auto call = call_arguments(tokens, i + 1);
+            if (call && call->first.size() == 1)
+                if (auto index = literal(call->first.front()))
+                    add("scripts", *index);
+            continue;
+        }
+        if (matches(i, {"node", ":", "set_material", "("}) ||
+            matches(i, {"ctx", ".", "cursor", ":", "set_image", "("})) {
+            const bool material = tokens[i].text == "node";
+            const auto call = call_arguments(tokens, i + (material ? 3 : 5));
+            if (call && !call->first.empty())
+                if (auto index = literal(call->first.front()))
+                    add(material ? "materials" : "images", *index);
+            continue;
+        }
+        if (i + 3 >= tokens.size() || tokens[i + 2].kind != Token::Kind::Identifier)
+            continue;
+        const auto& method = tokens[i + 2].text;
+        if ((method != "spawn_sprite" && method != "spawn_mesh" && method != "spawn_text" &&
+             method != "spawn_composition" && method != "play_sfx") ||
+            !matches(i, {"ctx", ":", method, "("}))
+            continue;
+        const auto call = call_arguments(tokens, i + 3);
+        if (!call || call->first.empty())
+            continue;
+        const auto argument = call->first.front();
+        if (method == "play_sfx")
+            if (auto index = literal(argument)) {
+                add("audio", *index);
+                continue;
+            }
+        const auto fields = controller_literal_fields(tokens, argument);
+        const auto extract = [&](std::string_view key, std::string_view family) {
+            if (const auto found = fields.find(std::string(key)); found != fields.end())
+                add(family, found->second);
+        };
+        if (method == "spawn_sprite") {
+            extract("asset", "images");
+            extract("animation", "animations");
+            extract("material", "materials");
+        } else if (method == "spawn_mesh") {
+            if (const auto found = fields.find("primitive");
+                found != fields.end() &&
+                (tokens[found->second].text == "box" || tokens[found->second].text == "plane"))
+                output.controller_requires_spatial_3d = true;
+            extract("texture", "images");
+            extract("material", "materials");
+        } else if (method == "spawn_text") {
+            extract("style", "textStyles");
+            extract("material", "materials");
+        } else if (method == "spawn_composition") {
+            extract("composition", "compositions");
+        } else {
+            extract("asset", "audio");
+        }
+    }
+}
+
 std::optional<std::map<std::string, std::string>>
 static_message_cases(const std::vector<Token>& tokens, Argument arg)
 {
@@ -498,6 +788,146 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
         return;
     }
     const auto tokens = lua_tokens(source, output, base_line, base_column);
+    analyze_profile_calls(output, tokens, source, base_line, base_column);
+    analyze_controller_calls(output, tokens, source, base_line, base_column, base_utf16_offset,
+                             collect_lexical_literals);
+    if (collect_lexical_literals) {
+        // Work with lexer tokens, not regex matches in comments or strings.
+        const auto matches = [&](std::size_t at, std::initializer_list<std::string_view> pattern) {
+            if (at + pattern.size() > tokens.size() ||
+                (at && (tokens[at - 1].text == "." || tokens[at - 1].text == ":")))
+                return false;
+            for (const auto part : pattern) {
+                const auto& token = tokens[at++];
+                if (token.kind == Token::Kind::String || token.text != part)
+                    return false;
+            }
+            return true;
+        };
+        const auto literal = [&](std::size_t at) {
+            return at < tokens.size() && tokens[at].kind == Token::Kind::String;
+        };
+        const auto symbol = [&](std::size_t at, std::string_view value) {
+            return at < tokens.size() && tokens[at].kind != Token::Kind::String &&
+                   tokens[at].text == value;
+        };
+        // A simple literal identity assigned to a local supports the common
+        // `local actor = noveltea.project.character("id"); actor:prop("p")`
+        // idiom. This is scoped source evidence, not general Lua data-flow.
+        // Ambiguous/reassigned names require explicit authored dependencies.
+        struct IdentityAlias {
+            std::string collection, id;
+            std::size_t declaration;
+        };
+        std::map<std::string, IdentityAlias> aliases;
+        std::set<std::string> ambiguous_aliases;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (!symbol(i, "local") || i + 10 >= tokens.size() ||
+                tokens[i + 1].kind != Token::Kind::Identifier || !symbol(i + 2, "="))
+                continue;
+            auto call = i + 3;
+            const bool asserted = matches(call, {"assert", "("});
+            if (asserted)
+                call += 2;
+            for (const auto& [kind, family] : {std::pair{"room", "rooms"},
+                                               {"character", "characters"},
+                                               {"interactable", "interactables"}}) {
+                if (!matches(call, {"noveltea", ".", "project", ".", kind, "("}) ||
+                    !literal(call + 6) || !symbol(call + 7, ")") ||
+                    (asserted && !symbol(call + 8, ")")))
+                    continue;
+                const auto& name = tokens[i + 1].text;
+                if (!aliases.emplace(name, IdentityAlias{family, tokens[call + 6].text, i + 1})
+                         .second)
+                    ambiguous_aliases.insert(name);
+            }
+        }
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i].kind != Token::Kind::Identifier)
+                continue;
+            const auto alias = aliases.find(tokens[i].text);
+            if (alias == aliases.end() || i == alias->second.declaration)
+                continue;
+            if (symbol(i + 1, "=") || symbol(i + 1, ",") || (i && symbol(i - 1, "local")))
+                ambiguous_aliases.insert(alias->first);
+        }
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const auto query = [&](std::size_t arg, std::string kind, std::string collection) {
+                if (literal(arg) && symbol(arg + 1, ")"))
+                    output.focused_queries.push_back(
+                        {std::move(kind), std::move(collection), tokens[arg].text, {}});
+            };
+            if (matches(i, {"Game", ".", "prop", "("}))
+                query(i + 4, "variable", "variables");
+            if (matches(i, {"noveltea", ".", "variables", ".", "get", "("}))
+                query(i + 6, "variable", "variables");
+            if (matches(i, {"noveltea", ".", "interactables", ".", "location", "("}))
+                query(i + 6, "location", "interactableInstances");
+            for (const auto& [kind, collection] : {std::pair{"room", "rooms"},
+                                                   {"scene", "scenes"},
+                                                   {"dialogue", "dialogues"},
+                                                   {"character", "characters"},
+                                                   {"interactable", "interactables"},
+                                                   {"verb", "verbs"},
+                                                   {"interaction", "interactions"},
+                                                   {"map", "maps"}}) {
+                if (!matches(i, {"noveltea", ".", "project", ".", kind, "("}))
+                    continue;
+                query(i + 6, "definition", collection);
+                if (literal(i + 6) && symbol(i + 7, ")") && symbol(i + 8, ":")) {
+                    if (symbol(i + 9, "prop") && symbol(i + 10, "(") && literal(i + 11) &&
+                        symbol(i + 12, ")"))
+                        output.focused_queries.push_back(
+                            {"property", collection, tokens[i + 6].text, tokens[i + 11].text});
+                    if (std::string_view(kind) == "interactable" && symbol(i + 9, "location") &&
+                        symbol(i + 10, "(") && symbol(i + 11, ")"))
+                        output.focused_queries.push_back(
+                            {"location", "interactableInstances", tokens[i + 6].text, {}});
+                }
+            }
+            if (matches(i, {"noveltea", ".", "properties", ".", "get", "("}) && literal(i + 6) &&
+                symbol(i + 7, ",") && literal(i + 8) && symbol(i + 9, ",") && literal(i + 10) &&
+                symbol(i + 11, ")"))
+                output.focused_queries.push_back({"property", tokens[i + 6].text + "s",
+                                                  tokens[i + 8].text, tokens[i + 10].text});
+            if (tokens[i].kind == Token::Kind::Identifier) {
+                const auto alias = aliases.find(tokens[i].text);
+                if (alias != aliases.end() && !ambiguous_aliases.contains(alias->first) &&
+                    i > alias->second.declaration && symbol(i + 1, ":")) {
+                    const auto& identity = alias->second;
+                    if (symbol(i + 2, "prop") && symbol(i + 3, "(") && literal(i + 4) &&
+                        symbol(i + 5, ")"))
+                        output.focused_queries.push_back(
+                            {"property", identity.collection, identity.id, tokens[i + 4].text});
+                    if (identity.collection == "interactables" && symbol(i + 2, "location") &&
+                        symbol(i + 3, "(") && symbol(i + 4, ")"))
+                        output.focused_queries.push_back(
+                            {"location", "interactableInstances", identity.id, {}});
+                }
+            }
+            for (const auto& [method, collection] :
+                 {std::pair{"set_character_visible", "characters"},
+                  {"set_interactable_visible", "interactables"}}) {
+                // The compose handler receives its restricted presentation
+                // capability as a parameter; its receiver need not be named
+                // "presentation". Draft admission is separately limited to
+                // the selected compose module and realized Room occurrences.
+                if (i + 4 < tokens.size() && tokens[i].kind == Token::Kind::Identifier &&
+                    symbol(i + 1, ".") && symbol(i + 2, method) && symbol(i + 3, "(") &&
+                    literal(i + 4) && symbol(i + 5, ","))
+                    output.focused_queries.push_back({"draft", collection, tokens[i + 4].text, {}});
+                if (matches(i, {"noveltea", ".", "room_presentation", ".", method, "("}) &&
+                    literal(i + 6) && symbol(i + 7, ","))
+                    output.focused_queries.push_back({"draft", collection, tokens[i + 6].text, {}});
+            }
+            if (matches(i, {"hooks", ".", "register", "("}) && literal(i + 4) &&
+                tokens[i + 4].text == "room" && symbol(i + 5, ",") && literal(i + 6) &&
+                symbol(i + 7, ",") && literal(i + 8) && symbol(i + 9, ",") && literal(i + 10) &&
+                symbol(i + 11, ",") && literal(i + 12) && symbol(i + 13, ")"))
+                output.literal_room_hooks.push_back({tokens[i + 6].text, tokens[i + 8].text,
+                                                     tokens[i + 10].text, tokens[i + 12].text});
+        }
+    }
     if (collect_lexical_literals)
         for (const auto& token : tokens) {
             if (token.kind != Token::Kind::String)
@@ -560,16 +990,49 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
                           "noveltea.gameplay-identity");
             recognize(i, {"noveltea", ".", "presentation", ".", "cursor", ".", "set", "("},
                       "cursor", "noveltea.presentation.cursor.set");
+            // The Stage ID is the second argument; the slot may be a computed expression.
+            // Walk backward across the first argument's balanced delimiters.
+            if (i >= 8 && tokens[i - 1].text == "," &&
+                (i + 1 == tokens.size() || tokens[i + 1].text == "," ||
+                 tokens[i + 1].text == ")")) {
+                int depth = 0;
+                for (std::size_t j = i - 1; j-- > 0;) {
+                    const auto& token = tokens[j];
+                    if (token.kind == Token::Kind::String)
+                        continue;
+                    if (token.text == ")" || token.text == "}" || token.text == "]")
+                        ++depth;
+                    else if (token.text == "(" || token.text == "{" || token.text == "[") {
+                        if (depth > 0) {
+                            --depth;
+                            continue;
+                        }
+                        if (token.text == "(" && j >= 5 && tokens[j - 5].text == "noveltea" &&
+                            tokens[j - 4].text == "." && tokens[j - 3].text == "stages" &&
+                            tokens[j - 2].text == "." && tokens[j - 1].text == "mount") {
+                            std::vector<std::string> prefix;
+                            for (auto k = j - 5; k < i; ++k)
+                                prefix.push_back(tokens[k].text);
+                            recognize(i, prefix, "stages", "noveltea.stages.mount");
+                        }
+                        break;
+                    } else if (depth == 0 && (token.text == "," || token.text == ";"))
+                        break;
+                }
+            }
             if (i >= 10 && tokens[i - 10].text == "hooks" && tokens[i - 9].text == "." &&
                 tokens[i - 8].text == "register" && tokens[i - 7].text == "(" &&
-                tokens[i - 6].text == "room" && tokens[i - 6].kind == Token::Kind::String &&
-                tokens[i - 5].text == "," && tokens[i - 4].kind == Token::Kind::String &&
-                tokens[i - 3].text == "," && tokens[i - 2].kind == Token::Kind::String &&
-                tokens[i - 1].text == ",")
+                (tokens[i - 6].text == "room" ||
+                 (tokens[i - 6].text == "stage" && tokens[i - 4].text == "resolve")) &&
+                tokens[i - 6].kind == Token::Kind::String && tokens[i - 5].text == "," &&
+                tokens[i - 4].kind == Token::Kind::String && tokens[i - 3].text == "," &&
+                tokens[i - 2].kind == Token::Kind::String && tokens[i - 1].text == ",")
                 recognize(i,
-                          {"hooks", ".", "register", "(", "room", ",", tokens[i - 4].text, ",",
-                           tokens[i - 2].text, ","},
-                          "scripts", "noveltea.room-hook-module");
+                          {"hooks", ".", "register", "(", tokens[i - 6].text, ",",
+                           tokens[i - 4].text, ",", tokens[i - 2].text, ","},
+                          "scripts",
+                          tokens[i - 6].text == "stage" ? "noveltea.stage-hook-module"
+                                                        : "noveltea.room-hook-module");
         }
     }
     const auto utf16_at = [&](std::size_t offset) {
@@ -920,6 +1383,7 @@ void analyze_rml(SourceAnalysis& output, std::string_view source, bool collect_l
                                    col);
             }
             if (!closing && key.size() > 2 && key.starts_with("on")) {
+                output.contains_rml_lua = true;
                 const auto [line, col] = location(source, value_start);
                 analyze_lua(output, source.substr(value_start, end - value_start), line, col,
                             utf16_offset(source.substr(0, value_start)), collect_lexical_literals);
@@ -1006,6 +1470,7 @@ void analyze_rml(SourceAnalysis& output, std::string_view source, bool collect_l
             }
             const auto body = source.substr(cursor, closing_tag);
             const auto [body_line, body_col] = location(source, cursor);
+            output.contains_rml_lua = true;
             analyze_lua(output, body, body_line, body_col, utf16_offset(source.substr(0, cursor)),
                         collect_lexical_literals);
             pos = cursor + closing_tag;

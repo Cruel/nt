@@ -1,0 +1,10 @@
+id: hall-pan
+label: Panned room
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Room hall
+  stages:
+    - {slotId: canvas, stage: layered-pan}

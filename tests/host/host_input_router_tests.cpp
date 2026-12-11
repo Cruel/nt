@@ -1,4 +1,5 @@
 #include "host/host_input_router.hpp"
+#include "host/vn_playback_controller.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <SDL3/SDL_events.h>
@@ -77,6 +78,7 @@ TEST_CASE("gamepad East button uses the same typed shell Escape route")
     const auto normalized = normalize_host_event(event, {});
     CHECK(normalized.kind == NormalizedHostEventKind::KeyDown);
     CHECK(normalized.key == NormalizedHostKey::Escape);
+    CHECK(normalized.controller_key == core::StageControllerKey::GamepadEast);
 
     HostInputRouter router;
     const auto presentation = test_presentation();
@@ -86,6 +88,103 @@ TEST_CASE("gamepad East button uses the same typed shell Escape route")
     CHECK(std::holds_alternative<RouteSystemEscapeAction>(routed.tooling_actions.front()));
     event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
     CHECK(normalize_host_event(event, {}).kind == NormalizedHostEventKind::KeyUp);
+}
+
+TEST_CASE("Stage Controller input vocabulary normalizes every supported SDL key")
+{
+    using Key = core::StageControllerKey;
+    const std::array navigation{
+        std::pair{SDLK_LEFT, "left"},
+        std::pair{SDLK_RIGHT, "right"},
+        std::pair{SDLK_UP, "up"},
+        std::pair{SDLK_DOWN, "down"},
+        std::pair{SDLK_SPACE, "space"},
+        std::pair{SDLK_RETURN, "enter"},
+        std::pair{SDLK_TAB, "tab"},
+        std::pair{SDLK_BACKSPACE, "backspace"},
+        std::pair{SDLK_ESCAPE, "escape"},
+        std::pair{SDLK_LSHIFT, "shift"},
+        std::pair{SDLK_RSHIFT, "shift"},
+        std::pair{SDLK_LCTRL, "ctrl"},
+        std::pair{SDLK_RCTRL, "ctrl"},
+        std::pair{SDLK_LALT, "alt"},
+        std::pair{SDLK_RALT, "alt"},
+        std::pair{SDLK_HOME, "home"},
+        std::pair{SDLK_END, "end"},
+        std::pair{SDLK_PAGEUP, "page_up"},
+        std::pair{SDLK_PAGEDOWN, "page_down"},
+        std::pair{SDLK_KP_ENTER, "enter"},
+    };
+    const auto keyboard = [&](SDL_Keycode code, std::string_view name) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = code;
+        const auto down = normalize_host_event(event, {});
+        CHECK(down.kind == NormalizedHostEventKind::KeyDown);
+        CHECK(core::stage_controller_key_name(down.controller_key) == name);
+        CHECK(core::stage_controller_key_from_name(name) == down.controller_key);
+        event.type = SDL_EVENT_KEY_UP;
+        const auto up = normalize_host_event(event, {});
+        CHECK(up.kind == NormalizedHostEventKind::KeyUp);
+        CHECK(up.controller_key == down.controller_key);
+    };
+    for (const auto& [code, name] : navigation)
+        keyboard(code, name);
+    for (SDL_Keycode code = SDLK_A; code <= SDLK_Z; ++code)
+        keyboard(code, std::string(1, static_cast<char>('a' + code - SDLK_A)));
+    for (SDL_Keycode code = SDLK_0; code <= SDLK_9; ++code)
+        keyboard(code, std::string(1, static_cast<char>('0' + code - SDLK_0)));
+    for (SDL_Keycode code = SDLK_F1; code <= SDLK_F12; ++code)
+        keyboard(code, "f" + std::to_string(code - SDLK_F1 + 1));
+
+    const std::array gamepad{
+        std::pair{SDL_GAMEPAD_BUTTON_SOUTH, "gamepad_south"},
+        std::pair{SDL_GAMEPAD_BUTTON_EAST, "gamepad_east"},
+        std::pair{SDL_GAMEPAD_BUTTON_WEST, "gamepad_west"},
+        std::pair{SDL_GAMEPAD_BUTTON_NORTH, "gamepad_north"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_UP, "gamepad_dpad_up"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_DOWN, "gamepad_dpad_down"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_LEFT, "gamepad_dpad_left"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "gamepad_dpad_right"},
+        std::pair{SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "gamepad_l1"},
+        std::pair{SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "gamepad_r1"},
+        std::pair{SDL_GAMEPAD_BUTTON_LEFT_STICK, "gamepad_l3"},
+        std::pair{SDL_GAMEPAD_BUTTON_RIGHT_STICK, "gamepad_r3"},
+        std::pair{SDL_GAMEPAD_BUTTON_START, "gamepad_start"},
+        std::pair{SDL_GAMEPAD_BUTTON_BACK, "gamepad_select"},
+    };
+    for (const auto& [button, name] : gamepad) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        event.gbutton.button = static_cast<Uint8>(button);
+        const auto down = normalize_host_event(event, {});
+        CHECK(down.kind == NormalizedHostEventKind::KeyDown);
+        CHECK(core::stage_controller_key_name(down.controller_key) == name);
+        CHECK(core::stage_controller_key_from_name(name) == down.controller_key);
+        event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+        const auto up = normalize_host_event(event, {});
+        CHECK(up.kind == NormalizedHostEventKind::KeyUp);
+        CHECK(up.controller_key == down.controller_key);
+    }
+    for (const auto& [axis, key] :
+         std::array{std::pair{SDL_GAMEPAD_AXIS_LEFT_TRIGGER, Key::GamepadL2},
+                    std::pair{SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, Key::GamepadR2}}) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        event.gaxis.axis = static_cast<Uint8>(axis);
+        event.gaxis.value = 16384;
+        CHECK(normalize_host_event(event, {}).controller_key == key);
+        CHECK(normalize_host_event(event, {}).kind == NormalizedHostEventKind::KeyDown);
+        event.gaxis.value = 16383;
+        CHECK(normalize_host_event(event, {}).kind == NormalizedHostEventKind::KeyUp);
+    }
+    CHECK(core::stage_controller_key_from_name("SDL_SCANCODE_A") == Key::Unknown);
+    CHECK(core::stage_controller_key_from_name("F10") == Key::Unknown);
+    for (std::size_t i = 1; i < static_cast<std::size_t>(Key::Count); ++i) {
+        const auto key = static_cast<Key>(i);
+        CHECK_FALSE(core::stage_controller_key_name(key).empty());
+        CHECK(core::stage_controller_key_from_name(core::stage_controller_key_name(key)) == key);
+    }
 }
 
 TEST_CASE("HostInputRouter orders debug RuntimeUI and typed runtime admission")
@@ -256,6 +355,25 @@ TEST_CASE("HostInputRouter offers admitted primary presses to skippable presenta
                      }});
     CHECK_FALSE(ui_consumed.route_diagnostics.gameplay_admitted);
     CHECK(ui_consumed.tooling_actions.empty());
+
+    // A keyboard focus is not a pointer capture. Conversely a mouse hover
+    // must not suppress a Controller key that RuntimeUI did not consume.
+    const auto keyboard_focus =
+        router.route(primary_press, {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_keyboard = true}; }});
+    CHECK(keyboard_focus.route_diagnostics.controller_input_admitted);
+    const auto pointer_hover =
+        router.route(gameplay_key(), {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_pointer = true}; }});
+    CHECK(pointer_hover.route_diagnostics.controller_input_admitted);
+    const auto pointer_capture =
+        router.route(primary_press, {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_pointer = true}; }});
+    CHECK_FALSE(pointer_capture.route_diagnostics.controller_input_admitted);
+    const auto keyboard_capture =
+        router.route(gameplay_key(), {.presentation = &presentation},
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.wants_keyboard = true}; }});
+    CHECK_FALSE(keyboard_capture.route_diagnostics.controller_input_admitted);
 }
 
 TEST_CASE("HostInputRouter emits captured RuntimeUI inputs after routing")
@@ -308,6 +426,39 @@ TEST_CASE("HostInputRouter suppresses captured RuntimeUI gameplay input while pa
     CHECK(result.runtime_inputs.empty());
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().code == "host.input.runtime_ui_input_paused");
+}
+
+TEST_CASE("HostInputRouter gates stationary synthetic mouse motion like physical motion",
+          "[spatial]")
+{
+    HostInputRouter router;
+    const auto presentation = test_presentation();
+    const NormalizedHostEvent motion{.kind = NormalizedHostEventKind::MouseMotion,
+                                     .host_position = {320, 180},
+                                     .has_host_position = true,
+                                     .proposed_runtime_input = std::nullopt};
+    HostInputRoutingContext context{};
+    context.presentation = &presentation;
+    context.effective_pause.paused = true;
+    const auto consumers = HostInputConsumers{.runtime_ui = [] {
+        RuntimeUiInputResult result;
+        result.runtime_inputs.emplace_back(core::ContinueInput{});
+        return result;
+    }};
+    auto paused = router.route(motion, context, consumers);
+    CHECK(paused.runtime_inputs.empty());
+    REQUIRE_FALSE(paused.diagnostics.empty());
+    CHECK(paused.diagnostics.front().code == "host.input.runtime_ui_input_paused");
+    context.effective_pause.paused = false;
+    context.layout_admission.gameplay = GameplayInputDisposition::BlockedByLayout;
+    auto blocked = router.route(motion, context, consumers);
+    CHECK(blocked.runtime_inputs.empty());
+    REQUIRE_FALSE(blocked.diagnostics.empty());
+    CHECK(blocked.diagnostics.front().code == "host.input.runtime_ui_input_blocked_by_layout");
+    context.layout_admission.gameplay = GameplayInputDisposition::Eligible;
+    auto admitted = router.route(motion, context, consumers);
+    REQUIRE(admitted.runtime_inputs.size() == 1);
+    CHECK(std::holds_alternative<core::ContinueInput>(admitted.runtime_inputs.front()));
 }
 
 TEST_CASE("HostInputRouter distinguishes modal and BlockGameplay admission")
@@ -689,6 +840,507 @@ TEST_CASE("Devtools touch gestures require enabled Android routing and near-simu
                                      context, passive_consumers());
     CHECK_FALSE(second.canceled_touch);
     CHECK_FALSE(router.advance_devtools_touch_hold(4000));
+}
+
+TEST_CASE("HostInputRouter dispatches remapped semantic actions once per physical sequence",
+          "[input-actions][phase5a][input]")
+{
+    using Key = core::StageControllerKey;
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::rebind_input_action(
+                              core::RuntimeUserSettings::defaults(), catalog, "skip_hold",
+                              {.keyboard = std::vector<core::DesktopInputBinding>{Key::J, Key::K},
+                               .gamepad = std::vector<Key>{Key::GamepadL2}})
+                              .value();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::VN, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    const auto send = [&](Key key, NormalizedHostEventKind kind, bool repeat = false) {
+        return router.route({.kind = kind, .controller_key = key, .repeat = repeat}, context,
+                            passive_consumers());
+    };
+    const auto down = NormalizedHostEventKind::KeyDown;
+    const auto up = NormalizedHostEventKind::KeyUp;
+    const auto press = send(Key::J, down);
+    CHECK(press.input_actions ==
+          std::vector<HostInputActionEvent>{{"skip_hold", true, HostActionMode::VN}});
+    CHECK_FALSE(press.route_diagnostics.controller_input_admitted);
+    CHECK(send(Key::J, down, true).input_actions.empty());
+    CHECK(send(Key::K, down).input_actions.empty());
+    CHECK(send(Key::J, up).input_actions.empty());
+    CHECK(send(Key::K, up).input_actions ==
+          std::vector<HostInputActionEvent>{{"skip_hold", false, HostActionMode::VN}});
+    REQUIRE(send(Key::GamepadL2, down).input_actions.size() == 1);
+    CHECK(send(Key::GamepadL2, down).input_actions.empty());
+    context.actions.mode = HostActionMode::Shell;
+    CHECK(router.synchronize_actions(context.actions) ==
+          std::vector<HostInputActionEvent>{{"skip_hold", false, HostActionMode::VN}});
+    context.actions.mode = HostActionMode::VN;
+    CHECK(send(Key::GamepadL2, down).input_actions.empty());
+    CHECK(send(Key::GamepadL2, up).input_actions.empty());
+    REQUIRE(send(Key::GamepadL2, down).input_actions.size() == 1);
+    CHECK(router.route({.kind = NormalizedHostEventKind::FocusLost}, context, passive_consumers())
+              .input_actions ==
+          std::vector<HostInputActionEvent>{{"skip_hold", false, HostActionMode::VN}});
+    CHECK(send(Key::Ctrl, down).input_actions.empty());
+}
+
+TEST_CASE("HostInputRouter gives Hide UI Shell and Modal Back priority over RuntimeUI",
+          "[input-actions][phase5a][input]")
+{
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::HiddenUi, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    int ui_calls = 0;
+    auto consumers = passive_consumers(nullptr, &ui_calls);
+    consumers.runtime_ui = [&] {
+        ++ui_calls;
+        return RuntimeUiInputResult{.consumed = true};
+    };
+    SDL_Event back{};
+    back.type = SDL_EVENT_KEY_DOWN;
+    back.key.key = SDLK_AC_BACK;
+    back.key.scancode = SDL_SCANCODE_AC_BACK;
+    const auto normalized = normalize_host_event(back, {});
+    REQUIRE(normalized.key == NormalizedHostKey::SystemBack);
+    for (const auto& [mode, expected] :
+         std::array{std::pair{HostActionMode::HiddenUi, "hide_ui"},
+                    std::pair{HostActionMode::Shell, "cancel"},
+                    std::pair{HostActionMode::ModalActivity, "cancel"},
+                    std::pair{HostActionMode::VN, "pause_menu"},
+                    std::pair{HostActionMode::Exploration, "pause_menu"}}) {
+        context.actions.mode = mode;
+        const auto routed = router.route(normalized, context, consumers);
+        CHECK(routed.input_actions == std::vector<HostInputActionEvent>{{expected, true, mode}});
+        CHECK_FALSE(routed.route_diagnostics.controller_input_admitted);
+        auto release = normalized;
+        release.kind = NormalizedHostEventKind::KeyUp;
+        CHECK(router.route(release, context, consumers).input_actions ==
+              std::vector<HostInputActionEvent>{{expected, false, mode}});
+    }
+    CHECK(ui_calls == 0);
+}
+
+TEST_CASE("HostInputRouter consumes the entire input sequence that restores hidden gameplay UI",
+          "[input-actions][phase5a][input]")
+{
+    using Kind = NormalizedHostEventKind;
+    const auto catalog = core::builtin_input_actions();
+    auto preferences = core::RuntimeUserSettings::defaults().preferences();
+    preferences.touch_gestures_enabled = false;
+    const auto settings =
+        core::RuntimeUserSettings::defaults().with_preferences(preferences).value();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::HiddenUi, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    int ui_calls = 0;
+    auto consumers = passive_consumers(nullptr, &ui_calls);
+    const auto send = [&](NormalizedHostEvent event) {
+        auto result = router.route(event, context, consumers);
+        CHECK_FALSE(result.route_diagnostics.gameplay_admitted);
+        CHECK_FALSE(result.route_diagnostics.controller_input_admitted);
+        return result;
+    };
+    SECTION("mouse press restores UI but its release cannot hit newly visible controls")
+    {
+        NormalizedHostEvent event{.kind = Kind::MouseButtonDown,
+                                  .mouse_button = SDL_BUTTON_LEFT,
+                                  .host_position = {500, 500},
+                                  .has_host_position = true};
+        CHECK(send(event).input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::HiddenUi}});
+        context.actions.mode = HostActionMode::VN;
+        event.kind = Kind::MouseButtonUp;
+        CHECK(send(event).input_actions.empty());
+    }
+    SECTION("touch tap restores UI even when VN gestures are disabled")
+    {
+        NormalizedHostEvent event{.kind = Kind::TouchDown,
+                                  .touch_id = 1,
+                                  .host_position = {500, 500},
+                                  .has_host_position = true};
+        CHECK(send(event).input_actions.empty());
+        event.kind = Kind::TouchUp;
+        CHECK(send(event).input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::HiddenUi}});
+    }
+    CHECK(ui_calls == 0);
+}
+
+TEST_CASE("VN auto advance waits for the current occurrence's reveal and voice",
+          "[vn-playback][phase5a][input]")
+{
+    using namespace std::chrono_literals;
+    VnPlaybackController controller;
+    core::RuntimePlayerPreferences preferences;
+    preferences.auto_advance_delay_ms = 500;
+    VnPlaybackFrame frame{.context = VnPlaybackContext::Text,
+                          .generation = 1,
+                          .line = VnLineOccurrence{1, 10, "en"},
+                          .seen = true};
+    controller.observe(frame, preferences);
+    controller.toggle_auto();
+    CHECK_FALSE(controller.should_continue(frame, preferences, false, 1s));
+    frame.voice_pending = true;
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    preferences.voice_locale = "ja";
+    controller.observe(frame, preferences);
+    CHECK(controller.auto_active());
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    frame.voice_pending = false;
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+    CHECK(controller.should_continue(frame, preferences, true, 1ms));
+
+    SECTION("a replaced wait rejects an old timer even for the same authored line")
+    {
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 0ms));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+        const auto stale = frame;
+        frame.line->wait = 11;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.should_continue(stale, preferences, true, 1s));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+        CHECK_FALSE(controller.should_continue(stale, preferences, true, 1s));
+        CHECK(controller.should_continue(frame, preferences, true, 1ms));
+    }
+    SECTION("a locale or session replacement invalidates the delay")
+    {
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 0ms));
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 499ms));
+        frame.line->text_locale = "fr";
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        frame.generation = frame.line->generation = 2;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+        CHECK(controller.should_continue(frame, preferences, true, 500ms));
+    }
+    SECTION("manual continue and inactive contexts cancel Auto")
+    {
+        controller.manual_continue();
+        CHECK_FALSE(controller.auto_active());
+        controller.toggle_auto();
+        frame.context = VnPlaybackContext::Choice;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.auto_active());
+        controller.toggle_auto();
+        frame.context = VnPlaybackContext::Inactive;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.auto_active());
+    }
+}
+
+TEST_CASE("VN skip respects seen policy, held release, and accepted choice selection",
+          "[vn-playback][phase5a][input]")
+{
+    using namespace std::chrono_literals;
+    VnPlaybackController controller;
+    core::RuntimePlayerPreferences preferences;
+    VnPlaybackFrame frame{.context = VnPlaybackContext::Text,
+                          .generation = 1,
+                          .line = VnLineOccurrence{1, 1, "en"},
+                          .seen = true};
+    controller.observe(frame, preferences);
+    controller.hold_skip(true);
+    CHECK(controller.skip_active());
+    CHECK(controller.should_continue(frame, preferences, true, 0ms));
+    controller.hold_skip(false);
+    CHECK_FALSE(controller.skip_active());
+    controller.hold_skip(true);
+    frame.seen = false;
+    controller.observe(frame, preferences);
+    CHECK_FALSE(controller.skip_active());
+    preferences.skip_unseen = true;
+    controller.observe(frame, preferences);
+    CHECK(controller.skip_active());
+    CHECK_FALSE(controller.should_continue(frame, preferences, false, 1s));
+    controller.hold_skip(false);
+    controller.toggle_skip();
+    CHECK(controller.skip_active());
+    preferences.skip_after_choices = true;
+    frame.context = VnPlaybackContext::Choice;
+    frame.line.reset();
+    controller.observe(frame, preferences);
+    CHECK_FALSE(controller.skip_active());
+    CHECK_FALSE(controller.should_continue(frame, preferences, true, 1s));
+    frame.context = VnPlaybackContext::Text;
+    frame.line = VnLineOccurrence{1, 2, "en"};
+    SECTION("accepted manual selection resumes toggle skip")
+    {
+        ++frame.accepted_choices;
+        controller.observe(frame, preferences);
+        CHECK(controller.skip_active());
+        frame.context = VnPlaybackContext::Inactive;
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.skip_active());
+    }
+    SECTION("leaving a choice without selection never resumes toggle skip")
+    {
+        controller.observe(frame, preferences);
+        CHECK_FALSE(controller.skip_active());
+    }
+}
+
+TEST_CASE("HostInputRouter binding capture consumes keys before Shell navigation",
+          "[input-actions]")
+{
+    using K = core::StageControllerKey;
+    using Kind = NormalizedHostEventKind;
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    HostInputRouter router;
+    HostInputRoutingContext context{.actions = {.mode = HostActionMode::Shell,
+                                                .settings = &settings,
+                                                .catalog = catalog,
+                                                .capture_gamepad = false}};
+    const auto send = [&](K key, Kind kind = Kind::KeyDown) {
+        return router.route({.kind = kind, .controller_key = key}, context, passive_consumers());
+    };
+    const auto captured = send(K::Enter);
+    CHECK(captured.captured_binding == core::DesktopInputBinding{K::Enter});
+    CHECK(captured.input_actions.empty());
+    context.actions.capture_gamepad.reset();
+    CHECK(send(K::Enter, Kind::KeyUp).input_actions.empty());
+    CHECK(send(K::Enter).input_actions ==
+          std::vector<HostInputActionEvent>{{"ui_confirm", true, HostActionMode::Shell}});
+    (void)send(K::Enter, Kind::KeyUp);
+    context.actions.capture_gamepad = true;
+    CHECK_FALSE(send(K::F10).captured_binding);
+    CHECK_FALSE(send(K::A).captured_binding);
+    CHECK(send(K::GamepadSouth).captured_binding == core::DesktopInputBinding{K::GamepadSouth});
+    CHECK(send(K::GamepadSouth, Kind::KeyUp).input_actions.empty());
+    CHECK(router.route({.kind = Kind::FocusLost}, context, passive_consumers())
+              .cancel_binding_capture);
+}
+
+TEST_CASE("HostInputRouter defers VN touch actions until an unclaimed sequence ends",
+          "[input-actions][phase5a][input]")
+{
+    using Kind = NormalizedHostEventKind;
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .devtools_enabled = true,
+        .devtools_touch_gestures = true,
+        .actions = {.mode = HostActionMode::VN, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    bool ui_consumes = false;
+    bool scrollable_target = false;
+    bool active_text_target = false;
+    int ui_calls = 0;
+    auto consumers = passive_consumers();
+    consumers.runtime_ui = [&] {
+        ++ui_calls;
+        return RuntimeUiInputResult{.consumed = ui_consumes,
+                                    .scrollable_pointer_target = scrollable_target,
+                                    .active_text_pointer_target = active_text_target};
+    };
+    const auto send = [&](Kind kind, Vec2 position, std::uint64_t id = 1,
+                          std::uint64_t timestamp = 100) {
+        return router.route({.kind = kind,
+                             .touch_id = id,
+                             .host_position = position,
+                             .has_host_position = true,
+                             .timestamp_ms = timestamp},
+                            context, consumers);
+    };
+    for (const auto& [end, expected] :
+         std::array{std::pair{Vec2{500, 500}, "continue"}, std::pair{Vec2{380, 500}, "rollback"},
+                    std::pair{Vec2{620, 500}, "rollforward"}, std::pair{Vec2{500, 620}, "text_log"},
+                    std::pair{Vec2{500, 380}, "hide_ui"}}) {
+        const auto start = send(Kind::TouchDown, {500, 500});
+        CHECK(start.input_actions.empty());
+        CHECK(start.tooling_actions.empty());
+        CHECK_FALSE(start.route_diagnostics.gameplay_admitted);
+        CHECK(send(Kind::TouchMotion, end).input_actions.empty());
+        CHECK(send(Kind::TouchUp, end).input_actions ==
+              std::vector<HostInputActionEvent>{{expected, true, HostActionMode::VN}});
+    }
+    SECTION("scrolling UI owns the sequence even if it releases capture")
+    {
+        scrollable_target = true;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        scrollable_target = false;
+        CHECK(send(Kind::TouchUp, {500, 380}).input_actions.empty());
+    }
+    SECTION("UI actions suppress touch fallback")
+    {
+        ui_consumes = true;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        ui_consumes = false;
+        CHECK(send(Kind::TouchUp, {500, 500}).input_actions.empty());
+    }
+    SECTION("ActiveText retains taps but yields swipes without clicking")
+    {
+        ui_consumes = true;
+        active_text_target = true;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        CHECK(send(Kind::TouchUp, {500, 500}).input_actions.empty());
+        const int before = ui_calls;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        const auto motion = send(Kind::TouchMotion, {500, 470});
+        REQUIRE(motion.canceled_touch);
+        CHECK(motion.canceled_touch->touch_id == 1);
+        CHECK(motion.input_actions.empty());
+        const auto release = send(Kind::TouchUp, {500, 380});
+        CHECK(release.input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::VN}});
+        CHECK_FALSE(release.canceled_touch);
+        CHECK(ui_calls == before + 1);
+    }
+    SECTION("A non-scrollable UI control does not turn a drag into a click or swipe")
+    {
+        ui_consumes = true;
+        const int before = ui_calls;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        CHECK(send(Kind::TouchUp, {500, 380}).canceled_touch);
+        CHECK(ui_calls == before + 1);
+    }
+    SECTION("two-finger DevTools capture cancels pending VN action")
+    {
+        CHECK(send(Kind::TouchDown, {500, 500}, 1, 100).input_actions.empty());
+        CHECK(send(Kind::TouchDown, {550, 500}, 2, 150).input_actions.empty());
+        const auto released = send(Kind::TouchUp, {550, 500}, 2, 1200);
+        REQUIRE(released.tooling_actions.size() == 1);
+        CHECK(std::holds_alternative<ToggleNativeDebugUiToolingAction>(
+            released.tooling_actions.front()));
+        CHECK(released.input_actions.empty());
+        CHECK(send(Kind::TouchUp, {500, 500}, 1, 1300).input_actions.empty());
+    }
+    SECTION("context switches discard a gesture without admitting its release")
+    {
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        context.actions.mode = HostActionMode::Exploration;
+        const auto released = send(Kind::TouchUp, {500, 380});
+        CHECK(released.input_actions.empty());
+        CHECK_FALSE(released.route_diagnostics.gameplay_admitted);
+    }
+    SECTION("disabled gestures and non-VN contexts never emit swipe actions")
+    {
+        auto disabled_preferences = settings.preferences();
+        disabled_preferences.touch_gestures_enabled = false;
+        const auto disabled = settings.with_preferences(disabled_preferences).value();
+        context.actions.settings = &disabled;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        CHECK(send(Kind::TouchUp, {500, 380}).input_actions.empty());
+        context.actions.settings = &settings;
+        for (auto mode :
+             {HostActionMode::Exploration, HostActionMode::ModalActivity, HostActionMode::Shell}) {
+            context.actions.mode = mode;
+            CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+            CHECK(send(Kind::TouchUp, {500, 380}).input_actions.empty());
+        }
+    }
+}
+
+TEST_CASE("HostInputRouter prioritizes VN bindings before shared Controller actions",
+          "[input-actions][phase5a][input]")
+{
+    using Key = core::StageControllerKey;
+    auto catalog = core::builtin_input_actions();
+    catalog.push_back(
+        {.id = "move",
+         .contexts = core::InputActionContext::Controller | core::InputActionContext::Modal,
+         .defaults = {.keyboard = std::vector<core::DesktopInputBinding>{Key::Space, Key::W},
+                      .gamepad = std::vector<Key>{}}});
+    const auto settings = core::RuntimeUserSettings::defaults();
+    HostInputRoutingContext context{
+        .actions = {.mode = HostActionMode::VN, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    const auto send = [&](Key key, NormalizedHostEventKind kind) {
+        return router.route({.kind = kind, .controller_key = key}, context, passive_consumers());
+    };
+    const auto down = NormalizedHostEventKind::KeyDown;
+    const auto up = NormalizedHostEventKind::KeyUp;
+    CHECK(send(Key::Space, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"continue", true, HostActionMode::VN}});
+    (void)send(Key::Space, up);
+    CHECK(send(Key::W, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"move", true, HostActionMode::VN}});
+    (void)send(Key::W, up);
+    context.actions.mode = HostActionMode::ModalActivity;
+    const auto modal =
+        router.route({.kind = down, .controller_key = Key::Space}, context,
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.consumed = true}; }});
+    CHECK(modal.input_actions ==
+          std::vector<HostInputActionEvent>{{"move", true, HostActionMode::ModalActivity}});
+    CHECK_FALSE(modal.route_diagnostics.runtime_ui_processed);
+    (void)send(Key::Space, up);
+    context.actions.mode = HostActionMode::Exploration;
+    CHECK(send(Key::Space, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"move", true, HostActionMode::Exploration}});
+    (void)send(Key::Space, up);
+    catalog.push_back(
+        {.id = "inspect",
+         .contexts = core::InputActionContext::Controller | core::InputActionContext::Modal,
+         .defaults = {.keyboard = std::vector<core::DesktopInputBinding>{Key::E},
+                      .gamepad = std::vector<Key>{}}});
+    const auto remapped = core::rebind_input_action(
+        settings, catalog, "move",
+        {.keyboard = std::vector<core::DesktopInputBinding>{Key::Space, Key::E}});
+    REQUIRE(remapped);
+    CHECK(core::effective_input_binding(remapped.value(), catalog, "inspect").keyboard->empty());
+    context.actions.catalog = catalog;
+    context.actions.settings = &remapped.value();
+    CHECK(send(Key::E, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"move", true, HostActionMode::Exploration}});
+    (void)send(Key::E, up);
+    CHECK(send(Key::W, down).input_actions.empty());
+    (void)send(Key::W, up);
+    context.actions.mode = HostActionMode::VN;
+    CHECK(send(Key::Space, down).input_actions ==
+          std::vector<HostInputActionEvent>{{"continue", true, HostActionMode::VN}});
+}
+
+TEST_CASE("HostInputRouter offers wheel bindings only after scrollable UI admission",
+          "[input-actions]")
+{
+    const auto catalog = core::builtin_input_actions();
+    const auto settings = core::RuntimeUserSettings::defaults();
+    const auto presentation = test_presentation();
+    HostInputRoutingContext context{
+        .presentation = &presentation,
+        .actions = {.mode = HostActionMode::VN, .settings = &settings, .catalog = catalog}};
+    HostInputRouter router;
+    const NormalizedHostEvent wheel{.kind = NormalizedHostEventKind::MouseWheel,
+                                    .wheel_y = 1.0f,
+                                    .host_position = {500, 500},
+                                    .has_host_position = true};
+    const auto scroll = router.route(
+        wheel, context,
+        {.runtime_ui = [] { return RuntimeUiInputResult{.scrollable_pointer_target = true}; }});
+    CHECK(scroll.input_actions.empty());
+    CHECK_FALSE(scroll.route_diagnostics.gameplay_admitted);
+    const auto rollback = router.route(
+        wheel, context, {.runtime_ui = [] { return RuntimeUiInputResult{.wants_pointer = true}; }});
+    CHECK(rollback.input_actions ==
+          std::vector<HostInputActionEvent>{{"rollback", true, HostActionMode::VN}});
+    CHECK_FALSE(rollback.route_diagnostics.controller_input_admitted);
+    const auto rebound = core::rebind_input_action(
+        settings, catalog, "ui_up",
+        {.keyboard = std::vector<core::DesktopInputBinding>{core::DesktopWheelBinding::Up}});
+    REQUIRE(rebound);
+    context.actions.settings = &rebound.value();
+    context.actions.mode = HostActionMode::Shell;
+    const auto shell = router.route(
+        wheel, context,
+        {.runtime_ui = [] { return RuntimeUiInputResult{.scrollable_pointer_target = true}; }});
+    CHECK(shell.input_actions ==
+          std::vector<HostInputActionEvent>{{"ui_up", true, HostActionMode::Shell},
+                                            {"ui_up", false, HostActionMode::Shell}});
+    CHECK_FALSE(shell.route_diagnostics.runtime_ui_processed);
 }
 
 } // namespace

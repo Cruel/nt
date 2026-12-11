@@ -9,11 +9,22 @@
 
 using namespace noveltea::core;
 
-TEST_CASE("Rich text parser preserves old BBCode style semantics")
+TEST_CASE("Static Stage Text admits formatting but not dialogue flow or interaction",
+          "[stage-text]")
+{
+    const RichTextParseOptions options{.static_text = true};
+    CHECK(parse_rich_text("[b]bold[/b] [style=title]title[/style]", options).diagnostics.empty());
+    CHECK(parse_rich_text("[[wait]]", options).plain_text == "[wait]");
+    for (const auto* content : {"[pause 1s]", "[wait]", "[page]", "[nw]", "[fast]",
+                                "[speed 10]x[/speed]", "[obj=key]x[/obj]", "[speed 10][/speed]"})
+        CHECK_FALSE(parse_rich_text(content, options).diagnostics.empty());
+}
+
+TEST_CASE("Rich text parser preserves BBCode v1 formatting semantics")
 {
     auto doc =
-        parse_rich_text("[b]bo[/b][i]ld[/i] [u]under[/u] [strike]hit[/strike] [c=#bed]color[/c] "
-                        "[f=body][s=18]font[/s][/f]");
+        parse_rich_text("[b]bo[/b][i]ld[/i] [u]under[/u] [s]hit[/s] [color=#bed]color[/color] "
+                        "[font=body][size=18]font[/size][/font]");
 
     REQUIRE(doc.plain_text == "bold under hit color font");
     REQUIRE(doc.runs.size() == 10);
@@ -31,7 +42,7 @@ TEST_CASE("Rich text parser preserves old BBCode style semantics")
 
 TEST_CASE("Rich text single-argument long-form tags close by canonical tag name")
 {
-    const auto doc = parse_rich_text("[font id=body]body[/font] default");
+    const auto doc = parse_rich_text("[font=body]body[/font] default");
 
     REQUIRE(doc.runs.size() == 2u);
     CHECK(doc.runs[0].text == "body");
@@ -40,26 +51,40 @@ TEST_CASE("Rich text single-argument long-form tags close by canonical tag name"
     CHECK(doc.runs[1].style.font_alias.empty());
 }
 
-TEST_CASE("Rich text parser handles object shorthand page breaks offsets and animation")
+TEST_CASE("Rich text parser preserves semantic pacing and escaped brackets")
 {
-    auto doc = parse_rich_text(
-        "[[key|object-id]] [x=4][y=-2]nudge[p=1.5][a1 e=p cs=0 t=1 wait=1]pop[/a1]");
+    const auto doc =
+        parse_rich_text("[[key|undeclared]] [obj=object-id]key[/obj][pause 1500ms lock]"
+                        "[page 1.5s][speed *2]fast[/speed][wait][fast][nw]");
 
-    REQUIRE(doc.plain_text == "key nudgepop");
+    REQUIRE(doc.diagnostics.empty());
+    CHECK(doc.plain_text == "[key|undeclared] keyfast");
     REQUIRE(doc.page_breaks.size() == 1);
     CHECK(doc.page_breaks[0].delay_ms == 1500);
-    CHECK(doc.runs[0].style.object_id == "object-id");
-    CHECK(doc.runs[2].style.x_offset == 4);
-    CHECK(doc.runs[2].style.y_offset == -2);
-    CHECK(doc.runs.back().animation.type == TextEffect::Pop);
-    CHECK(doc.runs.back().animation.duration_ms == 1000);
-    CHECK_FALSE(doc.runs.back().animation.skippable);
-    CHECK(doc.runs.back().animation.wait_for_click);
+    CHECK(doc.runs.front().style.object_id.empty());
+    CHECK(doc.runs[1].style.object_id == "object-id");
+    CHECK(doc.runs[2].beat == RichTextBeat::LockedPause);
+    CHECK(doc.runs[2].duration_ms == 1500);
+    CHECK(doc.runs[3].speed == 2.0f);
+    CHECK_FALSE(doc.runs[3].absolute_speed);
+    CHECK(doc.runs[4].beat == RichTextBeat::Wait);
+    CHECK(doc.runs[5].beat == RichTextBeat::Fast);
+    CHECK(doc.runs[6].beat == RichTextBeat::NoWait);
+}
+
+TEST_CASE("Rich text parser preserves literal newlines alongside semantic beats")
+{
+    const auto doc = parse_rich_text("A\n[pause 1s]B\n");
+    REQUIRE(doc.diagnostics.empty());
+    REQUIRE(doc.runs.size() == 3);
+    CHECK(doc.plain_text == "A\nB\n");
+    CHECK(doc.runs.front().text == "A\n");
+    CHECK(doc.runs.back().text == "B\n");
 }
 
 TEST_CASE("Rich text parser accepts material ids with slash namespaces and rejects shader markup")
 {
-    const auto material = parse_rich_text("[mat id=demo/active_text_default]material[/mat]");
+    const auto material = parse_rich_text("[fx=demo/active_text_default]material[/fx]");
 
     REQUIRE(material.plain_text == "material");
     bool found_material_run = false;
@@ -78,12 +103,12 @@ TEST_CASE("Rich text parser accepts material ids with slash namespaces and rejec
 
 TEST_CASE("Rich text material markup requires an explicit id and rejects duplicate attributes")
 {
-    const auto missing_id = parse_rich_text("[mat u_gain=1]text[/mat]");
+    const auto missing_id = parse_rich_text("[fx u_gain=1]text[/fx]");
     REQUIRE_FALSE(missing_id.diagnostics.empty());
     CHECK(missing_id.diagnostics.front().code == "rich_text.invalid_material_tag");
     CHECK(missing_id.diagnostics.front().severity == ErrorSeverity::Error);
 
-    const auto duplicate = parse_rich_text("[mat id=demo/text u_gain=1 u_gain=2]text[/mat]");
+    const auto duplicate = parse_rich_text("[fx=demo/text u_gain=1 u_gain=2]text[/fx]");
     REQUIRE_FALSE(duplicate.diagnostics.empty());
     CHECK(duplicate.diagnostics.front().code == "rich_text.invalid_material_tag");
     CHECK(duplicate.diagnostics.front().message.find("duplicate") != std::string::npos);
@@ -91,8 +116,8 @@ TEST_CASE("Rich text material markup requires an explicit id and rejects duplica
 
 TEST_CASE("Nested rich text Materials completely shadow outer occurrence attributes")
 {
-    const auto doc = parse_rich_text(
-        "[mat id=outer u_outer=1]before [mat id=inner u_inner=2]inner[/mat] after[/mat]");
+    const auto doc =
+        parse_rich_text("[fx=outer u_outer=1]before [fx=inner u_inner=2]inner[/fx] after[/fx]");
     REQUIRE(doc.diagnostics.empty());
     const auto nonempty = [&](std::string_view text) -> const RichTextRun* {
         const auto found = std::find_if(doc.runs.begin(), doc.runs.end(),
@@ -116,11 +141,62 @@ TEST_CASE("Nested rich text Materials completely shadow outer occurrence attribu
     CHECK(after->style.material_attributes[0].name == "u_outer");
 }
 
-TEST_CASE("Rich text parser recovers from malformed and unmatched tags like the old parser")
+TEST_CASE("Rich text parser rejects removed tags, malformed operands and unbalanced spans")
 {
-    CHECK(strip_rich_text_tags("te[/i]st") == "test");
-    CHECK(strip_rich_text_tags("te[!i]st[!/i]") == "te[i]st[/i]");
-    CHECK(strip_rich_text_tags("[unknown]x") == "[unknown]x");
+    for (const std::string_view input : {"[a]x[/a]",
+                                         "[bc=#fff]x[/bc]",
+                                         "[bs=1]x[/bs]",
+                                         "[c=#fff]x[/c]",
+                                         "[d]x[/d]",
+                                         "[f=body]x[/f]",
+                                         "[mat id=m]x[/mat]",
+                                         "[o=x]x[/o]",
+                                         "[p]",
+                                         "[s=38]x[/s]",
+                                         "[x=1]x",
+                                         "[y=2]x",
+                                         "[unknown]x",
+                                         "[b]x",
+                                         "[b][i]x[/b][/i]",
+                                         "[size=3]x[/size]",
+                                         "[size=513]x[/size]",
+                                         "[color=#ggg]x[/color]",
+                                         "[color=#12345]x[/color]",
+                                         "[speed *0.09]x[/speed]",
+                                         "[speed 1001]x[/speed]",
+                                         "[speed 10 extra]x[/speed]",
+                                         "[speed *2]text",
+                                         "[speed 40]text",
+                                         "[pause 0s]",
+                                         "[pause 61s]",
+                                         "[pause 2]",
+                                         "[page 60001ms]",
+                                         "[page 1s lock]",
+                                         "[obj=a][obj=b]x[/obj][/obj]",
+                                         "[nw]x",
+                                         "[nw][page]",
+                                         "x]",
+                                         "[b"}) {
+        CAPTURE(input);
+        const auto doc = parse_rich_text(input);
+        REQUIRE_FALSE(doc.diagnostics.empty());
+        CHECK(doc.diagnostics.front().severity == ErrorSeverity::Error);
+        CHECK(doc.runs.front().style.object_id.empty());
+        CHECK(doc.runs.front().style.material_id.empty());
+    }
+    CHECK(strip_rich_text_tags("te[[i]]st[[/i]]") == "te[i]st[/i]");
+    CHECK(strip_rich_text_tags("[[label|undeclared]]") == "[label|undeclared]");
+}
+
+TEST_CASE("Rich text explicit size and RGBA color retain their values")
+{
+    const auto doc = parse_rich_text("[size=12][color=#00000080]x[/color][/size]");
+    REQUIRE(doc.diagnostics.empty());
+    REQUIRE(doc.runs.size() == 1);
+    CHECK(doc.runs[0].style.explicit_size);
+    CHECK(doc.runs[0].style.font_size == 12);
+    CHECK(doc.runs[0].style.explicit_color);
+    CHECK(doc.runs[0].style.color.a == 128);
 }
 
 TEST_CASE("Room description diff marks changed plain text as diff runs")
@@ -139,7 +215,7 @@ TEST_CASE("Room description diff marks changed plain text as diff runs")
 
 TEST_CASE("Rich text pagination and timeline split semantic documents without render dependencies")
 {
-    auto doc = parse_rich_text("[b]abcd[/b][p=0.25]efgh");
+    auto doc = parse_rich_text("[b]abcd[/b][page 0.25s]efgh");
     auto pages = paginate_rich_text(doc, 2);
 
     REQUIRE(pages.size() == 4);
@@ -157,7 +233,8 @@ TEST_CASE("Rich text pagination and timeline split semantic documents without re
 TEST_CASE("Rich text JSON round-trips semantic document data")
 {
     auto doc = parse_rich_text(
-        "[[Key|key-object]] [b][i]bold[/i][/b] [c=#bed]color[/c][p=0.5][a1 e=s t=2]shake[/a1]");
+        "[obj=key-object]Key[/obj] [b][i]bold[/i][/b] [color=#bed]color[/color][page 0.5s][pause "
+        "2s lock][speed 75]shake[/speed]");
     REQUIRE_FALSE(doc.runs.empty());
     doc.runs[0].style.material_id = "text/effect";
     doc.runs[0].style.material_attributes = {{"u_gain", "1.5"}};
@@ -180,13 +257,11 @@ TEST_CASE("Rich text JSON round-trips semantic document data")
     CHECK((copy.runs[2].style.font_style & FontBold) != 0);
     CHECK((copy.runs[2].style.font_style & FontItalic) != 0);
     CHECK(copy.runs[4].style.color.r == 0xbb);
-    bool found_shake = false;
-    for (const auto& run : copy.runs) {
-        if (run.animation.type == TextEffect::Shake && run.animation.duration_ms == 2000) {
-            found_shake = true;
-        }
-    }
-    CHECK(found_shake);
+    CHECK(std::any_of(copy.runs.begin(), copy.runs.end(), [](const auto& run) {
+        return run.beat == RichTextBeat::LockedPause && run.duration_ms == 2000;
+    }));
+    CHECK(copy.runs.back().absolute_speed);
+    CHECK(copy.runs.back().speed == 75.0f);
     REQUIRE(copy.page_breaks.size() == 1);
     CHECK(copy.page_breaks[0].delay_ms == 500);
 }
@@ -199,11 +274,60 @@ TEST_CASE("Rich text codec keeps its named wire shape and rejects malformed coll
     CHECK(encoded.at("plain_text") == "hello");
     REQUIRE(encoded.at("runs").is_array());
     REQUIRE(encoded.at("page_breaks").is_array());
+    CHECK_FALSE(encoded.at("runs")[0].contains("animation"));
+    auto legacy = encoded;
+    legacy["runs"][0]["animation"] = nlohmann::json::object();
 
     RichTextDocument output;
+    for (const auto* field : {"style_id", "font_alias", "material_id", "object_id", "font_size",
+                              "font_style", "explicit_size", "explicit_color", "outline_thickness",
+                              "diff", "material_attributes", "material_overrides", "color"}) {
+        auto malformed = encoded;
+        malformed["runs"][0]["style"][field] = nullptr;
+        INFO(field);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    CHECK_FALSE(decode_rich_text_document(legacy, output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json::array(), output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"runs", "not-an-array"}}, output));
     CHECK_FALSE(decode_rich_text_document(
         nlohmann::json{{"runs", nlohmann::json::array({"not-an-object"})}}, output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"page_breaks", "not-an-array"}}, output));
+}
+
+TEST_CASE("Rich text codec rejects malformed document, run and page cursor fields atomically")
+{
+    const auto encoded = encode_rich_text_document(parse_rich_text("A[page 1s]B"));
+    RichTextDocument output = parse_rich_text("Unchanged");
+    REQUIRE(encoded["page_breaks"].size() == 1);
+    for (const auto* key : {"source", "plain_text", "runs", "page_breaks"}) {
+        auto malformed = encoded;
+        malformed[key] = nullptr;
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+        malformed.erase(key);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    for (const auto* key : {"text", "new_group", "start_on_new_line"}) {
+        auto malformed = encoded;
+        malformed["runs"][0][key] = nullptr;
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+        malformed["runs"][0].erase(key);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    for (const auto* key : {"run_index", "delay_ms"}) {
+        auto malformed = encoded;
+        malformed["page_breaks"][0][key] = "invalid";
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+        malformed["page_breaks"][0].erase(key);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    auto malformed = encoded;
+    malformed["page_breaks"][0]["run_index"] = 999;
+    CHECK_FALSE(decode_rich_text_document(malformed, output));
+    malformed = encoded;
+    malformed["page_breaks"][0]["delay_ms"] = 60001;
+    CHECK_FALSE(decode_rich_text_document(malformed, output));
+    CHECK(output.plain_text == "Unchanged");
+    REQUIRE(decode_rich_text_document(encoded, output));
+    CHECK(output.plain_text == "AB");
 }

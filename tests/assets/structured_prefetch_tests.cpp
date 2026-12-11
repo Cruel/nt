@@ -1,5 +1,5 @@
-#include <noveltea/world_presentation.hpp>
-#include <noveltea/world_transition.hpp>
+#include "noveltea/world_presentation.hpp"
+#include "noveltea/stage_transition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -10,14 +10,22 @@
 #include "noveltea/assets/structured_prefetch.hpp"
 #include "noveltea/core/compiled_package_codec.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/flow_executor.hpp"
+#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
+#include "noveltea/render/material_contract.hpp"
 #include "../support/json_test_utils.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -26,6 +34,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -379,7 +388,7 @@ nlohmann::json package_manifest_for(const core::CompiledProject& project)
     entries.push_back({{"path", "shader-materials.json"}, {"size", 10}});
     entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.vs.bin"}, {"size", 10}});
     entries.push_back({{"path", "shaders/bgfx/glsl-330/sprite.fs.bin"}, {"size", 10}});
-    return {
+    nlohmann::json manifest = {
         {"format", "noveltea.runtime-package"},
         {"runtime_api_version", noveltea::core::player_runtime_api_version},
         {"kind", "runtime"},
@@ -399,6 +408,9 @@ nlohmann::json package_manifest_for(const core::CompiledProject& project)
           {"sources_stripped", true}}},
         {"entries", std::move(entries)},
     };
+    if (!project.required_features().empty())
+        manifest["required_features"] = project.required_features();
+    return manifest;
 }
 
 std::vector<core::RuntimePackageFile> inventory_for(const core::RuntimePackageManifest& manifest)
@@ -409,7 +421,9 @@ std::vector<core::RuntimePackageFile> inventory_for(const core::RuntimePackageMa
     return files;
 }
 
-core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::string source_path)
+core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::string source_path,
+                                                  bool include_active_text = false,
+                                                  bool include_text_sampler = false)
 {
     auto project = core::decode_compiled_project(document, std::move(source_path));
     if (!project) {
@@ -419,7 +433,32 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     REQUIRE(project);
     auto manifest = core::decode_runtime_package_manifest(package_manifest_for(project.value()));
     REQUIRE(manifest);
-    auto shader_materials = core::decode_shader_material_manifest(shader_material_manifest());
+    auto material_manifest = shader_material_manifest();
+    if (include_active_text) {
+        const auto* preset = material_preset_contract("active-text");
+        REQUIRE(preset);
+        auto shader = material_manifest["shaders"]["sprite-shader"];
+        shader["interface_contract"] = preset->contract_identity;
+        shader["interface_fingerprint"] = preset->contract_fingerprint;
+        shader["roles"] = nlohmann::json::array({"active-text"});
+        shader["samplers"] = {
+            {"s_textAtlas", {{"type", "texture2d"}, {"stage", 0u}, {"binding", nullptr}}}};
+        if (include_text_sampler)
+            shader["samplers"]["s_pattern"] = {
+                {"type", "texture2d"}, {"stage", 1u}, {"binding", nullptr}};
+        material_manifest["shaders"]["text-shader"] = std::move(shader);
+        material_manifest["materials"]["text-material"] = {{"display_name", "Text"},
+                                                           {"role", "active-text"},
+                                                           {"shader", "text-shader"},
+                                                           {"uniforms", nlohmann::json::object()},
+                                                           {"textures", nlohmann::json::object()}};
+        if (include_text_sampler)
+            material_manifest["materials"]["text-material"]["textures"]["s_pattern"] = {
+                {"source", "project:/assets/images/main.png"},
+                {"address", "clamp"},
+                {"filter", "linear"}};
+    }
+    auto shader_materials = core::decode_shader_material_manifest(material_manifest);
     if (!shader_materials) {
         for (const auto& diagnostic : shader_materials.error())
             WARN(diagnostic.code << ": " << diagnostic.message);
@@ -429,11 +468,16 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     auto package =
         core::assemble_compiled_package(std::move(project).value(), std::move(manifest).value(),
                                         std::move(shader_materials).value(), std::move(inventory));
+    if (!package) {
+        for (const auto& diagnostic : package.error())
+            WARN(diagnostic.code << ": " << diagnostic.message);
+    }
     REQUIRE(package);
     return std::move(package).value();
 }
 
-core::LoadedCompiledPackage collector_package()
+core::LoadedCompiledPackage collector_package(bool include_text_style = false,
+                                              bool include_stage = false)
 {
     auto document = read_comprehensive_project();
     auto french_locale = document["localization"]["locales"].front();
@@ -473,8 +517,13 @@ core::LoadedCompiledPackage collector_package()
                                                {"sampling", "nearest"},
                                                {"width", 64},
                                                {"height", 64}});
-    document["definitions"]["rooms"][2]["background"]["asset"] = {{"id", "image-alt"},
-                                                                  {"kind", "asset"}};
+    auto* tower = test_support::json_object_by_id(document["stages"], "room:tower:default");
+    REQUIRE(tower);
+    (*tower)["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"background","plane":"world-background",
+        "bounds":{"x":0,"y":0,"width":1920,"height":1080},
+        "visual":{"kind":"image","image":{"kind":"asset","id":"image-alt"}}
+    })"));
     document["definitions"]["scenes"][0]["stage"]["background"]["asset"] = {{"id", "image-main"},
                                                                             {"kind", "asset"}};
     document["definitions"]["scenes"][0]["terminal"] = {
@@ -491,45 +540,85 @@ core::LoadedCompiledPackage collector_package()
     use_verb["bindingOrder"] = nlohmann::json::array({"target"});
     use_verb["offers"] = nlohmann::json::array();
     document["definitions"]["verbs"].push_back(std::move(use_verb));
-    const auto alpha_hotspot = nlohmann::json{{"kind", "visual-alpha"},
-                                              {"hotspot",
-                                               {{"target", {{"kind", "owner"}}},
-                                                {"condition", {{"kind", "always"}}},
-                                                {"highlight", {{"kind", "default"}}},
-                                                {"id", "shared-alpha"},
-                                                {"inputOrder", 0},
-                                                {"label", "Shared alpha"}}}};
+    const auto alpha_hotspot =
+        nlohmann::json::array({{{"target", {{"kind", "owner"}}},
+                                {"condition", {{"kind", "always"}}},
+                                {"highlight", {{"kind", "default"}}},
+                                {"id", "shared-alpha"},
+                                {"inputOrder", 0},
+                                {"label", "Shared alpha"},
+                                {"cursor", nullptr},
+                                {"sampleVisualAlpha", true},
+                                {"shape",
+                                 {{"kind", "rect"},
+                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
+                                  {"motionTracks", nlohmann::json::array()}}}}});
     auto* coin = test_support::json_object_by_id(document["definitions"]["interactables"], "coin");
     REQUIRE(coin != nullptr);
-    (*coin)["presentation"]["hotspots"] = {
-        {"kind", "custom"},
-        {"hotspots", nlohmann::json::array(
-                         {{{"target", {{"kind", "owner"}}},
-                           {"condition", {{"kind", "always"}}},
-                           {"highlight", {{"kind", "none"}}},
-                           {"id", "coin-none"},
-                           {"inputOrder", 0},
-                           {"label", "Coin none"},
-                           {"shape",
-                            {{"kind", "rect"},
-                             {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-                             {"motionTracks", nlohmann::json::array()}}}}})}};
+    (*coin)["presentation"]["inputRegions"] = nlohmann::json::array(
+        {{{"target", {{"kind", "owner"}}},
+          {"condition", {{"kind", "always"}}},
+          {"highlight", {{"kind", "none"}}},
+          {"id", "coin-none"},
+          {"inputOrder", 0},
+          {"label", "Coin none"},
+          {"cursor", nullptr},
+          {"shape",
+           {{"kind", "rect"},
+            {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
+            {"motionTracks", nlohmann::json::array()}}}}});
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
-    (*key)["presentation"]["hotspots"] = alpha_hotspot;
-    const nlohmann::json hall_hotspot = {
-        {"target", {{"kind", "exit"}, {"exitId", "south-exit"}}},
-        {"condition", {{"kind", "always"}}},
-        {"highlight", {{"kind", "default"}}},
-        {"id", "hall-door"},
-        {"inputOrder", 0},
-        {"label", "Hall door"},
-        {"shape",
-         {{"kind", "rect"},
-          {"bounds", {{"x", 0.25}, {"y", 0.25}, {"width", 0.5}, {"height", 0.5}}}}}};
-    document["definitions"]["rooms"][0]["hotspots"] = nlohmann::json::array({hall_hotspot});
+    (*key)["presentation"]["inputRegions"] = alpha_hotspot;
+    auto* hall = test_support::json_object_by_id(document["stages"], "room:hall:default");
+    REQUIRE(hall);
+    auto* background = test_support::json_object_by_id((*hall)["nodes"], "background");
+    REQUIRE(background);
+    (*background)["inputRegions"] = nlohmann::json::parse(R"([
+        {"id":"hall-door","shape":"normalized-rect",
+         "rect":{"x":0.25,"y":0.25,"width":0.5,"height":0.5},
+         "alphaMask":{"kind":"asset","id":"image-main"},
+         "highlight":{"kind":"default"}}
+    ])");
+    document["roomStageMounts"]["hall"][0]["regionBindings"] = nlohmann::json::parse(R"([
+        {"node":{"compositionInstances":[],"terminal":["background"]},"regionId":"hall-door",
+         "target":{"kind":"exit","exitId":"south-exit"}}
+    ])");
 
-    return package_from_document(std::move(document), "structured-prefetch-project.json");
+    if (include_text_style) {
+        document["resources"]["materialInterfaces"].push_back(
+            {{"id", "text-material"},
+             {"role", "active-text"},
+             {"parameters", nlohmann::json::array()}});
+        document["typography"]["styles"]["pattern"] = {
+            {"localeOverrides", nlohmann::json::object()},
+            {"material",
+             {{"material", {{"kind", "material"}, {"id", "text-material"}}},
+              {"parameters", nlohmann::json::array()},
+              {"textures", nlohmann::json::array(
+                               {{{"name", "s_pattern"},
+                                 {"source", {{"kind", "asset"}, {"id", "image-current"}}}}})}}}};
+        document["typography"]["defaultStyle"] = "pattern";
+    }
+    if (include_stage) {
+        document["roomStageMounts"]["start"] = nlohmann::json::parse(
+            R"([{"slotId":"stage","stage":{"kind":"stage","id":"stage"},"regionBindings":[{"node":{"compositionInstances":[],"terminal":["sprite"]},"regionId":"hit","target":{"kind":"exit","exitId":"north-exit"}}]}])");
+        auto& stages = document["stages"];
+        stages.erase(
+            std::remove_if(stages.begin(), stages.end(),
+                           [](const auto& stage) { return stage["id"] == "room:start:default"; }),
+            stages.end());
+        document["stages"].push_back(nlohmann::json::parse(R"(
+          {"id":"stage","space":"canvas-2d","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},
+            {"id":"sprite","bounds":{"x":0,"y":0,"width":1,"height":1},
+             "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+             "inputRegions":[{"id":"hit","shape":"bounds",
+                 "alphaMask":{"kind":"asset","id":"image-current"}}]}]}
+        )"));
+    }
+    return package_from_document(std::move(document), "structured-prefetch-project.json",
+                                 include_text_style, include_text_style);
 }
 
 core::LoadedCompiledPackage animation_collector_package()
@@ -564,39 +653,36 @@ core::LoadedCompiledPackage animation_collector_package()
                  {"frames", nlohmann::json::array(
                                 {{{"image", {{"kind", "asset"}, {"id", "animation-frame-c"}}},
                                   {"durationMs", 100}}})}}})}}});
-    document["definitions"]["rooms"][0]["environments"] = nlohmann::json::array(
-        {{{"id", "rain"},
-          {"condition", {{"kind", "always"}}},
-          {"visual",
-           {{"kind", "animation"},
-            {"animation", {{"kind", "animation"}, {"id", "rain-loop"}}},
-            {"motionId", nullptr},
-            {"playback", nullptr}}},
-          {"material", {{"kind", "material"}, {"id", "sprite-material"}}},
-          {"materialParameters", nlohmann::json::array()},
-          {"materialTextures", nlohmann::json::array()},
-          {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"plane", "world-background"},
-          {"order", 0},
-          {"clock", "gameplay"},
-          {"scrollPerSecond", {{"x", 0.0}, {"y", 0.0}}},
-          {"opacity", 1.0},
-          {"visible", true}}});
+    auto* hall = test_support::json_object_by_id(document["stages"], "room:hall:default");
+    REQUIRE(hall);
+    (*hall)["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"rain","plane":"world-background",
+        "bounds":{"x":0,"y":0,"width":1920,"height":1080},
+        "visual":{"kind":"animation","animation":{"kind":"animation","id":"rain-loop"},
+                  "motionId":null,"playback":null},
+        "materialApplication":{"material":{"kind":"material","id":"sprite-material"},
+                               "parameters":[],"textures":[]},
+        "visualClock":"gameplay"
+    })"));
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
     (*key)["presentation"]["visual"] = {{"kind", "animation"},
                                         {"animation", {{"kind", "animation"}, {"id", "rain-loop"}}},
                                         {"motionId", nullptr},
                                         {"playback", nullptr}};
-    (*key)["presentation"]["hotspots"] = {{"kind", "visual-alpha"},
-                                          {"hotspot",
-                                           {{"id", "alpha"},
-                                            {"label", "Key"},
-                                            {"condition", {{"kind", "always"}}},
-                                            {"inputOrder", 0},
-                                            {"highlight", {{"kind", "none"}}},
-                                            {"target", {{"kind", "owner"}}},
-                                            {"cursor", nullptr}}}};
+    (*key)["presentation"]["inputRegions"] =
+        nlohmann::json::array({{{"id", "alpha"},
+                                {"label", "Key"},
+                                {"condition", {{"kind", "always"}}},
+                                {"inputOrder", 0},
+                                {"highlight", {{"kind", "none"}}},
+                                {"target", {{"kind", "owner"}}},
+                                {"cursor", nullptr},
+                                {"sampleVisualAlpha", true},
+                                {"shape",
+                                 {{"kind", "rect"},
+                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
+                                  {"motionTracks", nlohmann::json::array()}}}}});
     return package_from_document(std::move(document), "structured-prefetch-animation-project.json");
 }
 
@@ -780,9 +866,13 @@ public:
     create_font_preparation_task(const assets::FontAssetRequest& request) override
     {
         m_recorder.calls.push_back("font:" + request.alias);
+        if (request.alias == rejected_alias)
+            return {};
         return std::make_unique<ImmediatePreparationTask<assets::FontAsset>>(
             assets::FontAsset{.resolved_alias = request.alias}, &m_recorder.preparation_steps);
     }
+
+    std::string rejected_alias;
 
 private:
     DispatchRecorder& m_recorder;
@@ -851,7 +941,8 @@ public:
             .video_source = request.video_sample && !request.video_session
                                 ? std::make_shared<RecordingVideoSource>(*this)
                                 : nullptr,
-            .video_session = request.video_session};
+            .video_session = request.video_session,
+            .region_highlight = request.region_highlight};
         if (request.retain_alpha_coverage) {
             const auto stride = (texture.width + 7) / 8;
             texture.alpha_coverage = assets::TextureAlphaCoverage{
@@ -1001,6 +1092,58 @@ assets::ShaderProgramAssetRequest shader_request(std::string material)
     return request;
 }
 
+// Mandatory readiness consumes the mounted graph, even in isolated asset tests.
+// No production Room-family projection is needed to construct these witnesses.
+core::StageNode sprite_node(core::StageNodeId node_id, core::compiled::Visual source,
+                            std::optional<core::MaterialId> material = std::nullopt,
+                            bool alpha = false)
+{
+    core::StageNode node{.id = std::move(node_id)};
+    core::Visual visual{.source = std::move(source)};
+    if (material)
+        visual.material = core::compiled::MaterialApplication{*material, {}, {}};
+    node.attachments.emplace_back(std::move(visual));
+    if (alpha)
+        node.attachments.emplace_back(core::InputRegion{.id = id<core::InputRegionId>("alpha"),
+                                                        .shape = Rect{0, 0, 1, 1},
+                                                        .sample_visual_alpha = true});
+    return node;
+}
+
+void mount_asset_stage(core::RuntimePresentationSnapshot& snapshot,
+                       std::vector<core::StageNode> nodes,
+                       core::StageOccurrences* retained = nullptr)
+{
+    const auto stage_id = id<core::StageId>("asset-stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    const auto camera_id = camera.id;
+    nodes.insert(nodes.begin(), std::move(camera));
+    core::SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           std::move(nodes),
+                                           {{{{}, {camera_id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::RoomPresentationOwner{snapshot.current_room.value_or(id<core::RoomId>("hall"))},
+         id<core::StageMountSlotId>("asset-stage")},
+        stage_id};
+    core::StageOccurrences local;
+    auto& occurrences = retained ? *retained : local;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+}
+
+void mount_image_stage(core::RuntimePresentationSnapshot& snapshot, std::string image,
+                       bool alpha = false)
+{
+    mount_asset_stage(snapshot,
+                      {sprite_node(id<core::StageNodeId>("sprite"),
+                                   core::compiled::ImageVisual{id<core::AssetId>(std::move(image))},
+                                   std::nullopt, alpha)});
+}
+
 } // namespace
 
 TEST_CASE("mandatory collector builds typed publication closure without speculative traversal",
@@ -1014,10 +1157,7 @@ TEST_CASE("mandatory collector builds typed publication closure without speculat
 
     core::RuntimePresentationSnapshot snapshot;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
     snapshot.desired_audio.push_back(core::PresentationDesiredAudio{
         .instance = id<core::DesiredAudioInstanceId>("voice-current"),
         .owner = core::RoomPresentationOwner{id<core::RoomId>("start")},
@@ -1047,31 +1187,177 @@ TEST_CASE("mandatory collector builds typed publication closure without speculat
     }
 }
 
-TEST_CASE("mandatory Character choreography prepares Animation overrides before activation",
+TEST_CASE("ActiveText mandatory admission collects explicit Materials and preserves predecessor "
+          "leases on failure",
+          "[assets][structured-prefetch][mandatory-assets][active-text]")
+{
+    auto document = read_comprehensive_project();
+    auto* font = test_support::json_object_by_id(document["resources"]["assets"], "font-main");
+    REQUIRE(font);
+    auto late_font = *font;
+    late_font["id"] = "late-font";
+    late_font["path"] = "assets/fonts/late-font.ttf";
+    late_font["aliases"] = nlohmann::json::array();
+    document["resources"]["assets"].push_back(std::move(late_font));
+    document["typography"]["fontFamilies"]["late-font"] = {
+        {"regular", {{"kind", "asset"}, {"id", "late-font"}}}, {"syntheticStyles", true}};
+    auto package = package_from_document(std::move(document), "active-text-admission.json", true);
+    PlannerFixture fixture;
+    const auto generation = fixture.manager.source_generation_on_owner();
+    const auto index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation);
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.text_and_choice.active_text_body = "Previously committed text";
+    core::RuntimePresentationSnapshot target = source;
+    target.revision = core::PresentationSnapshotRevision::from_number(2);
+    target.text_and_choice.active_text_body = "[font=late-font][fx=text-material]Next[/fx][/font]";
+    const auto collected = collector.collect({.current_presentation = &target});
+    REQUIRE(collected.diagnostics.empty());
+    REQUIRE(find_request<assets::MaterialAssetRequest>(
+        collected.requests, [](const auto& request) { return request.id == "text-material"; }));
+    REQUIRE(find_request<assets::ShaderProgramAssetRequest>(
+        collected.requests,
+        [](const auto& request) { return request.resolution.key.material_id == "text-material"; }));
+    REQUIRE(find_request<assets::FontAssetRequest>(collected.requests, [](const auto& request) {
+        return request.alias == "late-font" && !request.source_path;
+    }));
+
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation));
+    REQUIRE(gate.begin_on_owner(source).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto committed = gate.take_ready_transaction_on_owner();
+    REQUIRE(committed);
+    REQUIRE(committed->commit_on_owner(false));
+    const assets::FontAssetRequest system{.alias = "sys", .source_path = std::nullopt};
+    const assets::MaterialAssetRequest material{.id = "text-material"};
+    REQUIRE(fixture.manager.leased_font_on_owner(system));
+    CHECK_FALSE(fixture.manager.leased_material_on_owner(material));
+
+    SECTION("late Material failure") { fixture.recorder.reject_material = true; }
+    SECTION("late regular face failure") { fixture.fonts.rejected_alias = "late-font"; }
+    auto begun = gate.begin_on_owner(target);
+    fixture.run_until_idle();
+    if (begun.disposition != assets::MandatoryAssetGateDisposition::Failed)
+        begun = gate.poll_on_owner();
+    REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Failed);
+    gate.rollback_candidate_on_owner();
+    CHECK(fixture.manager.leased_font_on_owner(system));
+    CHECK_FALSE(fixture.manager.leased_material_on_owner(material));
+    CHECK_FALSE(gate.take_ready_transaction_on_owner());
+}
+
+TEST_CASE("ActiveText mandatory admission rejects unknown or wrong-role inline resources",
+          "[assets][structured-prefetch][mandatory-assets][active-text]")
+{
+    auto package = collector_package();
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {41});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.text_and_choice.active_text_body = "[fx=sprite-material]Wrong role[/fx]";
+    CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
+                   "assets.active_text_material_invalid"));
+    snapshot.text_and_choice.active_text_body = "[fx=missing-material]Missing[/fx]";
+    CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
+                   "assets.prefetch_missing_material"));
+    snapshot.text_and_choice.active_text_body = "[font=missing-font]Missing[/font]";
+    CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
+                   "assets.active_text_font_unknown"));
+}
+
+TEST_CASE("mandatory Stage Text retains span Materials in candidate and predecessor",
+          "[assets][structured-prefetch][mandatory-assets][stage-text]")
+{
+    auto package =
+        package_from_document(read_comprehensive_project(), "stage-text-admission.json", true);
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode label{.id = id<core::StageNodeId>("label")};
+    label.attachments.emplace_back(
+        core::StageText{.content = {core::InlineText{"[fx=text-material]Hidden[/fx]"},
+                                    core::TextMarkup::ActiveText},
+                        .reveal = 0.0});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, label},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto predecessor = occurrences.snapshot();
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(predecessor);
+    const auto collected = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(collected.diagnostics.empty());
+    const auto has_material = [](const auto& closure) {
+        return find_request<assets::MaterialAssetRequest>(
+            closure.requests, [](const auto& request) { return request.id == "text-material"; });
+    };
+    REQUIRE(has_material(collected));
+    REQUIRE(find_request<assets::ShaderProgramAssetRequest>(
+        collected.requests,
+        [](const auto& request) { return request.resolution.key.material_id == "text-material"; }));
+    auto plain = predecessor;
+    for (auto& stage : plain.stages)
+        for (auto& node : stage.nodes)
+            for (auto& attachment : node.attachments)
+                if (auto* text = std::get_if<core::StageText>(&attachment))
+                    text->content.markup = core::TextMarkup::Plain;
+    CHECK_FALSE(has_material(collector.collect_spatial_residency(&plain, nullptr)));
+    const auto residency = collector.collect_spatial_residency(&plain, &predecessor);
+    REQUIRE(residency.diagnostics.empty());
+    CHECK(has_material(residency));
+}
+
+TEST_CASE("mandatory Stage Sprite tracks prepare Animation overrides before activation",
           "[assets][structured-prefetch][animation]")
 {
     const auto package = animation_collector_package();
     const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.actors.push_back({
-        .key = core::CharacterActorKey{id<core::CharacterId>("hero")},
-        .character = id<core::CharacterId>("hero"),
-        .profile = id<core::CharacterPresentationProfileId>("stage"),
-        .pose = id<core::CharacterPoseId>("standing"),
-        .expression = id<core::CharacterExpressionId>("neutral"),
-        .animation_clips =
-            {{id<core::CharacterAnimationClipId>("blink"),
-              core::LayoutClockDomain::Gameplay,
-              {{100,
-                {{.layer_id = id<core::CharacterPresentationLayerId>("body"),
-                  .visual = {true,
-                             core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"),
-                                                             std::nullopt}}}}}}}},
-        .layers = {{.id = id<core::CharacterPresentationLayerId>("body"),
-                    .visual = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
-                    .anchor = {0.5, 1.0}}},
-        .visible = true,
-    });
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode sprite{.id = id<core::StageNodeId>("body")};
+    sprite.attachments.emplace_back(core::Visual{
+        .source = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
+        .material = std::nullopt,
+        .color = std::nullopt,
+        .tracks = {
+            {"blink",
+             core::LayoutClockDomain::Gameplay,
+             {{100,
+               {0, 0, 1, 1},
+               true,
+               true,
+               false,
+               core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"), std::nullopt},
+               std::nullopt}}}}});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, sprite},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
@@ -1101,34 +1387,21 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
     const auto room = id<core::RoomId>("hall");
     snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
     snapshot.current_room = room;
-    snapshot.environments.push_back(core::PresentationEnvironment{
-        .instance = id<core::PresentationEnvironmentInstanceId>("rain"),
-        .owner = core::RoomPresentationOwner{room},
-        .material_property_owner = core::PropertyOwnerRef{room},
-        .stop_key = id<core::PresentationEnvironmentStopKey>("rain-stop"),
-        .asset = std::nullopt,
-        .visual = core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"), std::nullopt},
-        .material = id<core::MaterialId>("sprite-material"),
-        .bounds = {0.0, 0.0, 1.0, 1.0},
-        .plane = core::PresentationPlane::WorldBackground,
-        .order = 0,
-        .clock = core::LayoutClockDomain::Gameplay,
-        .scroll_per_second = {0.0, 0.0},
-        .opacity = 1.0,
-        .visible = true,
-    });
-    snapshot.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {room, id<core::RoomPlacementId>("key-placement")},
-         {0, 0, 1, 1},
-         core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"), std::nullopt},
-         id<core::MaterialId>("sprite-material")});
+    const core::compiled::AnimationVisual rain{id<core::AnimationId>("rain-loop"), std::nullopt};
+    auto visual = rain;
+    const auto mount = [&] {
+        mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("rain"), rain,
+                                                 id<core::MaterialId>("sprite-material")),
+                                     sprite_node(id<core::StageNodeId>("key"), visual,
+                                                 id<core::MaterialId>("sprite-material"), true)});
+    };
     snapshot.hotspots.push_back(
         {core::compiled::InteractableHotspotRef{id<core::InteractableInstanceId>("key"),
                                                 id<core::HotspotId>("alpha")},
          "Key", true, true,
          core::compiled::InteractableInteractionSubject{id<core::InteractableInstanceId>("key")},
          core::AlphaHotspotShape{}, 0, core::compiled::NoHotspotHighlight{}, std::nullopt, 64, 32});
+    mount();
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
 
@@ -1155,63 +1428,69 @@ TEST_CASE("mandatory collector retains every frame of a selected raster Animatio
 
     AssetWorldPresentationResourceResolver resources(fixture.manager);
     resources.bind_project(package.project());
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
-    REQUIRE(world.frame()->draws.size() == 2);
-    const auto& draw = world.frame()->draws.back();
-    REQUIRE(draw.raster_animation_frames.size() == 2);
+    REQUIRE(world.frame()->sprites.size() == 2);
+    const auto& draw = world.frame()->sprites.rbegin()->second.resource;
+    REQUIRE(draw.animation_frames.size() == 2);
     CHECK(draw.material_lease.has_value());
-    CHECK(draw.raster_animation_frames[0].texture_lease.has_value());
-    CHECK(draw.raster_animation_frames[1].texture_lease.has_value());
-    CHECK((*draw.raster_animation_frames[0].texture_lease)->alpha_coverage.has_value());
-    CHECK((*draw.raster_animation_frames[1].texture_lease)->alpha_coverage.has_value());
+    REQUIRE(draw.animation_frames[0].texture_lease.has_value());
+    REQUIRE(draw.animation_frames[1].texture_lease.has_value());
+    CHECK((*draw.animation_frames[0].texture_lease)->alpha_coverage.has_value());
+    CHECK((*draw.animation_frames[1].texture_lease)->alpha_coverage.has_value());
+    const auto handle = [&](bool key) {
+        const auto& sprites = world.frame()->sprites;
+        const auto& sprite = key ? sprites.rbegin()->second : sprites.begin()->second;
+        REQUIRE(sprite.displayed_lease);
+        return sprite.displayed_lease->asset().handle;
+    };
     core::RuntimeClockUpdate clock;
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 1);
+    CHECK(handle(false) == 1);
     clock.gameplay_time = std::chrono::milliseconds{75};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 2);
-    std::get<core::compiled::AnimationVisual>(*snapshot.interactables.front().visual).playback =
-        core::MotionPlaybackPolicy{core::MotionRepeat::Once, 2.0,
-                                   core::LayoutClockDomain::UnscaledPresentation, "quarter"};
+    CHECK(handle(false) == 2);
+    visual.playback = core::MotionPlaybackPolicy{
+        core::MotionRepeat::Once, 2.0, core::LayoutClockDomain::UnscaledPresentation, "quarter"};
     snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    mount();
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
+    CHECK(handle(true) == 1);
     clock.unscaled_presentation_time += std::chrono::milliseconds{13};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 2);
+    CHECK(handle(true) == 2);
     clock.unscaled_presentation_time += std::chrono::milliseconds{200};
     world.realize(clock);
     snapshot.revision = core::PresentationSnapshotRevision::from_number(3);
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 2);
+    CHECK(handle(true) == 2);
     world.reset();
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
-    auto& visual =
-        std::get<core::compiled::AnimationVisual>(*snapshot.interactables.front().visual);
+    CHECK(handle(true) == 1);
     visual.playback = core::MotionPlaybackPolicy{
         core::MotionRepeat::Loop, 1.0, core::LayoutClockDomain::UnscaledPresentation, std::nullopt,
         core::MotionLoopRange{"quarter", "end"}};
     snapshot.revision = core::PresentationSnapshotRevision::from_number(4);
+    mount();
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
     world.realize(clock);
     clock.unscaled_presentation_time += std::chrono::milliseconds{150};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
+    CHECK(handle(true) == 1);
     clock.unscaled_presentation_time += std::chrono::milliseconds{25};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 2);
+    CHECK(handle(true) == 2);
     clock.unscaled_presentation_time += std::chrono::milliseconds{100};
     world.realize(clock);
-    CHECK(world.frame()->base_world_composition_batch.commands().back().texture.handle == 1);
+    CHECK(handle(true) == 1);
     visual.playback->loop_range = core::MotionLoopRange{"end", "quarter"};
     snapshot.revision = core::PresentationSnapshotRevision::from_number(5);
+    mount();
     REQUIRE_FALSE(world.reconcile(snapshot, {640.0f, 360.0f}));
-    CHECK(world.frame()->revision.number() == 4);
+    CHECK(world.revision()->number() == 4);
     gate.clear_package_on_owner();
 }
 
@@ -1232,23 +1511,15 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
     const auto room = id<core::RoomId>("hall");
     snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
     snapshot.current_room = room;
-    snapshot.environments.push_back(core::PresentationEnvironment{
-        .instance = id<core::PresentationEnvironmentInstanceId>("video"),
-        .owner = core::RoomPresentationOwner{room},
-        .material_property_owner = core::PropertyOwnerRef{room},
-        .stop_key = id<core::PresentationEnvironmentStopKey>("video-stop"),
-        .asset = std::nullopt,
-        .visual =
-            core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"), std::nullopt},
-        .material = id<core::MaterialId>("sprite-material"),
-        .bounds = {0.0, 0.0, 1.0, 1.0},
-        .plane = core::PresentationPlane::WorldBackground,
-        .order = 0,
-        .clock = core::LayoutClockDomain::Gameplay,
-        .scroll_per_second = {0.0, 0.0},
-        .opacity = 1.0,
-        .visible = true,
-    });
+    core::compiled::AnimationVisual video_visual{id<core::AnimationId>("video-loop"), std::nullopt};
+    core::StageOccurrences occurrences;
+    const auto mount = [&](bool visible = true) {
+        auto sprite = sprite_node(id<core::StageNodeId>("video"), video_visual,
+                                  id<core::MaterialId>("sprite-material"));
+        sprite.visible = visible;
+        mount_asset_stage(snapshot, {std::move(sprite)}, &occurrences);
+    };
+    mount();
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
     const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
@@ -1276,21 +1547,22 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
 
     AssetWorldPresentationResourceResolver resources(fixture.manager);
     resources.bind_package(package);
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageTransitionBackend transitions(world);
     REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
-    REQUIRE(world.frame()->draws.size() == 1);
-    const auto& draw = world.frame()->draws.front();
-    REQUIRE(draw.raster_animation_frames.size() == 2);
-    REQUIRE(draw.raster_animation_frames[0].texture_lease.has_value());
-    CHECK_FALSE(draw.raster_animation_frames[1].texture_lease.has_value());
-    CHECK((*draw.raster_animation_frames[0].texture_lease)->path == frame_a);
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto& draw = world.frame()->sprites.begin()->second.resource;
+    REQUIRE(draw.animation_frames.size() == 2);
+    REQUIRE(draw.animation_frames[0].texture_lease.has_value());
+    CHECK_FALSE(draw.animation_frames[1].texture_lease.has_value());
+    CHECK((*draw.animation_frames[0].texture_lease)->path == frame_a);
 
     core::RuntimeClockUpdate clock;
     world.realize(clock);
-    REQUIRE(world.frame()->base_world_composition_batch.commands().size() == 1);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle ==
-          draw.raster_animation_frames[0].texture.handle);
-    REQUIRE(world.frame()->draws.front().video_stream);
+    REQUIRE(world.frame()->outputs.front().batch.commands().size() == 1);
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle ==
+          draw.animation_frames[0].texture.handle);
+    REQUIRE(world.frame()->sprites.begin()->second.resource.video_stream);
     const auto video_decode_count = [&] {
         return std::ranges::count_if(fixture.textures.requests, [](const auto& request) {
             return request.path == frame_a && request.video_sample.has_value();
@@ -1302,7 +1574,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
     {
         clock.gameplay_time = std::chrono::milliseconds{75};
         world.realize(clock);
-        CHECK(world.frame()->draws.front().video_stream->state() ==
+        CHECK(world.frame()->sprites.begin()->second.resource.video_stream->state() ==
               assets::AssetRequestState::Pending);
         // A loop returning to the current image must not starve an unfinished browser seek.
         clock.gameplay_time = std::chrono::milliseconds{175};
@@ -1312,8 +1584,8 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         world.realize(clock);
         fixture.run_until_idle();
         world.realize(clock);
-        REQUIRE(world.frame()->draws.front().texture_lease.has_value());
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        REQUIRE(world.frame()->sprites.begin()->second.displayed_lease.has_value());
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
         CHECK(std::ranges::any_of(fixture.textures.requests, [](const auto& request) {
             return request.video_sample && request.video_sample->time_ms == 100.0;
         }));
@@ -1321,20 +1593,18 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         world.realize(clock);
         fixture.run_until_idle();
         world.realize(clock);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
     }
     SECTION("video uses marker-bounded loops and prepared frame addressing")
     {
         snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-        auto* video_visual =
-            std::get_if<core::compiled::AnimationVisual>(&*snapshot.environments.front().visual);
-        REQUIRE(video_visual);
-        video_visual->playback =
+        video_visual.playback =
             core::MotionPlaybackPolicy{.repeat = core::MotionRepeat::Loop,
                                        .rate = 1.0,
                                        .clock = core::LayoutClockDomain::Gameplay,
                                        .initial_marker = "middle",
                                        .loop_range = core::MotionLoopRange{"middle", "end"}};
+        mount();
         REQUIRE(gate.begin_on_owner(snapshot).disposition ==
                 assets::MandatoryAssetGateDisposition::Pending);
         fixture.run_until_idle();
@@ -1343,8 +1613,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         REQUIRE(marker_transaction);
         REQUIRE(marker_transaction->commit_on_owner(false));
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
-        const auto& entry = world.frame()->draws.front();
-        const WorldVisualOccurrence occurrence{entry.family, entry.stable_identity, entry.sublayer};
+        const auto occurrence = world.frame()->sprites.begin()->first;
         REQUIRE(world.motion_position(occurrence, clock));
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 50);
         CHECK(world.motion_position(occurrence, clock).value().frame_count == 2);
@@ -1353,16 +1622,16 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         clock.gameplay_time = std::chrono::milliseconds{140};
         world.realize(clock);
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 70);
-        REQUIRE(world.control_motion(occurrence, SeekMotionFrame{0}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekFrame{0}, clock));
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 0);
-        REQUIRE(world.control_motion(occurrence, SeekMotionTime{100}, clock));
+        REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{100}, clock));
         CHECK(world.motion_position(occurrence, clock).value().frame_index == 1);
         CHECK(world.motion_position(occurrence, clock).value().time_ms == 100);
     }
     SECTION("hidden occurrences suspend decode and catch up without restarting their epoch")
     {
         snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-        snapshot.environments.front().visible = false;
+        mount(false);
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         world.retain_only({});
         clock.gameplay_time = std::chrono::milliseconds{75};
@@ -1370,28 +1639,31 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         fixture.run_until_idle();
         CHECK(video_decode_count() == 1);
         snapshot.revision = core::PresentationSnapshotRevision::from_number(3);
-        snapshot.environments.front().visible = true;
+        mount();
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         world.retain_only({});
         clock.gameplay_time = std::chrono::milliseconds{125};
         world.realize(clock);
+        REQUIRE(world.frame()->sprites.size() == 1);
+        CHECK(world.motion_position(world.frame()->sprites.begin()->first, clock).value().time_ms ==
+              125);
         fixture.run_until_idle();
         world.realize(clock);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
     }
     SECTION("hiding cancels an in-flight decode even when a tooling observer retains the stream")
     {
-        const auto stream = world.frame()->draws.front().video_stream;
+        const auto stream = world.frame()->sprites.begin()->second.resource.video_stream;
         clock.gameplay_time = std::chrono::milliseconds{75};
         world.realize(clock);
         REQUIRE(stream->state() == assets::AssetRequestState::Pending);
         snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
-        snapshot.environments.front().visible = false;
+        mount(false);
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         world.retain_only({});
         CHECK(stream->state() == assets::AssetRequestState::Ready);
         fixture.run_until_idle();
-        CHECK(world.take_media_diagnostics().empty());
+        CHECK(world.take_diagnostics().empty());
     }
     SECTION("reset reconstructs a fresh video stream and phase")
     {
@@ -1399,7 +1671,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         REQUIRE(world.reconcile(snapshot, {640.0f, 360.0f}));
         clock.gameplay_time = std::chrono::milliseconds{175};
         world.realize(clock);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
         CHECK(video_decode_count() == 1);
     }
     SECTION("frame failure is terminal and diagnosed once without repeated decode requests")
@@ -1409,13 +1681,13 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
         world.realize(clock);
         fixture.run_until_idle();
         world.realize(clock);
-        CHECK(world.frame()->draws.front().video_stream->state() ==
+        CHECK(world.frame()->sprites.begin()->second.resource.video_stream->state() ==
               assets::AssetRequestState::Failed);
-        CHECK_FALSE(world.take_media_diagnostics().empty());
+        CHECK_FALSE(world.take_diagnostics().empty());
         world.realize(clock);
-        CHECK(world.take_media_diagnostics().empty());
+        CHECK(world.take_diagnostics().empty());
         CHECK(video_decode_count() == 2);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == frame_a);
+        CHECK((*world.frame()->sprites.begin()->second.displayed_lease)->path == frame_a);
     }
     gate.clear_package_on_owner();
 }
@@ -1434,13 +1706,15 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
 
     core::RuntimePresentationSnapshot desired;
     desired.revision = core::PresentationSnapshotRevision::from_number(1);
-    desired.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")},
-         {0.0, 0.0, 1.0, 1.0},
-         core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
-                                         id<core::AnimationMotionId>("idle"), std::nullopt},
-         id<core::MaterialId>("sprite-material")});
+    const core::InteractableMotionOperationTarget motion_target{
+        id<core::InteractableInstanceId>("key"),
+        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}};
+    mount_asset_stage(
+        desired, {sprite_node(core::stage_motion_address(motion_target).terminal.front(),
+                              core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
+                                                              id<core::AnimationMotionId>("idle"),
+                                                              std::nullopt},
+                              id<core::MaterialId>("sprite-material"))});
     REQUIRE(gate.begin_on_owner(desired).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -1464,9 +1738,7 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
          .skippable = true,
          .clock = core::LayoutClockDomain::Gameplay,
          .revisions = {core::PresentationSnapshotRevision::from_number(1), desired.revision}},
-        core::InteractableMotionOperationTarget{
-            id<core::InteractableInstanceId>("key"),
-            {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}},
+        motion_target,
         id<core::AnimationMotionId>("idle"),
         playback,
         std::nullopt}};
@@ -1538,13 +1810,15 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
     const core::MotionPlaybackPolicy desired_policy{.repeat = core::MotionRepeat::Loop,
                                                     .rate = 1.0,
                                                     .clock = core::LayoutClockDomain::Gameplay};
-    source.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")},
-         {0.0, 0.0, 1.0, 1.0},
-         core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
-                                         id<core::AnimationMotionId>("idle"), desired_policy},
-         id<core::MaterialId>("sprite-material")});
+    const core::InteractableMotionOperationTarget motion_target{
+        id<core::InteractableInstanceId>("key"),
+        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}};
+    mount_asset_stage(
+        source, {sprite_node(core::stage_motion_address(motion_target).terminal.front(),
+                             core::compiled::AnimationVisual{id<core::AnimationId>("video-loop"),
+                                                             id<core::AnimationMotionId>("idle"),
+                                                             desired_policy},
+                             id<core::MaterialId>("sprite-material"))});
     REQUIRE(gate.begin_on_owner(source).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -1560,9 +1834,6 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
     const core::MotionPlaybackPolicy finite_policy{.repeat = core::MotionRepeat::Once,
                                                    .rate = 1.0,
                                                    .clock = core::LayoutClockDomain::Gameplay};
-    const core::MotionOperationTarget motion_target{core::InteractableMotionOperationTarget{
-        id<core::InteractableInstanceId>("key"),
-        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("placement")}}};
     core::FinitePresentationOperationCommon common{
         .id = core::PresentationOperationId::from_number(100),
         .duration = std::chrono::milliseconds{150},
@@ -1592,23 +1863,23 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
 
         AssetWorldPresentationResourceResolver resources(fixture.manager);
         resources.bind_package(package);
-        WorldPresentationBackend world(resources);
+        StagePresentationBackend world(resources);
         REQUIRE(world.reconcile(source, {640.0f, 360.0f}));
         REQUIRE(world.reconcile(target, {640.0f, 360.0f}));
-        WorldTransitionBackend transitions(world);
+        StageTransitionBackend transitions(world);
         const core::CoordinatedOperationDelivery delivery{
             {common.id, core::PresentationOperationSequence::from_number(100),
              core::PresentationOperationOwner::GameplayRuntime, core::CheckpointClass::Disposable,
              core::NoPresentationCompletion{}},
-            std::visit(
-                [](const auto& value) -> core::CoordinatedPresentationOperation { return value; },
-                operation)};
+            core::lower_finite_operation(operation)};
         REQUIRE(transitions.realize(delivery));
-        auto composed = transitions.compose_targeted_world_batch();
+        auto composed = transitions.compose(target.revision);
         REQUIRE(composed);
-        REQUIRE(composed.value().world_composition_batch.commands().size() == 1);
-        REQUIRE(world.frame()->draws.front().texture_lease);
-        const auto first_path = (*world.frame()->draws.front().texture_lease)->path;
+        REQUIRE(composed.value().front().batch.commands().size() == 1);
+        REQUIRE(composed.value().front().motion_samples.size() == 1);
+        const auto& first_sample = composed.value().front().motion_samples.begin()->second;
+        REQUIRE(first_sample.texture);
+        const auto first_path = first_sample.texture->asset().path;
         CHECK(first_path.ends_with("opaque.webm"));
 
         core::RuntimeClockUpdate clocks;
@@ -1621,26 +1892,35 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
         transitions.advance(clocks);
         if (terminal_failure) {
             acknowledged = transitions.take_acknowledgements();
+            if (acknowledged.empty()) {
+                fixture.run_until_idle();
+                clocks.gameplay_delta = std::chrono::milliseconds{0};
+                transitions.advance(clocks);
+                acknowledged = transitions.take_acknowledgements();
+            }
             REQUIRE(acknowledged.size() == 1);
             const auto* failed =
                 std::get_if<core::BackendOperationFailed>(&acknowledged.front().fact);
             REQUIRE(failed);
             CHECK(failed->diagnostic.code == "presentation.finite_motion_media_failed");
-            CHECK(transitions.targeted_render_states().empty());
+            CHECK_FALSE(transitions.has_targeted_operations());
             gate.clear_package_on_owner();
             return;
         }
-        composed = transitions.compose_targeted_world_batch();
+        composed = transitions.compose(target.revision);
         REQUIRE(composed);
         CHECK(transitions.take_acknowledgements().empty());
-        CHECK((*world.frame()->draws.front().texture_lease)->path == first_path);
+        REQUIRE(composed.value().front().motion_samples.begin()->second.texture);
+        CHECK(composed.value().front().motion_samples.begin()->second.texture->asset().path ==
+              first_path);
         fixture.run_until_idle();
         clocks.gameplay_delta = std::chrono::milliseconds{0};
         transitions.advance(clocks);
-        composed = transitions.compose_targeted_world_batch();
+        composed = transitions.compose(target.revision);
         REQUIRE(composed);
-        REQUIRE(world.frame()->draws.front().texture_lease);
-        const auto final_path = (*world.frame()->draws.front().texture_lease)->path;
+        REQUIRE(composed.value().front().motion_samples.begin()->second.texture);
+        const auto final_path =
+            composed.value().front().motion_samples.begin()->second.texture->asset().path;
         CHECK(final_path == first_path);
         CHECK(std::ranges::any_of(fixture.textures.requests, [](const auto& request) {
             return request.video_sample && request.video_sample->time_ms == 100.0;
@@ -1649,8 +1929,8 @@ TEST_CASE("native finite video play and transition realize prepared endpoints",
         acknowledged = transitions.take_acknowledgements();
         REQUIRE(acknowledged.size() == 1);
         CHECK(std::holds_alternative<core::BackendOperationCompleted>(acknowledged.back().fact));
-        REQUIRE(world.frame()->draws.front().texture_lease);
-        CHECK((*world.frame()->draws.front().texture_lease)->path == final_path);
+        REQUIRE(world.frame()->sprites.begin()->second.displayed_lease);
+        CHECK(world.frame()->sprites.begin()->second.displayed_lease->asset().path == final_path);
     }
     gate.clear_package_on_owner();
 }
@@ -1664,10 +1944,7 @@ TEST_CASE("mandatory collector resolves localized physical Assets before residen
         assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, "fr");
 
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
 
@@ -1682,6 +1959,409 @@ TEST_CASE("mandatory collector resolves localized physical Assets before residen
         }));
 }
 
+TEST_CASE("Text Style sampler residency and projection resolve the same localized image",
+          "[assets][structured-prefetch][stage-text][localization]")
+{
+    auto package = collector_package(true);
+    auto config = assets::project_font_config(package.project(), "fr");
+    const auto& sources = config.active_text_texture_sources();
+    REQUIRE(sources.contains("image-current"));
+    CHECK(sources.at("image-current").first == "project:/assets/images/current-fr.png");
+    const auto index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42}, "fr");
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.text_and_choice.active_text_body = "[style=pattern]Sampler[/style]";
+    const auto collected = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(collected.diagnostics.empty());
+    CHECK(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/current-fr.png";
+    }));
+    CHECK_FALSE(
+        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+            return request.path == "project:/assets/images/current.png";
+        }));
+}
+
+TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region dependencies",
+          "[assets][structured-prefetch][spatial]")
+{
+    auto package = collector_package(false, true);
+    const auto index = assets::StructuredAssetDependencyIndex::build(
+        package, "glsl-330", assets::AssetSourceGeneration{42});
+    const auto stage_id = id<core::StageId>("stage");
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    REQUIRE(occurrences.bind_region_target(
+        {mount.key, {{}, {id<core::StageNodeId>("sprite")}}}, id<core::InputRegionId>("hit"),
+        core::compiled::RoomExitRef{id<core::RoomId>("start"), id<core::RoomExitId>("north-exit")},
+        true));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    // Readiness must not depend on unreferenced Project assets.
+    assets::MandatoryAssetDependencyContext context;
+    context.current_presentation = &snapshot;
+    const auto collected = assets::MandatoryAssetDependencyCollector(index).collect(context);
+    REQUIRE(collected.diagnostics.empty());
+    REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/main.png";
+    }));
+    REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/current.png" &&
+               request.retain_alpha_coverage;
+    }));
+    CHECK_FALSE(
+        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+            return request.path == "project:/assets/images/alt.png";
+        }));
+}
+
+TEST_CASE("Input Region exact mask realizations participate in readiness, prefetch and residency",
+          "[assets][structured-prefetch][spatial][input-region]")
+{
+    auto document = read_comprehensive_project();
+    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
+                                               {"id", "region-mask"},
+                                               {"kind", "image"},
+                                               {"path", "assets/images/region-mask.png"},
+                                               {"sampling", "nearest"},
+                                               {"width", 32},
+                                               {"height", 32}});
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"sprite","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","alphaMask":{"kind":"asset","id":"region-mask"},
+            "maskMode":"indexed","maskIndex":2,"hitTolerance":4,"highlight":{"kind":"default"}},
+           {"id":"second","shape":"bounds","alphaMask":{"kind":"asset","id":"region-mask"},
+            "maskMode":"indexed","maskIndex":3,"highlight":{"kind":"default"}}
+         ]}]}
+    ])");
+    auto package = package_from_document(std::move(document), "region-mask-admission.json");
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("canvas")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto mandatory = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(mandatory.diagnostics.empty());
+    const auto residency = collector.collect_spatial_residency(nullptr, snapshot.stages.get());
+    REQUIRE(residency.diagnostics.empty());
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency =
+             core::compiled::FlowPredictionRoomDependency{.room = id<core::RoomId>("start")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto speculative = assets::resolve_flow_prediction(index, projection);
+    const auto verify = [&](const auto& contains) {
+        CHECK(contains([](const auto& request) {
+            return request.path == "project:/assets/images/region-mask.png" &&
+                   request.retain_region_mask_coverage && !request.region_highlight;
+        }));
+        for (const auto key : {std::uint8_t{2}, std::uint8_t{3}})
+            CHECK(contains([&](const auto& request) {
+                return request.path == "project:/assets/images/region-mask.png" &&
+                       request.sampler == MaterialTextureSampler::ClampNearest &&
+                       request.region_highlight ==
+                           core::InputRegionMaskSelection{core::InputMaskMode::Indexed, .5f, key};
+            }));
+    };
+    for (const auto* closure : {&mandatory, &residency})
+        verify([&](const auto& predicate) {
+            return find_request<assets::TextureAssetRequest>(closure->requests, predicate)
+                .has_value();
+        });
+    verify([&](const auto& predicate) {
+        return std::ranges::any_of(speculative.candidates, [&](const auto& candidate) {
+            const auto* texture =
+                std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+            return texture && predicate(*texture);
+        });
+    });
+}
+
+TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition dependencies",
+          "[assets][structured-prefetch][spatial]")
+{
+    auto document = read_comprehensive_project();
+    for (const auto* asset : {"nested", "unmounted"}) {
+        document["resources"]["assets"].push_back(
+            {{"aliases", nlohmann::json::array()},
+             {"id", asset},
+             {"kind", "image"},
+             {"path", "assets/images/" + std::string(asset) + ".png"},
+             {"sampling", "nearest"},
+             {"width", 16},
+             {"height", 16}});
+    }
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"outer","composition":{"kind":"composition","id":"outer"}}]},
+      {"id":"unmounted","space":"canvas-2d","nodes":[
+        {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"unmounted"}}}]}
+    ])");
+    document["compositions"] = nlohmann::json::parse(R"([
+      {"id":"outer","nodes":[{"id":"inner","composition":{"kind":"composition","id":"inner"}}]},
+      {"id":"inner","nodes":[
+        {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"nested"}}}]}
+    ])");
+    auto package = package_from_document(std::move(document), "nested-stage-test");
+    const auto index = assets::StructuredAssetDependencyIndex::build(
+        package, "glsl-330", assets::AssetSourceGeneration{42});
+
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("canvas")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto mandatory = assets::MandatoryAssetDependencyCollector(index).collect(
+        {.current_presentation = &snapshot, .required_system_layouts = {}});
+
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency =
+             core::compiled::FlowPredictionRoomDependency{.room = id<core::RoomId>("start")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto speculative = assets::resolve_flow_prediction(index, projection);
+    for (const auto* asset : {"nested", "unmounted"}) {
+        const auto path = "project:/assets/images/" + std::string(asset) + ".png";
+        const auto matches = [&](const auto& request) { return request.path == path; };
+        const bool expected = std::string_view(asset) == "nested";
+        CHECK(find_request<assets::TextureAssetRequest>(mandatory.requests, matches).has_value() ==
+              expected);
+        CHECK(std::ranges::any_of(speculative.candidates, [&](const auto& candidate) {
+                  const auto* texture =
+                      std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+                  return texture && matches(*texture);
+              }) == expected);
+    }
+
+    // Rotate two disjoint authored Stage closures. The outgoing Stage stays resident
+    // through the new publication and leaves lookup when the predecessor is released.
+    PlannerFixture fixture;
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.mode = core::PresentationRuntimeMode::Ended;
+    const auto publish = [&](const core::RuntimePresentationSnapshot& candidate,
+                             bool retain_predecessor) {
+        REQUIRE(gate.begin_on_owner(candidate).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(transaction->commit_on_owner(retain_predecessor));
+    };
+    publish(snapshot, false);
+    auto next_mount = mount;
+    next_mount.stage = id<core::StageId>("unmounted");
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {next_mount}));
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    publish(snapshot, true);
+
+    const assets::TextureAssetRequest predecessor{.path = "project:/assets/images/nested.png",
+                                                  .sampler = MaterialTextureSampler::ClampNearest};
+    const assets::TextureAssetRequest current{.path = "project:/assets/images/unmounted.png",
+                                              .sampler = MaterialTextureSampler::ClampNearest};
+    CHECK(fixture.manager.leased_texture_on_owner(predecessor));
+    CHECK(fixture.manager.leased_texture_on_owner(current));
+    gate.release_previous_publication_on_owner();
+    CHECK_FALSE(fixture.manager.leased_texture_on_owner(predecessor));
+    CHECK(fixture.manager.leased_texture_on_owner(current));
+}
+
+TEST_CASE(
+    "Scene-only Composition resources participate in atomic mandatory lease admission and restore",
+    "[assets][mandatory-assets][composition][spatial]")
+{
+    auto document = read_comprehensive_project();
+    for (const auto* asset : {"composition-default", "composition-cue", "composition-outside"}) {
+        document["resources"]["assets"].push_back(
+            {{"aliases", nlohmann::json::array()},
+             {"id", asset},
+             {"kind", "image"},
+             {"path", "assets/images/" + std::string(asset) + ".png"},
+             {"sampling", "nearest"},
+             {"width", 16},
+             {"height", 16}});
+    }
+    document["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    auto& scene = document["definitions"]["scenes"][0];
+    scene["stage"] = {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}};
+    auto cue = scene["program"]["events"][0];
+    cue["id"] = "composition-cue";
+    cue["instruction"] = nlohmann::json::parse(R"json({
+        "id":"composition-cue","kind":"set-composition-inputs","owner":"invocation",
+        "target":{"slotId":"mounted","address":{"compositionInstances":[],"terminal":["instance"]}},
+        "set":{"image":{"kind":"asset","id":"composition-cue"}},"clear":[],"resetAll":false
+    })json");
+    scene["program"]["events"].insert(scene["program"]["events"].begin(), cue);
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"json({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})json");
+    document["stages"] = nlohmann::json::parse(R"json([{
+        "id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d"}},
+            {"id":"instance","composition":{"kind":"composition","id":"portrait"}}
+        ]
+    }])json");
+    document["compositions"] = nlohmann::json::parse(R"json([{
+        "id":"portrait","inputs":{"image":{"type":"asset","allowedKinds":["image"],
+            "default":{"kind":"asset","id":"composition-default"}}},
+        "nodes":[{"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"composition-default"}},
+            "bindings":{"visual.source":"image"}}]
+    }])json");
+    auto package = package_from_document(std::move(document), "composition-gate.json");
+    const auto& project = package.project();
+    REQUIRE(project.required_features().contains("spatial-3d"));
+    const auto cue_asset = id<core::AssetId>("composition-cue");
+    const auto outside_asset = id<core::AssetId>("composition-outside");
+    REQUIRE(project.feature_contract());
+    CHECK(project.feature_contract()->package_inclusion().resources.contains(
+        core::FeatureResource{cue_asset}));
+    CHECK_FALSE(project.feature_contract()->package_inclusion().resources.contains(
+        core::FeatureResource{outside_asset}));
+
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    const auto& frame = std::get<core::SceneFrame>(state.value().flow_stack().back());
+    const core::StageMount mount{{core::ScenePresentationOwner{frame.frame_id, frame.scene},
+                                  id<core::StageMountSlotId>("mounted")},
+                                 id<core::StageId>("world")};
+    const core::StageNodeKey key{mount.key, {{}, {id<core::StageNodeId>("instance")}}};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*project.spatial(), {mount}));
+    core::RuntimePresentationSnapshot source;
+    source.mode = core::PresentationRuntimeMode::Ended;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+
+    PlannerFixture fixture;
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    const assets::TextureAssetRequest default_request{
+        .path = "project:/assets/images/composition-default.png",
+        .sampler = MaterialTextureSampler::ClampNearest};
+    const assets::TextureAssetRequest cue_request{.path =
+                                                      "project:/assets/images/composition-cue.png",
+                                                  .sampler = MaterialTextureSampler::ClampNearest};
+    const auto publish = [&](const core::RuntimePresentationSnapshot& snapshot) {
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(transaction->commit_on_owner(false));
+    };
+    publish(source);
+    REQUIRE(fixture.manager.leased_texture_on_owner(default_request));
+    CHECK_FALSE(fixture.manager.leased_texture_on_owner(cue_request));
+    CHECK_FALSE(
+        state.value().set_stage_composition_inputs(project, key, {{"image", outside_asset}}));
+    REQUIRE(state.value().set_stage_composition_inputs(project, key, {{"image", cue_asset}}));
+    auto candidate = occurrences.prepare_with_composition_inputs(
+        *project.spatial(), {mount}, {}, state.value().stage_composition_inputs());
+    REQUIRE(candidate);
+    auto target = source;
+    target.revision = core::PresentationSnapshotRevision::from_number(2);
+    target.stages = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
+
+    // Failed resource preparation must not replace the already published lease set.
+    fixture.textures.rejected_path = cue_request.path;
+    auto begun = gate.begin_on_owner(target);
+    fixture.run_until_idle();
+    if (begun.disposition != assets::MandatoryAssetGateDisposition::Failed)
+        begun = gate.poll_on_owner();
+    REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Failed);
+    gate.rollback_candidate_on_owner();
+    CHECK(fixture.manager.leased_texture_on_owner(default_request));
+    CHECK_FALSE(fixture.manager.leased_texture_on_owner(cue_request));
+    CHECK(occurrences.resolve(key)->composition_inputs.at("image") ==
+          core::CompositionValue{id<core::AssetId>("composition-default")});
+
+    // A cold finite operation can require two revisions before either has
+    // been published. In particular, its predecessor-only image must be
+    // available to the renderer during candidate admission.
+    {
+        PlannerFixture cold_assets;
+        assets::MandatoryAssetGate cold_gate(cold_assets.manager);
+        REQUIRE(cold_gate.bind_package_on_owner(package, "glsl-330",
+                                                cold_assets.manager.source_generation_on_owner()));
+        REQUIRE(
+            cold_gate
+                .begin_on_owner(target, assets::MandatoryAssetRequestGroup::Clock::now(), &source)
+                .disposition != assets::MandatoryAssetGateDisposition::Failed);
+        cold_assets.run_until_idle();
+        REQUIRE(cold_gate.poll_on_owner().disposition ==
+                assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = cold_gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        CHECK(cold_assets.manager.leased_texture_on_owner(default_request));
+        CHECK(cold_assets.manager.leased_texture_on_owner(cue_request));
+        transaction->rollback_on_owner();
+        CHECK_FALSE(cold_assets.manager.leased_texture_on_owner(default_request));
+        CHECK_FALSE(cold_assets.manager.leased_texture_on_owner(cue_request));
+    }
+
+    // A separate restored session must require the Scene-only operand, not the
+    // authored default. Use a fresh asset generation, as a new game load does.
+    auto save = core::make_save_state(project, state.value());
+    REQUIRE(save);
+    auto encoded = core::encode_save_state(project, save.value());
+    REQUIRE(encoded);
+    auto decoded = core::decode_save_state(project, encoded.value(), "composition-restore.json");
+    REQUIRE(decoded);
+    auto restored = core::FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    const auto& restored_frame = std::get<core::SceneFrame>(restored.value().flow_stack().back());
+    auto restored_mount = mount;
+    restored_mount.key.owner =
+        core::ScenePresentationOwner{restored_frame.frame_id, restored_frame.scene};
+    core::StageOccurrences restored_occurrences;
+    auto restored_candidate = restored_occurrences.prepare_with_composition_inputs(
+        *project.spatial(), {restored_mount}, {}, restored.value().stage_composition_inputs());
+    REQUIRE(restored_candidate);
+    target.revision = core::PresentationSnapshotRevision::from_number(3);
+    target.stages =
+        std::make_shared<const core::StageSnapshot>(restored_candidate.value().snapshot());
+    PlannerFixture restored_assets;
+    assets::MandatoryAssetGate restored_gate(restored_assets.manager);
+    REQUIRE(restored_gate.bind_package_on_owner(
+        package, "glsl-330", restored_assets.manager.source_generation_on_owner()));
+    REQUIRE(restored_gate.begin_on_owner(target).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    restored_assets.run_until_idle();
+    REQUIRE(restored_gate.poll_on_owner().disposition ==
+            assets::MandatoryAssetGateDisposition::Ready);
+    auto restored_transaction = restored_gate.take_ready_transaction_on_owner();
+    REQUIRE(restored_transaction);
+    REQUIRE(restored_transaction->commit_on_owner(false));
+    CHECK(restored_assets.manager.leased_texture_on_owner(cue_request));
+    CHECK_FALSE(restored_assets.manager.leased_texture_on_owner(default_request));
+}
+
 TEST_CASE("structured texture dependencies carry alpha coverage into mandatory and prefetch work",
           "[assets][structured-prefetch][texture-alpha]")
 {
@@ -1693,17 +2373,12 @@ TEST_CASE("structured texture dependencies carry alpha coverage into mandatory a
     const assets::MandatoryAssetDependencyCollector collector(index);
 
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-main"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
-    snapshot.interactables.push_back(
-        {.interactable = id<core::InteractableInstanceId>("key"),
-         .placement = {.room = id<core::RoomId>("start"),
-                       .placement_id = id<core::RoomPlacementId>("key-placement")},
-         .bounds = {.x = 0.0, .y = 0.0, .width = 1.0, .height = 1.0},
-         .visual = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
-         .material = std::nullopt});
+    mount_asset_stage(snapshot,
+                      {sprite_node(id<core::StageNodeId>("background"),
+                                   core::compiled::ImageVisual{id<core::AssetId>("image-main")}),
+                       sprite_node(id<core::StageNodeId>("key"),
+                                   core::compiled::ImageVisual{id<core::AssetId>("image-main")},
+                                   std::nullopt, true)});
     assets::MandatoryAssetDependencyContext mandatory_context;
     mandatory_context.current_presentation = &snapshot;
     const auto mandatory = collector.collect(mandatory_context);
@@ -1769,10 +2444,7 @@ TEST_CASE("speculative index diagnostics do not become mandatory publication fai
     snapshot.revision = core::PresentationSnapshotRevision::from_number(9);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     assets::MandatoryAssetDependencyContext context;
     context.current_presentation = &snapshot;
@@ -1869,8 +2541,10 @@ TEST_CASE("mandatory package binding submits compiled Scene-entry prediction thr
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(149);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -1900,8 +2574,10 @@ TEST_CASE(
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("hall");
 
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2011,8 +2687,10 @@ TEST_CASE("resident Room actions are excluded prospectively and admitted only af
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("hall");
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2062,14 +2740,11 @@ TEST_CASE("mandatory publication remains correct when Flow Prediction metadata i
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(150);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-main"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-main");
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     CHECK(fixture.recorder.calls ==
-          std::vector<std::string>{"texture:project:/assets/images/main.png"});
+          std::vector<std::string>{"font:font-main", "texture:project:/assets/images/main.png"});
     fixture.run_until_idle();
     REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
@@ -2111,10 +2786,7 @@ TEST_CASE("mandatory gate rebuilds generation-scoped dependency keys after proje
     snapshot.revision = core::PresentationSnapshotRevision::from_number(10);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     const auto begun = gate.begin_on_owner(snapshot);
     REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Pending);
@@ -2187,10 +2859,7 @@ TEST_CASE("mandatory gate restarts pending requests after a project source refre
     snapshot.revision = core::PresentationSnapshotRevision::from_number(31);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     const auto begun = gate.begin_on_owner(snapshot);
     REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Pending);
@@ -2232,10 +2901,7 @@ TEST_CASE(
     snapshot.revision = core::PresentationSnapshotRevision::from_number(41);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
 
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
@@ -2318,8 +2984,11 @@ TEST_CASE("Flow-predicted Room hotspot mask is ready for later mandatory Demand"
     const auto plan = assets::resolve_flow_prediction(index, projection);
     const auto mask =
         std::find_if(plan.candidates.begin(), plan.candidates.end(), [](const auto& candidate) {
-            return std::holds_alternative<assets::HotspotMaskAssetRequest>(
-                candidate.descriptor.request);
+            const auto* request =
+                std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+            return request && request->path == "project:/assets/images/main.png" &&
+                   request->region_highlight == core::InputRegionMaskSelection{
+                                                    core::InputMaskMode::Alpha, .5f, std::nullopt};
         });
     REQUIRE(mask != plan.candidates.end());
 
@@ -2327,9 +2996,15 @@ TEST_CASE("Flow-predicted Room hotspot mask is ready for later mandatory Demand"
     const auto report = planner.replace_generation_on_owner(plan);
     REQUIRE(report);
     fixture.run_until_idle();
-    CHECK(std::count(fixture.recorder.calls.begin(), fixture.recorder.calls.end(),
-                     "hotspot-mask") == 1);
+    const auto loads = [&] {
+        return std::ranges::count_if(fixture.textures.requests, [&](const auto& request) {
+            return assets::make_texture_cache_key(request, generation) ==
+                   mask->descriptor.cache_key;
+        });
+    };
+    CHECK(loads() == 1);
 
+    const auto prepared_steps = fixture.recorder.preparation_steps;
     assets::MandatoryAssetRequestGroup mandatory(
         fixture.manager, {mask->descriptor},
         {.reason = assets::AssetRequestReason::Demand, .show_overlay_immediately = true});
@@ -2337,7 +3012,11 @@ TEST_CASE("Flow-predicted Room hotspot mask is ready for later mandatory Demand"
     CHECK(mandatory.state_on_owner() == assets::MandatoryAssetGroupState::Ready);
     auto leases = mandatory.take_ready_leases_on_owner();
     REQUIRE(leases);
-    CHECK(leases->find_hotspot_mask(mask->descriptor.cache_key) != nullptr);
+    CHECK(leases->find_texture(mask->descriptor.cache_key) != nullptr);
+    // The loader may create a task eagerly even for a cache hit. No second
+    // preparation step may execute, and mandatory Demand must be immediately ready.
+    fixture.run_until_idle();
+    CHECK(fixture.recorder.preparation_steps == prepared_steps);
 }
 
 TEST_CASE("mandatory gate advances speculative Scene prediction from the live execution position",
@@ -2372,8 +3051,10 @@ TEST_CASE("mandatory gate advances speculative Scene prediction from the live ex
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(152);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2439,8 +3120,10 @@ TEST_CASE("mandatory gate includes live detached Flow positions in the speculati
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(154);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2559,8 +3242,10 @@ TEST_CASE(
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2640,8 +3325,10 @@ TEST_CASE(
     snapshot.revision = core::PresentationSnapshotRevision::from_number(156);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("tower");
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2714,8 +3401,10 @@ TEST_CASE(
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2817,8 +3506,10 @@ TEST_CASE("mandatory gate refreshes the same live prediction root when typed sta
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(153);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2879,8 +3570,10 @@ TEST_CASE("mandatory gate ignores Dialogue reveal microstate when reconciling pr
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(153);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2916,10 +3609,7 @@ TEST_CASE("mandatory gate publishes bucket-aware prefetch generation reports",
     snapshot.revision = core::PresentationSnapshotRevision::from_number(23);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
     snapshot.current_room = id<core::RoomId>("start");
-    snapshot.background = core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                                       .color = std::nullopt,
-                                                       .fit = core::compiled::BackgroundFit::Cover,
-                                                       .material = std::nullopt};
+    mount_image_stage(snapshot, "image-current");
     auto begun = gate.begin_on_owner(snapshot);
     REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -3007,8 +3697,10 @@ TEST_CASE("mandatory gate profiler advances logical Flow generations while retai
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(154);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3083,8 +3775,10 @@ TEST_CASE("mandatory gate profiler reports planner Warm admission rejection",
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3117,11 +3811,7 @@ TEST_CASE("mandatory wait ownership closes once across rollback replacement and 
         snapshot.revision = core::PresentationSnapshotRevision::from_number(revision);
         snapshot.mode = core::PresentationRuntimeMode::Ended;
         snapshot.current_room = id<core::RoomId>("start");
-        snapshot.background =
-            core::PresentationBackground{.asset = id<core::AssetId>("image-current"),
-                                         .color = std::nullopt,
-                                         .fit = core::compiled::BackgroundFit::Cover,
-                                         .material = std::nullopt};
+        mount_image_stage(snapshot, "image-current");
         return snapshot;
     };
 
@@ -5477,8 +6167,10 @@ TEST_CASE("mandatory gate expands Flow prediction in Warm-budget-aware waves",
         core::RuntimePresentationSnapshot snapshot;
         snapshot.revision = core::PresentationSnapshotRevision::from_number(154);
         snapshot.mode = core::PresentationRuntimeMode::Ended;
-        REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-                assets::MandatoryAssetGateDisposition::Ready);
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
         auto transaction = gate.take_ready_transaction_on_owner();
         REQUIRE(transaction);
         REQUIRE(transaction->commit_on_owner(false));
@@ -5522,13 +6214,8 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
         for (auto& system_layout : document["settings"]["systemLayouts"])
             system_layout["layout"] = nullptr;
         for (auto& interactable : document["definitions"]["interactables"]) {
-            auto& hotspots = interactable["presentation"]["hotspots"];
-            if (hotspots.value("kind", "") == "custom") {
-                for (auto& hotspot : hotspots["hotspots"])
-                    hotspot["highlight"] = {{"kind", "none"}};
-            } else if (hotspots.value("kind", "") == "visual-alpha") {
-                hotspots["hotspot"]["highlight"] = {{"kind", "none"}};
-            }
+            for (auto& region : interactable["presentation"]["inputRegions"])
+                region["highlight"] = {{"kind", "none"}};
         }
 
         const auto room_template = document["definitions"]["rooms"].back();
@@ -5549,8 +6236,7 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
 
             auto room = room_template;
             room["id"] = room_id;
-            room["background"]["asset"] = nullptr;
-            room["background"]["material"] = nullptr;
+            document["roomStageMounts"][room_id] = nlohmann::json::array();
             const auto exit_condition =
                 index == 2 ? nlohmann::json{{"kind", "global-property-comparison"},
                                             {"operator", "truthy"},
@@ -5608,8 +6294,10 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
         snapshot.revision = core::PresentationSnapshotRevision::from_number(157);
         snapshot.mode = core::PresentationRuntimeMode::Room;
         snapshot.current_room = id<core::RoomId>("topology-room-0");
-        REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-                assets::MandatoryAssetGateDisposition::Ready);
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
         auto transaction = gate.take_ready_transaction_on_owner();
         REQUIRE(transaction);
         REQUIRE(transaction->commit_on_owner(false));
@@ -5688,13 +6376,8 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
     for (auto& system_layout : document["settings"]["systemLayouts"])
         system_layout["layout"] = nullptr;
     for (auto& interactable : document["definitions"]["interactables"]) {
-        auto& hotspots = interactable["presentation"]["hotspots"];
-        if (hotspots.value("kind", "") == "custom") {
-            for (auto& hotspot : hotspots["hotspots"])
-                hotspot["highlight"] = {{"kind", "none"}};
-        } else if (hotspots.value("kind", "") == "visual-alpha") {
-            hotspots["hotspot"]["highlight"] = {{"kind", "none"}};
-        }
+        for (auto& region : interactable["presentation"]["inputRegions"])
+            region["highlight"] = {{"kind", "none"}};
     }
 
     const auto add_asset = [&](std::string id_value) {
@@ -5715,12 +6398,8 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
     const auto add_room = [&](std::string room_id, std::optional<std::string> target) {
         auto room = room_template;
         room["id"] = room_id;
-        room["background"]["asset"] = nullptr;
-        room["background"]["material"] = nullptr;
-        room["cast"] = nlohmann::json::array();
-        room["interactables"] = nlohmann::json::array();
+        document["roomStageMounts"][room_id] = nlohmann::json::array();
         room["features"] = nlohmann::json::array();
-        room["hotspots"] = nlohmann::json::array();
         room["exits"] = nlohmann::json::array();
         if (target) {
             room["exits"].push_back(
@@ -6184,7 +6863,9 @@ TEST_CASE("mandatory gate includes transient audio in publication leases",
     snapshot.revision = core::PresentationSnapshotRevision::from_number(7);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
     auto begun = gate.begin_on_owner(snapshot);
-    REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(begun.disposition != assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
 
     const core::AudioOperation operation{
         .id = core::AudioOperationId::from_number(17),
@@ -6214,6 +6895,113 @@ TEST_CASE("mandatory gate includes transient audio in publication leases",
     gate.clear_package_on_owner();
 }
 
+TEST_CASE(
+    "voice locale separates shared audio Asset purposes in readiness and prefetch",
+    "[assets][structured-prefetch][mandatory-assets][audio][localization][phase5a][voice-locale]")
+{
+    // The same dual-purpose Asset must resolve through independent Voice
+    // and SFX cache keys for a direct variant, missing variant or explicit Source.
+    for (const auto& [text_locale, voice_locale, explicit_source] :
+         std::array{std::tuple{"en", "es", false}, std::tuple{"es", "ja", false},
+                    std::tuple{"es", "ja", true}}) {
+        CAPTURE(text_locale, voice_locale, explicit_source);
+        auto document = read_comprehensive_project();
+        document["localization"]["audioLocales"] = {"ja"};
+        auto& resources = document["resources"]["assets"];
+        auto* base = test_support::json_object_by_id(resources, "audio-voice");
+        REQUIRE(base);
+        (*base)["localized"] = nlohmann::json::parse(R"([
+        {"locale":"es","state":"variant","asset":{"kind":"asset","id":"audio-voice-es"}}
+    ])");
+        if (explicit_source)
+            (*base)["localized"].push_back({{"locale", "ja"}, {"state", "source"}});
+        resources.push_back({{"id", "audio-voice-es"},
+                             {"kind", "audio"},
+                             {"path", "assets/audio/voice-es.ogg"},
+                             {"aliases", nlohmann::json::array()}});
+        // Declare a real Japanese variant on another Asset: a voice-only
+        // locale must have at least one variant, while the tested shared Asset
+        // deliberately has no Japanese mapping in the fallback case.
+        resources.push_back(
+            {{"id", "audio-other"},
+             {"kind", "audio"},
+             {"path", "assets/audio/other.ogg"},
+             {"aliases", nlohmann::json::array()},
+             {"localized", nlohmann::json::array(
+                               {{{"locale", "ja"},
+                                 {"state", "variant"},
+                                 {"asset", {{"kind", "asset"}, {"id", "audio-other-ja"}}}}})}});
+        resources.push_back({{"id", "audio-other-ja"},
+                             {"kind", "audio"},
+                             {"path", "assets/audio/other-ja.ogg"},
+                             {"aliases", nlohmann::json::array()}});
+        auto package = package_from_document(std::move(document), "audio-purpose-locales.json");
+        PlannerFixture fixture;
+        const auto generation = fixture.manager.source_generation_on_owner();
+        const auto asset = id<core::AssetId>("audio-voice");
+        using Purpose = core::compiled::AudioPurpose;
+        const auto index = assets::StructuredAssetDependencyIndex::build(
+            package, "glsl-330", generation, text_locale, voice_locale);
+        runtime::FlowPredictionProjection projection;
+        projection.entries.push_back({.dependency = core::compiled::FlowPredictionAudioDependency{
+                                          .asset = asset, .purpose = Purpose::Voice}});
+        projection.entries.push_back({.dependency = core::compiled::FlowPredictionAudioDependency{
+                                          .asset = asset, .purpose = Purpose::SoundEffect}});
+        const auto plan = assets::resolve_flow_prediction(index, projection);
+        REQUIRE(plan.diagnostics.empty());
+        REQUIRE(plan.candidates.size() == 2);
+        const auto expected_voice = assets::AudioAssetRequest{
+            .path = explicit_source ? "project:/assets/audio/voice.ogg"
+                                    : "project:/assets/audio/voice-es.ogg",
+            .mode = AudioLoadMode::Auto,
+            .kind = AudioClipKind::Voice};
+        const auto expected_sfx = assets::AudioAssetRequest{
+            .path = std::string_view(text_locale) == "es" ? "project:/assets/audio/voice-es.ogg"
+                                                          : "project:/assets/audio/voice.ogg",
+            .mode = AudioLoadMode::Auto,
+            .kind = AudioClipKind::Sfx};
+        for (const auto& expected : {expected_voice, expected_sfx}) {
+            CHECK(std::ranges::any_of(plan.candidates, [&](const auto& candidate) {
+                return candidate.descriptor.cache_key ==
+                       assets::make_audio_cache_key(expected, generation);
+            }));
+        }
+
+        core::RuntimePresentationSnapshot snapshot;
+        snapshot.revision = core::PresentationSnapshotRevision::from_number(17);
+        snapshot.mode = core::PresentationRuntimeMode::Ended;
+        assets::MandatoryAssetGate gate(fixture.manager);
+        REQUIRE(
+            gate.bind_package_on_owner(package, "glsl-330", generation, text_locale, voice_locale));
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        CHECK_FALSE(gate.set_voice_locale_on_owner(std::nullopt));
+        core::AudioOperation operation{
+            .id = core::AudioOperationId::from_number(17),
+            .action = core::compiled::AudioAction::Play,
+            .purpose = Purpose::Voice,
+            .audio_owner =
+                core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+            .asset = asset,
+            .gain = 1.0};
+        REQUIRE(gate.include_audio_operation_on_owner(operation));
+        operation.id = core::AudioOperationId::from_number(18);
+        operation.purpose = Purpose::SoundEffect;
+        REQUIRE(gate.include_audio_operation_on_owner(operation));
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+        auto transaction = gate.take_ready_transaction_on_owner();
+        REQUIRE(transaction);
+        REQUIRE(fixture.manager.leased_audio_on_owner(expected_voice));
+        REQUIRE(fixture.manager.leased_audio_on_owner(expected_sfx));
+        REQUIRE(transaction->commit_on_owner(false));
+        REQUIRE(gate.set_voice_locale_on_owner(std::nullopt));
+        CHECK(fixture.manager.leased_audio_on_owner(expected_voice));
+        CHECK(fixture.manager.leased_audio_on_owner(expected_sfx));
+        gate.clear_package_on_owner();
+    }
+}
+
 TEST_CASE("mandatory gate prepares finite motion frames before operation delivery",
           "[assets][mandatory-assets][animation][presentation-operation]")
 {
@@ -6228,13 +7016,32 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
 
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(9);
-    snapshot.interactables.push_back(
-        {id<core::InteractableInstanceId>("key"),
-         {id<core::RoomId>("hall"), id<core::RoomPlacementId>("key-placement")},
-         {0.0, 0.0, 1.0, 1.0},
-         core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"),
-                                         id<core::AnimationMotionId>("fall"), std::nullopt},
-         id<core::MaterialId>("sprite-material")});
+    const core::InteractableMotionOperationTarget motion_target{
+        id<core::InteractableInstanceId>("key"),
+        {id<core::RoomId>("hall"), id<core::RoomPlacementId>("key-placement")}};
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode sprite{.id = core::stage_motion_address(motion_target).terminal.front()};
+    sprite.attachments.emplace_back(core::Visual{
+        .source =
+            core::compiled::AnimationVisual{id<core::AnimationId>("rain-loop"),
+                                            id<core::AnimationMotionId>("fall"), std::nullopt},
+        .material =
+            core::compiled::MaterialApplication{id<core::MaterialId>("sprite-material"), {}, {}},
+        .color = std::nullopt});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, sprite},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{{core::RoomPresentationOwner{id<core::RoomId>("hall")},
+                                  id<core::StageMountSlotId>("stage")},
+                                 stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     fixture.run_until_idle();
@@ -6264,9 +7071,7 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
          .clock = core::LayoutClockDomain::Gameplay,
          .revisions = {snapshot.revision, core::PresentationSnapshotRevision::from_number(10)},
          .easing = core::PresentationEasing::Linear},
-        core::InteractableMotionOperationTarget{
-            id<core::InteractableInstanceId>("key"),
-            {id<core::RoomId>("hall"), id<core::RoomPlacementId>("key-placement")}},
+        motion_target,
         id<core::AnimationMotionId>("inspect"),
         playback,
         std::nullopt}};
@@ -6290,5 +7095,11 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
     REQUIRE(fixture.manager.leased_texture_on_owner(extra) != nullptr);
     REQUIRE(prepared->commit_on_owner(false));
     REQUIRE(fixture.manager.leased_texture_on_owner(extra) != nullptr);
+    // The operation's temporary resource projection must not mutate the
+    // committed mounted source (the selected motion is still fall).
+    const auto& original =
+        std::get<core::Visual>(snapshot.stages->stages.front().nodes.back().attachments.front());
+    CHECK(std::get<core::compiled::AnimationVisual>(*original.source).motion ==
+          id<core::AnimationMotionId>("fall"));
     gate.clear_package_on_owner();
 }

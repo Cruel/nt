@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -23,6 +24,48 @@ void append(Diagnostics& destination, const Diagnostics& source, std::string_vie
         if (linked.json_pointer.empty())
             linked.json_pointer = json_pointer;
         destination.push_back(std::move(linked));
+    }
+}
+
+// Domain spatial records are keyed by ID; their diagnostic indices therefore
+// refer to ID order, not necessarily the order of a compiled wire array.
+// Restore wire coordinates only at the linking boundary, after decoding has
+// succeeded (decoder diagnostics already use the original array positions).
+void remap_spatial_record_indices(Diagnostics& diagnostics, const nlohmann::json& document)
+{
+    for (const auto* family : {"stages", "compositions", "motionTracks"}) {
+        const auto records = document.find(family);
+        if (records == document.end() || !records->is_array())
+            continue;
+        const auto prefix = std::string("/") + family + "/";
+        if (std::ranges::none_of(diagnostics, [&](const auto& diagnostic) {
+                return diagnostic.json_pointer.starts_with(prefix);
+            }))
+            continue;
+        std::vector<std::pair<std::string_view, std::size_t>> indices;
+        for (std::size_t i = 0; i < records->size(); ++i) {
+            const auto& record = (*records)[i];
+            const auto id = record.find("id");
+            if (id == record.end() || !id->is_string())
+                continue;
+            if (const auto* name = id->get_ptr<const std::string*>())
+                indices.emplace_back(*name, i);
+        }
+        std::ranges::sort(indices);
+        for (auto& diagnostic : diagnostics) {
+            auto& path = diagnostic.json_pointer;
+            if (!path.starts_with(prefix))
+                continue;
+            const auto end = path.find('/', prefix.size());
+            const auto length = (end == path.npos ? path.size() : end) - prefix.size();
+            const auto segment = std::string_view(path).substr(prefix.size(), length);
+            std::size_t index = 0;
+            const auto parsed =
+                std::from_chars(segment.data(), segment.data() + segment.size(), index);
+            if (parsed.ec == std::errc{} && parsed.ptr == segment.data() + segment.size() &&
+                index < indices.size())
+                path.replace(prefix.size(), length, std::to_string(indices[index].second));
+        }
     }
 }
 
@@ -444,21 +487,31 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         if (!display_name)
             continue;
         rooms.push_back(compiled::RoomDefinition{
-            std::move(*identity), std::move(*display_name), std::move(*property_contracts),
-            std::move(value.description), std::move(value.background),
-            std::move(value.presentation_space), std::move(value.anchors),
+            std::move(*identity),
+            std::move(*display_name),
+            std::move(*property_contracts),
+            std::move(value.description),
+            compiled::BackgroundPresentation{
+                std::nullopt, std::nullopt, compiled::BackgroundFit::Cover, std::nullopt, {}, {}},
+            {},
+            {},
             compiled::RoomLifecycle{
                 std::move(value.lifecycle.can_enter), std::move(value.lifecycle.can_leave),
                 std::move(value.lifecycle.before_enter), std::move(value.lifecycle.after_enter),
                 std::move(value.lifecycle.before_leave), std::move(value.lifecycle.after_leave),
                 std::move(value.lifecycle.on_enter_rejected),
                 std::move(value.lifecycle.on_leave_rejected)},
-            std::move(value.overlays), std::move(value.cast), std::move(value.interactables),
-            std::move(value.fallback_interactable_placement), std::move(value.props),
-            std::move(value.environments), std::move(value.script_hooks),
-            std::move(value.placements), std::move(value.exits),
+            {},
+            {},
+            {},
+            {},
+            {},
+            std::move(value.script_hooks),
+            {},
+            std::move(value.exits),
             link_features(std::move(value.features), path + "/features"),
-            std::move(value.hotspots)});
+            {},
+            std::move(value.reachability)});
     }
 
     std::vector<compiled::InteractableDefinition> interactables;
@@ -702,9 +755,14 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
                     std::move(*display_name),
                     std::move(*property_contracts),
                     std::move(room->description),
-                    std::move(room->background),
-                    std::move(room->presentation_space),
-                    std::move(room->anchors),
+                    compiled::BackgroundPresentation{std::nullopt,
+                                                     std::nullopt,
+                                                     compiled::BackgroundFit::Cover,
+                                                     std::nullopt,
+                                                     {},
+                                                     {}},
+                    {},
+                    {},
                     compiled::RoomLifecycle{std::move(room->lifecycle.can_enter),
                                             std::move(room->lifecycle.can_leave),
                                             std::move(room->lifecycle.before_enter),
@@ -713,17 +771,17 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
                                             std::move(room->lifecycle.after_leave),
                                             std::move(room->lifecycle.on_enter_rejected),
                                             std::move(room->lifecycle.on_leave_rejected)},
-                    std::move(room->overlays),
-                    std::move(room->cast),
-                    std::move(room->interactables),
-                    std::move(room->fallback_interactable_placement),
-                    std::move(room->props),
-                    std::move(room->environments),
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
                     std::move(room->script_hooks),
-                    std::move(room->placements),
+                    {},
                     std::move(room->exits),
                     link_features(std::move(room->features), path + "/features"),
-                    std::move(room->hotspots)};
+                    {},
+                    std::move(room->reachability)};
         } else if (auto* character =
                        std::get_if<compiled::wire::CharacterDefinition>(&archetype.configuration)) {
             auto property_contracts = link_owner_property_contracts(
@@ -810,7 +868,8 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
                 .value_or(std::string{}),
             std::move(value.default_speaker), std::move(value.stage_slots),
             std::move(value.media_slots), std::move(value.program), std::move(value.settings),
-            std::move(value.completion)}));
+            std::move(value.completion), std::move(value.layout), std::move(value.window),
+            value.include_choices_in_window, value.max_window_entries}));
     LINK_DEFINITIONS(
         maps, maps, MapDefinition, MapId,
         (compiled::MapDefinition{std::move(identity), std::move(value.connections),
@@ -829,7 +888,6 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         std::move(wire.settings.display),
         std::move(wire.settings.accessibility),
         std::move(wire.settings.system_layouts),
-        std::move(wire.settings.text),
         compiled::TitleScreenSettings{wire.settings.title_screen.show_author,
                                       wire.settings.title_screen.show_project_title,
                                       std::move(*start_label), std::move(*subtitle),
@@ -838,7 +896,9 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         std::move(wire.settings.audio),
         std::move(wire.settings.inventory),
         std::move(wire.settings.interaction),
-        std::move(wire.settings.cursors)};
+        std::move(wire.settings.cursors),
+        std::move(wire.settings.dialogue_line_meta_shape),
+        wire.settings.rollback};
 
     auto result = CompiledProject::create(compiled::CompiledProjectInput{
         .identity = std::move(wire.identity),
@@ -867,6 +927,10 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         .scenes = std::move(scenes),
         .dialogues = std::move(dialogues),
         .maps = std::move(maps),
+        .spatial = std::move(wire.spatial),
+        .typography = std::move(wire.typography),
+        .profile_declarations = std::move(wire.profile_declarations),
+        .input_actions = std::move(wire.input_actions),
     });
     if (result)
         return result;
@@ -887,7 +951,10 @@ Result<CompiledProject, Diagnostics> decode_compiled_project(const nlohmann::jso
         wire = project;
         return true;
     });
-    return link(std::move(*wire), std::move(source_path));
+    auto result = link(std::move(*wire), std::move(source_path));
+    if (!result)
+        remap_spatial_record_indices(result.error(), document);
+    return result;
 }
 
 Result<CompiledProject, Diagnostics> decode_compiled_project_json(std::string_view text,

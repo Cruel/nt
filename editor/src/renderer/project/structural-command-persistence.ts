@@ -91,6 +91,11 @@ interface AutoCommitRule {
 
 export const STRUCTURAL_AUTO_COMMIT_RULES: readonly AutoCommitRule[] = [
   {
+    commandType: 'room.extractInlineStage',
+    unsafeRebasePolicy: 'reject-command',
+    allowedOriginPrefixes: ['structure:rooms'],
+  },
+  {
     commandType: 'entity.createRecord',
     unsafeRebasePolicy: 'convert-to-manual-save',
     allowedOriginPrefixes: ['structure:', 'workflow:new-entity'],

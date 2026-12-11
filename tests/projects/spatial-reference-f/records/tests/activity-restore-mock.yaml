@@ -1,0 +1,36 @@
+id: activity-restore-mock
+label: Activity pre-entry checkpoint reconstruction
+data:
+  displayName: Activity pre-entry checkpoint reconstruction
+  steps:
+    - id: start
+      label: Launch
+      input: primary-activate
+      subjectAction:
+        subject: {kind: feature, feature: {ownerKind: room, room: hall, featureId: start-activity}}
+    - id: save
+      label: Save retained pre-entry cursor
+      input: save
+      saveSlot: {slotId: slot-1}
+      expectations:
+        - {id: count-before, type: property, operator: eq, property: {scope: global, propertyId: activity-entries, value: 1}}
+    - id: first
+      label: Settle first activity
+      input: stage-activity-outcome
+      stageActivityOutcome: {outcome: won, payload: 9, expectInputs: {score: 7}}
+    - id: restore
+      label: Restore active Activity from its pre-entry cursor
+      input: load
+      saveSlot: {slotId: slot-1}
+      expectations:
+        - {id: count-restored, type: property, operator: eq, property: {scope: global, propertyId: activity-entries, value: 1}}
+        - {id: score-restored, type: property, operator: eq, property: {scope: global, propertyId: score, value: 7}}
+    - id: second
+      label: Settle restored activity
+      input: stage-activity-outcome
+      stageActivityOutcome: {outcome: won, payload: 9, expectInputs: {score: 7}}
+      expectations:
+        - {id: count-after, type: property, operator: eq, property: {scope: global, propertyId: activity-entries, value: 1}}
+        - {id: score-after, type: property, operator: eq, property: {scope: global, propertyId: score, value: 9}}
+        - {id: branch-after, type: property, operator: eq, property: {scope: global, propertyId: branch, value: won}}
+        - {id: exited, type: property, operator: eq, property: {scope: global, propertyId: modal-active, value: false}}

@@ -144,7 +144,41 @@ RuntimeSession::accept_audio(const core::AudioOperation& operation)
             {diagnostic("runtime.audio_rejected",
                         "Presentation service rejected the audio operation")});
     }
+    if (operation.purpose == core::compiled::AudioPurpose::Voice &&
+        (operation.action == core::compiled::AudioAction::Play ||
+         operation.action == core::compiled::AudioAction::FadeIn)) {
+        const auto& blocker = m_kernel->state().blocker();
+        if (const auto* wait = blocker ? std::get_if<core::InputFlowBlocker>(&*blocker) : nullptr) {
+            const bool owned =
+                operation.audio_owner &&
+                std::visit(
+                    [&](const auto& owner) {
+                        using T = std::decay_t<decltype(owner)>;
+                        if constexpr (std::is_same_v<T, core::DialoguePresentationOwner> ||
+                                      std::is_same_v<T, core::ScenePresentationOwner>)
+                            return owner.invocation == wait->owner;
+                        return false;
+                    },
+                    *operation.audio_owner);
+            if (owned) {
+                if (m_line_voice_wait != wait->handle) {
+                    m_line_voice_wait = wait->handle;
+                    m_line_voice_operations.clear();
+                }
+                m_line_voice_operations.push_back(operation.id);
+            }
+        }
+    }
     return accepted;
+}
+
+std::span<const core::AudioOperationId> RuntimeSession::current_line_voice_operations() const
+{
+    const auto& blocker = m_kernel->state().blocker();
+    const auto* wait = blocker ? std::get_if<core::InputFlowBlocker>(&*blocker) : nullptr;
+    if (!wait || m_line_voice_wait != wait->handle)
+        return {};
+    return m_line_voice_operations;
 }
 core::Diagnostics RuntimeSession::complete_audio(core::AudioOperationId operation,
                                                  const core::FlowFrameId& owner,
@@ -169,8 +203,9 @@ core::Diagnostics RuntimeSession::complete_audio(core::AudioOperationId operatio
             record_structural_mutation();
             if (cancel)
                 return {};
-            return advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
-                wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping});
+            return advance_dialogue_reveal(
+                core::AdvanceDialogueRevealInput{wait.frame, wait.dialogue, wait.segment,
+                                                 wait.target_progress, wait.skipping, wait.page});
         }
     }
     m_pending_audio.reset();

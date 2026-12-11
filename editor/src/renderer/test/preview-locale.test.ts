@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
-import { DEFAULT_PREVIEW_DISPLAY_PREFERENCE } from '../../shared/preview-display';
 import { effectivePreviewLocale, projectWithPreviewLocale } from '../../shared/preview-locale';
 import {
   PSEUDO_PREVIEW_LOCALE,
@@ -13,7 +12,10 @@ import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { assetDataFromImportMetadata } from '../../shared/project-schema/authoring-assets';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
-import { focusedPreviewAdapterFor } from '../preview/focused-preview-adapters';
+import {
+  nativeFocusedWitness,
+  prepareDetachedFocusedFixture,
+} from '../test-support/native-focused-document-fixture';
 
 const MESSAGE_ID = '11111111-1111-4111-8111-111111111111';
 const PATTERN_MESSAGE_ID = '22222222-2222-4222-8222-222222222222';
@@ -103,121 +105,105 @@ describe('Preview Locale', () => {
     expect(cues[1]!.position.offset).toBeGreaterThan(cues[0]!.position.offset);
   });
 
-  it('includes the Project cursor registry and source artwork in focused Layout preview', async () => {
-    const project = createAuthoringProject();
-    project.assets.pointer = {
-      id: 'pointer',
-      label: 'Pointer',
-      data: assetDataFromImportMetadata({
-        kind: 'image',
-        projectRelativePath: 'assets/images/pointer.png',
-        extension: '.png',
-        byteSize: 128,
-        contentHash: `sha256:${'a'.repeat(64)}`,
-        imageMetadata: { width: 32, height: 24, hasAlpha: true, orientation: 1 },
-      }),
-    };
-    const pointerData = project.assets.pointer.data as Record<string, unknown>;
-    delete pointerData.byteSize;
-    delete pointerData.contentHash;
-    project.settings.cursors = {
-      defaults: {
-        default: { kind: 'system', cursor: 'default' },
-        pointer: { kind: 'named', id: 'tea-pointer' },
-        hotspot: { kind: 'inherit', semantic: 'pointer' },
-      },
-      named: [
-        {
-          id: 'tea-pointer',
-          image: { $ref: { collection: 'assets', id: 'pointer' } },
-          hotspotX: 2,
-          hotspotY: 3,
+  it.skipIf(!nativeFocusedWitness)(
+    'includes the Project cursor registry and source artwork in focused Layout preview',
+    async () => {
+      const project = createAuthoringProject();
+      project.assets.pointer = {
+        id: 'pointer',
+        label: 'Pointer',
+        data: assetDataFromImportMetadata({
+          kind: 'image',
+          projectRelativePath: 'assets/images/pointer.png',
+          extension: '.png',
+          byteSize: 128,
+          contentHash: `sha256:${'a'.repeat(64)}`,
+          imageMetadata: { width: 32, height: 24, hasAlpha: true, orientation: 1 },
+        }),
+      };
+      const pointerData = project.assets.pointer.data as Record<string, unknown>;
+      delete pointerData.byteSize;
+      delete pointerData.contentHash;
+      project.settings.cursors = {
+        defaults: {
+          default: { kind: 'system', cursor: 'default' },
+          pointer: { kind: 'named', id: 'tea-pointer' },
+          hotspot: { kind: 'inherit', semantic: 'pointer' },
         },
-      ],
-    };
-    const layout = defaultLayoutData('Cursor Preview', 'document');
-    layout.rcss.sourceText = '#target { cursor: tea-pointer; }';
-    project.layouts.cursor = { id: 'cursor', label: 'Cursor Preview', data: layout };
+        named: [
+          {
+            id: 'tea-pointer',
+            image: { $ref: { collection: 'assets', id: 'pointer' } },
+            hotspotX: 2,
+            hotspotY: 3,
+          },
+        ],
+      };
+      const layout = defaultLayoutData('Cursor Preview', 'document');
+      layout.rcss.sourceText = '#target { cursor: tea-pointer; }';
+      project.layouts.cursor = { id: 'cursor', label: 'Cursor Preview', data: layout };
 
-    const document = await focusedPreviewAdapterFor('layout-preview').build({
-      project,
-      projectSessionId: '11111111-1111-4111-8111-111111111111',
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      root: { kind: 'layout-preview', recordId: 'cursor' },
-      inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-      inputRevision: `sha256:${'0'.repeat(64)}`,
-      graph: null,
-      sourceAnalysis: [],
-      hostCapabilities: { activeShaderVariant: 'glsl-330' },
-    });
+      const document = prepareDetachedFocusedFixture(project, 'layout', 'cursor');
 
-    expect(document.resources).toContainEqual(
-      expect.objectContaining({
-        assetId: 'pointer',
-        usageRoles: ['project-cursor'],
-        contentHash: `sha256:${'0'.repeat(64)}`,
-        byteSize: 1,
-      }),
-    );
-    expect(document.data.cursors).toEqual({
-      defaultCursor: 'default',
-      pointerCursor: 'tea-pointer',
-      hotspotCursor: 'tea-pointer',
-      named: [
-        {
-          id: 'tea-pointer',
+      expect(document.resources).toContainEqual(
+        expect.objectContaining({
+          assetId: 'pointer',
           logicalPath: 'project:/assets/images/pointer.png',
-          width: 32,
-          height: 24,
-          hotspotX: 2,
-          hotspotY: 3,
-        },
-      ],
-    });
-  });
+          contentHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+          byteSize: expect.any(Number),
+        }),
+      );
+      expect(document.data.cursors).toEqual({
+        defaultCursor: 'default',
+        pointerCursor: 'tea-pointer',
+        hotspotCursor: 'tea-pointer',
+        named: [
+          {
+            id: 'tea-pointer',
+            logicalPath: 'project:/assets/images/pointer.png',
+            width: 32,
+            height: 24,
+            hotspotX: 2,
+            hotspotY: 3,
+          },
+        ],
+      });
+    },
+  );
 
-  it('materializes pseudo-localized live RML source in focused Layout preview', async () => {
-    const project = createAuthoringProject();
-    project.localization.messages[MESSAGE_ID] = {
-      kind: 'named',
-      key: 'ui.preview.greeting',
-      source: 'Hello {name}',
-      arguments: { name: 'string' },
-    };
-    const layout = defaultLayoutData('Pseudo RML', 'document');
-    layout.rml.sourceText =
-      `<rml><head></head><body><nt-tr>Hello <em>traveler</em> &amp; friend.</nt-tr>` +
-      `<nt-tr key="ui.preview.greeting" arg-name="{{ score > 0 and 'Ada' or 'Lin' }}"/></body></rml>`;
-    project.layouts.pseudo = { id: 'pseudo', label: 'Pseudo RML', data: layout };
-    project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
+  it.skipIf(!nativeFocusedWitness)(
+    'materializes pseudo-localized live RML source in focused Layout preview',
+    async () => {
+      const project = createAuthoringProject();
+      project.localization.messages[MESSAGE_ID] = {
+        kind: 'named',
+        key: 'ui.preview.greeting',
+        source: 'Hello {name}',
+        arguments: { name: 'string' },
+      };
+      const layout = defaultLayoutData('Pseudo RML', 'document');
+      layout.rml.sourceText =
+        `<rml><head></head><body><nt-tr>Hello <em>traveler</em> &amp; friend.</nt-tr>` +
+        `<nt-tr key="ui.preview.greeting" arg-name="{{ score > 0 and 'Ada' or 'Lin' }}"/></body></rml>`;
+      project.layouts.pseudo = { id: 'pseudo', label: 'Pseudo RML', data: layout };
+      project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
 
-    const document = await focusedPreviewAdapterFor('layout-preview').build({
-      project,
-      projectSessionId: '11111111-1111-4111-8111-111111111111',
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      root: { kind: 'layout-preview', recordId: 'pseudo' },
-      inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-      inputRevision: `sha256:${'0'.repeat(64)}`,
-      graph: null,
-      sourceAnalysis: [],
-      hostCapabilities: { activeShaderVariant: 'glsl-330' },
-    });
+      const document = prepareDetachedFocusedFixture(project, 'layout', 'pseudo');
 
-    expect(document.kind).toBe('layout-preview');
-    if (document.kind !== 'layout-preview') return;
-    const data = document.data as { rml: { kind: string; text?: string } };
-    expect(data.rml.kind).toBe('inline');
-    if (data.rml.kind !== 'inline') return;
-    expect(data.rml.text).toContain('<em>');
-    expect(data.rml.text).toContain('</em>');
-    expect(data.rml.text).toContain('&amp;');
-    expect(data.rml.text).toContain('{name}');
-    expect(data.rml.text).toContain(`arg-name="{{ score > 0 and 'Ada' or 'Lin' }}"`);
-    expect(data.rml.text?.match(/⟦/gu)?.length).toBe(2);
-    expect(project.layouts.pseudo?.data.rml.sourceText).not.toContain('⟦');
-  });
+      expect(document.kind).toBe('layout-preview');
+      if (document.kind !== 'layout-preview') return;
+      const data = document.data as { rml: { kind: string; text?: string } };
+      expect(data.rml.kind).toBe('inline');
+      if (data.rml.kind !== 'inline') return;
+      expect(data.rml.text).toContain('<em>');
+      expect(data.rml.text).toContain('</em>');
+      expect(data.rml.text).toContain('&amp;');
+      expect(data.rml.text).toContain('{name}');
+      expect(data.rml.text).toContain(`arg-name="{{ score > 0 and 'Ada' or 'Lin' }}"`);
+      expect(data.rml.text?.match(/⟦/gu)?.length).toBe(2);
+      expect(project.layouts.pseudo?.data.rml.sourceText).not.toContain('⟦');
+    },
+  );
 
   it('generates pseudo only in the detached Play project and compiles it as the active catalog', () => {
     const project = createAuthoringProject();

@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
+import { workingValidationFailureCodeSchema } from './working-validation-error';
+import {
+  compositionPreviewInputsSchema,
+  previewDisplayPreferenceSchema,
+  stagePreviewInputsSchema,
+  textStylePreviewInputsSchema,
+} from '../../shared/focused-preview-contracts';
 
 // Certification-only transport. The main process never sends a renderer-selected
 // filesystem path to the worker: its root is resolved from active Project authority.
@@ -11,6 +19,14 @@ export const nativeAuthoringDiagnosticSchema = z
     sourcePath: z.string().optional(),
     line: z.number().int().positive().optional(),
     column: z.number().int().positive().optional(),
+  })
+  .strict();
+
+export const nativeWorkingDiagnosticLocationsSchema = z
+  .object({
+    workingRevision: z.number().int().nonnegative(),
+    projectionId: z.string().min(1),
+    diagnostics: z.array(nativeAuthoringDiagnosticSchema),
   })
   .strict();
 
@@ -98,7 +114,123 @@ export const nativeAuthoringResultSchema = z
       .optional(),
   })
   .strict();
-export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema>;
+export type NativeAuthoringPatchResult = z.infer<typeof nativeAuthoringResultSchema> & {
+  /** Added by the main-owned editor session after lifecycle operations, not
+   * part of the internal native worker result schema. */
+  dirtyOwnerPaths?: import('../../shared/native-dirty-owner-paths').NativeDirtyOwnerPaths;
+};
+
+const patchOwnerStatusSchema = z
+  .object({
+    dirty: z.boolean(),
+    diskSourceRevision: z.string(),
+    conflictingPaths: z.array(z.string()),
+    deleted: z.boolean(),
+  })
+  .strict();
+
+const patchAckFields = {
+  accepted: z.boolean(),
+  error: z.string(),
+  baseWorkingRevision: z.number().int().nonnegative(),
+  workingRevision: z.number().int().nonnegative(),
+  affectedRecords: z.array(z.string()),
+  dirtyOwnerUpdates: z.record(z.string(), patchOwnerStatusSchema),
+  projectDirty: z.boolean(),
+  projectValid: z.boolean(),
+  diagnosticsGeneration: z.number().int().nonnegative(),
+  // Null is an exact proof against the caller's known diagnostics generation.
+  projectDiagnostics: z.array(nativeAuthoringDiagnosticSchema).nullable(),
+  diagnosticsAdded: z.array(nativeAuthoringDiagnosticSchema),
+  diagnosticsRemoved: z.array(nativeAuthoringDiagnosticSchema),
+  commentImpacts: nativeAuthoringResultSchema.shape.commentImpacts,
+  assetTrashMoves: nativeAuthoringResultSchema.shape.assetTrashMoves,
+  graphProof: z
+    .object({
+      graphGeneration: z.number().int().nonnegative().nullable(),
+      graphComplete: z.boolean(),
+      incompleteOwners: z.array(z.string()),
+    })
+    .strict(),
+};
+
+export const nativePatchAckSchema = z
+  .object({
+    ...patchAckFields,
+    affectedSnapshots: z.record(z.string(), nativeAuthoringRecordSnapshotSchema.nullable()),
+  })
+  .strict();
+export type PatchAck = z.infer<typeof nativePatchAckSchema>;
+
+// Worker already validated the same-build native DTO. At the main boundary
+// verify the envelope, owner membership and revision continuity without
+// re-parsing every affected owner's document and diagnostic lists.
+const nativePatchAckEnvelopeSchema = z
+  .object({
+    ...patchAckFields,
+    projectDiagnostics: z.custom<PatchAck['projectDiagnostics']>(
+      (value) => value === null || Array.isArray(value),
+    ),
+    diagnosticsAdded: z.custom<PatchAck['diagnosticsAdded']>(Array.isArray),
+    diagnosticsRemoved: z.custom<PatchAck['diagnosticsRemoved']>(Array.isArray),
+    affectedSnapshots: z.record(
+      z.string(),
+      z.custom<PatchAck['affectedSnapshots'][string]>(
+        (value) => value === null || (typeof value === 'object' && !Array.isArray(value)),
+      ),
+    ),
+  })
+  .strict();
+
+export function assertPatchAck(
+  ack: PatchAck,
+  expectedRevision: number,
+  knownDiagnosticsGeneration?: number,
+): void {
+  if (ack.projectDiagnostics === null && ack.diagnosticsGeneration !== knownDiagnosticsGeneration)
+    throw new Error('Native PatchAck claimed unchanged diagnostics without matching evidence.');
+  const owners = new Set(ack.affectedRecords);
+  if (
+    ack.baseWorkingRevision !== expectedRevision ||
+    owners.size !== ack.affectedRecords.length ||
+    Object.keys(ack.affectedSnapshots).length !== owners.size ||
+    Object.keys(ack.dirtyOwnerUpdates).length !== owners.size ||
+    (ack.accepted
+      ? ack.workingRevision !== expectedRevision + (owners.size ? 1 : 0)
+      : owners.size !== 0)
+  )
+    throw new Error('Invalid native PatchAck revision or owner coverage.');
+  for (const owner of owners) {
+    if (
+      !Object.hasOwn(ack.affectedSnapshots, owner) ||
+      !Object.hasOwn(ack.dirtyOwnerUpdates, owner)
+    )
+      throw new Error('Native PatchAck omitted affected owner evidence.');
+    const snapshot = ack.affectedSnapshots[owner];
+    const status = ack.dirtyOwnerUpdates[owner]!;
+    if (
+      status.deleted !== (snapshot === null) ||
+      (owner === 'project' && snapshot === null) ||
+      (snapshot !== null &&
+        (!snapshot ||
+          snapshot.diskSourceRevision !== status.diskSourceRevision ||
+          !Number.isSafeInteger(snapshot.workingRevision) ||
+          snapshot.workingRevision < 0 ||
+          (owner === 'project' && snapshot.workingRevision !== ack.workingRevision) ||
+          !Array.isArray(snapshot.dirtyPatches) ||
+          status.dirty !==
+            (owner === 'project' ? snapshot.dirtyPatches.length > 0 : snapshot.dirty) ||
+          !Object.hasOwn(snapshot, 'source') ||
+          !Object.hasOwn(snapshot, 'normalized') ||
+          JSON.stringify(snapshot.conflictingPaths ?? []) !==
+            JSON.stringify(status.conflictingPaths))) ||
+      (status.deleted && status.dirty !== (status.diskSourceRevision !== 'absent'))
+    )
+      throw new Error('Invalid native PatchAck owner evidence.');
+  }
+  if (ack.graphProof.graphComplete && ack.graphProof.graphGeneration === null)
+    throw new Error('Native PatchAck claimed graph completeness without a generation.');
+}
 
 export const nativeAuthoringPreparationSchema = z
   .object({
@@ -115,6 +247,101 @@ export const nativeAuthoringPreparationSchema = z
     referencedAssetIds: z.array(z.string()).optional(),
   })
   .strict();
+
+const focusedWorkingRequestFields = {
+  recordId: z.string().min(1).max(256),
+  locale: z.string().max(256),
+  displayPreference: previewDisplayPreferenceSchema,
+};
+
+export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject', [
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('stage'),
+      previewInputs: stagePreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('composition'),
+      previewInputs: compositionPreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('room'),
+      previewInputs: z.object({}).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('layout'),
+      previewInputs: z.object({}).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('text-style'),
+      previewInputs: textStylePreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
+]);
+export type NativeFocusedWorkingRequest = z.infer<typeof nativeFocusedWorkingRequestSchema>;
+
+export const nativeFocusedWorkingPreparationSchema = z
+  .object({
+    accepted: z.boolean(),
+    error: z.string(),
+    workingRevision: z.number().int().nonnegative(),
+    graphGeneration: z.number().int().positive().nullable(),
+    owners: z.array(z.string()),
+    project: z.record(z.string(), z.unknown()).nullable(),
+    locale: z.string(),
+    sourceRevision: z
+      .string()
+      .regex(/^xxh3-128:[0-9a-f]{32}$/)
+      .nullable(),
+    sourceRevisions: z.record(z.string(), z.string()),
+    textOverlays: z.record(z.string(), z.string()),
+    shaderOverlays: z.record(z.string(), z.string()),
+    localizedAssets: z.record(z.string(), z.string()),
+    inlineStageOrigin: z
+      .object({ room: z.string().min(1), local: z.string().min(1) })
+      .strict()
+      .optional(),
+    diagnostics: z.array(nativeAuthoringDiagnosticSchema),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (
+      value.accepted
+        ? !value.project ||
+          !value.graphGeneration ||
+          !value.sourceRevision ||
+          !value.locale ||
+          value.owners.length === 0 ||
+          value.error !== ''
+        : value.project !== null || value.sourceRevision !== null || value.error === ''
+    ) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid focused working admission proof.' });
+    }
+    for (const path of [...Object.keys(value.textOverlays), ...Object.keys(value.shaderOverlays)]) {
+      if (value.accepted && !Object.hasOwn(value.sourceRevisions, path))
+        ctx.addIssue({ code: 'custom', message: 'Unpinned focused working overlay.' });
+    }
+    if (
+      value.accepted &&
+      value.inlineStageOrigin &&
+      !value.owners.includes(`rooms/${value.inlineStageOrigin.room}`)
+    )
+      ctx.addIssue({ code: 'custom', message: 'Unpinned inline Stage Room owner.' });
+  });
+export type NativeFocusedWorkingPreparation = z.infer<typeof nativeFocusedWorkingPreparationSchema>;
 
 export const nativeValidationWorkCountersSchema = z
   .object({
@@ -183,6 +410,8 @@ export const nativeValidationWorkCountersSchema = z
 export const nativeAuthoringWorkingValidationSchema = z
   .object({
     valid: z.boolean(),
+    semanticValid: z.boolean(),
+    entrypointConfigured: z.boolean(),
     workingRevision: z.number().int().nonnegative(),
     diagnostics: z.array(nativeAuthoringDiagnosticSchema),
     work: nativeValidationWorkCountersSchema.optional(),
@@ -231,6 +460,8 @@ const nativeGraphNodeKeySchema = z.discriminatedUnion('kind', [
 // Incomplete evidence can be displayed, but may not admit destructive actions.
 export const nativeSemanticGraphSchema = z
   .object({
+    mode: z.literal('full'),
+    graphGeneration: z.number().int().positive(),
     projectSessionId: z.string().min(1),
     generation: z.number().int().positive(),
     workingRevision: z.number().int().nonnegative(),
@@ -308,6 +539,55 @@ export const nativeSemanticGraphSchema = z
   .strict();
 export type NativeSemanticGraph = z.infer<typeof nativeSemanticGraphSchema>;
 
+const graphReplyIdentity = {
+  projectSessionId: nativeSemanticGraphSchema.shape.projectSessionId,
+  generation: nativeSemanticGraphSchema.shape.generation,
+  workingRevision: nativeSemanticGraphSchema.shape.workingRevision,
+  graphGeneration: nativeSemanticGraphSchema.shape.graphGeneration,
+};
+const graphArrayDelta = <T extends z.ZodType>(array: z.ZodArray<T>) =>
+  z.object({ removed: array, added: array }).strict();
+const graphMapDelta = <T extends z.ZodType>(values: T) =>
+  z.object({ removed: z.array(z.string()), upserted: values }).strict();
+export const nativeSemanticGraphReplySchema = z.discriminatedUnion('mode', [
+  nativeSemanticGraphSchema,
+  z.object({ ...graphReplyIdentity, mode: z.literal('unchanged') }).strict(),
+  z
+    .object({
+      ...graphReplyIdentity,
+      mode: z.literal('delta'),
+      baseGraphGeneration: graphReplyIdentity.graphGeneration,
+      complete: nativeSemanticGraphSchema.shape.complete,
+      incompleteOwners: nativeSemanticGraphSchema.shape.incompleteOwners,
+      nodes: graphArrayDelta(nativeSemanticGraphSchema.shape.nodes),
+      edges: graphArrayDelta(nativeSemanticGraphSchema.shape.edges),
+      occurrences: graphArrayDelta(nativeSemanticGraphSchema.shape.occurrences),
+      diagnostics: graphArrayDelta(nativeSemanticGraphSchema.shape.diagnostics),
+      sourceRevisions: graphMapDelta(nativeSemanticGraphSchema.shape.sourceRevisions),
+      textSourceRevisions: graphMapDelta(nativeSemanticGraphSchema.shape.textSourceRevisions),
+      sourceOwners: graphMapDelta(z.record(z.string(), z.array(z.string().startsWith('/')))),
+    })
+    .strict(),
+]);
+export type NativeSemanticGraphReply = z.infer<typeof nativeSemanticGraphReplySchema>;
+export type NativeSemanticGraphDelta = Extract<NativeSemanticGraphReply, { mode: 'delta' }>;
+
+export function assertNativeSemanticGraphReply(
+  reply: NativeSemanticGraphReply,
+  expectedRevision: number,
+  knownGraphGeneration?: number,
+) {
+  if (reply.workingRevision !== expectedRevision)
+    throw new Error('Native semantic graph revision mismatch.');
+  if (
+    (reply.mode === 'unchanged' && reply.graphGeneration !== knownGraphGeneration) ||
+    (reply.mode === 'delta' &&
+      (reply.baseGraphGeneration !== knownGraphGeneration ||
+        reply.graphGeneration !== reply.baseGraphGeneration + 1))
+  )
+    throw new Error('Native semantic graph generation mismatch.');
+}
+
 const base = { sessionId: z.string(), generation: z.number().int().positive() };
 export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
   z
@@ -334,18 +614,31 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
       type: z.literal('response'),
       requestId: z.number().int().positive(),
       result: z.union([
+        nativePatchAckEnvelopeSchema,
         nativeAuthoringResultSchema,
         nativeAuthoringObservationSchema,
         nativeAuthoringPreparationSchema,
+        nativeFocusedWorkingPreparationSchema,
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
-        nativeSemanticGraphSchema,
+        workingValidationProjectionSchema,
+        nativeWorkingDiagnosticLocationsSchema,
+        nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
         z.null(),
       ]),
     })
     .strict(),
   z.object({ ...base, type: z.literal('failure'), error: z.string() }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('requestFailure'),
+      requestId: z.number().int().positive(),
+      code: workingValidationFailureCodeSchema,
+      error: z.string(),
+    })
+    .strict(),
 ]);
 
 export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
@@ -357,6 +650,22 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       requestId: z.number().int().positive(),
       operation: z.literal('validateWorking'),
       expectedRevision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
+      operation: z.literal('workingValidationProjection'),
+      expectedRevision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
+      operation: z.literal('locateWorkingDiagnostics'),
+      expectedRevision: z.number().int().nonnegative(),
+      projectionId: z.string().min(1),
+      diagnostics: z.array(nativeAuthoringDiagnosticSchema),
     })
     .strict(),
   z.object({ requestId: z.number().int().positive(), operation: z.literal('observe') }).strict(),
@@ -380,8 +689,17 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
   z
     .object({
       requestId: z.number().int().positive(),
+      operation: z.literal('prepareFocusedWorking'),
+      expectedRevision: z.number().int().nonnegative(),
+      request: nativeFocusedWorkingRequestSchema,
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
       operation: z.literal('semanticGraph'),
       expectedRevision: z.number().int().nonnegative(),
+      knownGraphGeneration: z.number().int().nonnegative().optional(),
     })
     .strict(),
   z
@@ -590,6 +908,7 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
         .max(2100),
       diskPreconditions: z.record(z.string(), z.string()).optional(),
       layoutCopySources: z.record(z.string(), z.string()).optional(),
+      knownDiagnosticsGeneration: z.number().int().nonnegative().optional(),
     })
     .strict(),
   z

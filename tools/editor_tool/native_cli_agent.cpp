@@ -1,6 +1,7 @@
 #include "native_cli_agent.hpp"
 #include "native_agent_kit_generated.hpp"
 #include "../project_authoring/yaml_codec.hpp"
+#include "../project_authoring/contracts.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <miniz.h>
@@ -37,15 +38,18 @@ constexpr std::string_view managed_block = R"(<!-- noveltea:managed-agent-bootst
 <!-- DO NOT EDIT THIS BLOCK. -->
 Before editing NovelTea project content:
 
-1. Run `noveltea agent sync`.
-2. Read `.noveltea/agent/GUIDE.md` and follow its routing to the focused generated docs for the task.
+1. Resolve `noveltea` to the executable in `NOVELTEA_CLI` if set and nonempty, otherwise use PATH.
+   Apply this rule to every invocation and documentation example, using your shell's quoting syntax.
+   Do not rely on an alias persisting across shell calls.
+2. Run `noveltea agent sync` using the resolved executable.
+3. Read `.noveltea/agent/GUIDE.md` and follow its routing to the focused generated docs for the task.
 
 `.noveltea/agent/GUIDE.md` is the authoritative entrypoint for NovelTea authoring guidance.
 `.noveltea/` is generated, ignored local state. Do not edit its internal recovery
 files. For an explicitly diagnosed unsaved editor source, the only editable
 exception is `.noveltea/editor/working/files/<Project-relative-source-path>`;
 see the generated Guide before changing working-source files. For projected
-working repairs run `noveltea --project . validate --working --json`;
+working repairs run `noveltea validate --working --json`;
 ordinary `validate` checks saved Project files only.
 <!-- noveltea:managed-agent-bootstrap:end -->)";
 
@@ -176,7 +180,7 @@ bool matches_source_record(const fs::path& file)
         {"interactions", "rules"},
         {"layouts", "source"},
         {"materials", "base"},
-        {"rooms", "presentationSpace"},
+        {"rooms", "stages"},
         {"scenes", "events"},
         {"scripts", "source"},
         {"tests", "steps"},
@@ -207,6 +211,9 @@ bool matches_context_source(const fs::path& file, std::string_view kind)
         return value.value("chapters", Json()).is_object() &&
                value.value("tags", Json()).is_object() &&
                value.value("recordMetadata", Json()).is_object();
+    if (kind == "typography")
+        return !value.empty() &&
+               authoring::validate_record("WorkspaceTypography", value.dump()).accepted;
     if (kind == "traits") {
         if (value.empty())
             return false;
@@ -488,9 +495,10 @@ RepairCandidateEvidence inspect_repair_candidate(const fs::path& root)
     // Source recognition requires parsed, canonical content, not the presence
     // of a directory, filename, or an unrelated Project's symlink target.
     for (const auto& [relative, kind] :
-         std::array<std::pair<const char*, const char*>, 3>{{{"i18n/project.yaml", "i18n"},
+         std::array<std::pair<const char*, const char*>, 4>{{{"i18n/project.yaml", "i18n"},
                                                              {"editor.yaml", "editor"},
-                                                             {"traits.yaml", "traits"}}}) {
+                                                             {"traits.yaml", "traits"},
+                                                             {"typography.yaml", "typography"}}}) {
         if (std::string_view(kind) == "i18n" && !fs::is_directory(safe_status(root / "i18n")))
             continue;
         if (matches_context_source(root / relative, kind))
@@ -505,7 +513,7 @@ RepairCandidateEvidence inspect_repair_candidate(const fs::path& root)
         for (const auto* collection :
              {"animations", "archetypes", "assets", "characters", "dialogues", "interactables",
               "interactions", "layouts", "materials", "rooms", "scenes", "scripts", "tests",
-              "variables", "verbs"}) {
+              "variables", "verbs", "stages", "compositions", "motion-tracks"}) {
             const auto folder = records / collection;
             if (!fs::is_directory(safe_status(folder)))
                 continue;

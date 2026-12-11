@@ -1,6 +1,10 @@
 #include "noveltea/renderer.hpp"
 
 #include "bgfx_renderer_internal.hpp"
+#include "bgfx_geometry_submission.hpp"
+#include "bgfx_stage_surface_executor.hpp"
+#include "bgfx_world_composition.hpp"
+#include "render/bgfx/render_host.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
@@ -9,17 +13,28 @@
 #include "render/bgfx/web_video_texture.hpp"
 
 #include <SDL3/SDL.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #if defined(NOVELTEA_PLATFORM_ANDROID)
 #include <android/native_window.h>
 #endif
 
 #include <bgfx/bgfx.h>
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
 #include <GLES2/gl2.h>
 #endif
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -31,17 +46,6 @@
 namespace noveltea {
 
 using namespace bgfx_backend;
-
-static void make_ortho(float* out, float width, float height)
-{
-    std::memset(out, 0, sizeof(float) * 16);
-    out[0] = 2.0f / width;
-    out[5] = -2.0f / height;
-    out[10] = 1.0f;
-    out[12] = -1.0f;
-    out[13] = 1.0f;
-    out[15] = 1.0f;
-}
 
 namespace {
 
@@ -73,8 +77,52 @@ namespace {
 
 } // namespace
 
-#if NOVELTEA_ENABLE_DEVTOOLS
 namespace {
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+RendererDeviceDiagnostics capture_metal_device()
+{
+    RendererDeviceDiagnostics result;
+    // bgfx owns this MTLDevice; querying a new default device could report a
+    // different adapter from the one that actually produced the pixels.
+    const auto* internal = bgfx::getInternalData();
+    if (!internal || !internal->context)
+        return result;
+    const auto device = reinterpret_cast<id>(internal->context);
+    const auto name =
+        reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(device, sel_registerName("name"));
+    if (!name)
+        return result;
+    const auto utf8 = reinterpret_cast<const char* (*)(id, SEL)>(objc_msgSend)(
+        name, sel_registerName("UTF8String"));
+    if (!utf8 || !*utf8)
+        return result;
+    result.device = utf8;
+    const auto* caps = bgfx::getCaps();
+    if (caps->vendorId == 0x106b || result.device.starts_with("Apple"))
+        result.vendor = "Apple";
+    else {
+        char vendor[32];
+        std::snprintf(vendor, sizeof(vendor), "PCI vendor 0x%04x", caps->vendorId);
+        result.vendor = vendor;
+    }
+    // MTLGPUFamily values from the platform SDK (NSInteger ABI). Metal
+    // exposes capabilities, not an OpenGL-style driver version string.
+    const auto supports = reinterpret_cast<BOOL (*)(id, SEL, long)>(objc_msgSend);
+    const auto family = sel_registerName("supportsFamily:");
+    if (supports(device, family, 5001))
+        result.version = "Metal GPU family Metal3";
+    else if (supports(device, family, 2002))
+        result.version = "Metal GPU family Mac2";
+    else if (supports(device, family, 1007))
+        result.version = "Metal GPU family Apple7";
+    // No CPU Metal device is admitted. This establishes a GPU-capable
+    // Metal device, not physical GPU ownership (VM devices are possible).
+    if (!result.version.empty())
+        result.acceleration = "hardware";
+    return result;
+}
+#endif
+
 RendererDeviceDiagnostics capture_device_diagnostics()
 {
     RendererDeviceDiagnostics result;
@@ -83,17 +131,34 @@ RendererDeviceDiagnostics capture_device_diagnostics()
             result.vendor = reinterpret_cast<const char*>(vendor);
         if (const auto* device = get_string(0x1f01))
             result.device = reinterpret_cast<const char*>(device);
+        if (const auto* version = get_string(0x1f02))
+            result.version = reinterpret_cast<const char*>(version);
     };
     const auto renderer = bgfx::getRendererType();
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+    if (renderer == bgfx::RendererType::Metal)
+        return capture_metal_device();
+#endif
     if (renderer == bgfx::RendererType::OpenGL || renderer == bgfx::RendererType::OpenGLES) {
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
         capture(glGetString);
+#elif defined(__EMSCRIPTEN__)
+        (void)capture;
+#elif defined(_WIN32)
+        // Query the actual WGL module/context chosen by bgfx, not a second
+        // library load that could resolve a different driver.
+        if (const auto module = GetModuleHandleW(L"opengl32.dll")) {
+            using Current = HGLRC(WINAPI*)();
+            using GetString = const unsigned char*(WINAPI*)(unsigned);
+            const auto current =
+                std::bit_cast<Current>(GetProcAddress(module, "wglGetCurrentContext"));
+            const auto get_string = std::bit_cast<GetString>(GetProcAddress(module, "glGetString"));
+            if (current && current() && get_string)
+                capture(get_string);
+        }
 #else
         // Query only bgfx's current context; never create a second context to infer its device.
-#if defined(_WIN32)
-        const std::array libraries{"opengl32.dll"};
-        constexpr const char* current_name = "wglGetCurrentContext";
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
         const std::array libraries{"libEGL.so"};
         constexpr const char* current_name = "eglGetCurrentContext";
 #else
@@ -140,63 +205,42 @@ RendererDeviceDiagnostics capture_device_diagnostics()
     return result;
 }
 } // namespace
-#endif
-
-class RendererCallback final : public bgfx::CallbackI {
-public:
-    void fatal(const char* file_path, uint16_t line, bgfx::Fatal::Enum code,
-               const char* message) override
-    {
-        std::fprintf(stderr, "[bgfx] fatal %s:%u: %s\n", file_path ? file_path : "<unknown>", line,
-                     message ? message : "");
-        if (code != bgfx::Fatal::DebugCheck) {
-            std::abort();
-        }
-    }
-
-    void traceVargs(const char*, uint16_t, const char*, va_list) override {}
-    void profilerBegin(const char*, uint32_t, const char*, uint16_t) override {}
-    void profilerBeginLiteral(const char*, uint32_t, const char*, uint16_t) override {}
-    void profilerEnd() override {}
-    uint32_t cacheReadSize(uint64_t) override { return 0; }
-    bool cacheRead(uint64_t, void*, uint32_t) override { return false; }
-    void cacheWrite(uint64_t, const void*, uint32_t) override {}
-
-    void screenShot(const char*, uint32_t, uint32_t, uint32_t,
-#if BGFX_API_VERSION >= 143
-                    bgfx::TextureFormat::Enum,
-#endif
-                    const void*, uint32_t, bool) override
-    {
-    }
-
-    void captureBegin(uint32_t, uint32_t, uint32_t, bgfx::TextureFormat::Enum, bool) override {}
-    void captureEnd() override {}
-    void captureFrame(const void*, uint32_t) override {}
-};
-
-RendererCallback s_renderer_callback;
 
 // ---------------------------------------------------------------------------
 // Renderer implementation
 // ---------------------------------------------------------------------------
 
-Renderer::Renderer() = default;
+Renderer::Renderer()
+    : m_render_host(std::make_unique<RenderHost>()),
+      m_geometry(std::make_unique<GeometrySubmission>(*m_render_host, m_initialized,
+                                                      m_shader_materials, m_shader_standard_inputs,
+                                                      m_builtin_hotspot_materials)),
+      m_stage_surfaces(std::make_unique<StageSurfaceExecutor>(
+          *m_render_host, *m_geometry, m_initialized, m_presentation, m_shader_materials)),
+      m_world_composition(std::make_unique<WorldComposition>(
+          *m_render_host, *m_geometry, m_initialized, m_presentation, m_shader_materials,
+          m_shader_standard_inputs))
+{
+    m_geometry->set_stage_text_preparer([this](const StageTextPaint& paint, bool direct,
+                                               std::optional<StageTextRasterTarget> target) {
+        return prepare_stage_text_draw(paint, false, direct, target);
+    });
+}
 Renderer::~Renderer() { shutdown(); }
 
 void Renderer::set_shader_material_project(const ShaderMaterialProject* project)
 {
     m_shader_materials = project;
-    if (m_typed_asset_loader) {
-        m_typed_asset_loader->set_shader_material_project(project);
+    if (m_render_host->typed_asset_loader) {
+        m_render_host->typed_asset_loader->set_shader_material_project(project);
     }
 }
 
 void Renderer::set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope scope) noexcept
 {
     m_asset_lease_lookup_scope = scope;
-    if (m_material_binder)
-        m_material_binder->set_asset_lookup_scope(scope);
+    if (m_render_host->material_binder)
+        m_render_host->material_binder->set_asset_lookup_scope(scope);
 }
 
 void Renderer::set_shader_standard_inputs(const ShaderStandardInputs& inputs)
@@ -208,55 +252,17 @@ bool Renderer::initialize(const RendererConfig& config)
 {
     if (m_initialized)
         return true;
-
-    if (!config.native_window) {
-        std::fprintf(stderr, "[renderer] no native window provided\n");
-        return false;
-    }
-
-    bgfx::PlatformData pd{};
-    pd.type = config.native_window_type == NativeWindowHandleType::Wayland
-                  ? bgfx::NativeWindowHandleType::Wayland
-                  : bgfx::NativeWindowHandleType::Default;
-
-    bgfx::Init init;
-#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
-    init.type = bgfx::RendererType::Metal;
-    constexpr const char* requested_renderer = "Metal";
-#elif defined(NOVELTEA_PLATFORM_DESKTOP)
-    init.type = bgfx::RendererType::OpenGL;
-    constexpr const char* requested_renderer = "OpenGL";
-#else
-    init.type = bgfx::RendererType::Count; // auto-detect (Android: GLES, Web: GLES/WebGL)
-    constexpr const char* requested_renderer = "auto";
-#endif
-    init.platformData = pd;
-    init.callback = &s_renderer_callback;
     const PresentationMetrics presentation = config.presentation;
     const HostSurfaceMetrics host = sanitize_host_surface_metrics(presentation.host);
     const IntegerSize backbuffer_size = resolve_backbuffer_size({}, host.framebuffer_size);
-    init.swapChain.nwh = config.native_window;
-    init.swapChain.ndt = config.native_display;
-    init.swapChain.width = static_cast<uint32_t>(backbuffer_size.width);
-    init.swapChain.height = static_cast<uint32_t>(backbuffer_size.height);
-    // Keep swapchain MSAA off. RmlUi resolves its own offscreen MSAA before final presentation,
-    // matching the upstream GL3 renderer's normal-backbuffer final pass.
-    init.reset = (config.vsync ? BGFX_RESET_VSYNC : 0);
-
-    SDL_Log("[renderer] starting bgfx::init requested=%s window=%p display=%p", requested_renderer,
-            config.native_window, config.native_display);
-#if defined(NOVELTEA_PLATFORM_ANDROID)
-    // SDL's Android window property is borrowed. EGL may still use it after
-    // Android calls surfaceDestroyed on the Activity's UI thread.
-    ANativeWindow_acquire(static_cast<ANativeWindow*>(config.native_window));
-    m_android_native_window = config.native_window;
-#endif
-    if (!bgfx::init(init)) {
-#if defined(NOVELTEA_PLATFORM_ANDROID)
-        ANativeWindow_release(static_cast<ANativeWindow*>(m_android_native_window));
-        m_android_native_window = nullptr;
-#endif
-        std::fprintf(stderr, "[renderer] bgfx::init failed\n");
+    if (!m_render_host->initialize(config, backbuffer_size))
+        return false;
+    const auto* caps = bgfx::getCaps();
+    if (!caps || caps->limits.maxViews < render_view_capacity) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "[renderer] bgfx requires at least %u views (available: %u)",
+                     unsigned(render_view_capacity), caps ? unsigned(caps->limits.maxViews) : 0u);
+        m_render_host->shutdown();
         return false;
     }
     SDL_Log("[renderer] bgfx core initialized: %s", renderer_name());
@@ -267,17 +273,16 @@ bool Renderer::initialize(const RendererConfig& config)
     m_vsync = config.vsync;
     m_assets = config.assets;
     m_initialized = true;
-#if NOVELTEA_ENABLE_DEVTOOLS
-    m_device_diagnostics = capture_device_diagnostics();
-#endif
+    if (config.windowless || NOVELTEA_ENABLE_DEVTOOLS)
+        m_device_diagnostics = capture_device_diagnostics();
 
-    bgfx::setDebug(BGFX_DEBUG_TEXT);
+    bgfx::setDebug(config.windowless ? BGFX_DEBUG_NONE : BGFX_DEBUG_TEXT);
     bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
                        1.0f, 0);
 
-    create_2d();
+    m_geometry->initialize(m_assets, m_asset_lease_lookup_scope);
     SDL_Log("[renderer] 2d resources initialized");
-    if (!prepare_ordinary_world_surface()) {
+    if (!m_world_composition->prepare_ordinary_world_surface()) {
         std::fprintf(stderr, "[renderer] failed to create ordinary world color target\n");
         shutdown();
         return false;
@@ -293,102 +298,24 @@ bool Renderer::initialize(const RendererConfig& config)
 
 void Renderer::begin_frame()
 {
-    if (m_pending_screenshot_capture && !m_active_screenshot_capture &&
-        !m_outstanding_screenshot_capture) {
-        auto request = *m_pending_screenshot_capture;
-        m_pending_screenshot_capture.reset();
-        if (prepare_screenshot_capture_surfaces(request))
-            m_active_screenshot_capture = request;
+    m_render_host->begin_frame();
+    begin_text_frame();
+    m_render_host->begin_screenshot(m_presentation.ui_raster.size);
+    if (!m_world_composition->configure_frame(m_bar_color_rgba))
+        return;
+
+    if (!m_render_host->windowless()) {
+        bgfx::setDebug(BGFX_DEBUG_TEXT);
+        bgfx::dbgTextClear();
     }
-
-    const auto& host = m_presentation.host;
-    const auto& viewport = m_presentation.viewport.host_framebuffer_rect;
-    const bool capture_frame = m_active_screenshot_capture.has_value();
-    const auto fb_x = static_cast<uint16_t>(capture_frame ? 0 : viewport.x);
-    const auto fb_y = static_cast<uint16_t>(capture_frame ? 0 : viewport.y);
-    const auto fb_w =
-        static_cast<uint16_t>(capture_frame ? m_screenshot_scene_width : viewport.width);
-    const auto fb_h =
-        static_cast<uint16_t>(capture_frame ? m_screenshot_scene_height : viewport.height);
-    const auto clear_w = static_cast<uint16_t>(capture_frame ? m_screenshot_scene_width
-                                                             : host.framebuffer_size.width);
-    const auto clear_h = static_cast<uint16_t>(capture_frame ? m_screenshot_scene_height
-                                                             : host.framebuffer_size.height);
-    bgfx::FrameBufferHandle final_framebuffer = BGFX_INVALID_HANDLE;
-    if (capture_frame)
-        final_framebuffer = bgfx::FrameBufferHandle{m_screenshot_scene_target.framebuffer};
-
-    bgfx::setViewFrameBuffer(ViewPresentationClear, final_framebuffer);
-    bgfx::setViewClear(ViewPresentationClear, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, m_bar_color_rgba,
-                       1.0f, 0);
-    bgfx::setViewRect(ViewPresentationClear, 0, 0, clear_w, clear_h);
-    bgfx::touch(ViewPresentationClear);
-
-    bgfx::setViewClear(ViewWorldSourceBackground, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20242cff,
-                       1.0f, 0);
-    bgfx::setViewClear(ViewWorldSourceSceneComposite, BGFX_CLEAR_NONE);
-    bgfx::setViewClear(ViewWorldTargetSceneComposite, BGFX_CLEAR_NONE);
-    if (!prepare_ordinary_world_surface())
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "[renderer] ordinary world color target is unavailable");
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldSourceSceneComposite,
-          ViewWorldTargetSceneComposite, ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewFullGamePostprocessComposite})
-        bgfx::setViewRect(view, fb_x, fb_y, fb_w, fb_h);
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldTargetBackground,
-          ViewWorldTargetContent, ViewWorldSourceSceneComposite, ViewWorldTargetSceneComposite,
-          ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewFullGamePostprocessComposite})
-        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldSourceSceneComposite,
-          ViewWorldTargetSceneComposite, ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewActiveText, ViewFullGamePostprocessComposite})
-        bgfx::setViewFrameBuffer(view, final_framebuffer);
-    bgfx::setViewFrameBuffer(ViewPostprocessSceneClear, BGFX_INVALID_HANDLE);
-    bgfx::setViewClear(ViewPostprocessSceneClear, BGFX_CLEAR_NONE);
-
-    bgfx::setViewRect(ViewTextLab, fb_x, fb_y, fb_w, fb_h);
-    bgfx::setViewRect(ViewActiveText, fb_x, fb_y, fb_w, fb_h);
-    bgfx::setViewRect(ViewDebugUI, 0, 0, static_cast<uint16_t>(host.framebuffer_size.width),
-                      static_cast<uint16_t>(host.framebuffer_size.height));
-
-    float ortho[16];
-    make_ortho(ortho, static_cast<float>(m_presentation.reference.size.width),
-               static_cast<float>(m_presentation.reference.size.height));
-    for (const auto view :
-         {ViewWorldSourceBackground, ViewWorldSourceContent, ViewWorldTargetBackground,
-          ViewWorldTargetContent, ViewWorldSourceSceneComposite, ViewWorldTargetSceneComposite,
-          ViewWorldNativeOverlay, ViewWorldTransitionSourceComposite,
-          ViewWorldTransitionTargetComposite, ViewGameTransition, ViewWorldPostprocessComposite,
-          ViewGameUiUnderlay, ViewFullGamePostprocessComposite})
-        bgfx::setViewTransform(view, nullptr, ortho);
-    bgfx::setViewTransform(ViewPostprocessSceneClear, nullptr, ortho);
-    bgfx::setViewTransform(ViewTextLab, nullptr, ortho);
-    bgfx::setViewTransform(ViewActiveText, nullptr, ortho);
-
-    bgfx::setDebug(BGFX_DEBUG_TEXT);
-    bgfx::dbgTextClear();
-
-    bgfx::touch(ViewWorldSourceBackground);
-    bgfx::touch(ViewWorldSourceContent);
-    bgfx::touch(ViewWorldSourceSceneComposite);
-    bgfx::touch(ViewWorldTargetSceneComposite);
-    bgfx::touch(ViewWorldNativeOverlay);
-    bgfx::touch(ViewWorldTransitionSourceComposite);
-    bgfx::touch(ViewWorldTransitionTargetComposite);
-    bgfx::touch(ViewGameTransition);
-    bgfx::touch(ViewWorldPostprocessComposite);
-    bgfx::touch(ViewGameUiUnderlay);
-    bgfx::touch(ViewFullGamePostprocessComposite);
 
     // Reset scissor stack at the start of each frame.
     m_scissor_stack.clear();
+}
+
+SpatialRenderCounters Renderer::spatial_render_counters() const noexcept
+{
+    return m_render_host->spatial_render_counters();
 }
 
 void Renderer::push_scissor(int16_t x, int16_t y, uint16_t w, uint16_t h)
@@ -410,7 +337,10 @@ Renderer::ScissorRect Renderer::current_scissor() const
 
 void Renderer::end_frame()
 {
-    m_bgfx_frame = bgfx::frame();
+    m_render_host->frame();
+    m_geometry->renew_direct_canvas_reservation();
+    m_render_host->reset_frame_producers();
+    m_stage_surfaces->end_frame();
     reset_native_video_upload_views();
     advance_web_video_render_epoch();
 }
@@ -423,62 +353,32 @@ void Renderer::set_vsync(bool enabled)
     if (!m_initialized)
         return;
 
-    bgfx::SwapChain swap_chain;
-    swap_chain.width = static_cast<uint32_t>(m_backbuffer_size.width);
-    swap_chain.height = static_cast<uint32_t>(m_backbuffer_size.height);
-    bgfx::reset(m_vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
+    m_render_host->reset(m_vsync, m_backbuffer_size);
 }
 
 bool Renderer::request_screenshot_capture(RendererScreenshotRequest request)
 {
-    const auto valid_uv = [](const Rect& uv) {
-        return uv.width > 0.0f && uv.height > 0.0f && uv.x >= 0.0f && uv.y >= 0.0f &&
-               uv.x + uv.width <= 1.0f && uv.y + uv.height <= 1.0f;
-    };
-    if (!m_initialized || request.request_id == 0 || !valid_uv(request.source_uv) ||
-        m_pending_screenshot_capture || m_active_screenshot_capture ||
-        m_outstanding_screenshot_capture)
-        return false;
-    const auto readback_bytes = screenshot_rgba8_byte_size(request.width, request.height);
-    const auto* caps = bgfx::getCaps();
-    if (!readback_bytes || (caps != nullptr && (request.width > caps->limits.maxTextureSize ||
-                                                request.height > caps->limits.maxTextureSize)))
-        return false;
-    m_pending_screenshot_capture = request;
-    return true;
+    return m_render_host->request_screenshot_capture(request);
 }
-
 bool Renderer::game_viewport_capture_pending() const noexcept
 {
-    return m_pending_screenshot_capture.has_value() || m_active_screenshot_capture.has_value() ||
-           m_outstanding_screenshot_capture.has_value();
+    return m_render_host->game_viewport_capture_pending();
 }
-
+bool Renderer::screenshot_capture_frame_active() const noexcept
+{
+    return m_render_host->screenshot_capture_frame_active();
+}
 std::uint16_t Renderer::screenshot_output_framebuffer() const noexcept
 {
-    return m_active_screenshot_capture ? m_screenshot_scene_target.framebuffer : UINT16_MAX;
+    return m_render_host->screenshot_output_framebuffer();
 }
-
 std::optional<RendererScreenshotCapture> Renderer::take_screenshot_capture()
 {
-    if (!m_outstanding_screenshot_capture || m_bgfx_frame < m_screenshot_readback_ready_frame)
-        return std::nullopt;
-
-    const auto request_id = *m_outstanding_screenshot_capture;
-    const auto* caps = bgfx::getCaps();
-    const bool yflip = caps != nullptr && caps->originBottomLeft;
-    RendererScreenshotCapture capture{
-        request_id,
-        m_screenshot_output_width,
-        m_screenshot_output_height,
-        static_cast<std::uint32_t>(m_screenshot_output_width) * 4u,
-        RendererScreenshotPixelFormat::Rgba8,
-        yflip,
-        std::move(m_screenshot_readback_pixels),
-    };
-    m_outstanding_screenshot_capture.reset();
-    m_screenshot_readback_ready_frame = 0;
-    return capture;
+    return m_render_host->take_screenshot_capture();
+}
+std::uint32_t Renderer::last_submitted_bgfx_frame() const noexcept
+{
+    return m_render_host->last_submitted_bgfx_frame();
 }
 
 void Renderer::resize(const PresentationMetrics& presentation)
@@ -487,22 +387,19 @@ void Renderer::resize(const PresentationMetrics& presentation)
         return;
 
     m_presentation = presentation;
-    destroy_world_transition_surfaces();
-    destroy_postprocess_surface();
+    m_world_composition->retire_world_transition_surfaces();
+    m_world_composition->retire_postprocess_surface();
     const HostSurfaceMetrics& host = m_presentation.host;
     const IntegerSize next_backbuffer_size =
         resolve_backbuffer_size(m_backbuffer_size, host.framebuffer_size);
     if (next_backbuffer_size != m_backbuffer_size) {
-        bgfx::SwapChain swap_chain;
-        swap_chain.width = static_cast<uint32_t>(next_backbuffer_size.width);
-        swap_chain.height = static_cast<uint32_t>(next_backbuffer_size.height);
-        bgfx::reset((m_vsync ? BGFX_RESET_VSYNC : 0), &swap_chain);
+        m_render_host->reset(m_vsync, next_backbuffer_size);
         m_backbuffer_size = next_backbuffer_size;
     }
     bgfx::setViewRect(ViewPresentationClear, 0, 0,
                       static_cast<uint16_t>(host.framebuffer_size.width),
                       static_cast<uint16_t>(host.framebuffer_size.height));
-    if (!prepare_ordinary_world_surface())
+    if (!m_world_composition->prepare_ordinary_world_surface())
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "[renderer] failed to resize ordinary world color target");
     SDL_Log("[renderer] resized %s backbuffer=%dx%d",
@@ -514,65 +411,39 @@ void Renderer::resize(const PresentationMetrics& presentation)
 #if defined(NOVELTEA_PLATFORM_ANDROID)
 bool Renderer::matches_android_surface(void* native_window) const noexcept
 {
-    return m_android_native_window == native_window;
+    return m_render_host->matches_android_surface(native_window);
 }
 
 bool Renderer::rebind_android_surface(void* native_window)
 {
-    if (!m_initialized || !native_window)
-        return false;
-    ANativeWindow_acquire(static_cast<ANativeWindow*>(native_window));
-    void* old_native_window = m_android_native_window;
-    m_android_native_window = native_window;
-    // bgfx::reset accepts a replacement main-window swap chain; the pinned
-    // Android EGL context requires the repository's narrow native-window
-    // rebind patch to use the new handle when creating the next EGL surface.
-    // The existing GL context and application-owned textures survive.
-    bgfx::SwapChain swap_chain;
-    swap_chain.nwh = native_window;
-    swap_chain.width = static_cast<uint32_t>(m_backbuffer_size.width);
-    swap_chain.height = static_cast<uint32_t>(m_backbuffer_size.height);
-    bgfx::reset(m_vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
-    bgfx::touch(0);
-    bgfx::frame();
-    // This project configures bgfx's renderer as single-threaded. The reset
-    // and EGL surface replacement have completed before frame() returns.
-    if (old_native_window)
-        ANativeWindow_release(static_cast<ANativeWindow*>(old_native_window));
-    SDL_Log("[renderer] Android EGL surface rebound window=%p", native_window);
-    return true;
+    const bool rebound =
+        m_render_host->rebind_android_surface(native_window, m_vsync, m_backbuffer_size);
+    m_geometry->renew_direct_canvas_reservation();
+    return rebound;
 }
+
 #endif
 
 void Renderer::shutdown()
 {
+    m_geometry->reset_direct_canvas();
+    m_stage_surfaces->shutdown();
     if (m_initialized) {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        if (bgfx::isValid(bgfx::ProgramHandle{m_editor_gizmo_program}))
+            bgfx::destroy(bgfx::ProgramHandle{m_editor_gizmo_program});
+        m_editor_gizmo_program = UINT16_MAX;
+#endif
         destroy_text();
-        destroy_world_transition_surfaces();
-        destroy_postprocess_surface();
-        destroy_screenshot_capture_surfaces();
-        destroy_ordinary_world_surface();
-        destroy_2d();
+        m_world_composition->shutdown();
+        m_geometry->shutdown(m_assets);
         drain_web_video_textures_on_owner();
-        bgfx::shutdown();
-        m_pending_screenshot_capture.reset();
-        m_active_screenshot_capture.reset();
-        m_outstanding_screenshot_capture.reset();
-        m_screenshot_readback_pixels.clear();
-        m_screenshot_readback_ready_frame = 0;
-        m_bgfx_frame = 0;
+        m_render_host->shutdown();
         m_backbuffer_size = {};
         m_initialized = false;
         m_device_diagnostics = {};
         std::printf("[renderer] bgfx shutdown\n");
     }
-#if defined(NOVELTEA_PLATFORM_ANDROID)
-    // bgfx has finished all EGL work before releasing the retained native window.
-    if (m_android_native_window) {
-        ANativeWindow_release(static_cast<ANativeWindow*>(m_android_native_window));
-        m_android_native_window = nullptr;
-    }
-#endif
 }
 
 const char* Renderer::renderer_name() const
@@ -584,12 +455,14 @@ const char* Renderer::renderer_name() const
 
 const char* Renderer::active_shader_variant() const
 {
-    return m_shader_program_cache ? m_shader_program_cache->active_variant() : "";
+    return m_render_host->shader_program_cache
+               ? m_render_host->shader_program_cache->active_variant()
+               : "";
 }
 
 void Renderer::debug_printf(uint16_t x, uint16_t y, uint8_t color, const char* fmt, ...)
 {
-    if (!m_initialized)
+    if (!m_initialized || m_render_host->windowless())
         return;
     char buf[256];
     va_list args;

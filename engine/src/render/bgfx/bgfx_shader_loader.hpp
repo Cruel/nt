@@ -17,6 +17,8 @@ enum class ShaderStage {
 enum class SystemShader {
     Triangle,
     Quad,
+    WorldMesh,
+    WorldSurface,
     VideoAlpha,
     PremultipliedQuad,
     HotspotAlpha,

@@ -72,6 +72,7 @@ export interface ProjectSourceStructuralResponse {
   success: boolean;
   /** Certified working generation after an atomic native source mutation. */
   nativeWorkingRevision?: number;
+  nativeDirtyOwnerPaths?: import('./native-dirty-owner-paths').NativeDirtyOwnerPaths;
   error?: string;
   usages?: readonly ProjectSourceUsage[];
   pathRemap?: Readonly<Record<string, string>>;

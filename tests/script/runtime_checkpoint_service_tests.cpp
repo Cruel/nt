@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -141,6 +142,119 @@ RuntimeCheckpointFacts ready_facts()
 
 } // namespace
 
+TEST_CASE("structured rollback history clamps movement and forks without mutating the source",
+          "[rollback]")
+{
+    const auto project = load_fixture("minimal.json");
+    const auto state = make_state(project);
+    auto save = core::make_save_state(project, state);
+    REQUIRE(save);
+    runtime::RuntimeRollbackHistory history({.max_steps = 2, .memory_budget_bytes = 400});
+    for (const auto value : {1u, 2u, 3u, 4u}) {
+        auto entry = save.value();
+        entry.random_state = value;
+        REQUIRE(history.capture(std::move(entry), 100));
+    }
+    CHECK(history.retained_bytes() == 300);
+    CHECK(history.backward_depth() == 2);
+    CHECK(history.forward_depth() == 0);
+    CHECK_FALSE(history.find(1));
+    REQUIRE(history.backward_target(99));
+    CHECK(history.backward_target(99)->state->random_state == 2);
+    CHECK_FALSE(history.backward_target(0));
+    auto candidate = history.fork_at(history.backward_target(1)->id);
+    REQUIRE(candidate);
+    CHECK(candidate->backward_depth() == 1);
+    CHECK(candidate->forward_depth() == 1);
+    REQUIRE(candidate->forward_target(99));
+    CHECK(candidate->forward_target(99)->state->random_state == 4);
+    CHECK(history.backward_depth() == 2);
+    CHECK(history.forward_depth() == 0);
+    CHECK(candidate->retained_bytes() == 300);
+    candidate->diverge();
+    CHECK(candidate->retained_bytes() == 200);
+    CHECK_FALSE(candidate->forward_target(1));
+    CHECK(history.find(4));
+    CHECK_FALSE(candidate->find(4));
+    REQUIRE(candidate->capture(save.value(), 100));
+    CHECK(candidate->backward_depth() == 2);
+    CHECK(candidate->find(5));
+
+    // Schema minimum maxSteps = 1 must still permit one backward rollback step.
+    runtime::RuntimeRollbackHistory minimum({.max_steps = 1, .memory_budget_bytes = 400});
+    REQUIRE(minimum.capture(save.value(), 100));
+    CHECK(minimum.backward_depth() == 0);
+    REQUIRE(minimum.capture(save.value(), 100));
+    CHECK(minimum.backward_depth() == 1);
+    REQUIRE(minimum.capture(save.value(), 100));
+    CHECK(minimum.backward_depth() == 1);
+    CHECK_FALSE(minimum.find(1));
+}
+
+TEST_CASE("structured rollback history evicts by bytes and skips oversized states", "[rollback]")
+{
+    const auto project = load_fixture("minimal.json");
+    auto save = core::make_save_state(project, make_state(project));
+    REQUIRE(save);
+    runtime::RuntimeRollbackHistory history({.max_steps = 100, .memory_budget_bytes = 250});
+    REQUIRE(history.capture(save.value(), 100));
+    REQUIRE(history.capture(save.value(), 100));
+    REQUIRE(history.capture(save.value(), 125));
+    CHECK(history.retained_bytes() == 225);
+    CHECK_FALSE(history.find(1));
+    CHECK_FALSE(history.capture(save.value(), 251));
+    CHECK(history.retained_bytes() == 225);
+    CHECK(history.backward_depth() == 2);
+    REQUIRE(history.backward_target(1));
+    CHECK(history.backward_target(1)->id == 3);
+    history.clear();
+    CHECK(history.backward_depth() == 0);
+    CHECK(history.forward_depth() == 0);
+    CHECK(history.retained_bytes() == 0);
+    REQUIRE(history.capture(save.value(), 100));
+    CHECK(history.find(4));
+}
+
+TEST_CASE("compiled rollback policy defaults and rejects invalid bounds", "[rollback]")
+{
+    const auto defaults = load_fixture("minimal.json").settings().rollback;
+    CHECK(defaults.enabled);
+    CHECK(defaults.max_steps == 100);
+    CHECK(defaults.memory_budget_bytes == 32u * 1024u * 1024u);
+    CHECK(defaults.allow_across_choices);
+    CHECK(defaults.allow_across_room_transitions);
+    CHECK(defaults.allow_across_stage_activities);
+    std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
+                        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    auto document = nlohmann::json::parse(input);
+    document["settings"]["rollback"] = {{"enabled", false},
+                                        {"maxSteps", 2},
+                                        {"memoryBudgetBytes", 1024},
+                                        {"allowAcrossChoices", false},
+                                        {"allowAcrossRoomTransitions", false},
+                                        {"allowAcrossStageActivities", false}};
+    auto decoded = core::decode_compiled_project(document, "rollback-settings");
+    REQUIRE(decoded);
+    const auto& settings = decoded.value().settings().rollback;
+    CHECK_FALSE(settings.enabled);
+    CHECK(settings.max_steps == 2);
+    CHECK(settings.memory_budget_bytes == 1024);
+    CHECK_FALSE(settings.allow_across_choices);
+    CHECK_FALSE(settings.allow_across_room_transitions);
+    CHECK_FALSE(settings.allow_across_stage_activities);
+    for (const auto& [name, value] :
+         std::vector<std::pair<std::string, nlohmann::json>>{{"maxSteps", 0},
+                                                             {"maxSteps", 1001},
+                                                             {"memoryBudgetBytes", 0},
+                                                             {"memoryBudgetBytes", 268435457},
+                                                             {"enabled", "false"},
+                                                             {"typo", true}}) {
+        auto invalid = document;
+        invalid["settings"]["rollback"][name] = value;
+        CHECK_FALSE(core::decode_compiled_project(invalid, "invalid-rollback-settings"));
+    }
+}
+
 TEST_CASE(
     "checkpoint service publishes immutable candidates and preserves them on projection failure")
 {
@@ -194,6 +308,29 @@ TEST_CASE("checkpoint service preserves deterministic projection diagnostic orde
     CHECK(service.readiness().issues[0].reason ==
           core::CheckpointReadinessReason::SaveProjectionFailed);
     CHECK(service.readiness().issues[0].diagnostic.code == "save.opaque_script_suspension");
+}
+
+TEST_CASE("Stage Activity keeps the pre-entry retained checkpoint while its barrier is active")
+{
+    const auto project = load_fixture("minimal.json");
+    auto state = make_state(project);
+    core::TypedMemorySaveSlotStore saves;
+    RuntimeCheckpointService service(project, saves);
+    REQUIRE(service.publish_candidate(state));
+    REQUIRE(service.latest_checkpoint());
+    const auto retained = *service.latest_checkpoint();
+
+    core::FlowExecutor flow(project, state);
+    REQUIRE(flow.block_top(core::FlowBlockerKind::StageActivity));
+    auto facts = ready_facts();
+    facts.flow_blocker = state.blocker();
+    REQUIRE(service.settle(state, facts, {}));
+    CHECK_FALSE(service.readiness().can_capture());
+    REQUIRE(service.latest_checkpoint());
+    CHECK(*service.latest_checkpoint() == retained);
+    CHECK(std::ranges::any_of(service.readiness().issues, [](const auto& issue) {
+        return issue.reason == core::CheckpointReadinessReason::FlowStateNotSerializable;
+    }));
 }
 
 TEST_CASE("checkpoint service captures schema-less dynamic Property presence exactly")
@@ -412,6 +549,38 @@ TEST_CASE("manual checkpoint save remains available while new promotion is ineli
     const auto invalid_live_save = service.request(core::ManualSaveRequest{manual});
     REQUIRE(std::holds_alternative<core::CheckpointWriteSucceeded>(invalid_live_save));
     CHECK(saves.slots[manual] == retained_bytes);
+}
+
+TEST_CASE("profile candidate checkpoints cannot write slots before admission", "[profile]")
+{
+    const auto project = load_fixture("minimal.json");
+    auto state = make_state(project);
+    RecordingSaveStore saves;
+    RuntimeCheckpointService service(project, saves);
+    service.defer_candidate_writes();
+    (void)service.request(core::DeferredAutosaveRequest{});
+    REQUIRE(service.settle(state, ready_facts(), {}));
+    REQUIRE(service.latest_checkpoint());
+    CHECK(service.pending_deferred_autosave());
+    CHECK(saves.attempted_bytes.empty());
+    const auto manual = core::TypedSaveSlotId::manual(1);
+    auto result = service.request(core::ManualSaveRequest{manual});
+    REQUIRE(std::holds_alternative<core::CheckpointSaveFailed>(result));
+    CHECK(saves.attempted_bytes.empty());
+    SECTION("admitted candidate publishes its deferred autosave")
+    {
+        service.settle_candidate_writes(true);
+        CHECK_FALSE(service.pending_deferred_autosave());
+        REQUIRE(saves.attempted_bytes.size() == 1);
+        CHECK(saves.has_slot(core::TypedSaveSlotId::autosave()).value());
+    }
+    SECTION("rejected candidate discards the request without a write")
+    {
+        service.settle_candidate_writes(false);
+        CHECK_FALSE(service.pending_deferred_autosave());
+        REQUIRE(service.settle(state, ready_facts(), {}));
+        CHECK(saves.attempted_bytes.empty());
+    }
 }
 
 TEST_CASE("deferred autosave targets the next publication and retries identical retained bytes")
@@ -764,6 +933,21 @@ TEST_CASE("checkpoint thumbnail token prevents stale attachment across revision 
     REQUIRE_FALSE(stale);
     CHECK(stale.error().front().code == "checkpoint.stale_thumbnail");
     REQUIRE(service.attach_thumbnail(current_request, thumbnail));
+
+    // A profile switch constructs an entirely new service and save store.
+    core::TypedMemorySaveSlotStore other_saves;
+    RuntimeCheckpointService other(project, other_saves);
+    REQUIRE(other.publish_candidate(state, presentation));
+    REQUIRE(std::holds_alternative<core::CheckpointWriteSucceeded>(
+        other.request(core::ImmediateRetainedCheckpointWriteRequest{slot})));
+    REQUIRE(other.pending_thumbnail_capture());
+    const auto other_request = *other.pending_thumbnail_capture();
+    CHECK(other_request.checkpoint == stale_request.checkpoint);
+    CHECK(other_request.presentation == stale_request.presentation);
+    CHECK(other_request.capture_token != stale_request.capture_token);
+    REQUIRE_FALSE(other.attach_thumbnail(stale_request, thumbnail));
+    CHECK_FALSE(other_saves.read_checkpoint(slot).value().thumbnail);
+    REQUIRE(other.attach_thumbnail(other_request, thumbnail));
 }
 
 TEST_CASE("checkpoint observation exposes readiness and replay distance without changing safety")

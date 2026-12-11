@@ -148,6 +148,29 @@ export function isArchetypeOverridePathAllowed(
   if (!['traits', 'defaultProperties', 'data'].includes(segments[0]!)) return false;
   if (kind === 'character' && segments[0] === 'data' && segments[1] === 'initialWorldState')
     return false;
+  if (kind === 'room' && segments[0] === 'data') {
+    // Whole-data overrides could smuggle a retired parallel Room schema past
+    // the field-level check. Canonical Room overrides address semantic fields
+    // or the ordered Stage stack.
+    if (
+      segments.length === 1 ||
+      [
+        'background',
+        'presentationSpace',
+        'anchors',
+        'overlays',
+        'cast',
+        'interactables',
+        'fallbackInteractablePlacement',
+        'fallbackInteractablePlacementId',
+        'props',
+        'environments',
+        'placements',
+        'hotspots',
+      ].includes(segments[1]!)
+    )
+      return false;
+  }
   return true;
 }
 

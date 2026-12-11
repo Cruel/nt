@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 import {
   nativePreviewResourceManifestEntrySchema,
+  previewResourceManifestEntrySchema,
   projectNativeManifest,
   type PreviewResourceManifestEntry,
 } from '../../shared/focused-preview-contracts';
@@ -44,6 +45,32 @@ it('admits and projects private encoded video consistently through the real widg
   expect(end).toBeGreaterThan(start);
   vm.runInNewContext(`${widget.slice(start, end)}\nvalidate = validateFocusedManifest;`, context);
   expect(() => context.validate!([entry])).not.toThrow();
+  const { fetchProjectRelativePath: _legacyFetch, ...nativeMedia } = entry;
+  const pinned = { ...nativeMedia, pinnedFetchPath: `__focused-prepared/${'a'.repeat(32)}/0` };
+  const pinnedSource = {
+    resourceId: 'source:records/layouts/test/layout.rcss',
+    sourceKind: 'project-source',
+    kind: 'rcss',
+    usageRoles: [],
+    logicalPath: 'project:/records/layouts/test/layout.rcss',
+    contentHash: entry.contentHash,
+    byteSize: 1,
+    pinnedFetchPath: `__focused-prepared/${'a'.repeat(32)}/1`,
+  };
+  for (const resource of [pinned, pinnedSource]) {
+    expect(previewResourceManifestEntrySchema.safeParse(resource).success).toBe(true);
+    expect(() => context.validate!([resource])).not.toThrow();
+    expect(nativeManifestProjectionHarness()([resource])).toEqual(
+      projectNativeManifest([previewResourceManifestEntrySchema.parse(resource)]),
+    );
+    for (const invalid of [
+      { ...resource, pinnedFetchPath: '__focused-prepared/../0' },
+      { ...resource, fetchProjectRelativePath: 'live.lua' },
+    ]) {
+      expect(previewResourceManifestEntrySchema.safeParse(invalid).success).toBe(false);
+      expect(() => context.validate!([invalid])).toThrow();
+    }
+  }
   expect(() => context.validate!([{ ...entry, kind: 'image' }])).toThrow();
   expect(() => context.validate!([{ ...entry, width: undefined }])).toThrow();
   expect(() =>

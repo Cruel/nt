@@ -1,16 +1,578 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  defaultWorldViewportStyle,
+  isWorldViewportStyle,
   isDevtoolsDebugReport,
   isEditorToPreviewMessage,
   isDevtoolsSnapshot,
   isPreviewDocument,
   isPreviewToEditorMessage,
   isRuntimeDebugSnapshot,
+  isStageViewportHoverInput,
   validatePreviewHandshake,
   type EnginePreviewSession,
 } from '../../shared/preview-protocol';
 
+describe('preview player V1', () => {
+  const handle = {
+    leaseId: '1c704428-7351-45c0-9219-a5991d81df8b',
+    transportGeneration: 1,
+    sessionGeneration: 2,
+    backendGeneration: 3,
+  };
+  it('admits canonical Scene Choice targets and rejects obsolete forms or generations', () => {
+    const operation = {
+      type: 'preview.profile.seed',
+      seen: [{ kind: 'scene-choice', recordId: 'scene', stepId: 'step', optionId: 'option' }],
+    };
+    const request = {
+      version: 1,
+      type: 'preview-player-request',
+      requestId: 'req',
+      handle,
+      operation,
+    };
+    expect(isEditorToPreviewMessage(request)).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...request,
+        operation: {
+          ...operation,
+          seen: [{ kind: 'scene-choice', recordId: 'scene', itemId: 'option' }],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...request, handle: { ...handle, sessionGeneration: 0 } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...request, handle: { ...handle, leaseId: undefined } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...request,
+        operation: { type: 'preview.settings.setVoiceLocale', locale: null },
+      }),
+    ).toBe(true);
+  });
+  it('validates native result shape and version', () => {
+    const response = {
+      schema: 'noveltea.editor.preview-player-response',
+      version: 1,
+      sessionGeneration: 2,
+      backendGeneration: 3,
+      ok: true,
+      diagnostics: [],
+      result: {
+        enabled: true,
+        canRollback: false,
+        canRollforward: false,
+        rollbackDepth: 0,
+        rollforwardDepth: 0,
+        retainedBytes: 0,
+        memoryBudgetBytes: 1024,
+      },
+    };
+    const reply = {
+      version: 1,
+      type: 'preview-player-result',
+      requestId: 'req',
+      requestHandle: handle,
+      response,
+    };
+    expect(isPreviewToEditorMessage(reply)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...reply, response: { ...response, version: 2 } })).toBe(
+      false,
+    );
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        response: { ...response, result: { ...response.result, retainedBytes: -1 } },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        response: { ...response, result: { ...response.result, unknown: true } },
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('preview protocol validation', () => {
+  it('admits the version-1 Text Style focused envelope using the Stage sample-card schema', () => {
+    const revision = `sha256:${'a'.repeat(64)}`;
+    const document = {
+      kind: 'text-style-preview',
+      recordId: 'sample',
+      revision,
+      projectInstanceId: 'project',
+      projectRevision: 1,
+      inputRevision: revision,
+      resourceRevision: revision,
+      resources: [],
+      data: { schema: 'noveltea.stage-preview' },
+    };
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'apply-focused-editor-document',
+        requestId: 'request',
+        applySequence: 1,
+        document,
+      }),
+    ).toBe(true);
+    expect(isPreviewDocument(document)).toBe(true);
+    expect(isPreviewDocument({ ...document, data: { schema: 'noveltea.layout-preview' } })).toBe(
+      false,
+    );
+  });
+  it('admits only read-only Room viewport configurations and exact slot selections', () => {
+    const revision = `sha256:${'a'.repeat(64)}`;
+    const configuration = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      ownerKind: 'room-preview',
+      revision,
+      nodePath: [],
+      tool: 'select',
+    };
+    const command = { version: 1, type: 'set-stage-viewport-edit', requestId: 'request' };
+    expect(isEditorToPreviewMessage({ ...command, configuration })).toBe(true);
+    for (const invalid of [
+      { tool: 'move' },
+      { nodePath: ['node'] },
+      { selectionPaths: [['node']] },
+    ])
+      expect(
+        isEditorToPreviewMessage({ ...command, configuration: { ...configuration, ...invalid } }),
+      ).toBe(false);
+    const reply = {
+      version: 1,
+      type: 'room-viewport-selection',
+      configurationId: 'config',
+      routeId: 'lease',
+      revision,
+      mount: { slotId: 'front', stageId: 'shared', compositionId: 'panel' },
+      open: true,
+    };
+    expect(isPreviewToEditorMessage(reply)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...reply, mount: null, open: false })).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'hotspot', id: 'door' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'anchor', id: 'focus' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'overlay', id: 'panel' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        target: { kind: 'hotspot', id: 'door' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: true,
+        target: { kind: 'hotspot', id: 'door' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'prop', id: 'lamp' },
+      }),
+    ).toBe(false);
+    expect(isPreviewToEditorMessage({ ...reply, mount: null })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...reply, revision: 'old' })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...reply, mount: { stageId: 'shared' } })).toBe(false);
+  });
+  it('rejects the retired implicit Room semantic viewport messages', () => {
+    const revision = `sha256:${'a'.repeat(64)}`;
+    const configuration = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision,
+      ownerKind: 'room-preview',
+      nodePath: [],
+      tool: 'select',
+    };
+    const command = { version: 1, type: 'set-stage-viewport-edit', requestId: 'request' };
+    for (const retired of [
+      { roomSemantics: true, roomSelection: [] },
+      { roomSelection: [] },
+      { roomSemantics: false },
+    ])
+      expect(
+        isEditorToPreviewMessage({ ...command, configuration: { ...configuration, ...retired } }),
+      ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        version: 1,
+        type: 'room-viewport-semantic',
+        configurationId: 'config',
+        routeId: 'lease',
+        revision,
+        phase: 'selection',
+        selection: [],
+      }),
+    ).toBe(false);
+  });
+  it('validates independent World3D viewport appearance updates', () => {
+    const style = defaultWorldViewportStyle();
+    const message = {
+      version: 1,
+      type: 'set-stage-viewport-style',
+      requestId: 'style',
+      style,
+      showHitRegions: false,
+    };
+    expect(isWorldViewportStyle(style)).toBe(true);
+    expect(isEditorToPreviewMessage({ ...message, canvasStyle: { ...style, gizmoSize: 60 } })).toBe(
+      true,
+    );
+    expect(
+      isEditorToPreviewMessage({ ...message, canvasStyle: { ...style, gizmoSize: 201 } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...message,
+        style: { ...style, gizmoSize: 200, gizmoThickness: 0.25, outlineWidth: 10 },
+      }),
+    ).toBe(true);
+    expect(isEditorToPreviewMessage(message)).toBe(true);
+    for (const invalid of [
+      { gizmoSize: 35 },
+      { gizmoSize: 201 },
+      { gizmoSize: Infinity },
+      { gizmoThickness: 2.51 },
+      { gizmoThickness: 0.24 },
+      { gizmoOpacity: NaN },
+      { pickTolerance: -0.01 },
+      { outlineWidth: 10.1 },
+      { selectionStyle: 'unknown' },
+      { editableColor: '#ff9d32ff' },
+      { readOnlyColor: 'orange' },
+      { occludedBounds: 1 },
+      { unexpected: true },
+    ]) {
+      expect(isEditorToPreviewMessage({ ...message, style: { ...style, ...invalid } })).toBe(false);
+    }
+    expect(isEditorToPreviewMessage({ ...message, showHitRegions: 'true' })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...message, fadeHitRegions: true })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...message, fadeHitRegions: 1 })).toBe(false);
+    expect(
+      isEditorToPreviewMessage({ ...message, showHitRegions: true, fadeHitRegions: true }),
+    ).toBe(false);
+  });
+  it('validates bounded hover samples and scoped closed-enum cursor replies', () => {
+    const sample = {
+      kind: 'hover',
+      configurationId: 'edit',
+      routeId: 'lease',
+      point: [0, 1],
+      hoverEpoch: 1,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      spaceKey: false,
+    };
+    expect(isStageViewportHoverInput(sample)).toBe(true);
+    for (const bad of [
+      { point: [0, Infinity] },
+      { point: [1.01, 0] },
+      { hoverEpoch: -1 },
+      { hoverEpoch: 1.2 },
+      { configurationId: '' },
+      { altKey: 0 },
+    ])
+      expect(isStageViewportHoverInput({ ...sample, ...bad })).toBe(false);
+    const reply = {
+      version: 1,
+      type: 'stage-viewport-hover',
+      configurationId: 'edit',
+      routeId: 'lease',
+      hoverEpoch: 1,
+      cursor: 'nwse-resize',
+    };
+    expect(isPreviewToEditorMessage(reply)).toBe(true);
+    for (const bad of [
+      { cursor: 'pointer' },
+      { hoverEpoch: 0 },
+      { hoverEpoch: Infinity },
+      { routeId: '' },
+    ])
+      expect(isPreviewToEditorMessage({ ...reply, ...bad })).toBe(false);
+  });
+  it('admits bounded ordered resident sample-time commands', () => {
+    const command = {
+      version: 1,
+      type: 'set-focused-preview-sample-time',
+      requestId: 'scrub',
+      generation: 2,
+      requestSeq: 1,
+      sampleTimeMs: 0,
+    };
+    for (const sampleTimeMs of [0, 86400000, null])
+      expect(isEditorToPreviewMessage({ ...command, sampleTimeMs })).toBe(true);
+    for (const sampleTimeMs of [-1, 86400001, 1.5, undefined, Infinity, '0'])
+      expect(isEditorToPreviewMessage({ ...command, sampleTimeMs })).toBe(false);
+    for (const requestSeq of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      expect(isEditorToPreviewMessage({ ...command, requestSeq })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...command, generation: 0 })).toBe(false);
+  });
+  it('admits only revision-bound, unique direct Stage transform deltas', () => {
+    const transform = {
+      nodeAddress: { compositionInstances: [], terminal: ['sprite'] },
+      transform: { position: [1, 2, 0] },
+    };
+    const delta = {
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      baseRevision: 'sha256:' + 'a'.repeat(64),
+      nextRevision: 'sha256:' + 'b'.repeat(64),
+      retiredOverlayIds: ['drag-1'],
+      transforms: [transform],
+    };
+    const command = {
+      version: 1,
+      type: 'apply-stage-transform-delta',
+      requestId: 'delta',
+      applySequence: 2,
+      delta,
+    };
+    expect(isEditorToPreviewMessage(command)).toBe(true);
+    for (const bad of [
+      { ...delta, nextRevision: delta.baseRevision },
+      { ...delta, retiredOverlayIds: ['drag-1', 'drag-1'] },
+      { ...delta, transforms: [transform, transform] },
+      {
+        ...delta,
+        transforms: [
+          {
+            ...transform,
+            nodeAddress: { compositionInstances: [['instance']], terminal: ['sprite'] },
+          },
+        ],
+      },
+      { ...delta, transforms: [{ ...transform, transform: { position: [Infinity, 2, 0] } }] },
+      { ...delta, transforms: [{ ...transform, transform: { camera: 'perspective' } }] },
+    ])
+      expect(isEditorToPreviewMessage({ ...command, delta: bad })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...command, version: 2 })).toBe(false);
+  });
+  it('admits only finite, correlated Stage viewport drag payloads', () => {
+    const command = {
+      version: 1,
+      type: 'set-stage-viewport-edit',
+      requestId: 'edit',
+      configuration: {
+        configurationId: 'config',
+        routeId: 'lease',
+        projectInstanceId: 'project',
+        recordId: 'hall',
+        revision: 'sha256:' + 'a'.repeat(64),
+        nodePath: ['parent', 'sprite'],
+      },
+    };
+    expect(isEditorToPreviewMessage(command)).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, configuration: null })).toBe(true);
+    const snap = { enabled: true, moveStep: 8, rotateStepDeg: 15, scaleStep: 0.1 };
+    expect(
+      isEditorToPreviewMessage({ ...command, configuration: { ...command.configuration, snap } }),
+    ).toBe(true);
+    for (const field of ['moveStep', 'rotateStepDeg', 'scaleStep']) {
+      for (const invalid of [0, -1, Infinity, NaN, '1', null]) {
+        expect(
+          isEditorToPreviewMessage({
+            ...command,
+            configuration: {
+              ...command.configuration,
+              snap: { ...snap, [field]: invalid },
+            },
+          }),
+        ).toBe(false);
+      }
+    }
+    for (const showGrid of [true, false]) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          configuration: { ...command.configuration, space: 'world-3d', showGrid },
+        }),
+      ).toBe(true);
+    }
+    for (const showGrid of ['true', 1, null]) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          configuration: { ...command.configuration, space: 'world-3d', showGrid },
+        }),
+      ).toBe(false);
+    }
+    for (const orientation of ['world', 'local']) {
+      expect(
+        isEditorToPreviewMessage({
+          ...command,
+          configuration: {
+            ...command.configuration,
+            space: 'world-3d',
+            tool: 'select',
+            orientation,
+          },
+        }),
+      ).toBe(true);
+    }
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, orientation: 'world-3d' },
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, revision: 'stale' },
+      }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, nodePath: ['../sprite'] },
+      }),
+    ).toBe(false);
+    const event = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: 'config',
+      routeId: 'lease',
+      dragId: '1',
+      phase: 'release',
+      position: [3, 5, 0],
+    };
+    expect(isPreviewToEditorMessage(event)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...event, position: [3, Infinity, 0] })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...event, position: [3, 5] })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...event, configurationId: undefined })).toBe(false);
+    const { position, ...release } = event;
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { position, pivot: [1, 2, 0] } }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { position, scale: [1, 2, 1] } }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { position, pivot: [1, Infinity, 0] } }),
+    ).toBe(false);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, pivotEdit: true },
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...command.configuration, pivotEdit: 'true' },
+      }),
+    ).toBe(false);
+    const begin = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: 'config',
+      routeId: 'lease',
+      dragId: '1',
+      phase: 'begin',
+      nodePath: ['parent', 'sprite'],
+    };
+    expect(isPreviewToEditorMessage({ ...begin, localFallback: true })).toBe(true);
+    expect(isPreviewToEditorMessage({ ...begin, localFallback: 'true' })).toBe(false);
+  });
+  it('accepts a direct public input handle but rejects malformed and nested write paths', () => {
+    const configuration = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      ownerKind: 'stage-preview',
+      nodePath: ['mount', 'composition:', 'leaf'],
+      tool: 'pivot',
+    };
+    const command = {
+      version: 1,
+      type: 'set-stage-viewport-edit',
+      requestId: 'edit',
+      configuration,
+    };
+    const event = {
+      version: 1,
+      type: 'stage-viewport-drag',
+      configurationId: 'config',
+      routeId: 'lease',
+      dragId: '1',
+      phase: 'begin',
+      nodePath: configuration.nodePath,
+    };
+    expect(isEditorToPreviewMessage(command)).toBe(true);
+    expect(isPreviewToEditorMessage(event)).toBe(true);
+    for (const nodePath of [
+      ['composition:', 'leaf'],
+      ['mount', 'composition:'],
+      ['mount', 'composition:', 'nested', 'composition:', 'leaf'],
+    ]) {
+      expect(
+        isEditorToPreviewMessage({ ...command, configuration: { ...configuration, nodePath } }),
+      ).toBe(false);
+      expect(isPreviewToEditorMessage({ ...event, nodePath })).toBe(false);
+    }
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...configuration, ownerKind: 'composition-preview', nodePath: ['leaf'] },
+      }),
+    ).toBe(true);
+    expect(
+      isEditorToPreviewMessage({
+        ...command,
+        configuration: { ...configuration, ownerKind: 'room-preview' },
+      }),
+    ).toBe(false);
+    const release = { ...event, phase: 'release', transform: { pivot: [1, 2, 3] } };
+    expect(isPreviewToEditorMessage(release)).toBe(true);
+    expect(
+      isPreviewToEditorMessage({ ...release, transform: { pivot: [1, 2, 3], scale: [1, 1, 1] } }),
+    ).toBe(false);
+    expect(isPreviewToEditorMessage({ ...release, transform: { pivot: [1, 2, Infinity] } })).toBe(
+      false,
+    );
+  });
   const authoredEnvironment = {
     profile: {
       name: 'project',
@@ -176,7 +738,7 @@ describe('preview protocol validation', () => {
     ).toBe(true);
   });
 
-  it('accepts native focused Room resolution membership and rejects malformed identities', () => {
+  it('accepts focused Room/Stage acknowledgments and rejects retired roomResolution payloads', () => {
     const message = {
       version: 1,
       type: 'focused-document-applied',
@@ -190,12 +752,6 @@ describe('preview protocol validation', () => {
         recordId: 'foyer',
         revision: `sha256:${'a'.repeat(64)}`,
         resourceStageGeneration: 2,
-        roomResolution: {
-          castEntryIds: ['hero'],
-          interactableOccurrenceIds: ['key'],
-          propIds: ['desk'],
-          environmentIds: ['fog'],
-        },
       },
       diagnostics: [],
     };
@@ -204,9 +760,20 @@ describe('preview protocol validation', () => {
     expect(
       isPreviewToEditorMessage({
         ...message,
+        result: { ...message.result, kind: 'stage-preview', recordId: 'world' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...message,
         result: {
           ...message.result,
-          roomResolution: { ...message.result.roomResolution, propIds: [''] },
+          roomResolution: {
+            castEntryIds: ['hero'],
+            interactableOccurrenceIds: ['key'],
+            propIds: ['desk'],
+            environmentIds: ['fog'],
+          },
         },
       }),
     ).toBe(false);
@@ -243,6 +810,22 @@ describe('preview protocol validation', () => {
         data: {} as never,
       }),
     ).toBe(true);
+    expect(
+      isPreviewDocument({
+        kind: 'stage-preview',
+        recordId: 'stage-a',
+        revision: 'rev',
+        data: { schema: 'noveltea.stage-preview' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewDocument({
+        kind: 'stage-preview',
+        recordId: 'stage-a',
+        revision: 'rev',
+        data: { schema: 'noveltea.room-preview' },
+      }),
+    ).toBe(false);
     expect(
       isPreviewDocument({
         kind: 'dialogue-preview',
@@ -1108,7 +1691,11 @@ describe('preview protocol validation', () => {
           focus: null,
         },
       ],
-      world: {
+      stage: {
+        controllerMode: null,
+        nodes: [],
+        outputs: [],
+        hit: null,
         referenceX: 640,
         referenceY: 360,
         pointerValid: true,
@@ -1152,6 +1739,133 @@ describe('preview protocol validation', () => {
       runtime: snapshot,
     };
     expect(isDevtoolsSnapshot(devtoolsSnapshot)).toBe(true);
+    const cameraNode = {
+      key: {
+        owner: { kind: 'scene', id: 'foyer', instance: '1' },
+        slot: 'main',
+        compositionInstances: [],
+        terminal: ['camera'],
+      },
+      authored: { kind: 'stage', record: 'foyer-stage', path: ['camera'] },
+      occurrence: '18446744073709551614',
+      parent: null,
+      visible: true,
+      attachments: ['camera'],
+      transient: false,
+      controllerState: null,
+      controllerFault: null,
+    };
+    const panelNode = {
+      ...cameraNode,
+      key: { ...cameraNode.key, terminal: ['camera', 'panel'] },
+      authored: { ...cameraNode.authored, path: ['camera', 'panel'] },
+      occurrence: '18446744073709551615',
+      parent: cameraNode.occurrence,
+      attachments: ['layout-surface', 'input-region'],
+    };
+    const spatialHit = {
+      node: panelNode.occurrence,
+      region: 'panel-input',
+      localPosition: [1, 2, 0],
+      worldPosition: [1, 2, 3],
+      rayDistance: 3,
+      uv: [0.25, 0.5],
+      surfaceNormal: [0, 0, 1],
+    };
+    const stage = {
+      ...devtoolsSnapshot.stage,
+      nodes: [cameraNode, panelNode],
+      outputs: [
+        {
+          camera: cameraNode.occurrence,
+          viewport: [0, 0, 1920, 1080],
+          surface: null,
+          projection: 'perspective',
+          admitsInput: true,
+          transforms: [
+            {
+              occurrence: panelNode.occurrence,
+              world: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            },
+          ],
+        },
+      ],
+      hit: spatialHit,
+    };
+    expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, stage })).toBe(true);
+    const controllerNode = {
+      ...cameraNode,
+      attachments: ['controller'],
+      controllerState: 'faulted',
+      controllerFault: 'controller callback failed',
+    };
+    const spawnedNode = { ...panelNode, transient: true };
+    const liveStage = {
+      ...stage,
+      controllerMode: 'live-paused',
+      nodes: [controllerNode, spawnedNode],
+    };
+    expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, stage: liveStage })).toBe(true);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...liveStage, controllerMode: 'neutral' },
+      }),
+    ).toBe(false);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...liveStage, nodes: [{ ...controllerNode, controllerFault: null }, spawnedNode] },
+      }),
+    ).toBe(false);
+    const continuousText = {
+      ...panelNode,
+      key: {
+        ...panelNode.key,
+        owner: { kind: 'continuous-stage', id: 'foyer-stage', instance: null },
+      },
+      attachments: ['text'],
+    };
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, nodes: [cameraNode, continuousText] },
+      }),
+    ).toBe(true);
+    for (const owner of [
+      { kind: 'continuous-stage', id: null, instance: null },
+      { kind: 'continuous-stage', id: 'foyer-stage', instance: '1' },
+    ]) {
+      expect(
+        isDevtoolsSnapshot({
+          ...devtoolsSnapshot,
+          stage: {
+            ...stage,
+            nodes: [cameraNode, { ...continuousText, key: { ...continuousText.key, owner } }],
+          },
+        }),
+      ).toBe(false);
+    }
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, nodes: [panelNode, cameraNode] },
+      }),
+    ).toBe(false);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, hit: { ...spatialHit, node: '123' } },
+      }),
+    ).toBe(false);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, hit: { ...spatialHit, uv: [Infinity, 0] } },
+      }),
+    ).toBe(false);
+    const { stage: oldWorld, ...withoutStage } = devtoolsSnapshot;
+    expect(isDevtoolsSnapshot({ ...withoutStage, world: oldWorld })).toBe(false);
     expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, rmluiDebugger: undefined })).toBe(false);
     expect(
       isDevtoolsSnapshot({
@@ -1270,6 +1984,13 @@ describe('preview protocol validation', () => {
             worldHovered: 'room/foyer/hotspot/door',
             worldPressed: null,
             worldTarget: null,
+            spatial: {
+              evaluated: true,
+              hit: spatialHit,
+              layoutSurfaceCandidate: 'panel-document',
+              layoutSurfaceDocuments: ['panel-document'],
+              layoutSurfaceConsumed: true,
+            },
           },
           debuggerMutation: null,
           detail: '',
@@ -1461,4 +2182,34 @@ describe('preview protocol validation', () => {
       ),
     ).toBe(false);
   });
+});
+
+it('validates focused Controller commands and typed Activity inputs', () => {
+  const command = {
+    version: 1,
+    type: 'set-focused-controller-mode',
+    requestId: 'controller',
+    generation: 4,
+    requestSeq: 2,
+    action: 'play',
+  };
+  expect(isEditorToPreviewMessage(command)).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      ...command,
+      inputs: { count: 7, enabled: true, image: { kind: 'asset', id: 'image' } },
+    }),
+  ).toBe(true);
+  for (const invalid of [
+    { generation: 0 },
+    { requestSeq: 1.5 },
+    { action: 'run' },
+    { inputs: { count: null } },
+    { inputs: { 'bad/name': true } },
+    { inputs: { asset: { $ref: { collection: 'assets', id: 'asset' } } } },
+    { action: 'pause', inputs: {} },
+    { action: 'reset', inputs: {} },
+    { extra: true },
+  ])
+    expect(isEditorToPreviewMessage({ ...command, ...invalid })).toBe(false);
 });

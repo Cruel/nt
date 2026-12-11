@@ -14,7 +14,7 @@ Definitions are reusable configuration and selector concepts, not live command s
 reference names its Room or exact Interactable Instance owner plus its local Feature ID. That Feature
 must actually exist on the effective/live owner configuration; a bare Feature ID is insufficient.
 
-Room subjects must be eligible in the active Room. Visible, enabled Inventory-held Interactable
+World subjects must be eligible under the Current Room's Reachability policy. Visible, enabled Inventory-held Interactable
 Instances are also supported subjects, including for Command Builder capture. An Interactable Feature
 follows its owner's eligibility, including Inventory eligibility; a Room Feature belongs to its
 named Room and is eligible in that active Room context. A visual occurrence does not create another
@@ -133,12 +133,19 @@ Inventory quantity, global state, or Lua predicates. Interaction programs use sh
 for mutation, exact Instance movement/quantity operations, story calls, Inventory presentation, Lua,
 and branches. These are not Interaction-private effect shapes.
 
-## Hotspots select; they do not define behavior
+## Input Regions select; they do not define behavior
 
-A Hotspot owns pointer geometry, input ordering, highlight presentation, a Condition, and a semantic
-target. It does not own a Verb or program. Multiple Hotspots can target one Feature; pointer, keyboard,
-Inventory, and test inputs still identify the same subject. Activation geometry can anchor contextual
-presentation without becoming command identity.
+Stage Input Regions define hit geometry and highlight presentation; Room region bindings supply the
+semantic target. Interactable presentation regions can target their owner, an owner Feature or an
+admitted exact subject directly. Multiple regions may select the same subject. An inert `none`
+target is valid and does not intercept semantic input; an informational diagnostic is not an error.
+Activation geometry can anchor contextual presentation without becoming command identity.
+
+Reachability is checked for Offer discovery and complete player commands, not just pointer input.
+Current-Room presence defaults to full; sibling presence on a continuous Stage defaults to
+visual-only. Distant rules admit specified Verbs or an approach Exit. Exact subject rules outrank
+slot groups, then Room rules; the first applicable rule wins within a tier. See
+**Stages and spatial presentation** for geometry and mounting.
 
 Use the generated Project schema reference for exact records, Conditions, and checked examples.
 Use the authored-Test concept and agent authoring workflow for choosing semantic versus UI witnesses.

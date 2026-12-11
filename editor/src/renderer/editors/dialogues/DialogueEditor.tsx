@@ -3,6 +3,11 @@ import {
   SemanticNumberInput,
   useDialogueEditorFields,
 } from '../scene-dialogue-fields';
+import { SeenTrackingFields } from '../SeenTrackingFields';
+import { AudioFilterFields } from '../AudioFilterFields';
+import { DialogueSettingsFields, DialogueWindowFields } from './DialogueWindowFields';
+import { buildJsonPointer } from '@/project/json-pointer';
+import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import { GameplayCommandListEditor } from '@/components/gameplay-commands/GameplayCommandEditor';
 import { SourceEditor } from '@/components/source/SourceEditor';
@@ -12,11 +17,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
-import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigation';
 import type { AuthoringEditorProject } from '@/editors/interactions/InteractionProgramEditor';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
@@ -124,6 +126,7 @@ function cuesFromPresentationEditorView(
       cue.kind === 'gesture' ||
       cue.kind === 'voice' ||
       cue.kind === 'sound-effect' ||
+      cue.kind === 'audio-filter' ||
       cue.kind === 'camera',
   );
   const oldStage = segment.cues.filter(
@@ -391,17 +394,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
   const [showConditions, setShowConditions] = useState(true);
   const [previewBackground, setPreviewBackground] = useState<DialoguePreviewBackground>('dark');
   const sourceEditors = useSourceEditorViewStateRefs<'segmentText' | 'segmentLua'>();
-
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/dialogues/${dialogueId}`);
-  const diagnostics = nativeDiagnostics;
-  const diagnosticItems = useMemo(
-    () =>
-      diagnostics.map((item) => ({
-        ...item,
-        target: project ? resolveProjectDiagnosticTarget(project, item.path) : null,
-      })),
-    [diagnostics, project],
-  );
 
   useWorkbenchEditorTabState<DialogueEditorTabState>(
     tab.id,
@@ -1111,6 +1103,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
 
       <div className="mt-4 grid gap-4 @7xl:grid-cols-[1fr_380px]">
         <div className="space-y-4">
+          <DialogueSettingsFields
+            project={project}
+            dialogueId={activeDialogueId}
+            tabId={tab.id}
+            data={data}
+          />
           <section
             className="grid gap-3 rounded border p-3 @3xl:grid-cols-2 @7xl:grid-cols-3"
             data-workbench-anchor="dialogue.summary"
@@ -1783,6 +1781,22 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                   ))}
                 </Select>
               </Label>
+              {(activeBlock.type === 'sequence' || activeBlock.type === 'choice') && (
+                <DialogueWindowFields
+                  key={activeBlock.id}
+                  value={activeBlock}
+                  owner={recordSaveUnitId('dialogues', activeDialogueId)}
+                  metaPath={buildJsonPointer([
+                    'dialogues',
+                    activeDialogueId,
+                    'data',
+                    'blocks',
+                    '@' + activeBlock.id,
+                    'meta',
+                  ])}
+                  onChange={(patch) => replaceBlock({ ...activeBlock, ...patch })}
+                />
+              )}
               {activeBlock.type === 'sequence' ? (
                 <>
                   <Label>
@@ -1928,6 +1942,48 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
               </Label>
               {activeSegment.type === 'line' ? (
                 <>
+                  <DialogueWindowFields
+                    key={activeSegment.id}
+                    value={activeSegment}
+                    owner={recordSaveUnitId('dialogues', activeDialogueId)}
+                    metaPath={buildJsonPointer([
+                      'dialogues',
+                      activeDialogueId,
+                      'data',
+                      'blocks',
+                      '@' + activeBlock.id,
+                      'segments',
+                      '@' + activeSegment.id,
+                      'meta',
+                    ])}
+                    onChange={(patch) =>
+                      replaceSegment(activeBlock, { ...activeSegment, ...patch })
+                    }
+                  />
+                  <SeenTrackingFields
+                    value={activeSegment}
+                    onChange={(patch) =>
+                      replaceSegment(activeBlock, { ...activeSegment, ...patch })
+                    }
+                  />
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      checked={activeSegment.blockRollback ?? false}
+                      onCheckedChange={(checked) =>
+                        replaceSegment(activeBlock, { ...activeSegment, blockRollback: checked })
+                      }
+                    />
+                    Block rollback
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      checked={activeSegment.clearWindow ?? false}
+                      onCheckedChange={(checked) =>
+                        replaceSegment(activeBlock, { ...activeSegment, clearWindow: checked })
+                      }
+                    />
+                    Clear Dialogue window before line
+                  </label>
                   <Label>
                     Speaker
                     <Select
@@ -2125,6 +2181,43 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                           }}
                         >
                           Add SFX
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const ids = data.blocks.flatMap((block) =>
+                              block.type === 'sequence'
+                                ? block.segments.flatMap((segment) =>
+                                    segment.type === 'line'
+                                      ? segment.cues.map((cue) => cue.id)
+                                      : [],
+                                  )
+                                : [],
+                            );
+                            replaceLineCues(activeBlock, activeSegment, [
+                              ...activeSegment.cues,
+                              {
+                                id: nextUniqueId(ids, 'audio-filter'),
+                                kind: 'audio-filter',
+                                position: {
+                                  offset: 0,
+                                  order:
+                                    Math.max(
+                                      -1,
+                                      ...activeSegment.cues.map((cue) => cue.position.order),
+                                    ) + 1,
+                                },
+                                action: 'upsert',
+                                target: { kind: 'bus', purpose: 'voice' },
+                                filterKind: 'low-pass',
+                                params: { cutoffHz: 1000, order: 2, wet: 1 },
+                                fadeMs: 0,
+                              },
+                            ]);
+                          }}
+                        >
+                          Add Audio Filter
                         </Button>
                         <Button
                           size="sm"
@@ -2363,6 +2456,53 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             </div>
                           </div>
                         ) : null}
+                        {cue.kind === 'audio-filter' && (
+                          <AudioFilterFields
+                            value={cue}
+                            collection="dialogues"
+                            recordId={activeDialogueId}
+                            pathParts={[
+                              'blocks',
+                              '@' + activeBlock.id,
+                              'segments',
+                              '@' + activeSegment.id,
+                              'cues',
+                              '@' + cue.id,
+                            ]}
+                            rooms={project.rooms}
+                            onChange={(fields) =>
+                              replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                ...cue,
+                                ...fields,
+                              })
+                            }
+                            onCommit={(fields) => {
+                              const { presentation: _, ...line } = activeSegment;
+                              const nextBlock = {
+                                ...activeBlock,
+                                segments: activeBlock.segments.map((segment) =>
+                                  segment.id === line.id
+                                    ? {
+                                        ...line,
+                                        cues: line.cues.map((candidate, index) =>
+                                          index === cueIndex ? { ...cue, ...fields } : candidate,
+                                        ),
+                                      }
+                                    : segment,
+                                ),
+                              };
+                              return commitChecked(
+                                {
+                                  ...data,
+                                  blocks: data.blocks.map((block) =>
+                                    block.id === nextBlock.id ? nextBlock : block,
+                                  ),
+                                },
+                                'Update Dialogue Audio Filter target',
+                              );
+                            }}
+                          />
+                        )}
                         {cue.kind === 'voice' || cue.kind === 'sound-effect' ? (
                           <div className="space-y-2">
                             <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-4">
@@ -3850,6 +3990,10 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                         ))}
                       </Select>
                     </Label>
+                    <SeenTrackingFields
+                      value={edge}
+                      onChange={(patch) => replaceEdge({ ...edge, ...patch })}
+                    />
                     <ConditionEditor
                       condition={edge.condition}
                       project={project}
@@ -3899,14 +4043,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
               )}
             </section>
           ) : null}
-
-          <section
-            className="space-y-2 rounded border p-3"
-            data-workbench-anchor="dialogue.diagnostics"
-          >
-            <h3 className="text-sm font-medium">Diagnostics</h3>
-            <DiagnosticList items={diagnosticItems} emptyMessage="No dialogue diagnostics." />
-          </section>
         </aside>
       </div>
     </div>

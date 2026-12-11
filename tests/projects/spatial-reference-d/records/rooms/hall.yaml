@@ -1,0 +1,11 @@
+id: hall
+label: Typography gallery
+data:
+  displayName: Typography gallery
+  description: {markup: plain, source: {kind: inline, text: "Typography samples in Canvas2D."}}
+  stages:
+    - {slotId: gallery, stage: gallery}
+  exits:
+    - {id: world, label: World text, direction: east, target: world}
+    - {id: dialogue, label: Dialogue, direction: west, target: dialogue}
+    - {id: performance, label: Text load, direction: south, target: performance}

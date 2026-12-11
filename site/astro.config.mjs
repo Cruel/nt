@@ -11,6 +11,7 @@ const docsSidebarItems = [
   docsItem("Authoring model", "concepts/overview"),
   docsItem("Project model and state", "concepts/project-model"),
   docsItem("World and objects", "concepts/world-and-objects"),
+  docsItem("Stages and spatial presentation", "concepts/spatial-presentation"),
   docsItem("Verbs and interactions", "concepts/interactions"),
   docsItem("Characters, Dialogues, and Scenes", "concepts/story"),
   docsItem("Layouts, materials, and localization", "concepts/presentation-and-localization"),

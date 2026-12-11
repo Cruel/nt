@@ -12,7 +12,8 @@ import {
   defaultAuthoringLocalization,
   authoringLocalizationSchema,
 } from './authoring-localization';
-import { traitDefinitionSchema } from './authoring-properties';
+import { authoredMessageRefSchema, traitDefinitionSchema } from './authoring-properties';
+import { layoutStateShapeSchema } from './authoring-layouts';
 import { authoringCollectionSchemas } from './authoring-records';
 import {
   DEFAULT_PROJECT_ACCESSIBILITY_SETTINGS,
@@ -25,9 +26,12 @@ import { projectExportSettingsSchema } from './authoring-project-export';
 import { inventoryDefinitionSchema } from './authoring-inventories';
 import { DEFAULT_PROJECT_INVENTORY } from './authoring-inventories';
 import { interactableInstanceDataSchema } from './authoring-interactables';
-import { scriptRefSchema } from './authoring-flow';
+import { assetRefSchema, scriptRefSchema } from './authoring-flow';
 import { undefinedInteractionProgramSchema } from './authoring-interaction-programs';
 import { prefetchHintSchema } from './authoring-prefetch-hints';
+import { authoringTypographySchema } from './authoring-typography';
+import { sessionStageMountSchema } from './authoring-spatial';
+import { projectInputActionsSchema } from './input-actions';
 
 export { entityIdPattern, entityIdSchema, isValidEntityId } from './authoring-common';
 export type { EntityId } from './authoring-common';
@@ -56,8 +60,40 @@ export const authoringProjectSchema = z
     bootstrapModule: scriptRefSchema,
     undefinedInteractionProgram: undefinedInteractionProgramSchema.default(null),
     entrypoint: projectEntrypointSchema.nullable().default(null),
+    profiles: z
+      .object({ allowMultiple: z.boolean().default(true) })
+      .strict()
+      .optional(),
+    unlocks: z
+      .record(
+        entityIdSchema,
+        z
+          .object({
+            kind: z.enum(['cg', 'music', 'ending', 'achievement', 'custom']),
+            title: authoredMessageRefSchema.optional(),
+            description: authoredMessageRefSchema.optional(),
+            asset: assetRefSchema.optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    profileProperties: z
+      .record(
+        entityIdSchema,
+        nativeOperation(
+          'profile.property-default',
+          layoutStateShapeSchema.refine((shape) => shape.defaultValue !== undefined, {
+            path: ['defaultValue'],
+            message: 'Profile Property requires a defaultValue.',
+          }),
+        ),
+      )
+      .optional(),
+    inputActions: projectInputActionsSchema.optional(),
+    sessionStages: z.array(sessionStageMountSchema).optional(),
     prefetchHints: z.record(entityIdSchema, prefetchHintSchema).default({}),
     traits: z.record(entityIdSchema, traitDefinitionSchema).default({}),
+    typography: authoringTypographySchema.optional(),
     inventories: nativeOperation(
       'project.canonical-inventory',
       z

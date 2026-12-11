@@ -327,7 +327,9 @@ void collect_context_requirements(const core::Condition& condition,
         [&](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, core::Always> ||
-                          std::is_same_v<T, core::LuaPredicate>) {
+                          std::is_same_v<T, core::LuaPredicate> ||
+                          std::is_same_v<T, core::ProfileUnlockedCondition> ||
+                          std::is_same_v<T, core::ProfilePropertyComparison>) {
                 return;
             } else if constexpr (std::is_same_v<T, core::AllCondition> ||
                                  std::is_same_v<T, core::AnyCondition>) {
@@ -732,7 +734,9 @@ KnownCondition evaluate_condition(const core::Condition& condition,
                 const auto* fact = find_condition_fact(context, condition);
                 return fact == nullptr ? KnownCondition::Unknown
                                        : (*fact ? KnownCondition::True : KnownCondition::False);
-            } else if constexpr (std::is_same_v<T, core::LuaPredicate>) {
+            } else if constexpr (std::is_same_v<T, core::LuaPredicate> ||
+                                 std::is_same_v<T, core::ProfileUnlockedCondition> ||
+                                 std::is_same_v<T, core::ProfilePropertyComparison>) {
                 return KnownCondition::Unknown;
             } else {
                 if (!condition_facts_valid)

@@ -1,10 +1,14 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "noveltea/world_transition.hpp"
+#include "noveltea/world_presentation.hpp"
+#include "noveltea/stage_transition.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/presentation_operation_requests.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <utility>
 
 using namespace noveltea;
@@ -133,17 +137,18 @@ public:
     }
 };
 
-RuntimePresentationSnapshot snapshot(std::uint64_t revision)
+PresentationLoweringDraft snapshot(std::uint64_t revision)
 {
-    RuntimePresentationSnapshot result;
-    result.revision = PresentationSnapshotRevision::from_number(revision);
-    result.mode = PresentationRuntimeMode::Room;
+    PresentationLoweringDraft result;
+    result.publication.revision = PresentationSnapshotRevision::from_number(revision);
+    result.publication.mode = PresentationRuntimeMode::Room;
     return result;
 }
 
-RuntimePresentationSnapshot motion_snapshot(std::uint64_t revision, const char* motion = "idle")
+PresentationLoweringDraft motion_snapshot(std::uint64_t revision, const char* motion = "idle")
 {
     auto result = snapshot(revision);
+    result.publication.current_room = id<RoomId>("room");
     result.interactables.push_back(
         {id<InteractableInstanceId>("key"),
          {id<RoomId>("room"), id<RoomPlacementId>("key-placement")},
@@ -163,6 +168,50 @@ MotionPlaybackPolicy finite_motion_playback()
             .loop_range = std::nullopt};
 }
 
+// Exercise actual Room lowering and retained Stage revisions, rather than the
+// historical family renderer. Reusing the registry preserves node identity.
+Result<bool, Diagnostics> publish_stage(StagePresentationBackend& backend,
+                                        StageOccurrences& occurrences,
+                                        const PresentationLoweringDraft& input, Size viewport)
+{
+    auto draft = input;
+    compiled::InteractablePresentation interactable;
+    for (const auto& hotspot : input.publication.hotspots) {
+        if (const auto* shape = std::get_if<compiled::RectHotspotShape>(&hotspot.shape)) {
+            const auto* ref = std::get_if<compiled::InteractableHotspotRef>(&hotspot.ref);
+            if (ref)
+                interactable.input_regions.push_back({{ref->hotspot_id,
+                                                       hotspot.label,
+                                                       {},
+                                                       hotspot.input_order,
+                                                       hotspot.highlight,
+                                                       compiled::HotspotOwnerTarget{},
+                                                       std::nullopt},
+                                                      *shape});
+        }
+    }
+    RoomStageCatalog catalog{
+        viewport,
+        [](const compiled::Visual&) -> std::optional<Size> { return Size{64, 32}; },
+        {},
+        [&](const InteractableInstanceId&) { return &interactable; }};
+    const RoomStageGeometry bounded{};
+    const PresentationOwner owner =
+        input.publication.current_room
+            ? PresentationOwner{CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1),
+                                                             *input.publication.current_room}}
+            : PresentationOwner{SessionPresentationOwner{PresentationSessionId::from_number(1)}};
+    auto prepared = RoomStageProjection::prepare(
+        occurrences, catalog,
+        {{owner, input.publication.current_room, nullptr, draft, {}, {}, true, nullptr, &bounded}});
+    REQUIRE(prepared);
+    draft.publication.stages = std::make_shared<const StageSnapshot>(prepared.value().snapshot());
+    auto admitted = backend.reconcile(draft.publication, viewport);
+    if (admitted)
+        occurrences = std::move(prepared).value();
+    return admitted;
+}
+
 PresentationCamera camera(compiled::CameraView view)
 {
     return {.space = {.size = {1000.0, 500.0},
@@ -173,9 +222,13 @@ PresentationCamera camera(compiled::CameraView view)
             .view = std::move(view)};
 }
 
-CoordinatedOperationDelivery
-delivery(std::uint64_t operation, LayoutClockDomain clock,
-         compiled::TransitionKind kind = compiled::TransitionKind::Fade)
+struct AuthoredTestDelivery {
+    PresentationOperationMetadata metadata;
+    AuthoredPresentationOperation operation;
+};
+
+AuthoredTestDelivery delivery(std::uint64_t operation, LayoutClockDomain clock,
+                              compiled::TransitionKind kind = compiled::TransitionKind::Fade)
 {
     const auto id = PresentationOperationId::from_number(operation);
     SceneTransitionGroupOperation transition{
@@ -207,13 +260,18 @@ FinitePresentationOperationCommon common(std::uint64_t operation, std::uint64_t 
 }
 
 template<class Operation>
-CoordinatedOperationDelivery targeted_delivery(std::uint64_t operation, Operation value)
+AuthoredTestDelivery targeted_delivery(std::uint64_t operation, Operation value)
 {
     const auto id = PresentationOperationId::from_number(operation);
     return {{id, PresentationOperationSequence::from_number(operation),
              PresentationOperationOwner::GameplayRuntime, CheckpointClass::Disposable,
              NoPresentationCompletion{}},
             std::move(value)};
+}
+
+CoordinatedOperationDelivery stage_delivery(AuthoredTestDelivery request)
+{
+    return {std::move(request.metadata), lower_finite_operation(request.operation)};
 }
 
 PresentationActor actor(ActorPresentationKey key, compiled::ActorPosition position,
@@ -322,23 +380,445 @@ TEST_CASE("world transition scene plan uses one native scene for fade-to-color p
     CHECK(make_world_transition_scene_plan(state) == target_plan);
 }
 
-TEST_CASE("world transition scene plan completes both native scenes for dissolve")
+TEST_CASE("world transition scene plan completes both native scenes for dissolve and Material")
 {
-    const auto state = transition_render_state(WorldTransitionVisualKind::Dissolve, 0.25f);
     const WorldTransitionScenePlan plan{.render_source = true,
                                         .render_target = true,
                                         .blend_completed_scenes = true,
                                         .native_scene_target_count = 2};
-    CHECK(make_world_transition_scene_plan(state) == plan);
+    for (const auto kind :
+         {WorldTransitionVisualKind::Dissolve, WorldTransitionVisualKind::Material}) {
+        const auto state = transition_render_state(kind, 0.25f);
+        CHECK(make_world_transition_scene_plan(state) == plan);
+    }
 }
 
-TEST_CASE("world transition backend keeps causal barrier until exact completion acknowledgement")
+TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
+          "[spatial][stage-backend]")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
-    WorldTransitionBackend transitions(world);
+    std::uint16_t surface = 0;
+    StagePresentationBackend stages(resources, {}, [&](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {1280, 720}}));
+    });
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    const auto stage_id = id<StageId>("scene");
+    const StageMountKey key{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("scene")};
+    StageOccurrences occurrences;
+    const auto mount = [&](StageSpace space, PresentationSnapshotRevision revision) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        const CameraProjection projection = space == StageSpace::World3D
+                                                ? CameraProjection{Perspective3D{}}
+                                                : CameraProjection{Canvas2D{}};
+        camera.attachments.emplace_back(Camera{projection});
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            stage_id, Stage{stage_id, space, {camera}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+        REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+        REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 revision, {1280, 720}));
+    };
+    StageSpace source = StageSpace::World3D, target = StageSpace::World3D;
+    SECTION("World to World") {}
+    SECTION("Canvas to World") { source = StageSpace::Canvas2D; }
+    SECTION("World to Canvas") { target = StageSpace::Canvas2D; }
+    mount(source, first);
+    mount(target, second);
+    const auto& source_output = stages.frame(first)->outputs.front();
+    const auto& target_output = stages.frame(second)->outputs.front();
+    CHECK(source_output.world.has_value() == (source == StageSpace::World3D));
+    CHECK(target_output.world.has_value() == (target == StageSpace::World3D));
+    if (source_output.world && target_output.world)
+        CHECK(source_output.world->pass.target != target_output.world->pass.target);
+    StageTransitionBackend transitions(stages);
+
+    REQUIRE(transitions.realize(stage_delivery(delivery(1, LayoutClockDomain::Gameplay))));
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    CHECK(transitions.active_revisions() == std::vector{first, second});
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_paused = true;
+    clocks.unscaled_presentation_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->progress == 0);
+    clocks.gameplay_paused = false;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
+    CHECK(make_world_transition_scene_plan(*transitions.render_state()).render_target);
+    transitions.advance(clocks);
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.active_revisions().empty());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+
+    REQUIRE(transitions.realize(stage_delivery(
+        delivery(2, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve))));
+    (void)transitions.take_acknowledgements();
+    clocks.gameplay_paused = true;
+    clocks.gameplay_delta = {};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
+    const auto dissolve = make_world_transition_scene_plan(*transitions.render_state());
+    CHECK(dissolve.render_source);
+    CHECK(dissolve.render_target);
+    CHECK(dissolve.blend_completed_scenes);
+    transitions.snap_to_target(PresentationOperationId::from_number(2));
+    CHECK_FALSE(transitions.render_state());
+}
+
+TEST_CASE("World Camera transition samples the owning node with quaternion SLERP",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageMountKey key{owner, id<StageMountSlotId>("world")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    StageNode billboard{.id = id<StageNodeId>("billboard")};
+    billboard.transform.position = {0, 0, -6};
+    billboard.transform.billboard = Billboard::Full;
+    billboard.attachments.emplace_back(
+        core::Visual{.source = std::nullopt, .material = std::nullopt, .color = Color{}});
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("world");
+    const StageNodeAddress address{{}, {camera.id}};
+    definitions.stages.emplace(
+        stage_id,
+        Stage{stage_id, StageSpace::World3D, {camera, billboard}, {{address, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    auto endpoint = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(endpoint), first, {100, 100}));
+    endpoint.desired.emplace(StageNodeKey{key, address},
+                             TransformOverride{.position = Vec3{4, 0, 0},
+                                               .rotation = euler_yxz_degrees({0, 120, 0}),
+                                               .scale = std::nullopt,
+                                               .pivot = std::nullopt,
+                                               .billboard = std::nullopt});
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(endpoint), second, {100, 100}));
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    REQUIRE(coordinator.accept(
+        PresentationOperation{WorldCameraPoseOperation{common(1), {address, key}, std::nullopt}}));
+    REQUIRE(coordinator.deliver_pending());
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    auto sample = transitions.compose(second);
+    REQUIRE(sample);
+    REQUIRE(sample.value().front().world);
+    const auto& world = *sample.value().front().world;
+    const auto expected =
+        local_matrix({.position = {1, 0, 0}, .rotation = euler_yxz_degrees({0, 30, 0})});
+    REQUIRE(expected);
+    for (std::size_t index = 0; index < expected->size(); ++index)
+        CHECK(world.geometry.camera_world[index] == Catch::Approx((*expected)[index]).margin(1e-6));
+    const auto& batch = std::get<WorldMeshBatch>(world.pass.content);
+    CHECK(batch.camera.view == world.geometry.matrices.view);
+    REQUIRE(batch.commands.size() == 1);
+    CHECK(batch.commands.front().world == world.geometry.draws.front().world);
+    CHECK(world.geometry.draws.front().world !=
+          stages.frame(second)->outputs.front().world->geometry.draws.front().world);
+
+    // A deterministic preview can reconstruct the finite operation from its
+    // exact retained endpoints and sample at the same elapsed time without
+    // depending on the partition of host frame deltas or a previous sample.
+    StageTransitionBackend replay(stages);
+    PresentationCoordinator replay_coordinator(nullptr, &replay);
+    REQUIRE(replay_coordinator.accept(
+        PresentationOperation{WorldCameraPoseOperation{common(1), {address, key}, std::nullopt}}));
+    REQUIRE(replay_coordinator.deliver_pending());
+    clocks.gameplay_delta = std::chrono::milliseconds{10};
+    replay.advance(clocks);
+    clocks.gameplay_delta = std::chrono::milliseconds{15};
+    replay.advance(clocks);
+    auto repeated = replay.compose(second);
+    REQUIRE(repeated);
+    REQUIRE(repeated.value().front().world);
+    const auto& repeated_world = *repeated.value().front().world;
+    CHECK(repeated_world.geometry.camera_world == world.geometry.camera_world);
+    CHECK(repeated_world.geometry.draws.front().world == world.geometry.draws.front().world);
+}
+
+TEST_CASE("Canvas Camera emphasis uses each mounted output pose and containment",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    SpatialDefinitions definitions;
+    std::vector<StageMount> mounts;
+    for (const bool contained : {false, true}) {
+        const auto stage_id = id<StageId>(contained ? "contained" : "free");
+        StageNode parent{.id = id<StageNodeId>("parent")};
+        parent.transform.position = {contained ? 0.0f : 15.0f, 0, 0};
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.transform.position = {contained ? 0.0f : 5.0f, 0, 0};
+        camera.attachments.emplace_back(
+            Camera{Canvas2D{{100, 100}, 1, 100},
+                   contained ? std::optional{compiled::WorldPresentationRect{0, 0, 100, 100}}
+                             : std::nullopt});
+        parent.children.push_back(camera);
+        StageNode sprite{.id = id<StageNodeId>("sprite")};
+        sprite.attachments.emplace_back(
+            core::Visual{.color = Color{1, 1, 1, 1}, .bounds = {30, 30, 10, 10}});
+        definitions.stages.emplace(stage_id,
+                                   Stage{stage_id,
+                                         StageSpace::Canvas2D,
+                                         {parent, sprite},
+                                         {{{{}, {parent.id, camera.id}}, ViewportOutput{}}}});
+        mounts.push_back(
+            {{owner, id<StageMountSlotId>(contained ? "contained" : "free")}, stage_id});
+    }
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    const auto graph = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(stages.reconcile(graph, first, {100, 100}));
+    REQUIRE(stages.reconcile(graph, second, {100, 100}));
+    StageTransitionBackend transitions(stages);
+    REQUIRE(transitions.realize(stage_delivery(
+        targeted_delivery(1, CameraPunchOperation{common(1), {}, {10, 0}, 0, 0, std::nullopt}))));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    const auto sampled = transitions.compose(second);
+    REQUIRE(sampled);
+    REQUIRE(sampled.value().size() == 2);
+    const auto& free = sampled.value().front().geometry;
+    const auto& contained = sampled.value().back().geometry;
+    CHECK(free.camera_world[12] == Catch::Approx(10.0f));
+    CHECK(contained.camera_world[12] == Catch::Approx(0.0f));
+    CHECK(free.sprites.front().corners.front().x == Catch::Approx(20.0f));
+    CHECK(contained.sprites.front().corners.front().x == Catch::Approx(30.0f));
+    transitions.advance(clocks);
+    const auto restored = transitions.compose(second);
+    REQUIRE(restored);
+    CHECK(restored.value().front().geometry.camera_world[12] == Catch::Approx(20.0f));
+}
+
+TEST_CASE("Stage transition reservation failure preserves the admitted operation",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const auto empty = std::make_shared<const StageSnapshot>();
+    for (const auto revision : {1u, 2u, 3u})
+        REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(revision),
+                                 {1280, 720}));
+    bool allow = true;
+    StageTransitionBackend transitions(
+        stages, [&](WorldTransitionVisualKind, const std::function<bool()>& admit) {
+            return allow && admit();
+        });
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    auto initial =
+        std::get<SceneTransitionGroupOperation>(delivery(1, LayoutClockDomain::Gameplay).operation);
+    const auto first = coordinator.accept(PresentationOperation{initial});
+    REQUIRE(first);
+    REQUIRE(coordinator.deliver_pending());
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    REQUIRE(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    REQUIRE(coordinator.acknowledge(facts.front()));
+
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    const auto prior = transitions.render_state();
+    REQUIRE(prior);
+    auto replacement = initial;
+    replacement.common = common(2, 2, 3);
+    replacement.kind = compiled::TransitionKind::Dissolve;
+    replacement.color.reset();
+    allow = false;
+    const auto rejected = coordinator.accept(PresentationOperation{replacement});
+    REQUIRE(rejected);
+    REQUIRE(coordinator.deliver_pending());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    const auto* failure = std::get_if<BackendOperationFailed>(&facts.front().fact);
+    REQUIRE(failure);
+    CHECK(failure->diagnostic.code == "presentation.world_transition_surface_failed");
+    REQUIRE(coordinator.acknowledge(facts.front()));
+    CHECK(transitions.render_state() == prior);
+    CHECK(std::holds_alternative<PresentationOperationRunning>(coordinator.lifecycles()[0].state));
+    CHECK(std::holds_alternative<PresentationOperationFailed>(coordinator.lifecycles()[1].state));
+    CHECK(transitions.active_revisions() ==
+          std::vector{PresentationSnapshotRevision::from_number(1),
+                      PresentationSnapshotRevision::from_number(2)});
+
+    allow = true;
+    replacement.common.id = PresentationOperationId::from_number(3);
+    const auto accepted = coordinator.accept(PresentationOperation{replacement});
+    REQUIRE(accepted);
+    REQUIRE(coordinator.deliver_pending());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    REQUIRE(coordinator.acknowledge(facts.front()));
+    CHECK(std::holds_alternative<PresentationOperationReplaced>(coordinator.lifecycles()[0].state));
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->operation == accepted.value().metadata.operation);
+
+    const auto published = stages.revision();
+    const auto running = transitions.render_state();
+    RuntimePresentationSnapshot candidate;
+    candidate.revision = PresentationSnapshotRevision::from_number(4);
+    candidate.stages = empty;
+    replacement.common = common(4, 3, 4);
+    REQUIRE(coordinator.accept(PresentationOperation{replacement}));
+    const auto pending = coordinator.pending_finite_delivery(replacement.common.id);
+    REQUIRE(pending);
+    bool admission_attempted = false;
+    const auto failed = stages.reconcile(candidate, {1280, 720}, [&](const auto& frame) {
+        return transitions.realize_candidate(*pending, frame, candidate, [&] {
+            admission_attempted = true;
+            return Result<void, Diagnostics>::failure(
+                {{.code = "test.stale_leases", .message = "Candidate leases expired"}});
+        });
+    });
+    CHECK(admission_attempted);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().front().code == "test.stale_leases");
+    CHECK(stages.revision() == published);
+    CHECK_FALSE(stages.frame(candidate.revision));
+    CHECK(transitions.render_state() == running);
+    CHECK(transitions.take_acknowledgements().empty());
+}
+
+TEST_CASE("Stage material transition samples only its addressed Sprite", "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    StageOccurrences occurrences;
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const auto material = id<core::MaterialId>("paint");
+    const auto make = [&](std::uint64_t revision, double strength) {
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        const auto sprite = [&](const char* name, double value,
+                                const core::MaterialId& selected_material) {
+            StageNode node{.id = id<StageNodeId>(name)};
+            node.attachments.emplace_back(
+                core::Visual{.source = std::nullopt,
+                             .material =
+                                 compiled::MaterialApplication{
+                                     selected_material,
+                                     {{"strength", compiled::MaterialParameterType::Float,
+                                       compiled::MaterialApplicationLiteralSource{value}}},
+                                     {}},
+                             .color = Color{1, 1, 1, 1},
+                             .bounds = {0, 0, 100, 100}});
+            node.attachments.emplace_back(
+                StageControllerAttachment{.script = id<ScriptId>("controller")});
+            return node;
+        };
+        Stage stage{id<StageId>("canvas"),
+                    StageSpace::Canvas2D,
+                    {camera, sprite("background", strength, material),
+                     sprite("unrelated", 1.0, material),
+                     sprite("different-material", strength, id<core::MaterialId>("other"))},
+                    {{{{}, {camera.id}}, ViewportOutput{}}}};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage.id, stage);
+        REQUIRE(occurrences.recompose(definitions,
+                                      {{{owner, id<StageMountSlotId>("default")}, stage.id}}));
+        auto result = snapshot(revision).publication;
+        result.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        return result;
+    };
+    const auto first = make(1, 0.0);
+    REQUIRE(stages.reconcile(first, {100, 100}));
+    const auto second = make(2, 1.0);
+    REQUIRE(stages.reconcile(second, {100, 100}));
+    StageTransitionBackend transitions(stages);
+    MaterialParameterTarget selector{stage_background_material()};
+    SECTION("concrete Stage occurrence") {}
+    SECTION("material-wide scope") { selector = MaterialWideMaterialOccurrence{}; }
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(
+        30, MaterialParameterTransitionOperation{
+                common(30), {owner, selector, material, "strength"}, 0.0, 1.0, std::nullopt}))));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    const auto check = [&](float expected) {
+        const auto composed = transitions.compose(second.revision);
+        REQUIRE(composed);
+        REQUIRE(composed.value().size() == 1);
+        const auto& output = composed.value().front();
+        REQUIRE(output.batch.commands().size() == 3);
+        CHECK(
+            std::get<float>(output.batch.commands()[0].material_uniform_overrides.front().value) ==
+            Catch::Approx(expected));
+        CHECK(
+            std::get<float>(output.batch.commands()[1].material_uniform_overrides.front().value) ==
+            Catch::Approx(1.0f));
+        CHECK(
+            std::get<float>(output.batch.commands()[2].material_uniform_overrides.front().value) ==
+            Catch::Approx(1.0f));
+    };
+    check(0.5f);
+    {
+        auto composed = transitions.compose(second.revision);
+        REQUIRE(composed);
+        const auto node = composed.value().front().geometry.sprites.front().node;
+        stages.set_input_sample(std::move(composed).value());
+        const auto readback = stages.controller_motion_sample();
+        REQUIRE(readback);
+        CHECK(readback->evaluated_material_parameters.at(node).at("strength") ==
+              compiled::MaterialParameterValue{0.5});
+        StageControllerSample override;
+        override.material_parameters.emplace("strength", 0.25);
+        stages.set_controller_samples({{node, override}});
+        stages.realize(clocks);
+        composed = transitions.compose(second.revision);
+        REQUIRE(composed);
+        CHECK(std::get<float>(composed.value()
+                                  .front()
+                                  .batch.commands()
+                                  .front()
+                                  .material_uniform_overrides.front()
+                                  .value) == Catch::Approx(0.25f));
+        REQUIRE(composed.value().front().material_readback.has_value());
+        CHECK(composed.value().front().material_readback->at(node).at("strength") ==
+              compiled::MaterialParameterValue{0.5});
+        stages.set_controller_samples({});
+        stages.realize(clocks);
+    }
+    transitions.snap_to_target(PresentationOperationId::from_number(30));
+    check(1.0f);
+}
+
+TEST_CASE("Stage transition backend keeps causal barrier until exact completion acknowledgement")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const auto empty = std::make_shared<const StageSnapshot>();
+    REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(1), {1280, 720}));
+    REQUIRE(stages.reconcile(empty, PresentationSnapshotRevision::from_number(2), {1280, 720}));
+    StageTransitionBackend transitions(stages);
 
     class SnapshotBackend final : public PresentationSnapshotBackendPort {
     public:
@@ -379,29 +859,31 @@ TEST_CASE("world transition backend keeps causal barrier until exact completion 
 TEST_CASE("world transition backend requires exact source and target revisions")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
-    WorldTransitionBackend transitions(world);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
 
-    REQUIRE(transitions.realize(delivery(1, LayoutClockDomain::Gameplay)));
+    REQUIRE(transitions.realize(stage_delivery(delivery(1, LayoutClockDomain::Gameplay))));
     const auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     const auto* failed = std::get_if<BackendOperationFailed>(&facts.front().fact);
     REQUIRE(failed != nullptr);
-    CHECK(failed->diagnostic.code == "presentation.world_transition_revision_unavailable");
+    CHECK(failed->diagnostic.code == "stage.transition_revision_missing");
     CHECK_FALSE(transitions.render_state());
 }
 
-TEST_CASE("unrelated world transition targets cannot silently displace active work")
+TEST_CASE("scene and room transitions share the whole-stage target")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(3), {1280.0f, 720.0f}));
-    WorldTransitionBackend transitions(world);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(3), {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
 
-    REQUIRE(transitions.realize(delivery(40, LayoutClockDomain::Gameplay)));
+    REQUIRE(transitions.realize(stage_delivery(delivery(40, LayoutClockDomain::Gameplay))));
     (void)transitions.take_acknowledgements();
 
     static_assert(sizeof(FlowFrameId) == sizeof(std::uint64_t));
@@ -415,26 +897,327 @@ TEST_CASE("unrelated world transition targets cannot silently displace active wo
         .color = std::nullopt,
         .completion = PresentationFlowCompletion{owner, blocker},
     };
-    REQUIRE(transitions.realize(targeted_delivery(41, navigation)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(41, navigation))));
 
     const auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
-    const auto* failed = std::get_if<BackendOperationFailed>(&facts.front().fact);
-    REQUIRE(failed != nullptr);
-    CHECK(failed->diagnostic.code == "presentation.world_transition_target_conflict");
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->operation ==
-          PresentationOperationRef{PresentationOperationId::from_number(40)});
+          PresentationOperationRef{PresentationOperationId::from_number(41)});
+}
+
+TEST_CASE("Room Material transitions retain their exact revisions until Skip",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    const auto material = id<core::MaterialId>("rule-mask");
+    RoomNavigationTransitionOperation navigation{
+        .common = common(42, 1, 2),
+        .target = {.source_room = id<RoomId>("hall"), .target_room = id<RoomId>("garden")},
+        .kind = compiled::TransitionKind::Material,
+        .color = std::nullopt,
+        .completion = PresentationFlowCompletion{owner, blocker},
+        .material = material,
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(42, navigation))));
+    (void)transitions.take_acknowledgements();
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->material == material);
+    CHECK(transitions.active_revisions() ==
+          std::vector{PresentationSnapshotRevision::from_number(1),
+                      PresentationSnapshotRevision::from_number(2)});
+    // The coordinator owns the accepted Skip's completion fact. The Stage
+    // backend only settles and releases the operation, never fabricates a
+    // second acknowledgement for an already-terminal coordinator operation.
+    transitions.skip_operation(PresentationOperationId::from_number(42));
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.active_revisions().empty());
+    CHECK(transitions.take_acknowledgements().empty());
+}
+
+TEST_CASE("Retained Room Camera blends render the destination Stage once with eased pose and lens",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    std::uint16_t surface = 0;
+    StagePresentationBackend stages(resources, {}, [&](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {100, 100}}));
+    });
+    const auto stage_id = id<StageId>("shared");
+    const auto key = continuous_stage_mount_key(stage_id);
+    StageNode from{.id = id<StageNodeId>("from")};
+    StageNode to{.id = id<StageNodeId>("to")};
+    StageSpace space = StageSpace::World3D;
+    CameraProjection first_projection = Perspective3D{40, 1, 100};
+    CameraProjection second_projection = Perspective3D{80, 1, 100};
+    SECTION("Perspective") {}
+    SECTION("Orthographic")
+    {
+        first_projection = Orthographic3D{4, 1, 100};
+        second_projection = Orthographic3D{8, 1, 100};
+    }
+    SECTION("Canvas")
+    {
+        space = StageSpace::Canvas2D;
+        first_projection = Canvas2D{{100, 100}, 1, 100};
+        second_projection = Canvas2D{{100, 100}, 3, 100};
+    }
+    from.attachments.emplace_back(Camera{first_projection});
+    to.attachments.emplace_back(Camera{second_projection});
+    to.transform.position = {8, 0, 0};
+    to.transform.rotation =
+        euler_yxz_degrees(space == StageSpace::Canvas2D ? Vec3{0, 0, 120} : Vec3{0, 120, 0});
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               space,
+                                               {from, to},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
+    StageOccurrences occurrences;
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto source = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(source), first, {100, 100}));
+    definitions.stages.find(stage_id)->second.outputs.front().camera = {{}, {to.id}};
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto target = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(target), second, {100, 100}));
+    auto selection = resolve_retained_room_camera(source, target, std::nullopt);
+    REQUIRE(selection);
+    CHECK(selection.value().source_camera != selection.value().target_camera);
+    CHECK(selection.value().stage == key);
+
+    std::size_t reservations = 0;
+    StageTransitionBackend transitions(stages, [&](WorldTransitionVisualKind, const auto& admit) {
+        ++reservations;
+        return admit();
+    });
+    auto operation = common(50, 1, 2);
+    operation.easing = PresentationEasing::EaseIn;
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    RoomNavigationTransitionOperation navigation{
+        .common = operation,
+        .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+        .kind = compiled::TransitionKind::CameraBlend,
+        .color = std::nullopt,
+        .completion = {owner, blocker},
+        .camera_stage = stage_id,
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(50, navigation))));
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    CHECK_FALSE(transitions.render_state());
+    CHECK(reservations == 0);
+    CHECK(transitions.active_revisions() == std::vector{second});
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    auto sample = transitions.compose(second);
+    REQUIRE(sample);
+    REQUIRE(sample.value().size() == 1);
+    const auto& output = sample.value().front();
+    const auto& world =
+        output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
+    const CameraProjection projection = output.world ? output.world->geometry.projection
+                                                     : CameraProjection{output.geometry.projection};
+    const auto expected =
+        local_matrix({.position = {2, 0, 0},
+                      .rotation = euler_yxz_degrees(
+                          space == StageSpace::Canvas2D ? Vec3{0, 0, 30} : Vec3{0, 30, 0})});
+    REQUIRE(expected);
+    for (std::size_t index = 0; index < expected->size(); ++index)
+        CHECK(world[index] == Catch::Approx((*expected)[index]).margin(1e-5));
+    if (const auto* lens = std::get_if<Perspective3D>(&projection))
+        CHECK(lens->vertical_fov_degrees == Catch::Approx(50));
+    else if (const auto* lens = std::get_if<Orthographic3D>(&projection))
+        CHECK(lens->vertical_size == Catch::Approx(5));
+    else
+        CHECK(std::get<Canvas2D>(projection).zoom == Catch::Approx(1.5));
+    transitions.advance(clocks);
+    CHECK(transitions.active_revisions().empty());
+    facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+}
+
+TEST_CASE("Retained Room Camera Track owns Camera motion and Skip restores the destination",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const auto stage_id = id<StageId>("shared");
+    const auto key = continuous_stage_mount_key(stage_id);
+    StageNode from{.id = id<StageNodeId>("from")};
+    StageNode to{.id = id<StageNodeId>("to")};
+    from.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    to.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    to.transform.position = {80, 0, 0};
+    const auto track_id = id<MotionTrackId>("camera-path");
+    MotionTrack track{
+        .id = track_id,
+        .duration_ms = 100,
+        .root = MotionSegment{100, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                   {{0, Vec3{0, 0, 0}}, {100, Vec3{20, 0, 0}}}}},
+        .markers = {}};
+    REQUIRE(validate_room_camera_track(track));
+    auto invalid_track = track;
+    invalid_track.blend = MotionBlend::Additive;
+    CHECK_FALSE(validate_room_camera_track(invalid_track));
+    to.ambient_motion = track;
+    to.ambient_motion->id = id<MotionTrackId>("ambient");
+    std::get<MotionKeyframes>(to.ambient_motion->root.body).frames = {{0, Vec3{80, 0, 0}},
+                                                                      {100, Vec3{100, 0, 0}}};
+    SpatialDefinitions definitions;
+    definitions.motion_tracks.emplace(track_id, track);
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {from, to},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
+    StageOccurrences occurrences;
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), first,
+                             {100, 100}));
+    definitions.stages.find(stage_id)->second.outputs.front().camera = {{}, {to.id}};
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), second,
+                             {100, 100}));
+    StageTransitionBackend transitions(stages);
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    RoomNavigationTransitionOperation navigation{
+        .common = common(51, 1, 2),
+        .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+        .kind = compiled::TransitionKind::CameraTrack,
+        .color = std::nullopt,
+        .completion = {owner, blocker},
+        .camera_track = track_id,
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(51, navigation))));
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    auto sample = transitions.compose(second);
+    REQUIRE(sample);
+    CHECK(sample.value().front().geometry.camera_world[12] == Catch::Approx(10));
+    SECTION("Natural completion")
+    {
+        transitions.advance(clocks);
+        facts = transitions.take_acknowledgements();
+        REQUIRE(facts.size() == 1);
+        CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+    }
+    SECTION("Skip")
+    {
+        transitions.skip_operation(PresentationOperationId::from_number(51));
+        CHECK(transitions.take_acknowledgements().empty());
+    }
+    CHECK(transitions.active_revisions().empty());
+    auto settled = transitions.compose(second);
+    REQUIRE(settled);
+    CHECK(settled.value().front().geometry.camera_world ==
+          stages.frame(second)->outputs.front().geometry.camera_world);
+}
+
+TEST_CASE("Room Camera navigation diagnoses incompatible and ambiguous retained Stages",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto stage_id = id<StageId>("shared");
+    const auto key = continuous_stage_mount_key(stage_id);
+    StageNode from{.id = id<StageNodeId>("from")};
+    StageNode to{.id = id<StageNodeId>("to")};
+    from.attachments.emplace_back(Camera{Perspective3D{}});
+    to.attachments.emplace_back(Camera{Orthographic3D{}});
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {from, to},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
+    StageOccurrences occurrences;
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto source = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(source), first, {100, 100}));
+    definitions.stages.find(stage_id)->second.outputs.front().camera = {{}, {to.id}};
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto target = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(target), second, {100, 100}));
+    const auto incompatible = resolve_retained_room_camera(source, target, std::nullopt);
+    REQUIRE_FALSE(incompatible);
+    CHECK(incompatible.error().front().code == "room_navigation.camera_projection_incompatible");
+
+    const auto other_id = id<StageId>("other");
+    auto other = definitions.stages.find(stage_id)->second;
+    other.id = other_id;
+    definitions.stages.emplace(other_id, std::move(other));
+    REQUIRE(occurrences.recompose(
+        definitions, {{key, stage_id}, {continuous_stage_mount_key(other_id), other_id}}));
+    const auto ambiguous =
+        resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(), std::nullopt);
+    REQUIRE_FALSE(ambiguous);
+    CHECK(ambiguous.error().front().code == "room_navigation.camera_stage_ambiguous");
+    REQUIRE(resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(), stage_id));
+
+    StageTransitionBackend transitions(stages);
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    RoomNavigationTransitionOperation navigation{
+        .common = common(52, 1, 2),
+        .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+        .kind = compiled::TransitionKind::CameraBlend,
+        .color = std::nullopt,
+        .completion = {owner, blocker},
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(52, navigation))));
+    const auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 2);
+    const auto* completed = std::get_if<BackendOperationCompleted>(&facts.back().fact);
+    REQUIRE(completed);
+    REQUIRE(completed->advisory);
+    CHECK(completed->advisory->code == "room_navigation.camera_projection_incompatible");
+    CHECK(completed->advisory->severity == ErrorSeverity::Warning);
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.active_revisions().empty());
 }
 
 TEST_CASE("gameplay world transitions freeze while gameplay is paused")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
-    WorldTransitionBackend transitions(world);
-    REQUIRE(transitions.realize(delivery(2, LayoutClockDomain::Gameplay)));
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
+    REQUIRE(transitions.realize(stage_delivery(delivery(2, LayoutClockDomain::Gameplay))));
     auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
@@ -462,12 +1245,13 @@ TEST_CASE("gameplay world transitions freeze while gameplay is paused")
 TEST_CASE("unscaled world transitions continue while gameplay is paused")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
-    WorldTransitionBackend transitions(world);
-    REQUIRE(transitions.realize(
-        delivery(3, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve)));
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
+    REQUIRE(transitions.realize(stage_delivery(
+        delivery(3, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve))));
     (void)transitions.take_acknowledgements();
 
     RuntimeClockUpdate clocks;
@@ -482,9 +1266,10 @@ TEST_CASE("unscaled world transitions continue while gameplay is paused")
 TEST_CASE("world transition resize rebuilds both retained revisions")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(snapshot(2), {1280.0f, 720.0f}));
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
     REQUIRE(world.resize({1920.0f, 1080.0f}));
     REQUIRE(world.frame(PresentationSnapshotRevision::from_number(1)) != nullptr);
     REQUIRE(world.frame(PresentationSnapshotRevision::from_number(2)) != nullptr);
@@ -493,18 +1278,19 @@ TEST_CASE("world transition resize rebuilds both retained revisions")
 TEST_CASE("targeted background cross-fade retains exact revisions and completes")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     auto source = snapshot(1);
     source.background = PresentationBackground{.color = std::string{"#ff0000"}};
     auto target = snapshot(2);
     target.background = PresentationBackground{.color = std::string{"#0000ff"}};
-    REQUIRE(world.reconcile(source, {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(target, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     BackgroundPresentationOperation operation{common(21), BackgroundOperationKind::CrossFade,
                                               std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(21, operation)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(21, operation))));
     auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
@@ -513,14 +1299,14 @@ TEST_CASE("targeted background cross-fade retains exact revisions and completes"
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 2);
-    CHECK(batch.value().world_composition_batch.commands()[0].color.a == Catch::Approx(0.5f));
-    CHECK(batch.value().world_composition_batch.commands()[1].color.a == Catch::Approx(0.5f));
+    REQUIRE(batch.value().front().batch.commands().size() == 2);
+    CHECK(batch.value().front().batch.commands()[0].color.a == Catch::Approx(0.5f));
+    CHECK(batch.value().front().batch.commands()[1].color.a == Catch::Approx(0.5f));
 
     transitions.advance(clocks);
-    CHECK(transitions.targeted_render_states().empty());
+    CHECK(!transitions.has_targeted_operations());
     facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
@@ -529,22 +1315,23 @@ TEST_CASE("targeted background cross-fade retains exact revisions and completes"
 TEST_CASE("Character Gesture animates admitted layers and emits each cue exactly once")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const auto key = ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}};
     auto source = snapshot(1);
     source.actors.push_back(gesture_actor(key, compiled::ActorPosition::Center));
     auto target = snapshot(2);
     target.actors.push_back(gesture_actor(key, compiled::ActorPosition::Center));
-    REQUIRE(world.reconcile(source, {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(target, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     const auto presentation_cue = compiled::CharacterPresentationGestureCue{
         id<CharacterGestureCueId>("impact"), 25, id<CharacterGestureEventId>("impact")};
     const auto audio_cue = compiled::CharacterAudioGestureCue{
         id<CharacterGestureCueId>("slam-sfx"), 75, id<AssetId>("slam-audio"), 1.0, 0.0};
-    REQUIRE(transitions.realize(
-        targeted_delivery(60, gesture_operation(60, key, {presentation_cue, audio_cue}))));
+    REQUIRE(transitions.realize(stage_delivery(
+        targeted_delivery(60, gesture_operation(60, key, {presentation_cue, audio_cue})))));
     (void)transitions.take_acknowledgements();
 
     RuntimeClockUpdate clocks;
@@ -556,11 +1343,10 @@ TEST_CASE("Character Gesture animates admitted layers and emits each cue exactly
     CHECK(std::holds_alternative<compiled::CharacterPresentationGestureCue>(cues.front().payload));
     CHECK(transitions.take_gesture_cues().empty());
 
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().material.value() ==
-          "gesture-material");
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().material.value() == "gesture-material");
 
     transitions.advance(clocks);
     cues = transitions.take_gesture_cues();
@@ -568,7 +1354,7 @@ TEST_CASE("Character Gesture animates admitted layers and emits each cue exactly
     CHECK(cues.front().cue == audio_cue.id);
     CHECK(std::holds_alternative<compiled::CharacterAudioGestureCue>(cues.front().payload));
     CHECK(transitions.take_gesture_cues().empty());
-    CHECK(transitions.targeted_render_states().empty());
+    CHECK(!transitions.has_targeted_operations());
 }
 
 TEST_CASE("Character Gesture preserves underlying Animation phase or coordinates a Visual override")
@@ -577,7 +1363,8 @@ TEST_CASE("Character Gesture preserves underlying Animation phase or coordinates
     SECTION("omitted Visual retains independent underlying playback") {}
     SECTION("explicit Visual starts at choreography frame time") { override_visual = true; }
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const auto key = ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}};
     const compiled::Visual animated =
         compiled::AnimationVisual{id<AnimationId>("gesture-animation"), std::nullopt};
@@ -589,28 +1376,28 @@ TEST_CASE("Character Gesture preserves underlying Animation phase or coordinates
     source.actors.push_back(value);
     auto target = snapshot(2);
     target.actors.push_back(value);
-    REQUIRE(world.reconcile(source, {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(target, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
     RuntimeClockUpdate clock;
     world.realize(clock);
     clock.gameplay_time = std::chrono::milliseconds{75};
     world.realize(clock);
-    WorldTransitionBackend transitions(world);
-    REQUIRE(transitions.realize(targeted_delivery(60, gesture_operation(60, key, {}))));
+    StageTransitionBackend transitions(world);
+    REQUIRE(
+        transitions.realize(stage_delivery(targeted_delivery(60, gesture_operation(60, key, {})))));
     (void)transitions.take_acknowledgements();
     clock.gameplay_delta = std::chrono::milliseconds{25};
     transitions.advance(clock);
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    CHECK(batch.value().world_composition_batch.commands()[0].texture.handle ==
-          (override_visual ? 21 : 22));
+    CHECK(batch.value().front().batch.commands()[0].texture.handle == (override_visual ? 21 : 22));
     transitions.advance(clock);
-    batch = transitions.compose_targeted_world_batch();
+    batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    CHECK(batch.value().world_composition_batch.commands()[0].texture.handle == 22);
+    CHECK(batch.value().front().batch.commands()[0].texture.handle == 22);
     clock.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clock);
-    CHECK(transitions.targeted_render_states().empty());
+    CHECK(!transitions.has_targeted_operations());
     const auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationCompleted>(facts[0].fact));
@@ -619,19 +1406,21 @@ TEST_CASE("Character Gesture preserves underlying Animation phase or coordinates
 TEST_CASE("Character Gesture cancellation and replacement suppress pending cues")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const auto key = ActorPresentationKey{CharacterActorKey{id<CharacterId>("hero")}};
     auto source = snapshot(1);
     source.actors.push_back(gesture_actor(key, compiled::ActorPosition::Center));
     auto target = snapshot(2);
     target.actors.push_back(gesture_actor(key, compiled::ActorPosition::Center));
-    REQUIRE(world.reconcile(source, {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(target, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     const auto late = compiled::CharacterPresentationGestureCue{
         id<CharacterGestureCueId>("late"), 80, id<CharacterGestureEventId>("late")};
-    REQUIRE(transitions.realize(targeted_delivery(61, gesture_operation(61, key, {late}))));
+    REQUIRE(transitions.realize(
+        stage_delivery(targeted_delivery(61, gesture_operation(61, key, {late})))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
@@ -641,12 +1430,14 @@ TEST_CASE("Character Gesture cancellation and replacement suppress pending cues"
     transitions.advance(clocks);
     CHECK(transitions.take_gesture_cues().empty());
 
-    REQUIRE(transitions.realize(targeted_delivery(62, gesture_operation(62, key, {late}))));
+    REQUIRE(transitions.realize(
+        stage_delivery(targeted_delivery(62, gesture_operation(62, key, {late})))));
     (void)transitions.take_acknowledgements();
     transitions.advance(clocks);
     const auto replacement = compiled::CharacterPresentationGestureCue{
         id<CharacterGestureCueId>("replacement"), 25, id<CharacterGestureEventId>("replacement")};
-    REQUIRE(transitions.realize(targeted_delivery(63, gesture_operation(63, key, {replacement}))));
+    REQUIRE(transitions.realize(
+        stage_delivery(targeted_delivery(63, gesture_operation(63, key, {replacement})))));
     (void)transitions.take_acknowledgements();
     transitions.advance(clocks);
     const auto cues = transitions.take_gesture_cues();
@@ -657,48 +1448,49 @@ TEST_CASE("Character Gesture cancellation and replacement suppress pending cues"
 TEST_CASE("targeted camera pan interpolates the exact committed world framing")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     auto source = snapshot(1);
     source.background = PresentationBackground{.color = std::string{"#ffffff"}};
     source.camera = camera({{500.0, 250.0}, 1.0, 0.0});
     auto target = snapshot(2);
     target.background = source.background;
     target.camera = camera({{400.0, 250.0}, 1.0, 0.0});
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     CameraPanOperation pan{.common = common(40),
                            .target = {},
                            .source_view = source.camera->view,
                            .target_view = target.camera->view};
-    REQUIRE(transitions.realize(targeted_delivery(40, pan)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(40, pan))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.x == Catch::Approx(50.0f));
-    CHECK(batch.value().world_composition_batch.commands().front().rect.width ==
-          Catch::Approx(1000.0f));
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(50.0f));
+    CHECK(batch.value().front().batch.commands().front().rect.width == Catch::Approx(1000.0f));
 }
 
 TEST_CASE("captured camera focus and flash remain temporary over the unchanged desired View")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     auto first = snapshot(1);
     first.background = PresentationBackground{.color = std::string{"#ffffff"}};
     first.camera = camera({{500.0, 250.0}, 1.0, 0.0});
     auto second = snapshot(2);
     second.background = first.background;
     second.camera = first.camera;
-    REQUIRE(world.reconcile(first, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(second, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, first, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, second, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     CameraFocusOperation focus{
         .common = common(41),
         .target = {},
@@ -706,111 +1498,111 @@ TEST_CASE("captured camera focus and flash remain temporary over the unchanged d
                     {400.0, 200.0, 200.0, 100.0}},
         .return_view = first.camera->view,
     };
-    REQUIRE(transitions.realize(targeted_delivery(41, focus)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(41, focus))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.width ==
-          Catch::Approx(5000.0f));
-    REQUIRE(world.snapshot(PresentationSnapshotRevision::from_number(2))->camera);
-    CHECK(world.snapshot(PresentationSnapshotRevision::from_number(2))->camera->view ==
-          first.camera->view);
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.width == Catch::Approx(5000.0f));
+    CHECK(world.frame()->outputs.front().geometry.camera_zoom == 1.0f);
+    CHECK(world.frame()->outputs.front().geometry.camera_world[12] == 0.0f);
 
     transitions.reset(PresentationCancellationReason::RuntimeReset);
     CameraFlashOperation flash{
         .common = common(42), .target = {}, .color = "#ff0000", .opacity = 0.8};
-    REQUIRE(transitions.realize(targeted_delivery(42, flash)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(42, flash))));
     (void)transitions.take_acknowledgements();
     transitions.advance(clocks);
-    batch = transitions.compose_targeted_world_batch();
+    batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    REQUIRE(batch.value().world_overlay_batches.size() == 1);
-    REQUIRE(batch.value().world_overlay_batches.front().batch.commands().size() == 1);
-    CHECK(batch.value().world_overlay_batches.front().batch.commands().front().color.a ==
-          Catch::Approx(0.8f));
+    REQUIRE(batch.value().front().batch.commands().size() == 2);
+    CHECK(batch.value().front().batch.commands().back().color.a == Catch::Approx(0.8f));
 }
 
-TEST_CASE("targeted actor slide interpolates resolved bounds and rejects pose changes")
+TEST_CASE("targeted actor slide interpolates resolved bounds and rejects Visual changes")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto source = snapshot(1);
     source.actors.push_back(actor(key, compiled::ActorPosition::Left));
     auto target = snapshot(2);
     target.actors.push_back(actor(key, compiled::ActorPosition::Right));
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     ActorPresentationOperation slide{common(22), {key}, ActorOperationKind::Slide, std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(22, slide)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(22, slide))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.x == Catch::Approx(340.0f));
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(340.0f));
 
     REQUIRE(world.resize({2000.0f, 1000.0f}));
-    batch = transitions.compose_targeted_world_batch();
+    batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.x == Catch::Approx(680.0f));
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(680.0f));
 
     transitions.reset(PresentationCancellationReason::RuntimeReset);
     auto invalid_target = snapshot(3);
     invalid_target.actors.push_back(actor(key, compiled::ActorPosition::Right, "kneeling"));
-    REQUIRE(world.reconcile(invalid_target, {1000.0f, 500.0f}));
+    invalid_target.actors.front().layers.front().material =
+        id<core::MaterialId>("changed-material");
+    REQUIRE(publish_stage(world, occurrences, invalid_target, {1000.0f, 500.0f}));
     slide.common = common(23, 2, 3);
-    REQUIRE(transitions.realize(targeted_delivery(23, slide)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(23, slide))));
     const auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     const auto* failed = std::get_if<BackendOperationFailed>(&facts.front().fact);
     REQUIRE(failed != nullptr);
-    CHECK(failed->diagnostic.code == "presentation.actor_slide_semantics_invalid");
+    CHECK(failed->diagnostic.code == "stage.transition_slide_semantics_invalid");
 }
 
 TEST_CASE("targeted actor fade cross-fades general actor replacement")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto source = snapshot(1);
     source.actors.push_back(actor(key, compiled::ActorPosition::Left));
     auto target = snapshot(2);
     target.actors.push_back(actor(key, compiled::ActorPosition::Right, "kneeling"));
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     ActorPresentationOperation fade{common(31), {key}, ActorOperationKind::Fade, std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(31, fade)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(31, fade))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
 
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 2);
-    CHECK(batch.value().world_composition_batch.commands()[0].color.a == Catch::Approx(0.5f));
-    CHECK(batch.value().world_composition_batch.commands()[1].color.a == Catch::Approx(0.5f));
-    CHECK(batch.value().world_composition_batch.commands()[0].rect.x !=
-          batch.value().world_composition_batch.commands()[1].rect.x);
+    REQUIRE(batch.value().front().batch.commands().size() == 2);
+    CHECK(batch.value().front().batch.commands()[0].color.a == Catch::Approx(0.5f));
+    CHECK(batch.value().front().batch.commands()[1].color.a == Catch::Approx(0.5f));
+    CHECK(batch.value().front().batch.commands()[0].rect.x !=
+          batch.value().front().batch.commands()[1].rect.x);
 }
 
-TEST_CASE("targeted actor slide rejects hidden pose or expression changes")
+TEST_CASE("targeted actor slide rejects hidden subtree Visual changes")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto source = snapshot(1);
     auto hidden = actor(key, compiled::ActorPosition::Left, "standing");
@@ -818,45 +1610,47 @@ TEST_CASE("targeted actor slide rejects hidden pose or expression changes")
     source.actors.push_back(hidden);
     auto target = snapshot(2);
     target.actors.push_back(actor(key, compiled::ActorPosition::Left, "kneeling"));
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    target.actors.front().layers.front().material = id<core::MaterialId>("changed-material");
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     ActorPresentationOperation slide{common(32), {key}, ActorOperationKind::Slide, std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(32, slide)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(32, slide))));
     const auto facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     const auto* failed = std::get_if<BackendOperationFailed>(&facts.front().fact);
     REQUIRE(failed != nullptr);
-    CHECK(failed->diagnostic.code == "presentation.actor_slide_semantics_invalid");
+    CHECK(failed->diagnostic.code == "stage.transition_slide_semantics_invalid");
 }
 
 TEST_CASE("targeted actor show slide derives nearest horizontal offscreen endpoint")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto source = snapshot(1);
     auto target = snapshot(2);
     target.actors.push_back(actor(key, compiled::ActorPosition::Left));
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     ActorPresentationOperation slide{common(24), {key}, ActorOperationKind::Slide, std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(24, slide)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(24, slide))));
     (void)transitions.take_acknowledgements();
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.x ==
-          Catch::Approx(-320.0f));
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(-320.0f));
 }
 
 TEST_CASE("targeted actor hide slide converges to the nearest horizontal offscreen endpoint")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto source = snapshot(1);
     source.actors.push_back(actor(key, compiled::ActorPosition::Right));
@@ -864,26 +1658,27 @@ TEST_CASE("targeted actor hide slide converges to the nearest horizontal offscre
     auto hidden = actor(key, compiled::ActorPosition::Right);
     hidden.visible = false;
     target.actors.push_back(hidden);
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     ActorPresentationOperation slide{common(33), {key}, ActorOperationKind::Slide, std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(33, slide)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(33, slide))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
-    auto batch = transitions.compose_targeted_world_batch();
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.x == Catch::Approx(795.0f));
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(795.0f));
 }
 
 TEST_CASE("targeted realization remains active beneath a concurrent full-world transition")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto first = snapshot(1);
     first.actors.push_back(actor(key, compiled::ActorPosition::Left));
@@ -891,38 +1686,39 @@ TEST_CASE("targeted realization remains active beneath a concurrent full-world t
     second.actors.push_back(actor(key, compiled::ActorPosition::Center));
     auto third = snapshot(3);
     third.actors.push_back(actor(key, compiled::ActorPosition::Right));
-    REQUIRE(world.reconcile(first, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(second, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(third, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, first, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, second, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, third, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     auto whole_world =
         delivery(34, LayoutClockDomain::Gameplay, compiled::TransitionKind::Dissolve);
     auto* group = std::get_if<SceneTransitionGroupOperation>(&whole_world.operation);
     REQUIRE(group != nullptr);
     group->common.revisions = {PresentationSnapshotRevision::from_number(1),
                                PresentationSnapshotRevision::from_number(2)};
-    REQUIRE(transitions.realize(whole_world));
-    REQUIRE(transitions.realize(targeted_delivery(
+    REQUIRE(transitions.realize(stage_delivery(whole_world)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(
         35, ActorPresentationOperation{
-                common(35, 2, 3), {key}, ActorOperationKind::Slide, std::nullopt})));
+                common(35, 2, 3), {key}, ActorOperationKind::Slide, std::nullopt}))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
 
     REQUIRE(transitions.render_state());
-    REQUIRE(transitions.targeted_render_states().size() == 1);
-    auto batch = transitions.compose_targeted_world_batch();
+    REQUIRE(transitions.active_targeted_operations().size() == 1);
+    auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
-    REQUIRE(batch.value().world_composition_batch.commands().size() == 1);
-    CHECK(batch.value().world_composition_batch.commands().front().rect.x == Catch::Approx(465.0f));
+    REQUIRE(batch.value().front().batch.commands().size() == 1);
+    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(465.0f));
 }
 
 TEST_CASE("targeted operations replace only the same typed target")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const ActorPresentationKey hero = CharacterActorKey{id<CharacterId>("hero")};
     const ActorPresentationKey rival = CharacterActorKey{id<CharacterId>("rival")};
     auto source = snapshot(1);
@@ -931,52 +1727,52 @@ TEST_CASE("targeted operations replace only the same typed target")
     rival_source.character = id<CharacterId>("rival");
     source.actors.push_back(rival_source);
     auto target = source;
-    target.revision = PresentationSnapshotRevision::from_number(2);
+    target.publication.revision = PresentationSnapshotRevision::from_number(2);
     target.actors[0].placement.position = compiled::ActorPosition::Center;
     target.actors[1].placement.position = compiled::ActorPosition::Center;
-    REQUIRE(world.reconcile(source, {1000.0f, 500.0f}));
-    REQUIRE(world.reconcile(target, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
-    WorldTransitionBackend transitions(world);
-    REQUIRE(transitions.realize(targeted_delivery(
+    StageTransitionBackend transitions(world);
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(
         25,
-        ActorPresentationOperation{common(25), {hero}, ActorOperationKind::Fade, std::nullopt})));
-    REQUIRE(transitions.realize(targeted_delivery(
+        ActorPresentationOperation{common(25), {hero}, ActorOperationKind::Fade, std::nullopt}))));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(
         26,
-        ActorPresentationOperation{common(26), {rival}, ActorOperationKind::Fade, std::nullopt})));
-    REQUIRE(transitions.realize(
+        ActorPresentationOperation{common(26), {rival}, ActorOperationKind::Fade, std::nullopt}))));
+    REQUIRE(transitions.realize(stage_delivery(
         targeted_delivery(27, BackgroundPresentationOperation{
-                                  common(27), BackgroundOperationKind::CrossFade, std::nullopt})));
-    REQUIRE(transitions.realize(targeted_delivery(
+                                  common(27), BackgroundOperationKind::CrossFade, std::nullopt}))));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(
         28,
-        ActorPresentationOperation{common(28), {hero}, ActorOperationKind::Fade, std::nullopt})));
+        ActorPresentationOperation{common(28), {hero}, ActorOperationKind::Fade, std::nullopt}))));
 
-    const auto states = transitions.targeted_render_states();
+    const auto states = transitions.active_targeted_operations();
     REQUIRE(states.size() == 3);
     CHECK(std::none_of(states.begin(), states.end(), [](const auto& state) {
-        return state.operation ==
-               PresentationOperationRef{PresentationOperationId::from_number(25)};
+        return state == PresentationOperationRef{PresentationOperationId::from_number(25)};
     }));
 }
 
 TEST_CASE("layout fade uses the shared targeted lifecycle and clears on skip or reset")
 {
     EmptyWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     const MountedLayoutPresentationKey key = ReservedLayoutMountKey{compiled::LayoutSlot::Hud};
     auto source = snapshot(1);
     auto target = snapshot(2);
-    target.layouts.push_back(layout(key));
-    REQUIRE(world.reconcile(source, {1280.0f, 720.0f}));
-    REQUIRE(world.reconcile(target, {1280.0f, 720.0f}));
+    target.publication.layouts.push_back(layout(key));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     LayoutFinitePresentationOperation fade{
         common(29),
         {key, SessionPresentationOwner{PresentationSessionId::from_number(1)}},
         LayoutOperationKind::Fade,
         std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(29, fade)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(29, fade))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
     clocks.gameplay_delta = std::chrono::milliseconds{25};
@@ -988,78 +1784,184 @@ TEST_CASE("layout fade uses the shared targeted lifecycle and clears on skip or 
     transitions.snap_to_target(PresentationOperationRef{PresentationOperationId::from_number(29)});
     CHECK(transitions.layout_render_states().empty());
     fade.common.id = PresentationOperationId::from_number(30);
-    REQUIRE(transitions.realize(targeted_delivery(30, fade)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(30, fade))));
     transitions.reset(PresentationCancellationReason::RuntimeReset);
-    CHECK(transitions.targeted_render_states().empty());
+    CHECK(!transitions.has_targeted_operations());
     CHECK(transitions.active_revisions().empty());
+}
+
+TEST_CASE("Grouped Layout fades admit atomically and advance alongside a whole-stage fade")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    const MountedLayoutPresentationKey first =
+        ScopedLayoutMountKey{id<ScopedLayoutInstanceId>("a")};
+    const MountedLayoutPresentationKey second =
+        ScopedLayoutMountKey{id<ScopedLayoutInstanceId>("b")};
+    auto source = snapshot(1);
+    auto target = snapshot(2);
+    target.publication.layouts.push_back(layout(first));
+    target.publication.layouts.push_back(layout(second));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
+    const auto owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    LayoutFinitePresentationOperation a{
+        common(31), {first, owner}, LayoutOperationKind::Fade, std::nullopt};
+    LayoutFinitePresentationOperation b{
+        common(32), {second, owner}, LayoutOperationKind::Fade, std::nullopt};
+    b.common.duration = std::chrono::milliseconds{200};
+    const auto primary = stage_delivery(delivery(30, LayoutClockDomain::Gameplay));
+    const std::array fades{stage_delivery(targeted_delivery(31, a)),
+                           stage_delivery(targeted_delivery(32, b))};
+    using Result = core::Result<void, core::Diagnostics>;
+    int admissions = 0;
+    auto rejected = transitions.realize_candidate_group(
+        primary, fades, *world.frame(), target.publication, [&]() {
+            ++admissions;
+            return Result::failure({{.code = "test.reject", .message = "Rejected admission"}});
+        });
+    CHECK_FALSE(rejected);
+    CHECK(admissions == 1);
+    CHECK(transitions.layout_render_states().empty());
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.take_acknowledgements().empty());
+    REQUIRE(transitions.realize_candidate_group(primary, fades, *world.frame(), target.publication,
+                                                [&]() {
+                                                    ++admissions;
+                                                    return Result::success();
+                                                }));
+    CHECK(admissions == 2);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.take_acknowledgements().size() == 3);
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    const auto states = transitions.layout_render_states();
+    REQUIRE(states.size() == 2);
+    CHECK(states[0].progress == Catch::Approx(0.25f));
+    CHECK(states[1].progress == Catch::Approx(0.125f));
 }
 
 TEST_CASE("finite play motion temporarily overrides a Visual then restores desired presentation")
 {
     MotionWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     auto desired = motion_snapshot(1);
     const compiled::RectHotspotShape shape{
         {0, 0, 0.2, 1},
         {{id<AnimationMotionId>("inspect"),
           {{0, compiled::RectHotspotShape::Interpolation::Hold, true, {0.8, 0, 0.2, 1}},
            {40, compiled::RectHotspotShape::Interpolation::Hold, false, {0.8, 0, 0.2, 1}}}}}};
-    desired.hotspots.push_back({compiled::InteractableHotspotRef{id<InteractableInstanceId>("key"),
-                                                                 id<HotspotId>("track")},
-                                "Track", true, true,
-                                compiled::CharacterInteractionSubject{id<CharacterId>("hero")},
-                                shape, 0, compiled::NoHotspotHighlight{}, std::nullopt, 64, 64});
-    REQUIRE(world.reconcile(desired, {640.0f, 360.0f}));
-    desired.revision = PresentationSnapshotRevision::from_number(2);
-    REQUIRE(world.reconcile(desired, {640.0f, 360.0f}));
-    WorldTransitionBackend transitions(world);
+    desired.publication.hotspots.push_back(
+        {compiled::InteractableHotspotRef{id<InteractableInstanceId>("key"),
+                                          id<HotspotId>("track")},
+         "Track", true, true, compiled::CharacterInteractionSubject{id<CharacterId>("hero")}, shape,
+         0, compiled::NoHotspotHighlight{}, std::nullopt, 64, 64});
+    desired.publication.hotspots.back().interactable_placement =
+        desired.interactables.front().placement;
+    REQUIRE(publish_stage(world, occurrences, desired, {640.0f, 360.0f}));
+    CHECK(world.pick({80, 81}));
+    desired.publication.revision = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(publish_stage(world, occurrences, desired, {640.0f, 360.0f}));
+    StageTransitionBackend transitions(world);
     const PlayMotionOperation request{
         common(70),
         InteractableMotionOperationTarget{
             id<InteractableInstanceId>("key"),
             {id<RoomId>("room"), id<RoomPlacementId>("key-placement")}},
         id<AnimationMotionId>("inspect"), finite_motion_playback(), std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(70, request)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(70, request))));
     RuntimeClockUpdate clocks;
-    const WorldVisualOccurrence occurrence{WorldDrawFamily::Interactable, "key", 0};
-    const auto blocked = world.control_motion(occurrence, PauseMotion{}, clocks);
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto occurrence = world.frame()->sprites.begin()->first;
+    const auto blocked = transitions.control_motion(occurrence, StageMotionPause{}, clocks);
     REQUIRE_FALSE(blocked);
-    CHECK(blocked.error() == MotionControlError::FiniteOperationActive);
+    CHECK(blocked.error() == StageMotionControlError::FiniteOperationActive);
 
-    auto composed = transitions.compose_targeted_world_batch();
+    auto composed = transitions.compose(world.revision().value());
     REQUIRE(composed);
-    REQUIRE(composed.value().world_composition_batch.commands().size() == 1);
-    CHECK(composed.value().world_composition_batch.commands().front().texture.handle == 31);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 31);
-    REQUIRE(world.frame()->hotspot_hit_targets.size() == 1);
-    CHECK(std::get<compiled::NormalizedRect>(world.frame()->hotspot_hit_targets.front().shape).x ==
-          Catch::Approx(0.8));
-
-    clocks.gameplay_delta = std::chrono::milliseconds{50};
-    transitions.advance(clocks);
-    composed = transitions.compose_targeted_world_batch();
-    REQUIRE(composed);
-    CHECK(composed.value().world_composition_batch.commands().front().texture.handle == 32);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 32);
-    CHECK_FALSE(world.frame()->hotspot_hit_targets.front().active);
+    REQUIRE(composed.value().front().batch.commands().size() == 1);
+    CHECK(composed.value().front().batch.commands().front().texture.handle == 31);
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
+    world.set_input_sample(composed.value());
+    CHECK(world.pick({208, 81}));
+    CHECK_FALSE(world.pick({80, 81}));
 
     clocks.gameplay_delta = std::chrono::milliseconds{50};
     transitions.advance(clocks);
-    composed = transitions.compose_targeted_world_batch();
+    composed = transitions.compose(world.revision().value());
     REQUIRE(composed);
-    CHECK(composed.value().world_composition_batch.commands().front().texture.handle == 32);
+    CHECK(composed.value().front().batch.commands().front().texture.handle == 32);
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
+    world.set_input_sample(composed.value());
+    CHECK_FALSE(world.pick({208, 81}));
+    CHECK_FALSE(world.pick({80, 81}));
+
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    composed = transitions.compose(world.revision().value());
+    REQUIRE(composed);
+    CHECK(composed.value().front().batch.commands().front().texture.handle == 32);
     clocks.gameplay_delta = std::chrono::milliseconds{0};
     transitions.advance(clocks);
     const auto acknowledgements = transitions.take_acknowledgements();
     REQUIRE(acknowledgements.size() == 2);
     CHECK(std::holds_alternative<BackendOperationCompleted>(acknowledgements.back().fact));
     REQUIRE(world.frame());
-    REQUIRE(world.frame()->base_world_composition_batch.commands().size() == 1);
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 11);
-    REQUIRE(world.control_motion(occurrence, PauseMotion{}, clocks));
-    CHECK(world.frame()->hotspot_hit_targets.front().active);
-    CHECK(std::get<compiled::NormalizedRect>(world.frame()->hotspot_hit_targets.front().shape).x ==
-          Catch::Approx(0));
+    REQUIRE(world.frame()->outputs.front().batch.commands().size() == 1);
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
+    REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clocks));
+    world.set_input_sample({});
+    CHECK(world.pick({80, 81}));
+    CHECK_FALSE(world.pick({208, 81}));
+}
+
+TEST_CASE("Stage Sprite motion controls retain compatible epochs and reset on replacement")
+{
+    MotionWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    StageTransitionBackend transitions(world);
+    auto desired = motion_snapshot(1);
+    REQUIRE(publish_stage(world, occurrences, desired, {640.0f, 360.0f}));
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto key = world.frame()->sprites.begin()->first;
+    RuntimeClockUpdate clock;
+    world.realize(clock);
+    clock.gameplay_time = std::chrono::milliseconds{45};
+    world.realize(clock);
+    REQUIRE(transitions.control_motion(key, StageMotionPause{}, clock));
+    REQUIRE(world.motion_position(key, clock));
+    CHECK(world.motion_position(key, clock).value().time_ms == 45);
+    clock.gameplay_time += std::chrono::milliseconds{30};
+    world.realize(clock);
+    CHECK(world.motion_position(key, clock).value().paused);
+    CHECK(world.motion_position(key, clock).value().time_ms == 45);
+    REQUIRE(transitions.control_motion(key, StageMotionSeekFrame{0}, clock));
+    CHECK(world.motion_position(key, clock).value().time_ms == 0);
+    auto invalid = transitions.control_motion(key, StageMotionSeekFrame{2}, clock);
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error() == StageMotionControlError::InvalidPosition);
+    REQUIRE(transitions.control_motion(key, StageMotionSeekTime{55}, clock));
+    desired.publication.revision = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(publish_stage(world, occurrences, desired, {640.0f, 360.0f}));
+    CHECK(world.motion_position(key, clock).value().time_ms == 55);
+    CHECK(world.motion_position(key, clock).value().paused);
+    REQUIRE(transitions.control_motion(key, StageMotionResume{}, clock));
+    clock.gameplay_time += std::chrono::milliseconds{10};
+    world.realize(clock);
+    CHECK(world.motion_position(key, clock).value().time_ms == 65);
+    REQUIRE(transitions.control_motion(key, StageMotionRestart{}, clock));
+    CHECK(world.motion_position(key, clock).value().time_ms == 0);
+    REQUIRE(transitions.control_motion(key, StageMotionSeekTime{80}, clock));
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(3, "open"), {640.0f, 360.0f}));
+    CHECK(world.motion_position(key, clock).value().time_ms == 0);
+    world.reset();
+    REQUIRE_FALSE(world.motion_position(key, clock));
+    CHECK(world.motion_position(key, clock).error() == StageMotionControlError::MissingOccurrence);
 }
 
 TEST_CASE("video motion time controls remain available without frame-addressing capability")
@@ -1068,18 +1970,21 @@ TEST_CASE("video motion time controls remain available without frame-addressing 
     auto video = std::make_shared<DeferredVideoStream>();
     video->supports_frames = false;
     resources.inspection_video = video;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     auto desired = motion_snapshot(1, "inspect");
-    REQUIRE(world.reconcile(desired, {640.0f, 360.0f}));
-    const WorldVisualOccurrence occurrence{WorldDrawFamily::Interactable, "key", 0};
+    REQUIRE(publish_stage(world, occurrences, desired, {640.0f, 360.0f}));
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto occurrence = world.frame()->sprites.begin()->first;
     core::RuntimeClockUpdate clock;
+    StageTransitionBackend transitions(world);
     const auto position = world.motion_position(occurrence, clock);
     REQUIRE(position);
     CHECK(position.value().frame_count == 0);
-    const auto unsupported = world.control_motion(occurrence, SeekMotionFrame{0}, clock);
+    const auto unsupported = transitions.control_motion(occurrence, StageMotionSeekFrame{0}, clock);
     REQUIRE_FALSE(unsupported);
-    CHECK(unsupported.error() == MotionControlError::Unsupported);
-    REQUIRE(world.control_motion(occurrence, SeekMotionTime{20}, clock));
+    CHECK(unsupported.error() == StageMotionControlError::Unsupported);
+    REQUIRE(transitions.control_motion(occurrence, StageMotionSeekTime{20}, clock));
     CHECK(world.motion_position(occurrence, clock).value().time_ms == 20);
 }
 
@@ -1088,11 +1993,13 @@ TEST_CASE("finite video motion waits for its realized endpoint and diagnoses dec
     MotionWorldResources resources;
     auto video = std::make_shared<DeferredVideoStream>();
     resources.inspection_video = video;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(motion_snapshot(1), {640.0f, 360.0f}));
-    REQUIRE(world.reconcile(motion_snapshot(2), {640.0f, 360.0f}));
-    WorldTransitionBackend transitions(world);
-    const WorldVisualOccurrence occurrence{WorldDrawFamily::Interactable, "key", 0};
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1), {640.0f, 360.0f}));
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(2), {640.0f, 360.0f}));
+    StageTransitionBackend transitions(world);
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto occurrence = world.frame()->sprites.begin()->first;
     const auto request = [&](std::uint64_t id_number) {
         return PlayMotionOperation{common(id_number),
                                    InteractableMotionOperationTarget{
@@ -1101,33 +2008,33 @@ TEST_CASE("finite video motion waits for its realized endpoint and diagnoses dec
                                    id<AnimationMotionId>("inspect"), finite_motion_playback(),
                                    std::nullopt};
     };
-    REQUIRE(transitions.realize(targeted_delivery(76, request(76))));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(76, request(76)))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
-    CHECK_FALSE(world.control_motion(occurrence, SeekMotionTime{55}, clocks));
+    CHECK_FALSE(transitions.control_motion(occurrence, StageMotionSeekTime{55}, clocks));
 
     clocks.gameplay_delta = std::chrono::milliseconds{100};
     transitions.advance(clocks);
     REQUIRE(video->requested_time_ms == 100);
-    REQUIRE(transitions.compose_targeted_world_batch());
+    REQUIRE(transitions.compose(world.revision().value()));
     clocks.gameplay_delta = std::chrono::milliseconds{0};
     transitions.advance(clocks);
     CHECK(transitions.take_acknowledgements().empty());
-    CHECK(transitions.targeted_render_states().size() == 1);
+    CHECK(transitions.active_targeted_operations().size() == 1);
 
     video->final_ready = true;
     transitions.advance(clocks);
-    REQUIRE(transitions.compose_targeted_world_batch());
+    REQUIRE(transitions.compose(world.revision().value()));
     transitions.advance(clocks);
     auto acknowledged = transitions.take_acknowledgements();
     REQUIRE(acknowledged.size() == 1);
     CHECK(std::holds_alternative<BackendOperationCompleted>(acknowledged.front().fact));
-    REQUIRE(world.control_motion(occurrence, PauseMotion{}, clocks));
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 11);
+    REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clocks));
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
 
     video->final_ready = false;
     video->final_fails = false;
-    REQUIRE(transitions.realize(targeted_delivery(77, request(77))));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(77, request(77)))));
     (void)transitions.take_acknowledgements();
     video->final_fails = true;
     clocks.gameplay_delta = std::chrono::milliseconds{100};
@@ -1137,14 +2044,15 @@ TEST_CASE("finite video motion waits for its realized endpoint and diagnoses dec
     const auto* failure = std::get_if<BackendOperationFailed>(&acknowledged.front().fact);
     REQUIRE(failure);
     CHECK(failure->diagnostic.code == "presentation.finite_motion_media_failed");
-    REQUIRE(world.control_motion(occurrence, PauseMotion{}, clocks));
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 11);
+    REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clocks));
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
 }
 
 TEST_CASE("finite play motion targets the exact resolved Interactable occurrence")
 {
     MotionWorldResources resources;
-    WorldPresentationBackend world(resources);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
     auto first_snapshot = motion_snapshot(1);
     first_snapshot.interactables.front().occurrence = id<RoomInteractableEntryId>("first");
     auto second_occurrence = first_snapshot.interactables.front();
@@ -1152,11 +2060,11 @@ TEST_CASE("finite play motion targets the exact resolved Interactable occurrence
     second_occurrence.bounds.x = 0.5;
     first_snapshot.interactables.push_back(second_occurrence);
     auto second_snapshot = first_snapshot;
-    second_snapshot.revision = PresentationSnapshotRevision::from_number(2);
-    REQUIRE(world.reconcile(first_snapshot, {640.0f, 360.0f}));
-    REQUIRE(world.reconcile(second_snapshot, {640.0f, 360.0f}));
+    second_snapshot.publication.revision = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(publish_stage(world, occurrences, first_snapshot, {640.0f, 360.0f}));
+    REQUIRE(publish_stage(world, occurrences, second_snapshot, {640.0f, 360.0f}));
 
-    WorldTransitionBackend transitions(world);
+    StageTransitionBackend transitions(world);
     const PlayMotionOperation request{
         common(75),
         InteractableMotionOperationTarget{
@@ -1164,21 +2072,22 @@ TEST_CASE("finite play motion targets the exact resolved Interactable occurrence
             {id<RoomId>("room"), id<RoomPlacementId>("key-placement")},
             id<RoomInteractableEntryId>("second")},
         id<AnimationMotionId>("inspect"), finite_motion_playback(), std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(75, request)));
-    const auto composed = transitions.compose_targeted_world_batch();
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(75, request))));
+    const auto composed = transitions.compose(world.revision().value());
     REQUIRE(composed);
-    REQUIRE(composed.value().world_composition_batch.commands().size() == 2);
-    CHECK(composed.value().world_composition_batch.commands()[0].texture.handle == 11);
-    CHECK(composed.value().world_composition_batch.commands()[1].texture.handle == 31);
+    REQUIRE(composed.value().front().batch.commands().size() == 2);
+    CHECK(composed.value().front().batch.commands()[0].texture.handle == 11);
+    CHECK(composed.value().front().batch.commands()[1].texture.handle == 31);
 }
 
 TEST_CASE("finite transition motion requires durable target motion before realization")
 {
     MotionWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(motion_snapshot(1, "idle"), {640.0f, 360.0f}));
-    REQUIRE(world.reconcile(motion_snapshot(2, "open"), {640.0f, 360.0f}));
-    WorldTransitionBackend transitions(world);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1, "idle"), {640.0f, 360.0f}));
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(2, "open"), {640.0f, 360.0f}));
+    StageTransitionBackend transitions(world);
     const TransitionMotionOperation request{
         common(71),
         InteractableMotionOperationTarget{
@@ -1188,15 +2097,15 @@ TEST_CASE("finite transition motion requires durable target motion before realiz
         id<AnimationMotionId>("open"),
         finite_motion_playback(),
         std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(71, request)));
-    auto composed = transitions.compose_targeted_world_batch();
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(71, request))));
+    auto composed = transitions.compose(world.revision().value());
     REQUIRE(composed);
-    CHECK(composed.value().world_composition_batch.commands().front().texture.handle == 41);
+    CHECK(composed.value().front().batch.commands().front().texture.handle == 41);
 
     auto invalid = request;
     invalid.common = common(72);
     invalid.target_motion = id<AnimationMotionId>("closed");
-    REQUIRE(transitions.realize(targeted_delivery(72, invalid)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(72, invalid))));
     const auto acknowledgements = transitions.take_acknowledgements();
     REQUIRE_FALSE(acknowledgements.empty());
     REQUIRE(std::holds_alternative<BackendOperationFailed>(acknowledgements.back().fact));
@@ -1207,16 +2116,17 @@ TEST_CASE("finite transition motion requires durable target motion before realiz
 TEST_CASE("finite motion backend failure and reset leave desired realization authoritative")
 {
     MotionWorldResources resources;
-    WorldPresentationBackend world(resources);
-    REQUIRE(world.reconcile(motion_snapshot(1), {640.0f, 360.0f}));
-    REQUIRE(world.reconcile(motion_snapshot(2), {640.0f, 360.0f}));
-    WorldTransitionBackend transitions(world);
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1), {640.0f, 360.0f}));
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(2), {640.0f, 360.0f}));
+    StageTransitionBackend transitions(world);
     const auto target = InteractableMotionOperationTarget{
         id<InteractableInstanceId>("key"),
         {id<RoomId>("room"), id<RoomPlacementId>("key-placement")}};
     const PlayMotionOperation missing{common(73), target, id<AnimationMotionId>("missing"),
                                       finite_motion_playback(), std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(73, missing)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(73, missing))));
     auto acknowledgements = transitions.take_acknowledgements();
     REQUIRE(acknowledgements.size() == 1);
     const auto* failed = std::get_if<BackendOperationFailed>(&acknowledgements.front().fact);
@@ -1225,17 +2135,38 @@ TEST_CASE("finite motion backend failure and reset leave desired realization aut
 
     const PlayMotionOperation running{common(74), target, id<AnimationMotionId>("inspect"),
                                       finite_motion_playback(), std::nullopt};
-    REQUIRE(transitions.realize(targeted_delivery(74, running)));
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(74, running))));
     (void)transitions.take_acknowledgements();
     RuntimeClockUpdate clocks;
-    const WorldVisualOccurrence occurrence{WorldDrawFamily::Interactable, "key", 0};
-    auto blocked = world.control_motion(occurrence, PauseMotion{}, clocks);
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto occurrence = world.frame()->sprites.begin()->first;
+    auto blocked = transitions.control_motion(occurrence, StageMotionPause{}, clocks);
     REQUIRE_FALSE(blocked);
-    CHECK(blocked.error() == MotionControlError::FiniteOperationActive);
+    CHECK(blocked.error() == StageMotionControlError::FiniteOperationActive);
 
     transitions.reset(PresentationCancellationReason::CheckpointLoad);
-    CHECK(transitions.targeted_render_states().empty());
-    REQUIRE(world.control_motion(occurrence, PauseMotion{}, clocks));
+    CHECK(!transitions.has_targeted_operations());
+    REQUIRE(transitions.control_motion(occurrence, StageMotionPause{}, clocks));
     REQUIRE(world.frame());
-    CHECK(world.frame()->base_world_composition_batch.commands().front().texture.handle == 11);
+    CHECK(world.frame()->outputs.front().batch.commands().front().texture.handle == 11);
+}
+
+TEST_CASE("finite Stage motion rejects the exclusive signed clock boundary")
+{
+    MotionWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1), {640.0f, 360.0f}));
+    REQUIRE(world.frame());
+    REQUIRE(world.frame()->sprites.size() == 1);
+    auto policy = finite_motion_playback();
+    // The resolver supplies 100 ms of frames. At this rate their duration
+    // is exactly 2^63 ms, one beyond the representable signed duration.
+    policy.rate = std::ldexp(100.0, -63);
+    const auto prepared =
+        world.prepare_motion(*world.frame(), world.frame()->sprites.begin()->first,
+                             id<AnimationMotionId>("inspect"), policy);
+    REQUIRE_FALSE(prepared);
+    REQUIRE_FALSE(prepared.error().empty());
+    CHECK(prepared.error().front().code == "stage.motion_duration_invalid");
 }

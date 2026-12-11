@@ -84,6 +84,8 @@ const api: NovelTeaElectronApi = {
     ipcRenderer.invoke(IPC_CHANNELS.GET_ENGINE_PREVIEW_SESSION, projectSessionId),
   reloadEnginePreview: (projectSessionId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.RELOAD_ENGINE_PREVIEW, projectSessionId),
+  getBuiltinPreviewSession: (scene) =>
+    invokeGuarded(IPC_CHANNELS.GET_BUILTIN_PREVIEW_SESSION, scene),
   createProject: (request) => invokeGuarded(IPC_CHANNELS.CREATE_PROJECT, request),
   takePendingProjectImport: () => invokeGuarded(IPC_CHANNELS.TAKE_PENDING_PROJECT_IMPORT),
   completeProjectImport: (request) => invokeGuarded(IPC_CHANNELS.COMPLETE_PROJECT_IMPORT, request),
@@ -142,15 +144,36 @@ const api: NovelTeaElectronApi = {
     ),
   nativeProjectFlushWorkingSources: (projectSessionId) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_FLUSH_WORKING_SOURCES, projectSessionId),
-  nativeProjectValidate: (projectSessionId, expectedRevision, fullStages) =>
+  nativeProjectValidate: (
+    projectSessionId,
+    expectedRevision,
+    fullStages,
+    projectionRevision,
+    knownDiagnosticsId,
+  ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
       projectSessionId,
       expectedRevision,
       fullStages ?? false,
+      projectionRevision,
+      knownDiagnosticsId,
     ),
-  nativeProjectSemanticGraph: (projectSessionId, expectedRevision) =>
-    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH, projectSessionId, expectedRevision),
+  onNativeProjectValidation: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      result: import('./shared/editor-tooling').NativeProjectValidationResponse,
+    ) => callback(result);
+    ipcRenderer.on(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, listener);
+  },
+  nativeProjectSemanticGraph: (projectSessionId, expectedRevision, knownGraphGeneration) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
+      projectSessionId,
+      expectedRevision,
+      ...(knownGraphGeneration === undefined ? [] : [knownGraphGeneration]),
+    ),
   nativeProjectReconcile: (projectSessionId, expectedRevision, owner) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_RECONCILE, projectSessionId, expectedRevision, owner),
   nativeProjectImportWorkingSources: (projectSessionId, expectedRevision) =>
@@ -179,6 +202,19 @@ const api: NovelTeaElectronApi = {
       expectedRevision,
       shaderVariant,
       previewLocale,
+    ),
+  nativeProjectPrepareFocusedWorking: (
+    projectSessionId,
+    expectedRevision,
+    request,
+    shaderVariant,
+  ) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_PREPARE_FOCUSED_WORKING,
+      projectSessionId,
+      expectedRevision,
+      request,
+      shaderVariant,
     ),
   nativeProjectTestReadiness: (projectSessionId, expectedRevision, testId) =>
     invokeGuarded(
@@ -381,6 +417,8 @@ const api: NovelTeaElectronApi = {
   },
   resolveProjectOriginalAssetUrl: (projectSessionId: string, assetId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.RESOLVE_PROJECT_ORIGINAL_ASSET_URL, projectSessionId, assetId),
+  readProjectMaskRaster: (projectSessionId: string, assetId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_PROJECT_MASK_RASTER, projectSessionId, assetId),
   inspectProjectAssetMetadata: (projectSessionId: string, assetId: string) =>
     invokeGuarded(IPC_CHANNELS.INSPECT_PROJECT_ASSET_METADATA, projectSessionId, assetId),
   requestImageThumbnail: (request) =>

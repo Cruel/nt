@@ -1,10 +1,16 @@
+import { classifyPreviewShortcutFrame } from '../shared/editor-shortcuts';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
 import type { EnginePreviewSession } from '../shared/preview-protocol';
+import {
+  FOCUSED_EDITOR_DOCUMENT_LIMITS,
+  FOCUSED_PREVIEW_RESOURCE_LIMITS,
+  type NativePreviewResourceManifestEntry,
+} from '../shared/focused-preview-contracts';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -34,23 +40,130 @@ export class PreviewBuildMissingError extends Error {
   }
 }
 
+interface PinnedFocusedAsset {
+  source: string;
+  resource: NativePreviewResourceManifestEntry;
+}
+
+interface PinnedFocusedGeneration {
+  privateRoot: string;
+  assets: readonly PinnedFocusedAsset[];
+}
+
+export interface FocusedAssetRegistration {
+  fetchPaths: Readonly<Record<string, string>>;
+  release(): Promise<void>;
+}
+
 export class EnginePreviewServer {
   private server: Server | null = null;
   private session: EnginePreviewSession | null = null;
+  private builtinSession: EnginePreviewSession | null = null;
   private startPromise: Promise<EnginePreviewSession> | null = null;
   private previewRoot: string | null = null;
   private editorAssetsRoot: string | null = null;
   private projectRoot: string | null = null;
+  private projectSessionId: string | null = null;
   private projectGeneration = 0;
   private readonly runtimeAssets = new Map<string, readonly string[]>();
+  private readonly focusedAssets = new Map<string, PinnedFocusedGeneration>();
 
-  setProjectFilePath(projectFilePath: string | null | undefined): void {
+  setProjectFilePath(
+    projectFilePath: string | null | undefined,
+    projectSessionId: string | null = null,
+  ): void {
     const nextRoot = projectFilePath ? path.dirname(path.resolve(projectFilePath)) : null;
-    if (nextRoot !== this.projectRoot) {
+    if (nextRoot !== this.projectRoot || projectSessionId !== this.projectSessionId) {
       this.projectGeneration++;
       this.runtimeAssets.clear();
+      this.clearFocusedAssets();
+      if (this.server && this.session) this.session = createSession(this.server);
     }
     this.projectRoot = nextRoot;
+    this.projectSessionId = projectSessionId;
+  }
+
+  captureFocusedGeneration(projectSessionId: string): number {
+    if (!this.projectRoot || this.projectSessionId !== projectSessionId)
+      throw new Error('Focused preview Project is not active.');
+    return this.projectGeneration;
+  }
+
+  /** Transfer an already-private, host-prepared resource tree to the existing
+   * loopback server. Only admitted exact bytes can be fetched through its token.
+   * The caller owns privateRoot until registration succeeds. */
+  async registerFocusedAssets(options: {
+    projectSessionId: string;
+    expectedGeneration: number;
+    privateRoot: string;
+    resources: readonly NativePreviewResourceManifestEntry[];
+  }): Promise<FocusedAssetRegistration> {
+    const assertCurrent = () => {
+      if (this.captureFocusedGeneration(options.projectSessionId) !== options.expectedGeneration)
+        throw new Error('Focused preview Project changed during asset registration.');
+    };
+    assertCurrent();
+    if (!path.isAbsolute(options.privateRoot))
+      throw new Error('Focused resource staging root must be absolute.');
+    const root = await realpath(options.privateRoot);
+    const resourceRoot = path.join(root, 'resources');
+    if ((await realpath(resourceRoot)) !== resourceRoot)
+      throw new Error('Focused resource root escaped its private staging directory.');
+    if (options.resources.length > FOCUSED_EDITOR_DOCUMENT_LIMITS.maxResources)
+      throw new Error('Focused resource count exceeds its limit.');
+    const assets: PinnedFocusedAsset[] = [];
+    const ids = new Set<string>();
+    const paths = new Set<string>();
+    let total = 0;
+    for (const resource of options.resources) {
+      const relative = resource.logicalPath.slice('project:/'.length);
+      total += resource.byteSize;
+      if (
+        !resource.logicalPath.startsWith('project:/') ||
+        !safeRuntimeAssetPath(relative) ||
+        ids.has(resource.resourceId) ||
+        paths.has(relative) ||
+        !Number.isSafeInteger(resource.byteSize) ||
+        resource.byteSize < 0 ||
+        resource.byteSize > FOCUSED_PREVIEW_RESOURCE_LIMITS.maxResourceBytes ||
+        total > FOCUSED_PREVIEW_RESOURCE_LIMITS.maxTotalResourceBytes
+      )
+        throw new Error('Invalid focused resource manifest.');
+      ids.add(resource.resourceId);
+      paths.add(relative);
+      const asset = { source: path.join(resourceRoot, relative), resource };
+      await readPinnedFocusedAsset(asset);
+      assertCurrent();
+      assets.push(asset);
+    }
+    assertCurrent();
+    const token = randomBytes(16).toString('hex');
+    this.focusedAssets.set(token, { privateRoot: root, assets });
+    while (this.focusedAssets.size > 8)
+      void this.releaseFocusedAssets(this.focusedAssets.keys().next().value!).catch(
+        () => undefined,
+      );
+    return {
+      fetchPaths: Object.fromEntries(
+        assets.map((asset, index) => [
+          asset.resource.resourceId,
+          `__focused-prepared/${token}/${index}`,
+        ]),
+      ),
+      release: () => this.releaseFocusedAssets(token),
+    };
+  }
+
+  private async releaseFocusedAssets(token: string): Promise<void> {
+    const batch = this.focusedAssets.get(token);
+    if (!batch) return;
+    this.focusedAssets.delete(token);
+    await rm(batch.privateRoot, { recursive: true, force: true });
+  }
+
+  private clearFocusedAssets(): void {
+    for (const token of this.focusedAssets.keys())
+      void this.releaseFocusedAssets(token).catch(() => undefined);
   }
 
   /** Only main-owned prepared artifacts can register physical sources. The widget
@@ -105,6 +218,20 @@ export class EnginePreviewServer {
     return this.startPromise ?? this.start();
   }
 
+  async getBuiltinSession(scene: 'viewport-demo'): Promise<EnginePreviewSession> {
+    if (scene !== 'viewport-demo') throw new Error('Unknown built-in preview scene.');
+    await this.getSession();
+    if (!this.server) throw new Error('Engine preview server stopped.');
+    return (this.builtinSession ??= createSession(this.server, scene));
+  }
+
+  shortcutFrameMode(url: string) {
+    // The demonstration owns its input; never forward Project shortcuts from it.
+    if (classifyPreviewShortcutFrame(url, this.builtinSession) !== 'unrelated')
+      return 'interactive';
+    return classifyPreviewShortcutFrame(url, this.session);
+  }
+
   async reload(): Promise<EnginePreviewSession> {
     if (!this.server || !this.session) {
       return this.getSession();
@@ -147,12 +274,47 @@ export class EnginePreviewServer {
         return;
       }
 
+      let url: URL;
       let pathname = '/';
       try {
-        pathname = decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname);
+        url = new URL(request.url, 'http://127.0.0.1');
+        pathname = decodeURIComponent(url.pathname);
       } catch {
         response.writeHead(400).end('Bad request');
         return;
+      }
+
+      // Two browser origins on the same loopback listener. The application
+      // fixture must not inherit the Project iframe's same-origin authority.
+      const host = request.headers.host;
+      const builtin = !!this.builtinSession && host === new URL(this.builtinSession.origin).host;
+      const project = !!this.session && host === new URL(this.session.origin).host;
+      if (!builtin && !project) {
+        response.writeHead(403).end('Unknown preview origin');
+        return;
+      }
+      if (builtin) {
+        response.setHeader(
+          'Content-Security-Policy',
+          "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'",
+        );
+        response.setHeader('Referrer-Policy', 'no-referrer');
+        // The demo uses only the shared engine distribution. In particular,
+        // it has no editor-asset or Project-asset root to resolve against.
+        if (!['/', '/index.html', '/index.js', '/index.wasm', '/index.data'].includes(pathname)) {
+          response.writeHead(403).end('Resource is not part of the built-in preview');
+          return;
+        }
+      }
+      if (pathname === '/' || pathname === '/index.html') {
+        const session = builtin ? this.builtinSession : this.session;
+        if (
+          url.searchParams.get('sessionToken') !== session?.sessionToken ||
+          (builtin && url.searchParams.get('builtin') !== 'viewport-demo')
+        ) {
+          response.writeHead(403).end('Invalid preview capability');
+          return;
+        }
       }
 
       const assetPrefix = '/editor-assets/';
@@ -169,6 +331,44 @@ export class EnginePreviewServer {
 
       const projectAssetPrefix = '/project-assets/';
       if (pathname.startsWith(projectAssetPrefix)) {
+        response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        if (!project || url.searchParams.get('sessionToken') !== this.session?.sessionToken) {
+          response.writeHead(403).end('Invalid Project preview capability');
+          return;
+        }
+        const focusedPrefix = `${projectAssetPrefix}__focused-prepared/`;
+        if (pathname.startsWith(focusedPrefix)) {
+          const match = /^([a-f0-9]{32})\/(0|[1-9]\d*)$/u.exec(
+            pathname.slice(focusedPrefix.length),
+          );
+          const focused = match ? this.focusedAssets.get(match[1]!) : undefined;
+          const pinned = match ? focused?.assets[Number(match[2])] : undefined;
+          if (pinned && focused && match) {
+            // A staging file that changes after registration must fail closed,
+            // never return bytes different from the admitted manifest.
+            void readPinnedFocusedAsset(pinned).then(
+              (bytes) => {
+                if (this.focusedAssets.get(match[1]!) !== focused) {
+                  response.writeHead(404).end('Prepared focused asset expired');
+                  return;
+                }
+                response
+                  .writeHead(200, {
+                    'Content-Type':
+                      MIME_TYPES[path.extname(pinned.source).toLowerCase()] ??
+                      'application/octet-stream',
+                    'Cache-Control': 'no-store',
+                    'Content-Length': bytes.byteLength,
+                  })
+                  .end(bytes);
+              },
+              () => response.writeHead(404).end('Prepared focused asset changed or expired'),
+            );
+            return;
+          }
+          response.writeHead(404).end('Prepared focused asset not found');
+          return;
+        }
         const preparedPrefix = `${projectAssetPrefix}__runtime-prepared/`;
         if (pathname.startsWith(preparedPrefix)) {
           const match = /^([a-f0-9]{32})\/(0|[1-9]\d*)$/u.exec(
@@ -218,12 +418,34 @@ export class EnginePreviewServer {
     const server = this.server;
     this.server = null;
     this.session = null;
+    this.builtinSession = null;
     this.startPromise = null;
     this.editorAssetsRoot = null;
     this.runtimeAssets.clear();
+    this.projectGeneration++;
+    await Promise.all(
+      [...this.focusedAssets.keys()].map((token) =>
+        this.releaseFocusedAssets(token).catch(() => undefined),
+      ),
+    );
     if (!server) return;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+}
+
+async function readPinnedFocusedAsset(asset: PinnedFocusedAsset): Promise<Buffer> {
+  if ((await realpath(asset.source)) !== asset.source)
+    throw new Error('Focused resource escaped its private staging directory.');
+  const metadata = await stat(asset.source);
+  if (!metadata.isFile() || metadata.size !== asset.resource.byteSize)
+    throw new Error('Focused resource size changed.');
+  const bytes = await readFile(asset.source);
+  if (
+    bytes.byteLength !== asset.resource.byteSize ||
+    `sha256:${createHash('sha256').update(bytes).digest('hex')}` !== asset.resource.contentHash
+  )
+    throw new Error('Focused resource digest changed.');
+  return bytes;
 }
 
 function safeRuntimeAssetPath(value: string): boolean {
@@ -237,17 +459,17 @@ function safeRuntimeAssetPath(value: string): boolean {
   );
 }
 
-function createSession(server: Server): EnginePreviewSession {
+function createSession(server: Server, builtin?: 'viewport-demo'): EnginePreviewSession {
   const address = server.address();
   if (!address || typeof address === 'string') {
     throw new Error('Engine preview server did not expose a TCP port.');
   }
-  const origin = `http://127.0.0.1:${address.port}`;
+  const origin = `http://${builtin ? 'localhost' : '127.0.0.1'}:${address.port}`;
   const sessionToken = randomBytes(24).toString('base64url');
   return {
     origin,
     sessionToken,
-    url: `${origin}/?sessionToken=${encodeURIComponent(sessionToken)}`,
+    url: `${origin}/?sessionToken=${encodeURIComponent(sessionToken)}${builtin ? '&builtin=viewport-demo' : ''}${!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1' ? '&stageDragTrace=1' : ''}`,
   };
 }
 

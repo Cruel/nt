@@ -1,0 +1,102 @@
+id: motion-witness
+label: Additive finite comparison
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {
+          projection: canvas-2d,
+          referenceSize: [
+            1920,
+            1080
+          ]
+        }
+    - id: ambient-row
+      transform: {
+          position: [
+            0,
+            240,
+            0
+          ]
+        }
+      children:
+        - id: marker
+          transform: {
+              position: [
+                300,
+                0,
+                0
+              ]
+            }
+          bounds: {
+              x: -30,
+              "y": -30,
+              width: 60,
+              height: 60
+            }
+          visual: {
+              kind: image,
+              image: white
+            }
+          motion: {
+              track: sway
+            }
+    - id: trajectories
+      children:
+        - id: finite-row
+          transform: {
+              position: [
+                0,
+                480,
+                0
+              ]
+            }
+          children:
+            - id: marker
+              transform: {
+                  position: [
+                    300,
+                    0,
+                    0
+                  ]
+                }
+              bounds: {
+                  x: -30,
+                  "y": -30,
+                  width: 60,
+                  height: 60
+                }
+              visual: {
+                  kind: image,
+                  image: red
+                }
+        - id: combined-row
+          transform: {
+              position: [
+                0,
+                720,
+                0
+              ]
+            }
+          children:
+            - id: marker
+              transform: {
+                  position: [
+                    300,
+                    0,
+                    0
+                  ]
+                }
+              bounds: {
+                  x: -30,
+                  "y": -30,
+                  width: 60,
+                  height: 60
+                }
+              visual: {
+                  kind: image,
+                  image: green
+                }
+              motion: {
+                  track: sway
+                }

@@ -403,6 +403,45 @@ describe('HotspotImageStage', () => {
     expect(onSelectionChange).toHaveBeenCalledWith('triangle');
   });
 
+  it('renders the exact mask and its additional tolerance independently of the geometry guide', () => {
+    const path = 'M10,10L20,10L20,20L10,20Z';
+    render(
+      <HotspotImageStage
+        imageSize={{ width: 100, height: 100 }}
+        hotspots={[
+          {
+            id: 'masked',
+            label: 'Masked',
+            bounds: { x: 0, y: 0, width: 1, height: 1 },
+            masked: true,
+            hitTolerance: { x: 0.05, y: 0.05 },
+          },
+        ]}
+        selectedHotspotId="masked"
+        tool="select"
+        camera={{ zoom: 1, pan: { x: 0, y: 0 } }}
+        maskFeedback={{
+          regionId: 'masked',
+          path,
+          logicalSize: { width: 100, height: 100 },
+          tolerance: 5,
+        }}
+        onSelectionChange={vi.fn()}
+        onCameraChange={vi.fn()}
+        onCreate={vi.fn()}
+        onCommitBounds={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    const exact = document.querySelector('[data-mask-exact-coverage]');
+    const tolerance = document.querySelector('[data-mask-hit-tolerance]');
+    expect(exact).toHaveAttribute('d', path);
+    expect(exact).not.toHaveAttribute('stroke-width');
+    expect(tolerance).toHaveAttribute('d', path);
+    expect(tolerance).toHaveAttribute('stroke-width', '10');
+    expect(document.querySelector('[data-hit-tolerance-guide]')).toBeNull();
+  });
+
   it('normalizes restored pan after stage dimensions become available', async () => {
     Object.defineProperties(HTMLElement.prototype, {
       clientWidth: { configurable: true, get: () => 400 },

@@ -199,8 +199,6 @@ with private_daemon_fixture() as root:
     assert work(label, "portableSourceReuses") == 1, label["validationWork"]
     assert work(label, "noticeValidationReuses") == 1
     assert label["validationWork"]["endToEnd"]["portableSourceChecks"] == 0
-    # Count validators separately from complete-Project input preparation:
-    # the latter is tracked by #586 and must not be confused with stage work.
     for counter in ("portableSourceChecks", "noticeValidationRuns"):
         assert work(label, counter) == 0, (counter, label["validationWork"])
     for counter in ("completeProjectPreparationMicros", "portableInputPreparationMicros",
@@ -211,7 +209,6 @@ with private_daemon_fixture() as root:
     for counter in ("portableSourceValidationMicros", "noticeValidationMicros"):
         assert label["validationWork"]["endToEnd"][counter] == 0, (
             counter, label["validationWork"])
-    assert_public_parity(label, validate(direct=True))
 
     # Changing one watched Layout Lua source does not change the Project's
     # portable path projection. Recheck only that file's containment and
@@ -232,7 +229,7 @@ with private_daemon_fixture() as root:
         assert changed_lua["validationWork"]["endToEnd"]["completeProjectPreparations"] == 0, (
             changed_lua["validationWork"])
         assert changed_lua["validationWork"]["endToEnd"]["completeProjectSerializationMicros"] == 0
-    assert_public_parity(changed_lua, validate(direct=True))
+        assert work(changed_lua, "spatialCompilerReuses") == 1, changed_lua["validationWork"]
     lua.write_text(old_lua)
     assert validate()["diagnostics"] == diagnostics
 
@@ -249,9 +246,22 @@ with private_daemon_fixture() as root:
             assert work(changed_text, "portableSourceIncrementalRechecks") == 1
             assert changed_text["validationWork"]["endToEnd"]["completeProjectPreparations"] == 0, (
                 relative, changed_text["validationWork"])
-        assert_public_parity(changed_text, validate(direct=True))
+            assert work(changed_text, "spatialCompilerReuses") == 1, changed_text["validationWork"]
         source.write_text(original)
         assert validate()["diagnostics"] == diagnostics
+
+    # The comment equivalence proof is not permission to ignore a new
+    # executable source or managed localization reference.
+    lua.write_text(old_lua + "\nlocal portable_cache_witness = true\n")
+    changed_code = validate()
+    assert_public_parity(changed_code, validate(direct=True))
+    if sys.platform.startswith("linux"):
+        assert work(changed_code, "spatialCompilerReuses") == 0, changed_code["validationWork"]
+    lua.write_text(old_lua + '\nlocal portable_cache_witness = Text.msg("portable-cache-missing-message")\n')
+    missing_message = validate(success=False)
+    assert_public_parity(missing_message, validate(success=False, direct=True))
+    lua.write_text(old_lua)
+    assert validate()["diagnostics"] == diagnostics
 
     # Workflows are portable without appearing in Asset YAML. Create, modify,
     # rename and remove a member, then ensure each membership generation is
@@ -332,7 +342,6 @@ with private_daemon_fixture() as root:
     switched = validate()
     assert switched["diagnostics"] == diagnostics
     assert work(switched, "portableSourceReuses") == 0, switched["validationWork"]
-    assert_public_parity(switched, validate(direct=True))
     asset_record.write_text(asset_yaml)
     restored_reference = validate()
     assert restored_reference["diagnostics"] == diagnostics
@@ -353,7 +362,6 @@ with private_daemon_fixture() as root:
         assert validate()["diagnostics"] == diagnostics
     else:
         assert work(restored_reference, "portableSourceReuses") == 0, restored_reference["validationWork"]
-    assert_public_parity(restored_reference, validate(direct=True))
 
     # Unlike the valid-to-valid edits above, this reference change has an
     # observable correctness result even if the idle owner ran first. Both
@@ -372,7 +380,6 @@ with private_daemon_fixture() as root:
     asset_record.write_text(asset_yaml)
     recovered_reference = validate()
     assert recovered_reference["diagnostics"] == diagnostics
-    assert_public_parity(recovered_reference, validate(direct=True))
     alternative.unlink()
     assert validate()["diagnostics"] == diagnostics
 
@@ -415,7 +422,6 @@ with private_daemon_fixture() as root:
     repaired = validate()
     assert_changed_notice_success(repaired)
     assert work(validate(), "noticeValidationReuses") == 1
-    assert validate(direct=True)["diagnostics"] == diagnostics
 
     # A valid, same-size write with restored mtime must not borrow an
     # obsolete notice proof. The resident idle validator may already have

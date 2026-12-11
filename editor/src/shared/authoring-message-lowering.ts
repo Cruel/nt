@@ -253,15 +253,13 @@ export function compileLocalization(
   return {
     sourceLocale: localization.sourceLocale,
     defaultLocale: localization.defaultLocale,
+    ...(localization.audioLocales ? { audioLocales: [...localization.audioLocales] } : {}),
     locales: sortedEntries(localization.locales).map(([locale, definition]) => ({
       locale,
       parentLocale: definition.parentLocale,
       supported: definition.supported,
       ...localePresentationMetadata(locale, definition.displayName),
-      fontStack: (definition.fontStack ?? project.settings.text.fontStack).map((ref) => ({
-        kind: 'asset' as const,
-        id: ref.$ref.id,
-      })),
+      fontStack: definition.fontStack ?? project.typography?.fallbackFontStack ?? [],
     })),
     catalogs: sortedEntries(localization.locales).map(([locale]) => ({
       locale,

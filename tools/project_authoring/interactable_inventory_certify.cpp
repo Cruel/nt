@@ -162,12 +162,12 @@ void certify(const std::filesystem::path& source)
                        "authoring.interactable.stackable_identity_children");
     changed = replacement("/interactables/lab-parcel/data/stackable", "false");
     require(changed.snapshot.valid, "Definition Feature ownership prevents stackability");
-    changed = replacement("/interactables/lab-parcel/data/presentation/hotspots/hotspot/target",
+    changed = replacement("/interactables/lab-parcel/data/presentation/inputRegions/0/target",
                           R"({"kind":"owner-feature","featureId":"missing-feature"})");
     require_diagnostic(
-        changed, "/interactables/lab-parcel/data/presentation/hotspots/hotspot/target/featureId",
+        changed, "/interactables/lab-parcel/data/presentation/inputRegions/0/target/featureId",
         "hotspot.authoring.target.feature-missing");
-    changed = replacement("/interactables/lab-parcel/data/presentation/hotspots/hotspot/target",
+    changed = replacement("/interactables/lab-parcel/data/presentation/inputRegions/0/target",
                           R"({"kind":"owner"})");
     require(changed.snapshot.valid, "Feature presentation target is repairable");
 

@@ -44,6 +44,7 @@ public:
     void shutdown();
 
     [[nodiscard]] bool is_visible() const noexcept { return m_visible; }
+    [[nodiscard]] bool wants_pointer_input() const noexcept;
     void toggle_visibility() noexcept { m_visible = !m_visible; }
     void reset_window_rect() noexcept { m_reset_window_rect = true; }
 

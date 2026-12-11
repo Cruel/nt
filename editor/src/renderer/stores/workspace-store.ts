@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
+import { jsonValuesEqual } from '@/project/json-value';
 import {
   authoringCollectionKeys,
   authoringCollectionMetadata,
@@ -18,6 +18,9 @@ export interface AssetNode {
   label: string;
   type:
     | 'room'
+    | 'stage'
+    | 'composition'
+    | 'motion-track'
     | 'interactable'
     | 'verb'
     | 'interaction'
@@ -167,8 +170,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
   setProject: (project) => set({ project }),
   setDiagnostics: (diagnostics) =>
     set((state) =>
-      state.diagnostics === diagnostics ||
-      jsonValuesEqual(toJsonValue(state.diagnostics), toJsonValue(diagnostics))
+      state.diagnostics === diagnostics || jsonValuesEqual(state.diagnostics, diagnostics)
         ? state
         : { diagnostics },
     ),

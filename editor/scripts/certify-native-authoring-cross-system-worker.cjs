@@ -265,9 +265,8 @@ async function main() {
 
     // The transaction recovery exercise above starts a resident CLI owner.
     // It may still hold the exclusive clean-cache writer lease, or publish
-    // its saved generation during the later dirty-Editor witness. Elect the
-    // Editor first for this independent phase, rather than racing the
-    // earlier daemon's maintenance. Keep the lock file itself intact.
+    // its saved generation during the later dirty-Editor witness. Stop it
+    // for this independent phase. Keep the lock file itself intact.
     runCli(scratch, null, ['daemon', 'stop'], true);
     assert.equal(runCli(scratch, null, ['daemon', 'status'], true).daemon.running, false);
     await rm(cacheFile(project), { force: true });
@@ -279,11 +278,12 @@ async function main() {
     const cold = await editor.request('validateClean');
     assert.equal(cold.valid, true, JSON.stringify(cold.diagnostics));
     assert.equal(cold.cacheHit, false, 'First editor session must validate disk, not fake a hit');
-    // Resident cache writers publish after a quiet interval, not synchronously
-    // from the user-facing validateClean request.
+    await assert.rejects(stat(cacheFile(project)), { code: 'ENOENT' });
+    // Only the public saved CLI publishes the reusable exact evidence.
+    runCli(scratch, project, ['validate']);
     const originalCache = await waitForCache(project, ['project.yaml', 'records/rooms/intro.yaml']);
 
-    // The independently launched CLI must admit the editor's exact semantic
+    // The independently launched daemon must admit the CLI's exact semantic
     // and physical cache entry; a miss would republish and change its mtime.
     const oldDate = new Date('2001-01-01T00:00:00.000Z');
     await utimes(cacheFile(project), oldDate, oldDate);
@@ -308,7 +308,7 @@ async function main() {
           .map((field) => [field, { editor: originalCache[field], cli: republished[field] }]),
       );
       throw new Error(
-        `CLI missed editor cache: ${JSON.stringify({
+        `CLI missed saved cache: ${JSON.stringify({
           differences,
           cliCacheHit: cliValidation.native?.cacheHit,
           nativeResult: cliValidation.native,
@@ -321,13 +321,13 @@ async function main() {
       patches: [{ operation: 'replace', path: '/project/name', value: 'Unsaved editor draft' }],
     });
     assert.equal(changed.accepted, true, changed.error);
-    assert.equal(changed.snapshot.dirty, true);
+    assert.equal(changed.projectDirty, true);
     assert.equal((await readFile(manifestPath, 'utf8')).includes('Unsaved editor draft'), false);
     runCli(scratch, project, ['validate']);
     assert.equal(
       (await stat(cacheFile(project))).mtimeMs,
       oldMtime,
-      "A direct CLI read republished the elected dirty Editor's cache",
+      'A direct CLI read republished identical saved evidence',
     );
     assert.equal(
       (await editor.request('validateClean')).cacheHit,
@@ -345,13 +345,18 @@ async function main() {
       /^xxh3-128:[0-9a-f]{32}$/,
       'The editor observed an invalid native revision for the CLI-created Room',
     );
-    assert.equal(changed.snapshot.dirty, true);
+    assert.equal(changed.projectDirty, true);
+    runCli(scratch, null, ['daemon', 'stop'], true);
     runCli(scratch, project, ['validate']);
-    // An unsaved editor still owns the cache-writer lease. Neither the
-    // independently validating CLI nor the second nonowner editor may
-    // publish their newer physical generation over that owner.
-    const withheld = await checkCache(project, ['project.yaml', 'records/rooms/intro.yaml']);
-    assert.deepEqual(withheld.revisions, originalCache.revisions);
+    // A dirty editor never owns the saved-cache lease. The CLI must publish
+    // its newly saved Room without incorporating the unsaved editor name.
+    const published = await checkCache(project, [
+      'project.yaml',
+      'records/rooms/intro.yaml',
+      addedPath,
+    ]);
+    assert.equal(published.revisions['project.yaml'], originalCache.revisions['project.yaml']);
+    assert.notDeepEqual(published.revisions, originalCache.revisions);
 
     const cleanEditor = editorSession(project, 'independent-clean-editor');
     sessions.push(cleanEditor);
@@ -359,19 +364,24 @@ async function main() {
     assert.equal(cleanOpened.snapshot.dirty, false);
     const imported = await cleanEditor.request('validateClean');
     assert.equal(imported.valid, true);
-    assert.equal(imported.cacheHit, false, 'Nonowner editor borrowed stale cache evidence');
+    assert.equal(imported.cacheHit, true, 'Clean editor did not import current saved CLI evidence');
 
     // The editor's revision-checked Save is the only operation that publishes
     // its dirty name. A fresh CLI must see the new disk revision, not old cache.
     const saved = await editor.request('saveOwners', {
-      expectedRevision: changed.snapshot.workingRevision,
+      expectedRevision: changed.workingRevision,
       owners: ['project'],
       keepMine: false,
       comments: 'keep',
     });
     assert.equal(saved.accepted, true, saved.error);
     assert.match(await readFile(manifestPath, 'utf8'), /Unsaved editor draft/);
-    const cliCache = await waitForCache(project, ['project.yaml', addedPath], originalCache);
+    assert.deepEqual(
+      (await checkCache(project, ['project.yaml', addedPath])).revisions,
+      published.revisions,
+    );
+    runCli(scratch, project, ['validate']);
+    const cliCache = await waitForCache(project, ['project.yaml', addedPath], published);
     assert.equal(cliCache.semanticKey, originalCache.semanticKey);
     assert.equal(cliCache.semanticFingerprint, originalCache.semanticFingerprint);
     assert.notDeepEqual(cliCache.revisions, originalCache.revisions);
@@ -379,10 +389,7 @@ async function main() {
     const newCache = await checkCache(project, ['project.yaml', addedPath]);
     assert.equal(newCache.semanticFingerprint, cliCache.semanticFingerprint);
     assert.notEqual(newCache.revisions['project.yaml'], originalCache.revisions['project.yaml']);
-    // Prove disk-cache admission in an independent *cold* worker before its
-    // background maintenance can import that cache itself. With an 80ms poller,
-    // the poller sometimes wins this race on Windows, and the following
-    // validateClean rightly reports an already-warm session (cacheHit=false).
+    // Prove disk-cache admission in an independent *cold* worker.
     // Polling is disabled ONLY for this one cold-read witness; the separate
     // interactive Editor used for concurrent mutation still has live polling.
     // Diagnostic checkpoints identify a rejected physical-root, generation,
@@ -441,7 +448,7 @@ async function main() {
       'during-editor-save',
     ]);
     const concurrentSave = reopened.request('saveOwners', {
-      expectedRevision: racingPatch.snapshot.workingRevision,
+      expectedRevision: racingPatch.workingRevision,
       owners: ['project'],
       keepMine: false,
       comments: 'keep',
@@ -461,7 +468,7 @@ async function main() {
     );
     runCli(scratch, project, ['validate'], true);
     console.log(
-      'Native editor/CLI two-way exact-cache admission, isolated dirty state, CLI watcher, concurrent daemon/editor edits and editor Save passed.',
+      'Native saved CLI cache publication, editor read-only admission, isolated dirty state, CLI watcher, concurrent daemon/editor edits and editor Save passed.',
     );
   } catch (error) {
     reportedFailure = error;

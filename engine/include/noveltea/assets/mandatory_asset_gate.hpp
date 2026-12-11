@@ -40,6 +40,7 @@ public:
 
     [[nodiscard]] std::size_t size() const noexcept;
     [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] bool contains(const AssetCacheKey& key) const noexcept;
 
     [[nodiscard]] const AssetLease<FontAsset>* find_font(const AssetCacheKey& key) const noexcept;
     [[nodiscard]] const AssetLease<FontAsset>*
@@ -220,14 +221,18 @@ public:
     [[nodiscard]] core::DiagnosticResult<void>
     bind_package_on_owner(const core::LoadedCompiledPackage& package,
                           std::string_view active_renderer_variant,
-                          AssetSourceGeneration generation, std::string_view active_locale = {});
+                          AssetSourceGeneration generation, std::string_view active_locale = {},
+                          std::optional<std::string_view> voice_locale = std::nullopt);
     [[nodiscard]] core::DiagnosticResult<void> set_active_locale_on_owner(std::string_view locale);
+    [[nodiscard]] core::DiagnosticResult<void>
+    set_voice_locale_on_owner(std::optional<std::string_view> locale);
     void clear_package_on_owner() noexcept;
 
     [[nodiscard]] MandatoryAssetGateResult
     begin_on_owner(const core::RuntimePresentationSnapshot& snapshot,
                    MandatoryAssetRequestGroup::Clock::time_point now =
-                       MandatoryAssetRequestGroup::Clock::now()) noexcept;
+                       MandatoryAssetRequestGroup::Clock::now(),
+                   const core::RuntimePresentationSnapshot* cold_predecessor = nullptr) noexcept;
     [[nodiscard]] MandatoryAssetGateResult
     poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point now =
                       MandatoryAssetRequestGroup::Clock::now()) noexcept;
@@ -266,6 +271,8 @@ public:
 
 private:
     friend class RuntimeMandatoryPublicationTransaction;
+    [[nodiscard]] core::DiagnosticResult<void>
+    validate_spatial_residency_on_owner(bool retain_predecessor) const;
     void commit_ready_transaction_on_owner() noexcept;
     void abandon_ready_transaction_on_owner() noexcept;
     struct Impl;

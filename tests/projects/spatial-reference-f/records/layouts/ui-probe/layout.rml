@@ -1,0 +1,6 @@
+<rml>
+<head><title>Fixture F UI cover</title></head>
+<body>
+  <button id="cover" onclick="fixture_ui_probe.activate()">Dismiss cover</button>
+</body>
+</rml>

@@ -1,10 +1,11 @@
 #pragma once
 
 #include "media/animated_webp_alpha.hpp"
-#include "noveltea/render/quad_batch.hpp"
+#include "noveltea/render/sprite_resources.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -17,9 +18,13 @@ public:
     virtual ~VideoAlphaSession() = default;
     [[nodiscard]] virtual bool sample(std::uint64_t presentation_time_ms, std::string& error) = 0;
     [[nodiscard]] virtual Texture texture() const noexcept = 0;
-    [[nodiscard]] virtual bool hit(float u, float v) const noexcept = 0;
+    [[nodiscard]] virtual std::optional<float> alpha_at(float u, float v) const noexcept = 0;
     [[nodiscard]] virtual bool ready() const noexcept = 0;
     [[nodiscard]] virtual std::uint64_t upload_count() const noexcept = 0;
+    [[nodiscard]] virtual bool can_advance() const noexcept = 0;
+    [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaSample> retain_sample() const = 0;
+    [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_highlight(float threshold, assets::AssetManager& assets, std::string& error) = 0;
 };
 
 [[nodiscard]] std::unique_ptr<VideoAlphaSession>

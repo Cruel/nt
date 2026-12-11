@@ -1,0 +1,14 @@
+id: scene-shift
+label: Scene-scoped transform
+data:
+  durationMs: 100
+  clock: gameplay
+  loop: once
+  root:
+    type: keyframes
+    durationMs: 100
+    target: self
+    property: position
+    frames:
+      - {timeMs: 0, value: [-2,0.5,0]}
+      - {timeMs: 100, value: [2,0.5,0]}

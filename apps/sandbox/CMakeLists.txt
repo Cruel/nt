@@ -45,6 +45,8 @@ if(EMSCRIPTEN)
     target_link_options(noveltea-sandbox PRIVATE
         -sUSE_WEBGL2=1
         -sALLOW_MEMORY_GROWTH=1
+        # Match the player and editor preview's runtime initialization stack headroom.
+        -sSTACK_SIZE=131072
         -sEXIT_RUNTIME=0
         -sFORCE_FILESYSTEM=1
         "-sEXPORTED_FUNCTIONS=['_main','_noveltea_preview_resize','_noveltea_preview_backbuffer_width','_noveltea_preview_backbuffer_height']"
@@ -55,6 +57,9 @@ if(EMSCRIPTEN)
         --js-library "${PERSISTENT_FS_JS}"
         "SHELL:--preload-file ${NOVELTEA_BUILD_ASSETS}@/assets"
     )
+    if(NOVELTEA_ENABLE_WEB_STACK_OVERFLOW_CHECK)
+        target_link_options(noveltea-sandbox PRIVATE -sSTACK_OVERFLOW_CHECK=2)
+    endif()
     if(NOVELTEA_ENABLE_THREADS)
         set(THREADING_PRE_JS "${CMAKE_SOURCE_DIR}/web/threading_pre.js")
         target_link_options(noveltea-sandbox PRIVATE
@@ -80,6 +85,14 @@ if(EMSCRIPTEN)
         COMMAND node "${CMAKE_SOURCE_DIR}/scripts/web-audio-smoke.mjs"
             --build-dir "${CMAKE_BINARY_DIR}"
             --expected-mode "${NOVELTEA_WEB_AUDIO_EXPECTED_MODE}"
+        DEPENDS noveltea-sandbox
+        USES_TERMINAL
+        VERBATIM
+    )
+    add_custom_target(noveltea-web-glyph-atlas-smoke
+        COMMAND node "${CMAKE_SOURCE_DIR}/scripts/web-smoke.mjs"
+            --build-dir "${CMAKE_BINARY_DIR}"
+            --glyph-atlas-only
         DEPENDS noveltea-sandbox
         USES_TERMINAL
         VERBATIM

@@ -28,6 +28,7 @@ enum class TextMarkup : std::uint8_t {
 struct TextContent {
     TextSource source;
     TextMarkup markup = TextMarkup::Plain;
+    bool operator==(const TextContent&) const = default;
 };
 
 } // namespace noveltea::core

@@ -1,7 +1,10 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "motion_policy_codec.hpp"
+#include "compiled_project_codec/internal.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/material_codec.hpp"
 
 #include <algorithm>
@@ -208,10 +211,12 @@ std::optional<TypedSaveSlotId> save_slot_field(const nlohmann::json& object, std
         return std::nullopt;
     if (*value == "autosave")
         return TypedSaveSlotId::autosave();
+    if (*value == "quicksave")
+        return TypedSaveSlotId::quicksave();
     constexpr std::string_view prefix = "manual-";
     if (!value->starts_with(prefix) || value->size() == prefix.size()) {
         diagnostics.push_back(error("editor_protocol.invalid_save_slot",
-                                    "Save slot must be 'autosave' or 'manual-N'.",
+                                    "Save slot must be 'autosave', 'quicksave' or 'manual-N'.",
                                     std::string(path) + "/" + std::string(key)));
         return std::nullopt;
     }
@@ -1353,6 +1358,26 @@ decode_input_object(const nlohmann::json& document, const EditorRuntimeProtocolL
     auto success = [](RuntimeInputMessage message) {
         return Result<RuntimeInputMessage, Diagnostics>::success(std::move(message));
     };
+    if (*type == "rollback" || *type == "rollforward" || *type == "text-log-jump") {
+        const bool jump = *type == "text-log-jump";
+        const auto* field = jump ? "occurrenceId" : "steps";
+        exact_fields(*input, {"type", field}, diagnostics, path);
+        const auto found = input->find(field);
+        const auto number = found == input->end() ? (jump ? std::optional<std::uint64_t>{}
+                                                          : std::optional<std::uint64_t>{1})
+                                                  : nonnegative_integer(*found);
+        if (!number || *number == 0 || (!jump && *number > std::numeric_limits<std::size_t>::max()))
+            diagnostics.push_back(error("editor_protocol.invalid_rollback_target",
+                                        "Rollback target must be a positive integer.",
+                                        std::string(path) + "/" + field));
+        if (!diagnostics.empty())
+            return Result<RuntimeInputMessage, Diagnostics>::failure(std::move(diagnostics));
+        if (jump)
+            return success(TextLogJumpInput{*number});
+        if (*type == "rollback")
+            return success(RollbackInput{static_cast<std::size_t>(*number)});
+        return success(RollforwardInput{static_cast<std::size_t>(*number)});
+    }
     if (*type == "start" || *type == "stop" || *type == "reset" || *type == "continue" ||
         *type == "fast-forward" || *type == "clear-selection" || *type == "begin-playback" ||
         *type == "end-playback" || *type == "clear-playback" || *type == "undo-playback-step" ||
@@ -1408,6 +1433,43 @@ decode_input_object(const nlohmann::json& document, const EditorRuntimeProtocolL
         auto id = id_field<SceneChoiceOptionId>(*input, "option", diagnostics, path, limits);
         if (id)
             return success(SelectSceneChoiceInput{std::move(*id)});
+    } else if (*type == "stage-activity-outcome" && !require_envelope) {
+        exact_fields(*input, {"type", "outcome", "payload", "expectInputs"}, diagnostics, path);
+        auto outcome = string_field(*input, "outcome", diagnostics, path, limits);
+        std::optional<CompositionValue> payload;
+        std::optional<CompositionInputs> expected;
+        compiled::wire::detail::Decoder decoder("stage-activity-outcome");
+        if (const auto field = input->find("payload"); field != input->end()) {
+            if (!field->is_boolean() && !field->is_number() && !field->is_string())
+                diagnostics.push_back(error("editor_protocol.invalid_value",
+                                            "Activity outcome payload must be a scalar.",
+                                            std::string(path) + "/payload"));
+            else
+                payload = compiled::wire::detail::decode_composition_value(
+                    decoder, *field, std::string(path) + "/payload");
+        }
+        if (const auto field = input->find("expectInputs"); field != input->end()) {
+            if (!field->is_object())
+                diagnostics.push_back(error("editor_protocol.invalid_value",
+                                            "Activity expected inputs must be an object.",
+                                            std::string(path) + "/expectInputs"));
+            else {
+                expected.emplace();
+                for (const auto& [name, value] : field->items())
+                    if (auto decoded = compiled::wire::detail::decode_composition_value(
+                            decoder, value, std::string(path) + "/expectInputs/" + name))
+                        expected->emplace(name, std::move(*decoded));
+            }
+        }
+        auto errors = decoder.take_diagnostics();
+        diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+        if (outcome && outcome->empty())
+            diagnostics.push_back(error("editor_protocol.invalid_value",
+                                        "Activity outcome must not be empty.",
+                                        std::string(path) + "/outcome"));
+        if (outcome && diagnostics.empty())
+            return success(MockStageActivityOutcomeInput{std::move(*outcome), std::move(payload),
+                                                         std::move(expected)});
     } else if (*type == "navigate") {
         exact_fields(*input, {"type", "exit"}, diagnostics, path);
         auto id = id_field<RoomExitId>(*input, "exit", diagnostics, path, limits);
@@ -1666,8 +1728,9 @@ nlohmann::json encode_save_outcome(const SaveOutcome& value)
         status = "failed";
         break;
     }
-    const std::string slot =
-        value.slot.is_autosave() ? "autosave" : "manual-" + std::to_string(value.slot.number());
+    const std::string slot = value.slot.is_manual()
+                                 ? "manual-" + std::to_string(value.slot.number())
+                                 : std::string(value.slot.kind_name());
     return {{"type", "save-outcome"},
             {"slot", slot},
             {"status", std::move(status)},
@@ -1783,6 +1846,7 @@ nlohmann::json encode_event(const runtime::RuntimeEvent& event)
 nlohmann::json encode_publication(const runtime::RuntimePublication& publication)
 {
     const auto& presentation = publication.presentation;
+    const auto counts = stage_semantic_counts(presentation.stages.get());
     nlohmann::json observations = nlohmann::json::array();
     for (const auto& observation : publication.observations.values)
         observations.push_back(encode_observation(observation));
@@ -1836,10 +1900,10 @@ nlohmann::json encode_publication(const runtime::RuntimePublication& publication
         {"gameplayUi", encode_view(publication.gameplay_ui)},
         {"presentation",
          {{"revision", presentation.revision.number()},
-          {"actorCount", presentation.actors.size()},
-          {"interactableCount", presentation.interactables.size()},
-          {"propCount", presentation.props.size()},
-          {"environmentCount", presentation.environments.size()},
+          {"actorCount", counts.characters},
+          {"interactableCount", counts.interactables},
+          {"propCount", counts.props},
+          {"environmentCount", counts.environments},
           {"layoutCount", presentation.layouts.size()},
           {"desiredAudioCount", presentation.desired_audio.size()}}},
         {"observations", std::move(observations)},
@@ -1979,12 +2043,31 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
     Diagnostics diagnostics;
     if (kind == "layout-preview") {
         TypedEditorLayoutPreviewDocument result;
-        exact_fields(document,
-                     {"schema", "contentMode", "layoutId", "layoutKind", "templateId", "sourceUrl",
-                      "defaultParent", "scopedStyles", "script", "rml", "rcss", "lua",
-                      "scalePolicy", "contract", "sampleState", "environment", "cursors",
-                      "shaderMaterials"},
-                     diagnostics, "/");
+        exact_fields(
+            document,
+            {"schema",      "contentMode",   "layoutId",        "layoutKind",   "templateId",
+             "sourceUrl",   "defaultParent", "scopedStyles",    "script",       "rml",
+             "rcss",        "lua",           "scalePolicy",     "contract",     "sampleState",
+             "environment", "cursors",       "shaderMaterials", "localization", "typography",
+             "sampleTimeMs"},
+            diagnostics, "/");
+        namespace wire = compiled::wire::detail;
+        wire::Decoder static_decoder("focused-layout");
+        if (const auto* localization = json_access::member(document, "localization"))
+            result.localization =
+                wire::decode_localization(static_decoder, *localization, "/localization");
+        if (json_access::member(document, "typography"))
+            result.typography = wire::decode_typography(static_decoder, document);
+        if (const auto* sample = json_access::member(document, "sampleTimeMs")) {
+            if (!sample->is_number_unsigned() || sample->get<std::uint64_t>() > 86'400'000)
+                diagnostics.push_back(error("editor_preview.invalid_sample_time",
+                                            "sampleTimeMs must be between 0 and 86400000."));
+            else
+                result.sample_time_ms = sample->get<std::uint64_t>();
+        }
+        auto static_diagnostics = static_decoder.take_diagnostics();
+        diagnostics.insert(diagnostics.end(), std::make_move_iterator(static_diagnostics.begin()),
+                           std::make_move_iterator(static_diagnostics.end()));
         const auto schema = string_field(document, "schema", diagnostics, "/", limits);
         if (schema && *schema != "noveltea.layout-preview")
             diagnostics.push_back(error("editor_preview.invalid_schema",
@@ -2419,8 +2502,14 @@ decode_focused_editor_document_request_text(std::string_view request_text,
         else if (*kind == "shader-preview")
             result.kind = FocusedEditorDocumentKind::Shader;
         else if (*kind == "room-preview")
-            result.kind = FocusedEditorDocumentKind::Room;
-        else
+            result.kind = FocusedEditorDocumentKind::Stage;
+        else if (*kind == "stage-preview" || *kind == "composition-preview" ||
+                 *kind == "text-style-preview") {
+            result.kind = FocusedEditorDocumentKind::Stage;
+            result.room_adapter = false;
+            result.composition_adapter = *kind == "composition-preview";
+            result.text_style_adapter = *kind == "text-style-preview";
+        } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
     }
@@ -2443,7 +2532,7 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             exact_fields(item,
                          {"resourceId", "sourceKind", "logicalPath", "contentHash", "byteSize",
                           "kind", "sampling", "assetId", "shaderId", "shaderStage", "shaderVariant",
-                          "retainAlphaCoverage", "width", "height"},
+                          "retainAlphaCoverage", "retainRegionMaskCoverage", "width", "height"},
                          diagnostics, path);
             if (!item.is_object())
                 continue;
@@ -2507,6 +2596,15 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error("editor_preview.wrong_type",
                                                 "retainAlphaCoverage must be a boolean.",
                                                 path + "/retainAlphaCoverage"));
+            }
+            if (item.contains("retainRegionMaskCoverage")) {
+                if (const auto value =
+                        json_access::member_as<bool>(item, "retainRegionMaskCoverage"))
+                    entry.retain_region_mask_coverage = *value;
+                else
+                    diagnostics.push_back(error("editor_preview.wrong_type",
+                                                "retainRegionMaskCoverage must be a boolean.",
+                                                path + "/retainRegionMaskCoverage"));
             }
             optional_string("assetId", entry.asset_id);
             optional_string("shaderId", entry.shader_id);
@@ -2576,7 +2674,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error("editor_preview.invalid_sampling",
                                                 "Sampling is valid only for image Assets.",
                                                 path + "/sampling"));
-                if (entry.retain_alpha_coverage && entry.kind != "image")
+                if ((entry.retain_alpha_coverage || entry.retain_region_mask_coverage) &&
+                    entry.kind != "image")
                     diagnostics.push_back(
                         error("editor_preview.invalid_alpha_coverage_requirement",
                               "Alpha coverage retention is valid only for image Assets.", path));
@@ -2585,7 +2684,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     entry.resource_id != "asset:" + *entry.asset_id ||
                     (entry.kind != "video" && entry.kind != "video-alpha") || !entry.width ||
                     !entry.height || entry.sampling != "linear" || entry.retain_alpha_coverage ||
-                    entry.shader_id || entry.shader_stage || entry.shader_variant ||
+                    entry.retain_region_mask_coverage || entry.shader_id || entry.shader_stage ||
+                    entry.shader_variant ||
                     !entry.logical_path.starts_with("project:/.noveltea/build/prepared-media/"))
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
@@ -2597,11 +2697,12 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                                           ? entry.logical_path.substr(project_prefix.size())
                                           : std::string{};
                 if (entry.asset_id || entry.shader_id || entry.shader_stage ||
-                    entry.shader_variant || entry.kind != "lua" || entry.sampling ||
-                    relative.empty() || entry.resource_id != "source:" + relative)
+                    entry.shader_variant || (entry.kind != "lua" && entry.kind != "rcss") ||
+                    entry.sampling || relative.empty() || entry.resource_id != "source:" + relative)
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
-                        "Project source resources require a canonical Lua path identity.", path));
+                        "Project source resources require a canonical Lua or RCSS path identity.",
+                        path));
             } else if (entry.source_kind == "shader-compiled-output") {
                 if (!entry.shader_id || !entry.shader_stage || !entry.shader_variant ||
                     entry.asset_id || entry.kind != "shader-binary" || entry.sampling ||
@@ -2631,6 +2732,998 @@ decode_focused_editor_document_request_text(std::string_view request_text,
     return Result<FocusedEditorDocumentRequest, Diagnostics>::success(std::move(result));
 }
 
+Result<FocusedControllerRequest, Diagnostics>
+decode_focused_controller_request_text(std::string_view request_text,
+                                       const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedControllerRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused Controller request exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-controller");
+    if (!decoder.object(
+            document, "/",
+            {"protocol", "protocolVersion", "generation", "requestSeq", "action", "inputs"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    if (json_access::member_as<std::string>(document, "protocol") !=
+            "noveltea.focused-controller" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported focused Controller protocol.", "/");
+    const auto sequence = [&](std::string_view field) {
+        const auto* value = decoder.member(document, field, "/");
+        const auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number == 0 || *number > 9007199254740991ULL)
+            decoder.error(wire::k_code_number, "Invalid Controller request sequence.",
+                          wire::pointer_child("/", field));
+        return number.value_or(0);
+    };
+    FocusedControllerRequest result;
+    result.generation = sequence("generation");
+    result.request_seq = sequence("requestSeq");
+    using Action = FocusedControllerRequest::Action;
+    if (const auto* action = decoder.member(document, "action", "/"))
+        if (auto decoded = decoder.enumeration<Action>(
+                *action, "/action",
+                {{"play", Action::Play}, {"pause", Action::Pause}, {"reset", Action::Reset}}))
+            result.action = *decoded;
+    if (const auto* inputs = json_access::member(document, "inputs")) {
+        if (result.action != Action::Play || !inputs->is_object() ||
+            inputs->size() > limits.max_items_per_array)
+            decoder.error(wire::k_code_type, "Only Play accepts a bounded input mapping.",
+                          "/inputs");
+        else {
+            result.inputs.emplace();
+            for (const auto& [name, value] : inputs->items()) {
+                const auto path = wire::pointer_child("/inputs", name);
+                if (name.empty() || name.size() > limits.max_string_bytes || !valid_utf8(name) ||
+                    name.find_first_of("./~") != std::string::npos ||
+                    (value.is_string() &&
+                     (value.get_ref<const std::string&>().size() > limits.max_string_bytes ||
+                      !valid_utf8(value.get_ref<const std::string&>())))) {
+                    decoder.error(wire::k_code_type, "Invalid Controller input name or string.",
+                                  path);
+                    continue;
+                }
+                if (auto decoded = wire::decode_composition_value(decoder, value, path))
+                    result.inputs->emplace(name, std::move(*decoded));
+            }
+        }
+    }
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
+}
+
+std::string encode_focused_controller_state_text(std::uint64_t generation,
+                                                 FocusedControllerMode mode,
+                                                 std::optional<StageActivitySettlement> settlement,
+                                                 std::string_view outcome,
+                                                 const std::optional<CompositionValue>& payload)
+{
+    const auto mode_name = mode == FocusedControllerMode::LivePlay     ? "live-play"
+                           : mode == FocusedControllerMode::LivePaused ? "live-paused"
+                                                                       : "neutral";
+    nlohmann::json message{{"version", editor_runtime_protocol_version},
+                           {"type", "focused-controller-state"},
+                           {"generation", generation},
+                           {"mode", mode_name}};
+    if (settlement) {
+        const auto kind = *settlement == StageActivitySettlement::Finished    ? "finished"
+                          : *settlement == StageActivitySettlement::Cancelled ? "cancelled"
+                                                                              : "faulted";
+        nlohmann::json result{{"kind", kind}};
+        if (*settlement == StageActivitySettlement::Finished) {
+            result["outcome"] = outcome;
+            if (payload)
+                std::visit(
+                    [&](const auto& value) {
+                        using T = std::decay_t<decltype(value)>;
+                        if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                                      std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                            result["payload"] = value;
+                    },
+                    *payload);
+        }
+        message["settlement"] = std::move(result);
+    }
+    return message.dump();
+}
+
+std::string encode_focused_controller_signal_text(std::uint64_t generation,
+                                                  const MountedCompositionSignal& signal)
+{
+    nlohmann::json payload = nlohmann::json::object();
+    for (const auto& [name, value] : signal.payload)
+        payload[name] = std::visit(
+            [](const auto& item) -> nlohmann::json {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, Vec2>)
+                    return nlohmann::json::array({item.x, item.y});
+                else if constexpr (std::is_same_v<T, Vec3>)
+                    return nlohmann::json::array({item.x, item.y, item.z});
+                else if constexpr (std::is_same_v<T, Color>)
+                    return {{"rgba", {item.r, item.g, item.b, item.a}}};
+                else if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                                   std::is_same_v<T, MaterialId> ||
+                                   std::is_same_v<T, MotionTrackId> ||
+                                   std::is_same_v<T, TextStyleId>) {
+                    constexpr auto kind = std::is_same_v<T, AssetId>         ? "asset"
+                                          : std::is_same_v<T, AnimationId>   ? "animation"
+                                          : std::is_same_v<T, MaterialId>    ? "material"
+                                          : std::is_same_v<T, MotionTrackId> ? "motion-track"
+                                                                             : "text-style";
+                    return {{"kind", kind}, {"id", item.text()}};
+                } else
+                    return item;
+            },
+            value);
+    return nlohmann::json{{"type", "composition-signal"},
+                          {"generation", generation},
+                          {"occurrence", std::to_string(signal.occurrence.number())},
+                          {"composition", signal.composition.text()},
+                          {"signal", signal.signal},
+                          {"payload", std::move(payload)}}
+        .dump();
+}
+
+Result<FocusedPreviewSampleTimeRequest, Diagnostics>
+decode_focused_preview_sample_time_request_text(std::string_view request_text,
+                                                const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedPreviewSampleTimeRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused sample time exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-preview-sample-time");
+    if (!decoder.object(document, "/",
+                        {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs",
+                         "textPlaybackAction"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    if (json_access::member_as<std::string>(document, "protocol") !=
+            "noveltea.focused-preview-sample-time" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported focused sample time protocol.", "/");
+    const auto integer = [&](std::string_view field, std::uint64_t maximum, bool allow_zero) {
+        const auto* value = decoder.member(document, field, "/");
+        auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number > maximum || (!allow_zero && *number == 0))
+            decoder.error(wire::k_code_number, "Invalid focused sample time integer.",
+                          wire::pointer_child("/", field));
+        return number.value_or(0);
+    };
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    FocusedPreviewSampleTimeRequest request;
+    request.generation = integer("generation", max_safe_integer, false);
+    request.request_seq = integer("requestSeq", max_safe_integer, false);
+    const auto* sample = decoder.member(document, "sampleTimeMs", "/");
+    if (sample && !sample->is_null())
+        request.sample_time_ms = integer("sampleTimeMs", 86'400'000, true);
+    if (const auto* action = json_access::member(document, "textPlaybackAction")) {
+        using Action = FocusedPreviewSampleTimeRequest::TextPlaybackAction;
+        const auto decoded = decoder.enumeration<Action>(*action, "/textPlaybackAction",
+                                                         {{"sample", Action::Sample},
+                                                          {"advance", Action::Advance},
+                                                          {"click", Action::Click},
+                                                          {"replay", Action::Replay}});
+        if (decoded)
+            request.text_playback_action = *decoded;
+        if (!request.sample_time_ms)
+            decoder.error(wire::k_code_number, "Text playback requires an explicit clock sample.",
+                          "/sampleTimeMs");
+    }
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+Result<StageTransformDeltaRequest, Diagnostics>
+decode_stage_transform_delta_request_text(std::string_view request_text,
+                                          const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<StageTransformDeltaRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage transform delta exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage-transform");
+    StageTransformDeltaRequest request;
+    if (!decoder.object(document, "/",
+                        {"protocol", "protocolVersion", "requestId", "applySequence",
+                         "resourceStageGeneration", "delta"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    const auto read_string = [&](const auto& object, const std::string& path,
+                                 std::string_view field, std::string& target) {
+        const auto* value = decoder.member(object, field, path);
+        if (!value)
+            return;
+        auto string = decoder.string(*value, wire::pointer_child(path, field));
+        if (!string || string->empty() || string->size() > limits.max_string_bytes) {
+            decoder.error(wire::k_code_type, "Expected bounded nonempty string.",
+                          wire::pointer_child(path, field));
+            return;
+        }
+        target = std::move(*string);
+    };
+    std::string protocol;
+    read_string(document, "/", "protocol", protocol);
+    if (protocol != "noveltea.stage-transform-delta" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported Stage transform delta protocol.", "/");
+    read_string(document, "/", "requestId", request.request_id);
+    const auto sequence = json_access::member_as<std::uint64_t>(document, "applySequence");
+    const auto resource =
+        json_access::member_as<std::uint64_t>(document, "resourceStageGeneration");
+    constexpr std::uint64_t max_safe_integer = 9007199254740991;
+    if (!sequence || *sequence == 0 || *sequence > max_safe_integer || !resource ||
+        *resource > max_safe_integer)
+        decoder.error(wire::k_code_number, "Invalid apply or resource generation.", "/");
+    else {
+        request.apply_sequence = *sequence;
+        request.resource_stage_generation = *resource;
+    }
+    auto& delta = request.delta;
+    const auto* body = decoder.member(document, "delta", "/");
+    if (body && decoder.object(*body, "/delta",
+                               {"projectInstanceId", "recordId", "baseRevision", "nextRevision",
+                                "retiredOverlayIds", "transforms"})) {
+        read_string(*body, "/delta", "projectInstanceId", delta.project_instance_id);
+        read_string(*body, "/delta", "recordId", delta.record_id);
+        read_string(*body, "/delta", "baseRevision", delta.base_revision);
+        read_string(*body, "/delta", "nextRevision", delta.next_revision);
+        const auto revision = [](const std::string& value) {
+            return value.size() == 71 && value.starts_with("sha256:") &&
+                   std::ranges::all_of(value.substr(7), [](char c) {
+                       return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                   });
+        };
+        if (!revision(delta.base_revision) || !revision(delta.next_revision) ||
+            delta.base_revision == delta.next_revision)
+            decoder.error(wire::k_code_type, "Invalid transform delta revisions.", "/delta");
+        const auto* retired = decoder.member(*body, "retiredOverlayIds", "/delta");
+        std::set<std::string> overlay_ids;
+        if (!retired || !retired->is_array() || retired->size() > limits.max_items_per_array)
+            decoder.error(wire::k_code_type, "Invalid retired overlay list.",
+                          "/delta/retiredOverlayIds");
+        else
+            for (const auto& item : *retired) {
+                auto id = decoder.string(item, "/delta/retiredOverlayIds");
+                if (!id || id->empty() || id->size() > limits.max_string_bytes ||
+                    !overlay_ids.insert(*id).second)
+                    decoder.error(wire::k_code_type, "Invalid or duplicate overlay ID.",
+                                  "/delta/retiredOverlayIds");
+                else
+                    delta.retired_overlay_ids.push_back(std::move(*id));
+            }
+        const auto* transforms = decoder.member(*body, "transforms", "/delta");
+        std::set<StageNodeAddress> addresses;
+        if (!transforms || !transforms->is_array() || transforms->empty() ||
+            transforms->size() > limits.max_items_per_array)
+            decoder.error(wire::k_code_type, "Expected nonempty transform list.",
+                          "/delta/transforms");
+        else
+            for (std::size_t i = 0; i < transforms->size(); ++i) {
+                const auto path = wire::pointer_index("/delta/transforms", i);
+                const auto& item = (*transforms)[i];
+                if (!decoder.object(item, path, {"nodeAddress", "transform"}))
+                    continue;
+                const auto* address = decoder.member(item, "nodeAddress", path);
+                const auto* value = decoder.member(item, "transform", path);
+                if (!address || !value ||
+                    !decoder.object(*address, path + "/nodeAddress",
+                                    {"compositionInstances", "terminal"}))
+                    continue;
+                const auto* compositions = decoder.member(*address, "compositionInstances", path);
+                const auto* terminal = decoder.member(*address, "terminal", path);
+                if (!compositions || !compositions->is_array() || !compositions->empty() ||
+                    !terminal || !terminal->is_array() || terminal->empty() ||
+                    terminal->size() > max_stage_node_depth) {
+                    decoder.error(wire::k_code_type, "Expected direct Stage Node address.", path);
+                    continue;
+                }
+                StageNodeAddress target;
+                for (const auto& part : *terminal)
+                    if (auto id = decoder.id<StageNodeId>(part, path + "/nodeAddress/terminal"))
+                        target.terminal.push_back(std::move(*id));
+                auto transform =
+                    wire::decode_spatial_transform(decoder, *value, path + "/transform");
+                if (!addresses.insert(target).second)
+                    decoder.error(wire::k_code_duplicate, "Duplicate Stage Node address.", path);
+                else
+                    delta.transforms.emplace_back(std::move(target), std::move(transform));
+            }
+    }
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+namespace {
+
+// Decode the same resource declarations used by the compiled feature graph.
+std::optional<TypedFocusedControllerResources> decode_focused_controller_resources(
+    compiled::wire::detail::Decoder& decoder, const nlohmann::json& value,
+    const TypedEditorStagePreviewDocument& document, const FocusedEditorDocumentLimits& limits)
+{
+    namespace wire = compiled::wire::detail;
+    const std::string path = "/controllerResources";
+    if (!decoder.object(value, path,
+                        {"assets", "scripts", "layouts", "materialInterfaces", "variables",
+                         "definitions", "properties", "interactableLocations", "characterLocations",
+                         "namedCursors", "inputActions"}))
+        return std::nullopt;
+    TypedFocusedControllerResources result;
+    auto& catalog = result.catalog;
+    auto actions = build_input_action_catalog(wire::decode_input_actions(decoder, value, path));
+    if (!actions) {
+        for (const auto& issue : actions.error())
+            decoder.error(issue.code, issue.message, path + issue.json_pointer);
+    } else {
+        catalog.input_actions = std::move(actions).value();
+    }
+    catalog.definitions = document.definitions;
+    catalog.animations = document.animations;
+    if (!document.localization) {
+        decoder.error(wire::k_code_missing, "Controller preview requires pinned localization.",
+                      "/localization");
+        return std::nullopt;
+    }
+    catalog.localization = *document.localization;
+    catalog.typography = document.typography.value_or(compiled::Typography{});
+    const auto read = [&]<class T>(std::string_view field, std::vector<T>& target, auto decode,
+                                   std::size_t maximum) {
+        const auto* entries = decoder.member(value, field, path);
+        const auto p = wire::pointer_child(path, field);
+        if (!entries || !entries->is_array() || entries->size() > maximum) {
+            decoder.error(wire::k_code_type, "Expected bounded Controller resource array.", p);
+            return;
+        }
+        if (auto items =
+                decoder.array<T>(*entries, p, [&](const auto& item, const auto& item_path) {
+                    return decode(decoder, item, item_path);
+                })) {
+            decoder.duplicate_ids(*items, p, [](const auto& item) { return item.id; });
+            target = std::move(*items);
+        }
+    };
+    read("assets", catalog.assets, wire::decode_asset, limits.max_resources);
+    read("scripts", catalog.scripts, wire::decode_script, limits.max_resources);
+    read("layouts", catalog.layouts, wire::decode_layout, limits.max_layouts);
+    read("materialInterfaces", catalog.materials, wire::decode_material_interface,
+         limits.max_resources);
+    for (const auto& script : catalog.scripts)
+        if (const auto* source = std::get_if<compiled::InlineLuaSource>(&script.source);
+            source && source->source.size() > limits.max_source_bytes)
+            decoder.error(wire::k_code_type, "Controller script exceeds source limit.",
+                          path + "/scripts");
+    if (const auto* names = decoder.member(value, "namedCursors", path);
+        names && names->is_array() && names->size() <= limits.max_items_per_array) {
+        for (std::size_t i = 0; i < names->size(); ++i) {
+            auto name = decoder.string((*names)[i], wire::pointer_index(path + "/namedCursors", i));
+            if (name && !name->empty() && name->size() <= limits.max_string_bytes) {
+                if (!catalog.named_cursors.insert(std::move(*name)).second)
+                    decoder.error(wire::k_code_duplicate, "Duplicate named cursor.",
+                                  path + "/namedCursors");
+            } else
+                decoder.error(wire::k_code_type, "Invalid named cursor.", path + "/namedCursors");
+        }
+    } else
+        decoder.error(wire::k_code_type, "Expected named cursor array.", path + "/namedCursors");
+    if (const auto* entries = decoder.member(value, "variables", path);
+        entries && entries->is_array() && entries->size() <= limits.max_items_per_array) {
+        std::set<PropertyId> ids;
+        for (std::size_t i = 0; i < entries->size(); ++i) {
+            const auto p = wire::pointer_index(path + "/variables", i);
+            const auto& item = (*entries)[i];
+            if (!decoder.object(item, p, {"id", "type", "value"}))
+                continue;
+            const auto* id_value = decoder.member(item, "id", p);
+            const auto* type_value = decoder.member(item, "type", p);
+            const auto* raw = decoder.member(item, "value", p);
+            auto id = id_value ? decoder.id<PropertyId>(*id_value, p + "/id") : std::nullopt;
+            auto type = type_value ? decoder.string(*type_value, p + "/type") : std::nullopt;
+            auto scalar =
+                raw ? wire::decode_runtime_value(decoder, *raw, p + "/value") : std::nullopt;
+            if (!id || !type || !scalar)
+                continue;
+            const bool compatible =
+                (std::holds_alternative<std::monostate>(*scalar) &&
+                 (*type == "boolean" || *type == "integer" || *type == "number" ||
+                  *type == "string" || *type == "enum")) ||
+                (*type == "boolean" && std::holds_alternative<bool>(*scalar)) ||
+                (*type == "integer" && std::holds_alternative<std::int64_t>(*scalar)) ||
+                (*type == "number" && (std::holds_alternative<double>(*scalar) ||
+                                       std::holds_alternative<std::int64_t>(*scalar))) ||
+                ((*type == "string" || *type == "enum") &&
+                 std::holds_alternative<std::string>(*scalar));
+            if (!compatible || !ids.insert(*id).second) {
+                decoder.error(wire::k_code_type, "Invalid or duplicate preview Global Property.",
+                              p);
+                continue;
+            }
+            auto typed = std::visit(
+                [](const auto& v) -> TypedFocusedScalar {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, MessageRef>)
+                        return std::monostate{};
+                    else
+                        return v;
+                },
+                *scalar);
+            result.queries.variables.push_back({id->text(), std::move(*type), std::move(typed)});
+        }
+    } else
+        decoder.error(wire::k_code_type, "Expected Global Property array.", path + "/variables");
+    if (const auto* entries = decoder.member(value, "definitions", path);
+        entries && entries->is_array() && entries->size() <= limits.max_items_per_array) {
+        std::set<std::pair<std::string, std::string>> identities;
+        for (std::size_t i = 0; i < entries->size(); ++i) {
+            const auto p = wire::pointer_index(path + "/definitions", i);
+            const auto& item = (*entries)[i];
+            if (!decoder.object(item, p, {"collection", "id", "displayName"}))
+                continue;
+            const auto* collection_value = decoder.member(item, "collection", p);
+            const auto* id_value = decoder.member(item, "id", p);
+            const auto* name_value = decoder.member(item, "displayName", p);
+            auto collection = collection_value
+                                  ? decoder.string(*collection_value, p + "/collection")
+                                  : std::nullopt;
+            auto id = id_value ? decoder.string(*id_value, p + "/id") : std::nullopt;
+            auto name = name_value && !name_value->is_null()
+                            ? decoder.string(*name_value, p + "/displayName")
+                            : std::nullopt;
+            static constexpr std::array<std::string_view, 8> collections{
+                "rooms",         "scenes", "dialogues",    "characters",
+                "interactables", "verbs",  "interactions", "maps"};
+            if (!collection || std::ranges::find(collections, *collection) == collections.end() ||
+                !id || id->empty() || !name_value || (!name_value->is_null() && !name) ||
+                !identities.emplace(*collection, *id).second) {
+                decoder.error(wire::k_code_type, "Invalid or duplicate preview definition.", p);
+                continue;
+            }
+            result.queries.definitions.push_back(
+                {std::move(*collection), std::move(*id), std::move(name)});
+        }
+    } else
+        decoder.error(wire::k_code_type, "Expected preview definition array.",
+                      path + "/definitions");
+    const auto read_queries = [&](std::string_view field, const auto& read_entry) {
+        const auto* entries = decoder.member(value, field, path);
+        const auto p = wire::pointer_child(path, field);
+        if (!entries || !entries->is_array() || entries->size() > limits.max_items_per_array) {
+            decoder.error(wire::k_code_type, "Expected bounded preview query array.", p);
+            return;
+        }
+        for (std::size_t i = 0; i < entries->size(); ++i)
+            read_entry((*entries)[i], wire::pointer_index(p, i));
+    };
+    std::set<std::tuple<std::string, std::string, std::string>> property_ids;
+    read_queries("properties", [&](const auto& item, const auto& p) {
+        if (!decoder.object(item, p, {"ownerKind", "ownerId", "propertyId", "result"}))
+            return;
+        const auto* kind = decoder.member(item, "ownerKind", p);
+        const auto* owner = decoder.member(item, "ownerId", p);
+        const auto* property = decoder.member(item, "propertyId", p);
+        const auto* raw = decoder.member(item, "result", p);
+        auto owner_kind = kind ? decoder.string(*kind, p + "/ownerKind") : std::nullopt;
+        auto owner_id = owner ? decoder.string(*owner, p + "/ownerId") : std::nullopt;
+        auto property_id =
+            property ? decoder.id<PropertyId>(*property, p + "/propertyId") : std::nullopt;
+        if (!owner_kind || !owner_id || !property_id || !raw)
+            return;
+        if (!raw->is_object()) {
+            decoder.error(wire::k_code_type, "Expected preview Property result object.",
+                          p + "/result");
+            return;
+        }
+        const bool valid_owner =
+            (*owner_kind == "room" && RoomId::create(*owner_id)) ||
+            (*owner_kind == "character" && CharacterId::create(*owner_id)) ||
+            (*owner_kind == "interactable" && InteractableInstanceId::create(*owner_id));
+        if (!valid_owner ||
+            !property_ids.emplace(*owner_kind, *owner_id, property_id->text()).second) {
+            decoder.error(wire::k_code_type, "Invalid or duplicate preview Property owner.", p);
+            return;
+        }
+        TypedFocusedRoomQueryState::Property entry{
+            .identity = {*owner_kind, *owner_id, property_id->text()},
+            .missing = false,
+            .value = {}};
+        const auto* result_kind = decoder.member(*raw, "kind", p + "/result");
+        if (result_kind && *result_kind == "missing") {
+            decoder.object(*raw, p + "/result", {"kind"});
+            entry.missing = true;
+        } else if (result_kind && *result_kind == "value") {
+            decoder.object(*raw, p + "/result", {"kind", "value"});
+            const auto* raw_value = decoder.member(*raw, "value", p + "/result");
+            auto scalar = raw_value
+                              ? wire::decode_runtime_value(decoder, *raw_value, p + "/result/value")
+                              : std::nullopt;
+            if (!scalar || std::holds_alternative<MessageRef>(*scalar)) {
+                decoder.error(wire::k_code_type, "Expected scalar preview Property.", p);
+                return;
+            }
+            entry.value = std::visit(
+                [](const auto& v) -> TypedFocusedScalar {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, MessageRef>)
+                        return std::monostate{};
+                    else
+                        return v;
+                },
+                *scalar);
+        } else {
+            decoder.error(wire::k_code_type, "Unknown preview Property result.", p);
+            return;
+        }
+        result.queries.properties.push_back(std::move(entry));
+    });
+    std::set<InteractableInstanceId> interactable_ids;
+    read_queries("interactableLocations", [&](const auto& item, const auto& p) {
+        if (!decoder.object(item, p, {"interactableId", "location"}))
+            return;
+        const auto* id = decoder.member(item, "interactableId", p);
+        const auto* raw = decoder.member(item, "location", p);
+        auto identity =
+            id ? decoder.id<InteractableInstanceId>(*id, p + "/interactableId") : std::nullopt;
+        auto location = raw ? wire::decode_location(decoder, *raw, p + "/location") : std::nullopt;
+        if (!identity || !location)
+            return;
+        if (!interactable_ids.insert(*identity).second) {
+            decoder.error(wire::k_code_duplicate, "Duplicate preview Interactable location.", p);
+            return;
+        }
+        result.queries.interactable_locations.push_back({identity->text(), std::move(*location)});
+    });
+    std::set<CharacterId> character_ids;
+    read_queries("characterLocations", [&](const auto& item, const auto& p) {
+        if (!decoder.object(item, p, {"characterId", "location"}))
+            return;
+        const auto* id = decoder.member(item, "characterId", p);
+        const auto* raw = decoder.member(item, "location", p);
+        auto identity = id ? decoder.id<CharacterId>(*id, p + "/characterId") : std::nullopt;
+        auto location = raw ? wire::decode_location(decoder, *raw, p + "/location") : std::nullopt;
+        if (!identity || !location)
+            return;
+        if (!character_ids.insert(*identity).second ||
+            std::holds_alternative<compiled::InventoryLocation>(*location)) {
+            decoder.error(wire::k_code_type, "Invalid or duplicate preview Character location.", p);
+            return;
+        }
+        compiled::CharacterInitialWorldLocation decoded = compiled::UnplacedLocation{};
+        if (const auto* room = std::get_if<compiled::RoomLocation>(&*location))
+            decoded = *room;
+        result.queries.character_locations.push_back({identity->text(), std::move(decoded)});
+    });
+    if (!catalog.definitions) {
+        decoder.error(wire::k_code_missing, "Controller preview requires spatial definitions.",
+                      path);
+        return std::nullopt;
+    }
+    // The graph remains the authority for dependency validation and runtime
+    // allowlists; a preview cannot enlarge permissions by supplying its own
+    // precomputed closure.
+    CompositionAssetKinds asset_kinds;
+    for (const auto& asset : catalog.assets)
+        asset_kinds.emplace(asset.id, asset.kind);
+    std::vector<CompositionOverrideRoot> overrides;
+    if (document.composition_context)
+        for (const auto& [name, input] : document.composition_context->inputs)
+            overrides.push_back({document.composition_context->composition, name, input});
+    auto graph = FeatureContractGraph::compile(
+        *catalog.definitions,
+        compiled_feature_resources(catalog.assets, catalog.animations, catalog.layouts,
+                                   catalog.materials, catalog.typography),
+        {}, overrides, &asset_kinds);
+    if (!graph) {
+        for (const auto& diagnostic : graph.error())
+            decoder.error(diagnostic.code, diagnostic.message, path);
+        return std::nullopt;
+    }
+    catalog.graph = std::move(graph.value());
+    const auto validate_scripts = [&](const auto& self, const auto& nodes) -> void {
+        for (const auto& node : nodes) {
+            for (const auto& attachment : node.attachments)
+                if (const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                    controller && std::ranges::none_of(catalog.scripts, [&](const auto& script) {
+                        return script.id == controller->script;
+                    }))
+                    decoder.error(wire::k_code_missing,
+                                  "Controller script is absent from the admitted catalog: " +
+                                      controller->script.text(),
+                                  path + "/scripts");
+            self(self, node.children);
+        }
+    };
+    for (const auto& [_, stage] : catalog.definitions->stages)
+        validate_scripts(validate_scripts, stage.nodes);
+    for (const auto& [_, composition] : catalog.definitions->compositions)
+        validate_scripts(validate_scripts, composition.nodes);
+    return result;
+}
+
+Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_editor_stage_preview_document_json(const nlohmann::json& document,
+                                          const FocusedEditorDocumentLimits& limits,
+                                          bool composition_preview, bool room_stack)
+{
+    using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
+    Diagnostics diagnostics;
+    if (composition_preview)
+        exact_fields(document,
+                     {"schema", "environment", "compositionContext", "compositions", "animations",
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
+                      "typography", "controllerResources", "stages"},
+                     diagnostics, "/");
+    else
+        exact_fields(document,
+                     {"schema", "environment", "stages", "compositions", "mounts", "animations",
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
+                      "typography", "textStylePlayback", "hotspotFocus", "inlineStageRoom",
+                      "roomStageMounts", "controllerResources"},
+                     diagnostics, "/");
+    if (!room_stack && document.contains("roomStageMounts"))
+        diagnostics.push_back(error("editor_preview.invalid_room_stack",
+                                    "Room mount definitions require a Room preview.",
+                                    "/roomStageMounts"));
+    if (json_access::member_as<std::string>(document, "schema") !=
+        (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
+        diagnostics.push_back(error("editor_preview.invalid_schema",
+                                    "Unexpected spatial preview schema.", "/schema"));
+    const EditorRuntimeProtocolLimits nested_limits{.max_document_bytes = limits.max_request_bytes,
+                                                    .max_string_bytes = limits.max_string_bytes};
+    TypedEditorStagePreviewDocument result;
+    if (const auto* playback = json_access::member(document, "textStylePlayback")) {
+        if (!playback->is_boolean() || room_stack || composition_preview)
+            diagnostics.push_back(error("editor_preview.invalid_text_playback",
+                                        "Invalid focused Text Style playback flag.",
+                                        "/textStylePlayback"));
+        else
+            result.text_style_playback = playback->get<bool>();
+    }
+    if (auto environment = preview_authored_environment(document, diagnostics, nested_limits))
+        result.environment = std::move(*environment);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-stage");
+    result.definitions = wire::decode_spatial_definitions(decoder, document);
+    if (const auto* focus = json_access::member(document, "hotspotFocus")) {
+        const std::string path = "/hotspotFocus";
+        if (room_stack || composition_preview)
+            diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
+                                        "Hotspot Focus requires a standalone Stage.", path));
+        else if (decoder.object(*focus, path, {"nodePath", "regionId"})) {
+            const auto* nodes = decoder.member(*focus, "nodePath", path);
+            const auto* region = decoder.member(*focus, "regionId", path);
+            StageNodePath node_path;
+            if (!nodes || !nodes->is_array() || nodes->empty() || nodes->size() > 128)
+                diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
+                                            "Invalid Focus node path.", path));
+            else
+                for (const auto& part : *nodes)
+                    if (auto id = decoder.id<StageNodeId>(part, path + "/nodePath"))
+                        node_path.push_back(std::move(*id));
+            if (region)
+                if (auto id = decoder.id<InputRegionId>(*region, path + "/regionId"))
+                    result.hotspot_focus = TypedEditorStagePreviewDocument::HotspotFocus{
+                        std::move(node_path), std::move(*id)};
+        }
+    }
+    if (composition_preview) {
+        const auto* context = decoder.member(document, "compositionContext", "/");
+        const std::string path = "/compositionContext";
+        if (context && decoder.object(*context, path, {"compositionId", "space", "inputs"})) {
+            const auto* id = decoder.member(*context, "compositionId", path);
+            const auto* space = decoder.member(*context, "space", path);
+            const auto* inputs = decoder.member(*context, "inputs", path);
+            auto composition =
+                id ? decoder.id<CompositionId>(*id, path + "/compositionId") : std::nullopt;
+            auto stage_space =
+                space ? decoder.enumeration<StageSpace>(*space, path + "/space",
+                                                        {{"canvas-2d", StageSpace::Canvas2D},
+                                                         {"world-3d", StageSpace::World3D}})
+                      : std::nullopt;
+            CompositionInputs values;
+            if (inputs && inputs->is_object()) {
+                for (const auto& [name, value] : inputs->items())
+                    if (auto decoded = wire::decode_composition_value(
+                            decoder, value, wire::pointer_child(path + "/inputs", name)))
+                        values.emplace(name, std::move(*decoded));
+            } else
+                decoder.error(wire::k_code_type, "Expected test input mapping.", path + "/inputs");
+            if (composition && stage_space)
+                result.composition_context = TypedEditorStagePreviewDocument::CompositionContext{
+                    *composition, *stage_space, std::move(values)};
+        }
+        if (!result.composition_context || !result.definitions ||
+            !result.definitions->compositions.contains(result.composition_context->composition))
+            diagnostics.push_back(error("editor_preview.composition_missing",
+                                        "Composition preview requires a declared Composition.",
+                                        path));
+    }
+    if (!composition_preview &&
+        (!result.definitions || (!room_stack && result.definitions->stages.empty())))
+        diagnostics.push_back(error("editor_preview.stage_missing",
+                                    "Stage preview requires at least one Stage.", "/stages"));
+    if (const auto* mounts = json_access::member(document, "mounts")) {
+        if (auto decoded = decoder.array<TypedEditorStagePreviewDocument::Mount>(
+                *mounts, "/mounts",
+                [&](const auto& value,
+                    const auto& path) -> std::optional<TypedEditorStagePreviewDocument::Mount> {
+                    if (!decoder.object(value, path, {"slotId", "stageId"}))
+                        return std::nullopt;
+                    const auto* slot_value = decoder.member(value, "slotId", path);
+                    const auto* stage_value = decoder.member(value, "stageId", path);
+                    const auto slot =
+                        slot_value ? decoder.id<StageMountSlotId>(*slot_value, path + "/slotId")
+                                   : std::nullopt;
+                    std::optional<StageId> stage;
+                    if (stage_value && room_stack && slot && result.definitions &&
+                        stage_value->is_string() &&
+                        stage_value->template get<std::string>().starts_with("room:")) {
+                        const auto identity = stage_value->template get<std::string>();
+                        const auto* definition =
+                            resolve_focused_stage_identity(*result.definitions, identity);
+                        if (definition && identity.ends_with(":" + slot->text()))
+                            stage = definition->id;
+                        else
+                            decoder.error(wire::k_code_variant, "Invalid Room-owned Stage mount.",
+                                          path + "/stageId");
+                    } else if (stage_value)
+                        stage = decoder.id<StageId>(*stage_value, path + "/stageId");
+                    if (!slot || !stage)
+                        return std::nullopt;
+                    return TypedEditorStagePreviewDocument::Mount{*slot, *stage};
+                }))
+            result.mounts = std::move(*decoded);
+    }
+    std::set<StageMountSlotId> mounted;
+    for (const auto& mount : result.mounts)
+        if (!mounted.insert(mount.slot).second || !result.definitions ||
+            !result.definitions->stages.contains(mount.stage))
+            diagnostics.push_back(
+                error("editor_preview.stage_mount_invalid",
+                      "Missing Stage or duplicate mount slot: " + mount.slot.text(), "/mounts"));
+    if (!composition_preview && !room_stack && result.mounts.empty())
+        diagnostics.push_back(error("editor_preview.stage_mount_missing",
+                                    "Stage preview requires a nonempty mounts array.", "/mounts"));
+    if (const auto* owner = json_access::member(document, "inlineStageRoom")) {
+        const auto room = decoder.id<RoomId>(*owner, "/inlineStageRoom");
+        if (!room || room_stack || composition_preview || result.text_style_playback ||
+            !result.definitions || result.definitions->stages.size() != 1 ||
+            result.mounts.size() != 1 ||
+            result.mounts.front().slot.text() != result.mounts.front().stage.text() ||
+            !result.definitions->stages.contains(result.mounts.front().stage)) {
+            diagnostics.push_back(error("editor_preview.inline_stage_origin",
+                                        "Inline Stage requires one local Room-owned mount.",
+                                        "/inlineStageRoom"));
+        } else {
+            auto definitions = std::make_shared<SpatialDefinitions>(*result.definitions);
+            auto stage = definitions->stages.extract(result.mounts.front().stage);
+            if (stage.mapped().continuity != StageContinuity::RoomLocal)
+                diagnostics.push_back(error("editor_preview.inline_stage_origin",
+                                            "Inline Stage cannot be continuous.",
+                                            "/inlineStageRoom"));
+            else {
+                const CurrentRoomPresentationOwner origin{RoomVisitInstanceId::from_number(1),
+                                                          *room};
+                auto lowered = lower_inline_room_stage(
+                    *definitions, origin, result.mounts.front().slot, std::move(stage.mapped()));
+                if (!lowered) {
+                    auto errors = std::move(lowered).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                } else {
+                    result.mounts.front().stage = lowered.value().stage;
+                    result.inline_stage_room = *room;
+                    result.definitions = std::move(definitions);
+                }
+            }
+        }
+    }
+    if (result.hotspot_focus) {
+        // A selected highlight is meaningful only on one direct authored
+        // Canvas Visual occurrence. Do not resolve a bare node ID across
+        // repeated mounts, Composition instances, or a missing region.
+        // Detached editor-only definitions may preview an unwired region. It
+        // must acquire the same mask/Material leases as a connected hotspot,
+        // without inventing a gameplay target or mutating the saved Stage.
+        auto focus_definitions = result.definitions
+                                     ? std::make_shared<SpatialDefinitions>(*result.definitions)
+                                     : nullptr;
+        StageNode* selected = nullptr;
+        if (focus_definitions && result.mounts.size() == 1 &&
+            focus_definitions->stages.size() == 1) {
+            const auto stage = focus_definitions->stages.find(result.mounts.front().stage);
+            if (stage != focus_definitions->stages.end() &&
+                stage->second.space == StageSpace::Canvas2D) {
+                auto* nodes = &stage->second.nodes;
+                for (const auto& id : result.hotspot_focus->node_path) {
+                    const auto node = std::ranges::find_if(
+                        *nodes, [&](const auto& candidate) { return candidate.id == id; });
+                    if (node == nodes->end() || node->composition) {
+                        selected = nullptr;
+                        break;
+                    }
+                    selected = &*node;
+                    nodes = &selected->children;
+                }
+            }
+        }
+        if (!selected || !selected->canvas_bounds ||
+            std::ranges::none_of(selected->attachments,
+                                 [](const auto& attachment) {
+                                     const auto* visual = std::get_if<Visual>(&attachment);
+                                     return visual && visual->source.has_value();
+                                 }) ||
+            std::ranges::none_of(selected->attachments, [&](const auto& attachment) {
+                const auto* region = std::get_if<InputRegion>(&attachment);
+                return region && region->id == result.hotspot_focus->region;
+            }))
+            diagnostics.push_back(
+                error("editor_preview.invalid_hotspot_focus",
+                      "Focus selection does not identify one standalone Visual Input Region.",
+                      "/hotspotFocus"));
+        else {
+            for (auto& attachment : selected->attachments)
+                if (auto* region = std::get_if<InputRegion>(&attachment);
+                    region && region->id == result.hotspot_focus->region)
+                    region->admits_input = true;
+            result.definitions = std::move(focus_definitions);
+        }
+    }
+    if (const auto* animations = json_access::member(document, "animations"))
+        if (auto decoded = decoder.array<compiled::AnimationResource>(
+                *animations, "/animations", [&](const auto& value, const auto& path) {
+                    return wire::decode_animation(decoder, value, path);
+                }))
+            result.animations = std::move(*decoded);
+    decoder.duplicate_ids(result.animations, "/animations", [](const auto& a) { return a.id; });
+    if (const auto* localization = json_access::member(document, "localization"))
+        result.localization = wire::decode_localization(decoder, *localization, "/localization");
+    if (json_access::member(document, "typography"))
+        result.typography = wire::decode_typography(decoder, document);
+    if (const auto* controllers = json_access::member(document, "controllerResources")) {
+        if (result.text_style_playback || result.hotspot_focus)
+            decoder.error(wire::k_code_type,
+                          "Controller resources require an interactive spatial preview.",
+                          "/controllerResources");
+        else
+            result.controllers =
+                decode_focused_controller_resources(decoder, *controllers, result, limits);
+    } else if (composition_preview && document.contains("stages"))
+        decoder.error(wire::k_code_type,
+                      "Composition Stage dependencies require Controller resources.", "/stages");
+    auto spatial_diagnostics = decoder.take_diagnostics();
+    diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
+                       std::make_move_iterator(spatial_diagnostics.end()));
+    if (result.definitions) {
+        for (const auto& [_, composition] : result.definitions->compositions) {
+            auto validated = validate_composition_definition(*result.definitions, composition);
+            if (!validated) {
+                auto errors = std::move(validated).error();
+                diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                   std::make_move_iterator(errors.end()));
+            }
+        }
+        for (const auto& [_, stage] : result.definitions->stages) {
+            auto validated = validate_stage_definition(*result.definitions, stage);
+            if (!validated) {
+                auto errors = std::move(validated).error();
+                diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                   std::make_move_iterator(errors.end()));
+            }
+        }
+    }
+    if (const auto* materials = json_access::member(document, "shaderMaterials")) {
+        auto parsed = parse_shader_material_project_json_value(*materials);
+        append_material_diagnostics(parsed.diagnostics, diagnostics, "/shaderMaterials");
+        if (parsed.project && !parsed.has_errors())
+            result.shader_materials = std::move(*parsed.project);
+        else if (diagnostics.empty())
+            diagnostics.push_back(
+                error("editor_preview.invalid_materials", "Invalid Stage Materials."));
+    } else {
+        diagnostics.push_back(
+            error("editor_preview.materials_missing", "Missing Stage Materials."));
+    }
+    std::set<std::string> layout_ids;
+    if (const auto* layouts = json_access::member(document, "layouts")) {
+        if (!layouts->is_array() || layouts->size() > limits.max_layouts)
+            diagnostics.push_back(
+                error("editor_preview.invalid_layouts", "Invalid Stage layouts."));
+        else
+            for (const auto& layout : *layouts) {
+                auto decoded = decode_editor_preview_document_text("layout-preview", layout.dump(),
+                                                                   nested_limits);
+                if (!decoded) {
+                    auto errors = std::move(decoded).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                    continue;
+                }
+                auto value = std::get<TypedEditorLayoutPreviewDocument>(std::move(decoded).value());
+                if (!layout_ids.insert(value.layout_id).second)
+                    diagnostics.push_back(
+                        error("editor_preview.duplicate_layout", "Duplicate Stage Layout."));
+                result.layouts.push_back(std::move(value));
+            }
+    }
+    if (const auto* sample = json_access::member(document, "sampleTimeMs");
+        sample && !sample->is_null()) {
+        result.sample_time_ms = nonnegative_integer(*sample);
+        if (!result.sample_time_ms || *result.sample_time_ms > 86'400'000)
+            diagnostics.push_back(error("editor_preview.invalid_sample_time",
+                                        "sampleTimeMs must be between 0 and 86400000."));
+    }
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
+}
+
+} // namespace
+
+Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_editor_stage_preview_document_text(std::string_view data_text,
+                                          const FocusedEditorDocumentLimits& limits,
+                                          bool composition_preview, bool room_stack)
+{
+    using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
+    if (data_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage preview document exceeds size limit.")});
+    auto document = nlohmann::json::parse(data_text, nullptr, false);
+    if (document.is_discarded() || !document.is_object())
+        return ResultType::failure(
+            {error("editor_preview.malformed_json", "Malformed Stage preview JSON.")});
+    return decode_editor_stage_preview_document_json(document, limits, composition_preview,
+                                                     room_stack);
+}
+
+Result<FocusedResourceCatalog, Diagnostics>
+decode_focused_resource_catalog_text(std::string_view data_text,
+                                     const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedResourceCatalog, Diagnostics>;
+    if (data_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused resource catalog exceeds size limit.")});
+    const auto document = nlohmann::json::parse(data_text, nullptr, false);
+    const auto* asset_entries = json_access::member(document, "assets");
+    const auto* layout_entries = json_access::member(document, "layouts");
+    if (document.is_discarded() || !document.is_object() || document.size() != 2 ||
+        !asset_entries || !asset_entries->is_array() || !layout_entries ||
+        !layout_entries->is_array() || asset_entries->size() > limits.max_resources ||
+        layout_entries->size() > limits.max_layouts)
+        return ResultType::failure({error("editor_preview.invalid_resource_catalog",
+                                          "Invalid focused resource catalog.")});
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-resource-catalog");
+    FocusedResourceCatalog result;
+    if (auto assets = decoder.array<compiled::AssetResource>(
+            *asset_entries, "/assets", [&](const auto& value, const auto& path) {
+                return wire::decode_asset(decoder, value, path);
+            }))
+        result.assets = std::move(*assets);
+    if (auto layouts = decoder.array<compiled::LayoutResource>(
+            *layout_entries, "/layouts", [&](const auto& value, const auto& path) {
+                return wire::decode_layout(decoder, value, path);
+            }))
+        result.layouts = std::move(*layouts);
+    decoder.duplicate_ids(result.assets, "/assets", [](const auto& value) { return value.id; });
+    decoder.duplicate_ids(result.layouts, "/layouts", [](const auto& value) { return value.id; });
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
+}
+
 Result<TypedEditorRoomPreviewDocument, Diagnostics>
 decode_editor_room_preview_document_text(std::string_view data_text,
                                          const FocusedEditorDocumentLimits& limits)
@@ -2643,10 +3736,52 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         return Result<TypedEditorRoomPreviewDocument, Diagnostics>::failure(
             {error("editor_preview.malformed_json", "Malformed Room preview JSON.")});
 
+    if (const auto* initial = json_access::member(document, "staticProject")) {
+        using ResultType = Result<TypedEditorRoomPreviewDocument, Diagnostics>;
+        Diagnostics diagnostics;
+        exact_fields(document, {"schema", "room", "staticProject", "spatial"}, diagnostics, "/");
+        const auto* room = json_access::member(document, "room");
+        const auto* spatial = json_access::member(document, "spatial");
+        if (!room || !room->is_object() || !spatial ||
+            json_access::member_as<std::string>(document, "schema") != "noveltea.room-preview")
+            return ResultType::failure(
+                {error("editor_preview.static_room_shape", "Invalid static Room context.")});
+        exact_fields(*room, {"id"}, diagnostics, "/room");
+        const auto id = json_access::member_as<std::string>(*room, "id");
+        auto project = decode_compiled_project(*initial, "static-room");
+        auto stages = decode_editor_stage_preview_document_json(*spatial, limits, false, true);
+        if (!project)
+            return ResultType::failure(std::move(project).error());
+        if (!stages)
+            return ResultType::failure(std::move(stages).error());
+        if (stages.value().controllers)
+            diagnostics.push_back(
+                error("editor_preview.static_controller_resources",
+                      "Static Room previews cannot admit live Controller resources.",
+                      "/spatial/controllerResources"));
+        const auto room_id = id ? RoomId::create(*id) : RoomId::create("");
+        if (!room_id || !project.value().find_room(room_id.value()) ||
+            !stages.value().sample_time_ms || !stages.value().localization ||
+            project.value().localization().default_locale !=
+                stages.value().localization->default_locale)
+            diagnostics.push_back(
+                error("editor_preview.static_room_context",
+                      "Static Room requires a declared Room, fixed time and locale."));
+        if (!diagnostics.empty())
+            return ResultType::failure(std::move(diagnostics));
+        TypedEditorRoomPreviewDocument result;
+        result.room_id = *id;
+        result.static_project = std::make_shared<const CompiledProject>(std::move(project).value());
+        result.spatial =
+            std::make_shared<const TypedEditorStagePreviewDocument>(std::move(stages).value());
+        result.shader_materials = result.spatial->shader_materials;
+        return ResultType::success(std::move(result));
+    }
+
     Diagnostics diagnostics;
     exact_fields(document,
                  {"schema", "environment", "room", "luaAdmission", "queryState", "shaderMaterials",
-                  "world", "layouts", "ui", "composition", "cursors"},
+                  "world", "layouts", "ui", "composition", "cursors", "spatial"},
                  diagnostics, "/");
     const auto schema = json_access::member_as<std::string>(document, "schema");
     if (!schema || *schema != "noveltea.room-preview")
@@ -2655,6 +3790,45 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                     "/schema"));
 
     TypedEditorRoomPreviewDocument result;
+    if (const auto* spatial = json_access::member(document, "spatial")) {
+        if (!spatial->is_object() || !spatial->contains("stages") ||
+            !(*spatial)["stages"].is_array() || !spatial->contains("mounts") ||
+            !(*spatial)["mounts"].is_array()) {
+            diagnostics.push_back(error("editor_preview.invalid_room_stack",
+                                        "Explicit Room stack requires stages and mounts arrays.",
+                                        "/spatial"));
+        } else {
+            exact_fields(*spatial,
+                         {"stages", "mounts", "compositions", "motionTracks", "animations",
+                          "layouts", "localization", "typography", "roomStageMounts",
+                          "controllerResources"},
+                         diagnostics, "/spatial");
+            if (document.contains("environment") && document["environment"].is_object() &&
+                document["environment"].contains("profile") &&
+                document["environment"]["profile"].is_object() &&
+                document.contains("shaderMaterials")) {
+                auto payload = *spatial;
+                payload["schema"] = "noveltea.stage-preview";
+                payload["environment"] = document["environment"];
+                payload["environment"]["profile"]["scalePolicy"] = {{"ui", "inherit"},
+                                                                    {"text", "inherit"}};
+                payload["shaderMaterials"] = document["shaderMaterials"];
+                auto decoded =
+                    decode_editor_stage_preview_document_json(payload, limits, false, true);
+                if (!decoded) {
+                    auto errors = std::move(decoded).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                } else {
+                    result.spatial = std::make_shared<const TypedEditorStagePreviewDocument>(
+                        std::move(decoded).value());
+                }
+            }
+        }
+    }
+    if (!result.spatial)
+        diagnostics.push_back(error("editor_preview.invalid_room_stack",
+                                    "Room requires an explicit Stage stack.", "/spatial"));
     const auto object = [&](std::string_view name) -> const nlohmann::json* {
         const auto found = document.find(name);
         if (found == document.end() || !found->is_object()) {
@@ -3535,6 +4709,21 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         result.room_id = required_string(*room, "roomId", "/room");
         result.record_label = required_string(*room, "recordLabel", "/room");
         result.display_name = required_string(*room, "displayName", "/room");
+        if (result.spatial && result.spatial->definitions) {
+            const auto id = RoomId::create(result.room_id);
+            const auto& stacks = result.spatial->definitions->room_mounts;
+            const auto stack = id ? stacks.find(id.value()) : stacks.end();
+            if (stack == stacks.end() ||
+                !std::ranges::equal(stack->second, result.spatial->mounts,
+                                    [](const auto& authored, const auto& preview) {
+                                        return authored.slot == preview.slot &&
+                                               authored.stage == preview.stage;
+                                    }))
+                diagnostics.push_back(
+                    error("editor_preview.room_stage_stack",
+                          "Preview mounts must match the Room's ordered Stage stack.",
+                          "/spatial/mounts"));
+        }
         if (const auto visit = room->find("visit"); visit != room->end() && visit->is_object()) {
             exact_fields(*visit, {"visitIndex", "sourceRoomId", "entryExitId"}, diagnostics,
                          "/room/visit");
@@ -3770,11 +4959,10 @@ decode_editor_room_preview_document_text(std::string_view data_text,
     }
 
     if (const auto* world = object("world")) {
-        exact_fields(*world,
-                     {"animations", "presentationSpace", "anchors", "background", "placements",
-                      "persistentCharacters", "cast", "interactables", "props", "environments",
-                      "overlays", "hotspots"},
-                     diagnostics, "/world");
+        exact_fields(
+            *world,
+            {"animations", "placements", "cast", "interactables", "overlays", "inputRegions"},
+            diagnostics, "/world");
         if (const auto animations = world->find("animations");
             animations != world->end() && animations->is_array()) {
             for (std::size_t animation_index = 0; animation_index < animations->size();
@@ -3940,116 +5128,6 @@ decode_editor_room_preview_document_text(std::string_view data_text,
             diagnostics.push_back(error("editor_preview.wrong_type", "Animations must be an array.",
                                         "/world/animations"));
         }
-        if (const auto presentation = world->find("presentationSpace");
-            presentation != world->end() && presentation->is_object()) {
-            exact_fields(*presentation, {"size", "bounds", "edgePolicy", "view"}, diagnostics,
-                         "/world/presentationSpace");
-            const auto finite = [&](const nlohmann::json& value, std::string_view field,
-                                    std::string_view path, double fallback = 0.0) {
-                const auto parsed = json_access::member_as<double>(value, field);
-                if (!parsed || !std::isfinite(*parsed)) {
-                    diagnostics.push_back(error("editor_preview.invalid_number",
-                                                std::string(field) + " must be finite.",
-                                                std::string(path) + "/" + std::string(field)));
-                    return fallback;
-                }
-                return *parsed;
-            };
-            if (const auto size = presentation->find("size");
-                size != presentation->end() && size->is_object()) {
-                exact_fields(*size, {"width", "height"}, diagnostics,
-                             "/world/presentationSpace/size");
-                result.world.presentation_space.size = {
-                    finite(*size, "width", "/world/presentationSpace/size", 1920.0),
-                    finite(*size, "height", "/world/presentationSpace/size", 1080.0)};
-                if (result.world.presentation_space.size.x <= 0.0 ||
-                    result.world.presentation_space.size.y <= 0.0)
-                    diagnostics.push_back(error("editor_preview.invalid_value",
-                                                "Presentation Space size must be positive.",
-                                                "/world/presentationSpace/size"));
-            } else {
-                diagnostics.push_back(error("editor_preview.wrong_type", "size must be an object.",
-                                            "/world/presentationSpace/size"));
-            }
-            if (const auto bounds = presentation->find("bounds");
-                bounds != presentation->end() && !bounds->is_null()) {
-                if (!bounds->is_object()) {
-                    diagnostics.push_back(error("editor_preview.wrong_type",
-                                                "bounds must be an object or null.",
-                                                "/world/presentationSpace/bounds"));
-                } else {
-                    exact_fields(*bounds, {"x", "y", "width", "height"}, diagnostics,
-                                 "/world/presentationSpace/bounds");
-                    result.world.presentation_space.bounds = compiled::WorldPresentationRect{
-                        finite(*bounds, "x", "/world/presentationSpace/bounds"),
-                        finite(*bounds, "y", "/world/presentationSpace/bounds"),
-                        finite(*bounds, "width", "/world/presentationSpace/bounds"),
-                        finite(*bounds, "height", "/world/presentationSpace/bounds")};
-                }
-            }
-            const auto edge =
-                required_string(*presentation, "edgePolicy", "/world/presentationSpace");
-            if (edge == "overscan")
-                result.world.presentation_space.edge_policy =
-                    compiled::WorldPresentationEdgePolicy::Overscan;
-            else if (edge != "contain")
-                diagnostics.push_back(error("editor_preview.invalid_value",
-                                            "edgePolicy must be contain or overscan.",
-                                            "/world/presentationSpace/edgePolicy"));
-            if (const auto view = presentation->find("view");
-                view != presentation->end() && view->is_object()) {
-                exact_fields(*view, {"center", "zoom", "rotationDegrees"}, diagnostics,
-                             "/world/presentationSpace/view");
-                if (const auto center = view->find("center");
-                    center != view->end() && center->is_object()) {
-                    exact_fields(*center, {"x", "y"}, diagnostics,
-                                 "/world/presentationSpace/view/center");
-                    result.world.presentation_space.view.center = {
-                        finite(*center, "x", "/world/presentationSpace/view/center"),
-                        finite(*center, "y", "/world/presentationSpace/view/center")};
-                }
-                result.world.presentation_space.view.zoom =
-                    finite(*view, "zoom", "/world/presentationSpace/view", 1.0);
-                result.world.presentation_space.view.rotation_degrees =
-                    finite(*view, "rotationDegrees", "/world/presentationSpace/view");
-                if (result.world.presentation_space.view.zoom <= 0.0)
-                    diagnostics.push_back(error("editor_preview.invalid_value",
-                                                "Camera View zoom must be positive.",
-                                                "/world/presentationSpace/view/zoom"));
-            } else {
-                diagnostics.push_back(error("editor_preview.wrong_type", "view must be an object.",
-                                            "/world/presentationSpace/view"));
-            }
-        } else {
-            diagnostics.push_back(error("editor_preview.wrong_type",
-                                        "presentationSpace must be an object.",
-                                        "/world/presentationSpace"));
-        }
-        if (const auto background = world->find("background");
-            background != world->end() && background->is_object()) {
-            exact_fields(
-                *background,
-                {"assetId", "materialId", "materialParameters", "materialTextures", "fit", "color"},
-                diagnostics, "/world/background");
-            result.world.background.asset_id =
-                optional_string(*background, "assetId", "/world/background");
-            result.world.background.material_id =
-                optional_string(*background, "materialId", "/world/background");
-            if (const auto parameters = background->find("materialParameters");
-                parameters != background->end())
-                result.world.background.material_parameters =
-                    material_parameters(*parameters, "/world/background/materialParameters");
-            if (const auto textures = background->find("materialTextures");
-                textures != background->end())
-                result.world.background.material_textures =
-                    material_textures(*textures, "/world/background/materialTextures");
-            result.world.background.fit = required_string(*background, "fit", "/world/background");
-            result.world.background.color =
-                optional_string(*background, "color", "/world/background");
-        } else {
-            diagnostics.push_back(error("editor_preview.wrong_type",
-                                        "background must be an object.", "/world/background"));
-        }
         const auto array = [&](std::string_view field) -> const nlohmann::json* {
             const auto found = world->find(field);
             if (found == world->end() || !found->is_array()) {
@@ -4060,19 +5138,6 @@ decode_editor_room_preview_document_text(std::string_view data_text,
             }
             return &*found;
         };
-        if (const auto* anchors = array("anchors"))
-            for (std::size_t index = 0; index < anchors->size(); ++index) {
-                const auto& value = (*anchors)[index];
-                const auto path = "/world/anchors/" + std::to_string(index);
-                if (!value.is_object()) {
-                    diagnostics.push_back(
-                        error("editor_preview.wrong_type", "Anchor must be an object.", path));
-                    continue;
-                }
-                exact_fields(value, {"id", "bounds"}, diagnostics, path);
-                result.world.anchors.push_back({.id = required_string(value, "id", path),
-                                                .bounds = rect(value["bounds"], path + "/bounds")});
-            }
         if (const auto* placements = array("placements"))
             for (std::size_t index = 0; index < placements->size(); ++index) {
                 const auto& value = (*placements)[index];
@@ -4107,29 +5172,6 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                     typed.label = text(*label, path + "/label");
                 result.world.placements.push_back(std::move(typed));
             }
-        if (const auto* characters = array("persistentCharacters"))
-            for (std::size_t index = 0; index < characters->size(); ++index) {
-                const auto& value = (*characters)[index];
-                const auto path = "/world/persistentCharacters/" + std::to_string(index);
-                if (!value.is_object()) {
-                    diagnostics.push_back(error("editor_preview.wrong_type",
-                                                "Persistent Character must be an object.", path));
-                    continue;
-                }
-                exact_fields(
-                    value, {"characterId", "placementId", "enabled", "visible", "order", "visual"},
-                    diagnostics, path);
-                if (json_access::member_as<int>(value, "order") != 0)
-                    diagnostics.push_back(error("editor_preview.invalid_value",
-                                                "Persistent Character order must be zero.",
-                                                path + "/order"));
-                result.world.persistent_characters.push_back(
-                    {.character_id = required_string(value, "characterId", path),
-                     .placement_id = required_string(value, "placementId", path),
-                     .enabled = required_bool(value, "enabled", path),
-                     .visible = required_bool(value, "visible", path),
-                     .visual = visual(value["visual"], path + "/visual")});
-            }
         if (const auto* cast = array("cast"))
             for (std::size_t index = 0; index < cast->size(); ++index) {
                 const auto& value = (*cast)[index];
@@ -4141,7 +5183,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                 }
                 exact_fields(value,
                              {"entryId", "characterId", "condition", "placementId", "enabled",
-                              "visible", "occurrenceVisible", "order", "visual"},
+                              "visible", "occurrenceVisible", "order", "visual", "stageSlotId",
+                              "stageNodePath"},
                              diagnostics, path);
                 result.world.cast.push_back(
                     {.entry_id = required_string(value, "entryId", path),
@@ -4152,7 +5195,25 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                      .visible = required_bool(value, "visible", path),
                      .occurrence_visible = required_bool(value, "occurrenceVisible", path),
                      .order = json_access::member_as<int>(value, "order").value_or(0),
-                     .visual = visual(value["visual"], path + "/visual")});
+                     .visual = visual(value["visual"], path + "/visual"),
+                     .stage_slot_id = required_string(value, "stageSlotId", path),
+                     .stage_node_path = {}});
+                auto& entry = result.world.cast.back();
+                if (const auto* nodes = json_access::member(value, "stageNodePath");
+                    nodes && nodes->is_array() && !nodes->empty() && nodes->size() <= 128) {
+                    for (const auto& node : *nodes) {
+                        const auto id = json_access::get<std::string>(node);
+                        if (!id || !StageNodeId::create(*id))
+                            diagnostics.push_back(error("editor_preview.invalid_id",
+                                                        "Invalid Stage cast node ID.",
+                                                        path + "/stageNodePath"));
+                        else
+                            entry.stage_node_path.push_back(*id);
+                    }
+                } else
+                    diagnostics.push_back(error("editor_preview.invalid_value",
+                                                "Stage cast requires an authored node path.",
+                                                path + "/stageNodePath"));
             }
         if (const auto* interactables = array("interactables"))
             for (std::size_t index = 0; index < interactables->size(); ++index) {
@@ -4205,84 +5266,6 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                         material_textures(*textures, path + "/materialTextures");
                 result.world.interactables.push_back(std::move(typed));
             }
-        if (const auto* props = array("props"))
-            for (std::size_t index = 0; index < props->size(); ++index) {
-                const auto& value = (*props)[index];
-                const auto path = "/world/props/" + std::to_string(index);
-                if (!value.is_object()) {
-                    diagnostics.push_back(
-                        error("editor_preview.wrong_type", "Prop must be an object.", path));
-                    continue;
-                }
-                exact_fields(value,
-                             {"propId", "condition", "placementId", "assetId", "materialId",
-                              "materialParameters", "materialTextures", "visible", "order"},
-                             diagnostics, path);
-                TypedFocusedRoomWorldDefinition::Prop typed{
-                    .prop_id = required_string(value, "propId", path),
-                    .condition = condition(value["condition"], path + "/condition"),
-                    .placement_id = required_string(value, "placementId", path),
-                    .asset_id = optional_string(value, "assetId", path),
-                    .material_id = optional_string(value, "materialId", path),
-                    .material_parameters = {},
-                    .material_textures = {},
-                    .visible = required_bool(value, "visible", path),
-                    .order = json_access::member_as<int>(value, "order").value_or(0)};
-                if (const auto parameters = value.find("materialParameters");
-                    parameters != value.end())
-                    typed.material_parameters =
-                        material_parameters(*parameters, path + "/materialParameters");
-                if (const auto textures = value.find("materialTextures"); textures != value.end())
-                    typed.material_textures =
-                        material_textures(*textures, path + "/materialTextures");
-                result.world.props.push_back(std::move(typed));
-            }
-        if (const auto* environments = array("environments"))
-            for (std::size_t index = 0; index < environments->size(); ++index) {
-                const auto& value = (*environments)[index];
-                const auto path = "/world/environments/" + std::to_string(index);
-                if (!value.is_object()) {
-                    diagnostics.push_back(
-                        error("editor_preview.wrong_type", "Environment must be an object.", path));
-                    continue;
-                }
-                exact_fields(value,
-                             {"environmentId", "condition", "materialId", "materialParameters",
-                              "materialTextures", "bounds", "plane", "order", "clock",
-                              "scrollPerSecond", "opacity", "visible", "visual"},
-                             diagnostics, path);
-                TypedFocusedRoomWorldDefinition::Environment typed{
-                    .environment_id = required_string(value, "environmentId", path),
-                    .condition = condition(value["condition"], path + "/condition"),
-                    .visual = std::nullopt,
-                    .material_id = required_string(value, "materialId", path),
-                    .material_parameters = {},
-                    .material_textures = {},
-                    .bounds = rect(value["bounds"], path + "/bounds"),
-                    .plane = required_string(value, "plane", path),
-                    .order = json_access::member_as<int>(value, "order").value_or(0),
-                    .clock = required_string(value, "clock", path),
-                    .scroll_per_second =
-                        vector2(value["scrollPerSecond"], path + "/scrollPerSecond"),
-                    .opacity = json_access::member_as<double>(value, "opacity").value_or(1.0),
-                    .visible = required_bool(value, "visible", path)};
-                if (const auto visual = value.find("visual"); visual != value.end())
-                    typed.visual = visual->is_null()
-                                       ? std::nullopt
-                                       : decode_world_visual(*visual, path + "/visual");
-                else
-                    diagnostics.push_back(error("editor_preview.missing_field",
-                                                "Environment is missing required field 'visual'.",
-                                                path + "/visual"));
-                if (const auto parameters = value.find("materialParameters");
-                    parameters != value.end())
-                    typed.material_parameters =
-                        material_parameters(*parameters, path + "/materialParameters");
-                if (const auto textures = value.find("materialTextures"); textures != value.end())
-                    typed.material_textures =
-                        material_textures(*textures, path + "/materialTextures");
-                result.world.environments.push_back(std::move(typed));
-            }
         if (const auto* overlays = array("overlays"))
             for (std::size_t index = 0; index < overlays->size(); ++index) {
                 const auto& value = (*overlays)[index];
@@ -4301,10 +5284,10 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                      .visible = required_bool(value, "visible", path),
                      .order = json_access::member_as<int>(value, "order").value_or(0)});
             }
-        if (const auto* hotspots = array("hotspots"))
+        if (const auto* hotspots = array("inputRegions"))
             for (std::size_t index = 0; index < hotspots->size(); ++index) {
                 const auto& value = (*hotspots)[index];
-                const auto path = "/world/hotspots/" + std::to_string(index);
+                const auto path = "/world/inputRegions/" + std::to_string(index);
                 if (!value.is_object()) {
                     diagnostics.push_back(
                         error("editor_preview.wrong_type", "Hotspot must be an object.", path));
@@ -4312,8 +5295,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                 }
                 exact_fields(value,
                              {"ownerKind", "occurrenceId", "ownerId", "hotspotId", "label",
-                              "condition", "inputOrder", "shape", "target", "cursor",
-                              "sourceAssetId", "sourceWidth", "sourceHeight", "placementId"},
+                              "condition", "inputOrder", "target", "cursor", "sourceAssetId",
+                              "sourceWidth", "sourceHeight", "placementId", "inputRegion"},
                              diagnostics, path);
                 if (!value.contains("occurrenceId") || !value.contains("sourceAssetId")) {
                     diagnostics.push_back(
@@ -4377,27 +5360,6 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                                 path + "/sourceHeight"));
                 else
                     typed.source_height = static_cast<std::uint16_t>(*source_height);
-                if (const auto shape = value.find("shape");
-                    shape != value.end() && shape->is_object()) {
-                    const auto shape_path = path + "/shape";
-                    const auto kind = required_string(*shape, "kind", shape_path);
-                    if (kind == "alpha") {
-                        exact_fields(*shape, {"kind"}, diagnostics, shape_path);
-                        typed.alpha_shape = true;
-                    } else if (kind == "rect") {
-                        exact_fields(*shape, {"kind", "bounds"}, diagnostics, shape_path);
-                        if (shape->contains("bounds"))
-                            typed.bounds = rect((*shape)["bounds"], shape_path + "/bounds");
-                    } else {
-                        diagnostics.push_back(error("editor_preview.invalid_value",
-                                                    "Hotspot shape kind is invalid.",
-                                                    shape_path + "/kind"));
-                    }
-                } else {
-                    diagnostics.push_back(error("editor_preview.wrong_type",
-                                                "Hotspot shape must be an object.",
-                                                path + "/shape"));
-                }
                 if (const auto target = value.find("target");
                     target != value.end() && target->is_object()) {
                     const auto target_path = path + "/target";
@@ -4441,6 +5403,105 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                                 "Hotspot target must be an object.",
                                                 path + "/target"));
                 }
+                if (const auto input_region = value.find("inputRegion");
+                    input_region != value.end()) {
+                    namespace wire = compiled::wire::detail;
+                    wire::Decoder decoder("focused-room");
+                    const auto p = path + "/inputRegion";
+                    if (typed.owner_kind != "interactable")
+                        decoder.error(wire::k_code_variant,
+                                      "Focused Input Region requires an Interactable occurrence.",
+                                      p);
+                    if (decoder.object(*input_region, p,
+                                       {"shape", "polygon", "alphaMask", "alphaThreshold",
+                                        "sampleVisualAlpha", "hitTolerance", "maskMode",
+                                        "maskIndex"})) {
+                        const auto id = HotspotId::create(typed.hotspot_id);
+                        const auto* shape = decoder.member(*input_region, "shape", p);
+                        auto envelope =
+                            shape ? wire::decode_region_envelope(decoder, *shape, p + "/shape")
+                                  : std::nullopt;
+                        if (!id)
+                            decoder.error(wire::k_code_id, "Invalid Input Region ID.", p);
+                        if (!envelope)
+                            decoder.error(wire::k_code_variant, "Invalid Input Region envelope.",
+                                          p + "/shape");
+                        if (id && envelope) {
+                            compiled::InteractableInputRegion region{
+                                {id.value(),
+                                 typed.label,
+                                 {},
+                                 typed.input_order,
+                                 compiled::NoHotspotHighlight{},
+                                 compiled::NoHotspotTarget{},
+                                 std::nullopt},
+                                std::move(*envelope)};
+                            if (const auto polygon = input_region->find("polygon");
+                                polygon != input_region->end()) {
+                                if (!polygon->is_array() || polygon->size() < 3 ||
+                                    polygon->size() > max_input_region_polygon_vertices)
+                                    decoder.error(wire::k_code_type, "Invalid region polygon size.",
+                                                  p + "/polygon");
+                                else
+                                    for (std::size_t i = 0; i < polygon->size(); ++i)
+                                        if (auto vertex = wire::decode_vector2(
+                                                decoder, (*polygon)[i],
+                                                wire::pointer_index(p + "/polygon", i)))
+                                            region.polygon.push_back(*vertex);
+                            }
+                            if (const auto mask = input_region->find("alphaMask");
+                                mask != input_region->end())
+                                region.alpha_mask = decoder.id<AssetId>(*mask, p + "/alphaMask");
+                            if (const auto threshold = input_region->find("alphaThreshold");
+                                threshold != input_region->end())
+                                region.alpha_threshold =
+                                    decoder.finite_number(*threshold, p + "/alphaThreshold")
+                                        .value_or(-1);
+                            if (const auto sample = input_region->find("sampleVisualAlpha");
+                                sample != input_region->end())
+                                region.sample_visual_alpha =
+                                    decoder.boolean(*sample, p + "/sampleVisualAlpha")
+                                        .value_or(false);
+                            if (const auto tolerance = input_region->find("hitTolerance");
+                                tolerance != input_region->end())
+                                region.hit_tolerance_px =
+                                    decoder.finite_number(*tolerance, p + "/hitTolerance")
+                                        .value_or(-1);
+                            if (const auto mode = input_region->find("maskMode");
+                                mode != input_region->end())
+                                region.mask_mode = decoder
+                                                       .enumeration<InputMaskMode>(
+                                                           *mode, p + "/maskMode",
+                                                           {{"alpha", InputMaskMode::Alpha},
+                                                            {"alpha-or-luminance",
+                                                             InputMaskMode::AlphaOrLuminance},
+                                                            {"indexed", InputMaskMode::Indexed}})
+                                                       .value_or(InputMaskMode::Alpha);
+                            if (const auto key = input_region->find("maskIndex");
+                                key != input_region->end())
+                                region.mask_index = decoder.unsigned_integer<std::uint8_t>(
+                                    *key, p + "/maskIndex", true);
+                            if (region.alpha_mask && region.sample_visual_alpha)
+                                decoder.error(wire::k_code_variant,
+                                              "Conflicting Input Region masks.", p);
+                            const auto& bounds =
+                                std::get<compiled::RectHotspotShape>(region.shape).bounds;
+                            typed.bounds = TypedFocusedNormalizedRect{bounds.x, bounds.y,
+                                                                      bounds.width, bounds.height};
+                            StageNode node{.id = StageNodeId::create("preview-region").value()};
+                            node.attachments.emplace_back(
+                                lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+                            auto validated = validate_stage_node(node, StageSpace::Canvas2D);
+                            if (!validated)
+                                append_diagnostics(diagnostics, std::move(validated.error()));
+                            typed.input_region = std::move(region);
+                        }
+                    }
+                    append_diagnostics(diagnostics, decoder.take_diagnostics());
+                } else
+                    diagnostics.push_back(error("editor_preview.missing_field",
+                                                "Focused Interactable requires an Input Region.",
+                                                path + "/inputRegion"));
                 result.world.hotspots.push_back(std::move(typed));
             }
     }
@@ -4806,6 +5867,16 @@ std::optional<TypedPlaybackExpectationKind> playback_expectation_kind(std::strin
         return TypedPlaybackExpectationKind::Event;
     if (value == "diagnostic")
         return TypedPlaybackExpectationKind::Diagnostic;
+    if (value == "spatial-clickable")
+        return TypedPlaybackExpectationKind::SpatialClickable;
+    if (value == "expect-rollback-available")
+        return TypedPlaybackExpectationKind::RollbackAvailable;
+    if (value == "expect-profile-unlocked")
+        return TypedPlaybackExpectationKind::ProfileUnlocked;
+    if (value == "expect-profile-property")
+        return TypedPlaybackExpectationKind::ProfileProperty;
+    if (value == "expect-seen")
+        return TypedPlaybackExpectationKind::Seen;
     return std::nullopt;
 }
 
@@ -4829,6 +5900,117 @@ playback_expectation_operator(std::string_view value)
     if (value == "lte")
         return TypedPlaybackExpectationOperator::LessEqual;
     return std::nullopt;
+}
+
+std::optional<SeenContentId> decode_seen_target(const nlohmann::json& value,
+                                                Diagnostics& diagnostics, const std::string& path,
+                                                const EditorRuntimeProtocolLimits& limits)
+{
+    if (!value.is_object()) {
+        diagnostics.push_back(
+            error("editor_protocol.wrong_type", "Seen target must be an object.", path));
+        return std::nullopt;
+    }
+    const auto kind = string_field(value, "kind", diagnostics, path, limits);
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "dialogue-line" || *kind == "scene-text" || *kind == "dialogue-choice" ||
+        *kind == "scene-choice") {
+        const bool explicit_key = value.contains("seenKey");
+        if (explicit_key) {
+            exact_fields(value, {"kind", "recordId", "seenKey"}, diagnostics, path);
+            const auto key = string_field(value, "seenKey", diagnostics, path, limits);
+            if (key && key->empty())
+                diagnostics.push_back(
+                    error("editor_protocol.invalid_value", "Empty seen key.", path + "/seenKey"));
+            if (*kind == "dialogue-line" || *kind == "dialogue-choice") {
+                const auto record =
+                    id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+                if (record && key && !key->empty())
+                    return SeenExplicitKey{*record, *key};
+            } else {
+                const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+                if (record && key && !key->empty())
+                    return SeenExplicitKey{*record, *key};
+            }
+        } else if (*kind == "dialogue-line") {
+            exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
+            const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+            const auto item =
+                id_field<DialogueSegmentId>(value, "itemId", diagnostics, path, limits);
+            if (record && item)
+                return SeenDialogueLine{*record, *item};
+        } else if (*kind == "scene-text") {
+            exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
+            const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+            const auto item = id_field<SceneStepId>(value, "itemId", diagnostics, path, limits);
+            if (record && item)
+                return SeenSceneText{*record, *item};
+        } else if (*kind == "dialogue-choice") {
+            exact_fields(value, {"kind", "recordId", "itemId"}, diagnostics, path);
+            const auto record = id_field<DialogueId>(value, "recordId", diagnostics, path, limits);
+            const auto item = id_field<DialogueEdgeId>(value, "itemId", diagnostics, path, limits);
+            if (record && item)
+                return SeenDialogueChoice{*record, *item};
+        } else {
+            exact_fields(value, {"kind", "recordId", "stepId", "optionId"}, diagnostics, path);
+            const auto record = id_field<SceneId>(value, "recordId", diagnostics, path, limits);
+            const auto step = id_field<SceneStepId>(value, "stepId", diagnostics, path, limits);
+            const auto option =
+                id_field<SceneChoiceOptionId>(value, "optionId", diagnostics, path, limits);
+            if (record && step && option)
+                return SeenSceneChoice{*record, *step, *option};
+        }
+    } else
+        diagnostics.push_back(error("editor_protocol.invalid_seen_target",
+                                    "Unknown seen target kind.", path + "/kind"));
+    return std::nullopt;
+}
+
+ProfileStateSeed decode_profile_seed(const nlohmann::json& value, Diagnostics& diagnostics,
+                                     const std::string& path,
+                                     const EditorRuntimeProtocolLimits& limits)
+{
+    exact_fields(value, {"type", "unlocks", "properties", "seen"}, diagnostics, path);
+    ProfileStateSeed seed;
+    if (const auto unlocks = value.find("unlocks"); unlocks != value.end()) {
+        if (!unlocks->is_array() || unlocks->size() > limits.max_steps)
+            diagnostics.push_back(error("editor_protocol.wrong_type",
+                                        "Expected bounded unlock array.", path + "/unlocks"));
+        else
+            for (std::size_t i = 0; i < unlocks->size(); ++i) {
+                const nlohmann::json wrapper{{"id", (*unlocks)[i]}};
+                if (auto id = id_field<UnlockId>(wrapper, "id", diagnostics,
+                                                 path + "/unlocks/" + std::to_string(i), limits))
+                    seed.unlocks.push_back(std::move(*id));
+            }
+    }
+    if (const auto properties = value.find("properties"); properties != value.end()) {
+        if (!properties->is_object() || properties->size() > limits.max_steps)
+            diagnostics.push_back(error("editor_protocol.wrong_type",
+                                        "Expected bounded property map.", path + "/properties"));
+        else
+            for (const auto& [key, entry] : properties->items()) {
+                const auto item_path = path + "/properties/" + key;
+                const nlohmann::json wrapper{{"id", key}};
+                auto id =
+                    id_field<ProfilePropertyId>(wrapper, "id", diagnostics, item_path, limits);
+                auto decoded = preview_persistable_value(entry, diagnostics, item_path, limits);
+                if (id && decoded)
+                    seed.properties.emplace(std::move(*id), std::move(*decoded));
+            }
+    }
+    if (const auto seen = value.find("seen"); seen != value.end()) {
+        if (!seen->is_array() || seen->size() > limits.max_steps)
+            diagnostics.push_back(error("editor_protocol.wrong_type",
+                                        "Expected bounded seen array.", path + "/seen"));
+        else
+            for (std::size_t i = 0; i < seen->size(); ++i)
+                if (auto target = decode_seen_target((*seen)[i], diagnostics,
+                                                     path + "/seen/" + std::to_string(i), limits))
+                    seed.seen.push_back(std::move(*target));
+    }
+    return seed;
 }
 
 void decode_playback_expectations(const nlohmann::json& value, std::string_view path,
@@ -4901,8 +6083,90 @@ void decode_playback_expectations(const nlohmann::json& value, std::string_view 
             diagnostics.push_back(error("editor_protocol.invalid_expectation_operator",
                                         std::string(message), expectation_path + "/operator"));
         };
+        std::optional<SeenContentId> seen_target;
 
         switch (*kind) {
+        case TypedPlaybackExpectationKind::ProfileUnlocked:
+        case TypedPlaybackExpectationKind::ProfileProperty:
+        case TypedPlaybackExpectationKind::Seen: {
+            if (*decoded_op != TypedPlaybackExpectationOperator::Equal)
+                invalid_operator("Profile expectations require the eq operator.");
+            if (*kind == TypedPlaybackExpectationKind::ProfileUnlocked) {
+                exact_fields(item, {"id", "type", "operator", "unlockId", "unlocked"}, diagnostics,
+                             expectation_path);
+                (void)id_field<UnlockId>(item, "unlockId", diagnostics, expectation_path, limits);
+                if (const auto flag = item.find("unlocked");
+                    flag != item.end() && !flag->is_boolean())
+                    diagnostics.push_back(error("editor_protocol.wrong_type", "Expected boolean.",
+                                                expectation_path + "/unlocked"));
+            } else if (*kind == TypedPlaybackExpectationKind::ProfileProperty) {
+                exact_fields(item, {"id", "type", "operator", "propertyId", "value"}, diagnostics,
+                             expectation_path);
+                (void)id_field<ProfilePropertyId>(item, "propertyId", diagnostics, expectation_path,
+                                                  limits);
+                const auto expected = item.find("value");
+                if (expected == item.end())
+                    diagnostics.push_back(error("editor_protocol.missing_field", "Missing value.",
+                                                expectation_path + "/value"));
+                else
+                    (void)preview_persistable_value(*expected, diagnostics,
+                                                    expectation_path + "/value", limits);
+            } else {
+                exact_fields(item, {"id", "type", "operator", "target", "seen"}, diagnostics,
+                             expectation_path);
+                const auto target = item.find("target");
+                if (target == item.end())
+                    diagnostics.push_back(error("editor_protocol.missing_field",
+                                                "Missing seen target.",
+                                                expectation_path + "/target"));
+                else
+                    seen_target = decode_seen_target(*target, diagnostics,
+                                                     expectation_path + "/target", limits);
+                if (const auto flag = item.find("seen"); flag != item.end() && !flag->is_boolean())
+                    diagnostics.push_back(error("editor_protocol.wrong_type", "Expected boolean.",
+                                                expectation_path + "/seen"));
+            }
+            break;
+        }
+        case TypedPlaybackExpectationKind::RollbackAvailable:
+            exact_fields(item,
+                         {"id", "type", "operator", "canRollback", "canRollforward",
+                          "rollbackDepth", "rollforwardDepth"},
+                         diagnostics, expectation_path);
+            for (const auto* field : {"canRollback", "canRollforward"}) {
+                const auto found = item.find(field);
+                if (found == item.end() || !found->is_boolean())
+                    diagnostics.push_back(error("editor_protocol.wrong_type",
+                                                "Rollback availability must be boolean.",
+                                                expectation_path + "/" + field));
+            }
+            for (const auto* field : {"rollbackDepth", "rollforwardDepth"}) {
+                const auto found = item.find(field);
+                if (found != item.end() && !nonnegative_integer(*found))
+                    diagnostics.push_back(error("editor_protocol.wrong_type",
+                                                "Rollback depth must be an unsigned integer.",
+                                                expectation_path + "/" + field));
+            }
+            if (*decoded_op != TypedPlaybackExpectationOperator::Equal)
+                invalid_operator("Rollback availability requires the eq operator.");
+            break;
+        case TypedPlaybackExpectationKind::SpatialClickable: {
+            exact_fields(
+                item,
+                {"id", "type", "operator", "targetKind", "targetId", "roomId", "allowInconclusive"},
+                diagnostics, expectation_path);
+            require_enum("targetKind", {"interactable", "room-feature", "exit"});
+            require_string("targetId");
+            require_string("roomId");
+            const auto allow = item.find("allowInconclusive");
+            if (allow != item.end() && !allow->is_boolean())
+                diagnostics.push_back(error("editor_protocol.wrong_type",
+                                            "allowInconclusive must be boolean.",
+                                            expectation_path + "/allowInconclusive"));
+            if (*decoded_op != TypedPlaybackExpectationOperator::Present)
+                invalid_operator("Spatial clickability requires the present operator.");
+            break;
+        }
         case TypedPlaybackExpectationKind::Property:
             exact_fields(item,
                          {"id", "type", "operator", "scope", "ownerId", "propertyId", "value"},
@@ -5078,11 +6342,55 @@ void decode_playback_expectations(const nlohmann::json& value, std::string_view 
             }
         }
         if (id)
-            output.push_back(TypedPlaybackExpectation{*id, *kind, *decoded_op, item});
+            output.push_back(
+                TypedPlaybackExpectation{*id, *kind, *decoded_op, item, std::move(seen_target)});
     }
 }
 
 } // namespace
+
+bool TypedPlaybackSpec::requires_rollback_capture() const noexcept
+{
+    const auto has_expectation = [](const auto& expectations) {
+        return std::ranges::any_of(expectations, [](const auto& expectation) {
+            return expectation.kind == TypedPlaybackExpectationKind::RollbackAvailable;
+        });
+    };
+    return has_expectation(final_expectations) || std::ranges::any_of(steps, [&](const auto& step) {
+               if (has_expectation(step.expectations))
+                   return true;
+               const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
+               return semantic && (std::holds_alternative<RollbackInput>(*semantic) ||
+                                   std::holds_alternative<RollforwardInput>(*semantic) ||
+                                   std::holds_alternative<TextLogJumpInput>(*semantic));
+           });
+}
+
+bool TypedPlaybackSpec::requires_headless_runner() const noexcept
+{
+    const auto profile_expectation = [](const auto& values) {
+        return std::ranges::any_of(values, [](const auto& expectation) {
+            return expectation.kind == TypedPlaybackExpectationKind::ProfileUnlocked ||
+                   expectation.kind == TypedPlaybackExpectationKind::ProfileProperty ||
+                   expectation.kind == TypedPlaybackExpectationKind::Seen;
+        });
+    };
+    return requires_rollback_capture() || profile_expectation(final_expectations) ||
+           std::ranges::any_of(steps, [&](const auto& step) {
+               if (profile_expectation(step.expectations) ||
+                   std::holds_alternative<ProfileStateSeed>(step.input) ||
+                   std::holds_alternative<TypedPlaybackVoiceLocaleInput>(step.input))
+                   return true;
+               const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
+               if (!semantic)
+                   return false;
+               if (const auto* save = std::get_if<SaveRuntimeInput>(semantic))
+                   return save->slot.is_quicksave();
+               if (const auto* load = std::get_if<LoadRuntimeInput>(semantic))
+                   return load->slot.is_quicksave();
+               return false;
+           });
+}
 
 Result<TypedPlaybackSpec, Diagnostics>
 decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtocolLimits& limits)
@@ -5125,7 +6433,8 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
             const auto path = "/steps/" + std::to_string(position);
             const auto& step = (*steps)[position];
             Diagnostics step_diagnostics;
-            exact_fields(step, {"index", "input", "expectations"}, step_diagnostics, path);
+            exact_fields(step, {"index", "input", "expectations", "verifyClickable"},
+                         step_diagnostics, path);
             const auto index = step.find("index");
             const auto decoded_index =
                 index == step.end() ? std::optional<std::uint64_t>{} : nonnegative_integer(*index);
@@ -5140,6 +6449,7 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
             else {
                 std::optional<TypedPlaybackInput> decoded_input;
                 bool recognized_ui_click = false;
+                bool rollback_clamp = false;
                 if (input->is_object()) {
                     const auto type = input->find("type");
                     if (type != input->end() && type->is_string() &&
@@ -5163,10 +6473,50 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
                         if (document_id && selector && !document_id->empty() && !selector->empty())
                             decoded_input = TypedPlaybackUiClickInput{std::move(*document_id),
                                                                       std::move(*selector)};
+                    } else if (type != input->end() && *type == "set-profile-state") {
+                        recognized_ui_click = true;
+                        decoded_input =
+                            decode_profile_seed(*input, step_diagnostics, path + "/input", limits);
+                    } else if (type != input->end() && *type == "set-voice-locale") {
+                        recognized_ui_click = true;
+                        exact_fields(*input, {"type", "locale"}, step_diagnostics, path + "/input");
+                        const auto locale = input->find("locale");
+                        if (locale != input->end() && locale->is_null())
+                            decoded_input = TypedPlaybackVoiceLocaleInput{std::nullopt};
+                        else if (auto tag = string_field(*input, "locale", step_diagnostics,
+                                                         path + "/input", limits);
+                                 tag && !tag->empty())
+                            decoded_input = TypedPlaybackVoiceLocaleInput{std::move(*tag)};
+                        else
+                            step_diagnostics.push_back(error(
+                                "editor_protocol.invalid_value",
+                                "Voice locale must be null or nonempty.", path + "/input/locale"));
                     }
                 }
                 if (!decoded_input && !recognized_ui_click) {
-                    auto decoded = decode_input_object(*input, limits, path + "/input", false);
+                    auto semantic = *input;
+                    if (semantic.is_object()) {
+                        const auto type = semantic.find("type");
+                        if (type != semantic.end() && type->is_string()) {
+                            if (*type == "rollback" || *type == "rollforward") {
+                                if (const auto clamp = semantic.find("clamp");
+                                    clamp != semantic.end()) {
+                                    if (!clamp->is_boolean())
+                                        step_diagnostics.push_back(
+                                            error("editor_protocol.wrong_type",
+                                                  "clamp must be boolean.", path + "/input/clamp"));
+                                    else
+                                        rollback_clamp = clamp->get<bool>();
+                                    semantic.erase(clamp);
+                                }
+                            } else if (*type == "quick-save" || *type == "quick-load") {
+                                exact_fields(semantic, {"type"}, step_diagnostics, path + "/input");
+                                semantic = {{"type", *type == "quick-save" ? "save" : "load"},
+                                            {"slot", "quicksave"}};
+                            }
+                        }
+                    }
+                    auto decoded = decode_input_object(semantic, limits, path + "/input", false);
                     if (decoded)
                         decoded_input = std::move(*decoded.value_if());
                     else
@@ -5175,6 +6525,22 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
                 }
                 if (decoded_input && decoded_index) {
                     TypedPlaybackStep typed_step{*decoded_index, std::move(*decoded_input), {}};
+                    typed_step.rollback_clamp = rollback_clamp;
+                    if (const auto verify = step.find("verifyClickable"); verify != step.end()) {
+                        const auto* semantic = std::get_if<RuntimeInputMessage>(&typed_step.input);
+                        if (!verify->is_boolean() ||
+                            (verify->is_boolean() && verify->get<bool>() &&
+                             (!semantic ||
+                              (!std::holds_alternative<PrimaryActivateInput>(*semantic) &&
+                               !std::holds_alternative<OpenVerbMenuInput>(*semantic)))))
+                            step_diagnostics.push_back(
+                                error("editor_protocol.invalid_verify_clickable",
+                                      "verifyClickable is a boolean for primary-activate or "
+                                      "open-verb-menu.",
+                                      path + "/verifyClickable"));
+                        else
+                            typed_step.verify_clickable = verify->get<bool>();
+                    }
                     const auto expectations = step.find("expectations");
                     if (expectations == step.end())
                         step_diagnostics.push_back(error("editor_protocol.missing_field",
@@ -5203,12 +6569,123 @@ decode_editor_playback_text(std::string_view text, const EditorRuntimeProtocolLi
     return decode_editor_playback(*document.value_if(), limits);
 }
 
+Result<PreviewPlayerRequest, Diagnostics>
+decode_preview_player_request_text(std::string_view text, const EditorRuntimeProtocolLimits& limits)
+{
+    using Reply = Result<PreviewPlayerRequest, Diagnostics>;
+    auto parsed = parse_editor_protocol_document(text, limits);
+    if (!parsed)
+        return Reply::failure(std::move(parsed).error());
+    const auto& document = *parsed.value_if();
+    Diagnostics diagnostics;
+    if (!document.is_object())
+        return Reply::failure(
+            {error("editor_protocol.wrong_type", "Expected request object.", "")});
+    exact_fields(document,
+                 {"schema", "version", "sessionGeneration", "backendGeneration", "operation"},
+                 diagnostics, "");
+    const auto schema = string_field(document, "schema", diagnostics, "", limits);
+    if (!schema || *schema != preview_player_request_schema)
+        diagnostics.push_back(error("editor_protocol.unsupported_schema",
+                                    "Unsupported preview player request schema.", "/schema"));
+    const auto integer = [&](std::string_view name) {
+        const auto found = document.find(name);
+        return found == document.end() ? std::optional<std::uint64_t>{}
+                                       : nonnegative_integer(*found);
+    };
+    if (integer("version") != editor_runtime_protocol_version)
+        diagnostics.push_back(error("editor_protocol.unsupported_version",
+                                    "Unsupported preview player request version.", "/version"));
+    const auto session = integer("sessionGeneration");
+    const auto backend = integer("backendGeneration");
+    constexpr std::uint64_t max_safe_integer = 9007199254740991ULL;
+    if (!session || !*session || *session > max_safe_integer || !backend || !*backend ||
+        *backend > max_safe_integer)
+        diagnostics.push_back(
+            error("editor_protocol.invalid_value",
+                  "Expected positive safe-integer runtime and backend generations.",
+                  "/sessionGeneration"));
+    const auto operation = document.find("operation");
+    if (operation == document.end() || !operation->is_object())
+        diagnostics.push_back(
+            error("editor_protocol.wrong_type", "Expected operation object.", "/operation"));
+    if (!diagnostics.empty())
+        return Reply::failure(std::move(diagnostics));
+    const auto type = string_field(*operation, "type", diagnostics, "/operation", limits);
+    PreviewPlayerOperation decoded;
+    if (type && *type == "preview.profile.seed") {
+        decoded = decode_profile_seed(*operation, diagnostics, "/operation", limits);
+    } else if (type && *type == "preview.profile.reset") {
+        exact_fields(*operation, {"type"}, diagnostics, "/operation");
+        decoded = PreviewProfileReset{};
+    } else if (type && *type == "preview.settings.setVoiceLocale") {
+        exact_fields(*operation, {"type", "locale"}, diagnostics, "/operation");
+        const auto locale = operation->find("locale");
+        if (locale == operation->end())
+            diagnostics.push_back(error("editor_protocol.missing_field",
+                                        "Voice locale is required.", "/operation/locale"));
+        else if (locale->is_null())
+            decoded = TypedPlaybackVoiceLocaleInput{};
+        else if (auto tag = string_field(*operation, "locale", diagnostics, "/operation", limits)) {
+            if (tag->empty())
+                diagnostics.push_back(error("editor_protocol.invalid_value",
+                                            "Voice locale cannot be empty.", "/operation/locale"));
+            else
+                decoded = TypedPlaybackVoiceLocaleInput{std::move(*tag)};
+        }
+    } else if (type && *type == "preview.rollback.inspect") {
+        exact_fields(*operation, {"type"}, diagnostics, "/operation");
+        decoded = PreviewRollbackInspect{};
+    } else if (type && *type == "preview.rollback.setEnabled") {
+        exact_fields(*operation, {"type", "enabled"}, diagnostics, "/operation");
+        const auto enabled = operation->find("enabled");
+        if (enabled == operation->end() || !enabled->is_boolean())
+            diagnostics.push_back(error("editor_protocol.wrong_type", "Expected enabled boolean.",
+                                        "/operation/enabled"));
+        else
+            decoded = PreviewRollbackSetEnabled{enabled->get<bool>()};
+    } else {
+        diagnostics.push_back(error("editor_protocol.invalid_input_type",
+                                    "Unknown preview player operation.", "/operation/type"));
+    }
+    if (!diagnostics.empty())
+        return Reply::failure(std::move(diagnostics));
+    return Reply::success({*session, *backend, std::move(decoded)});
+}
+
 nlohmann::json
 encode_editor_playback_report(std::string_view id,
                               const std::vector<TypedPlaybackStepReport>& steps,
                               const std::vector<TypedPlaybackExpectationReport>& final_expectations,
                               const runtime::RuntimePublication& final_publication, bool passed)
 {
+    const auto encode_spatial = [](const SpatialClickability& spatial) {
+        const auto verdict = spatial.verdict == SpatialClickabilityVerdict::Verified ? "verified"
+                             : spatial.verdict == SpatialClickabilityVerdict::ProvenUnreachable
+                                 ? "proven-unreachable"
+                                 : "inconclusive";
+        nlohmann::json result{{"verdict", verdict}};
+        if (spatial.witness)
+            result["witness"] = {{"x", spatial.witness->x}, {"y", spatial.witness->y}};
+        if (spatial.verdict == SpatialClickabilityVerdict::Inconclusive)
+            result["warning"] = {
+                {"code", "test.spatial.inconclusive"},
+                {"message",
+                 "Neutral spatial clickability is inconclusive; verify in a rendered test."}};
+        else if (spatial.provisional)
+            result["warning"] = {{"code", "test.spatial.provisional"},
+                                 {"message", "Geometric witness is provisional because of "
+                                             "unavailable raster coverage or Material effects."}};
+        return result;
+    };
+    const auto encode_expectation = [&](const TypedPlaybackExpectationReport& expectation) {
+        nlohmann::json result{{"id", expectation.id},
+                              {"passed", expectation.passed},
+                              {"message", expectation.message}};
+        if (expectation.spatial)
+            result["spatial"] = encode_spatial(*expectation.spatial);
+        return result;
+    };
     nlohmann::json result = {{"schema", playback_report_schema},
                              {"version", editor_runtime_protocol_version},
                              {"id", id},
@@ -5227,15 +6704,15 @@ encode_editor_playback_report(std::string_view id,
         for (const auto& diagnostic : step.diagnostics)
             encoded["diagnostics"].push_back(encode_diagnostic(diagnostic));
         for (const auto& expectation : step.expectations)
-            encoded["expectations"].push_back({{"id", expectation.id},
-                                               {"passed", expectation.passed},
-                                               {"message", expectation.message}});
+            encoded["expectations"].push_back(encode_expectation(expectation));
+        if (step.pre_action_spatial)
+            encoded["preActionSpatial"] = encode_spatial(*step.pre_action_spatial);
+        if (step.steps_applied)
+            encoded["stepsApplied"] = *step.steps_applied;
         result["steps"].push_back(std::move(encoded));
     }
     for (const auto& expectation : final_expectations)
-        result["finalExpectations"].push_back({{"id", expectation.id},
-                                               {"passed", expectation.passed},
-                                               {"message", expectation.message}});
+        result["finalExpectations"].push_back(encode_expectation(expectation));
     return result;
 }
 

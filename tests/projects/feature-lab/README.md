@@ -116,6 +116,10 @@ Counter sources use absolute logical URLs for script/template links and rooted e
 so their Asset-backed document location does not accidentally prefix those resources. RmlUi font
 families use the registered Asset ID (`dejavusans`), not the font's display name.
 
+The layout-counter station also exercises a Session-owned Stage overlay. Its gameplay module
+mounts a computed Stage ID declared in `additionalDependencies`; the overlay is independent of
+the Room's Stage stack and is removed by a Scene `unmount-stage` step.
+
 `menus-and-input` uses Project HUD/pause replacements alongside built-in title/settings/log/modal
 roles. Its policy probe overlaps a world button while keeping blank probe space RmlUi-click-through;
 Normal/BlockGameplay/Modal/None therefore distinguish DOM consumption from host gameplay admission.

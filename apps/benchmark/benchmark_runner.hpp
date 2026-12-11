@@ -84,6 +84,14 @@ struct DiagnosticObservation {
     std::optional<uint32_t> textures;
     std::optional<uint32_t> framebuffers;
     std::optional<uint32_t> programs;
+    std::optional<uint32_t> spatial_passes;
+    std::optional<uint32_t> spatial_color_allocations;
+    std::optional<uint32_t> spatial_depth_allocations;
+    std::optional<uint32_t> spatial_merged_quads;
+    std::optional<uint32_t> unchanged_structure_rebuilds;
+    std::optional<uint32_t> unchanged_batch_rebuilds;
+    std::optional<uint32_t> controller_callbacks_invoked;
+    std::optional<uint32_t> controller_transient_nodes_allocated;
 };
 
 struct CounterSummary {
@@ -120,6 +128,14 @@ struct DiagnosticSummary {
     CounterSummary textures;
     CounterSummary framebuffers;
     CounterSummary programs;
+    CounterSummary spatial_passes;
+    CounterSummary spatial_color_allocations;
+    CounterSummary spatial_depth_allocations;
+    CounterSummary spatial_merged_quads;
+    CounterSummary unchanged_structure_rebuilds;
+    CounterSummary unchanged_batch_rebuilds;
+    CounterSummary controller_callbacks_invoked;
+    CounterSummary controller_transient_nodes_allocated;
 };
 
 struct InterruptedAttempt {

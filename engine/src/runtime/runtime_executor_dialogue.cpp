@@ -273,7 +273,9 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
         auto staged_state = m_state;
         core::FlowExecutor staged_flow(m_project, staged_state);
         core::SharedPrimitiveEvaluator staged_primitives(m_project, staged_state, staged_flow);
+        staged_primitives.stage_profile_from(m_primitives);
         RuntimeWorld staged_world(m_project, staged_state);
+        staged_world.bind_drop_move_source(m_world.drop_move_source());
         auto staged_results = command_results;
         for (const auto* command : batch) {
             auto applied =
@@ -407,7 +409,8 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                     return commit(next);
             }
 
-            auto resolved = resolve_causal_text(line->text.source, runtime_locale);
+            auto resolved =
+                resolve_causal_text(line->text.source, runtime_locale, line->text.markup);
             if (!resolved)
                 return fault(execution_diagnostics(resolved.error()));
             auto* text = resolved.value_if();
@@ -421,6 +424,9 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             if (m_state.dialogue_line_visits(history) == std::numeric_limits<std::uint64_t>::max())
                 return fault(execution_error("runtime.history_overflow",
                                              "Dialogue line history cannot be incremented"));
+            if (frame.window.next_sequence == std::numeric_limits<std::uint64_t>::max())
+                return fault(execution_error("runtime.dialogue_window_overflow",
+                                             "Dialogue Window sequence cannot be incremented"));
 
             auto waiting = begin(core::WaitSpec{core::InputWait{}});
             if (!waiting)
@@ -466,10 +472,29 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                 core::DialogueFramePosition::Stage::ApplySegmentEffects,
                 0,
                 false};
-            if (auto* live = std::get_if<core::DialogueFrame>(&m_state.m_flow_stack.back()))
+            if (auto* live = std::get_if<core::DialogueFrame>(&m_state.m_flow_stack.back())) {
                 live->command_results.clear();
+                auto presentation = core::resolve_dialogue_window_presentation(
+                    dialogue->window, sequence->window, line->window);
+                live->window.retain(
+                    core::DialogueWindowEntry{.sequence = 0,
+                                              .kind = core::DialogueWindowEntryKind::Line,
+                                              .record_id = live->dialogue,
+                                              .item_id = line->id.text(),
+                                              .seen_tracking = line->seen_tracking,
+                                              .seen_key = line->seen_key,
+                                              .speaker = speaker,
+                                              .markup = line->text.markup,
+                                              .raw_text = text->text,
+                                              .localized_message = text->localized_message,
+                                              .presentation_mode = *presentation.presentation_mode,
+                                              .meta = std::move(presentation.meta)},
+                    *presentation.window_policy, dialogue->max_window_entries, line->clear_window);
+            }
             if (auto failed = mark_wait(effects))
                 return failed;
+            if (line->block_rollback)
+                m_gateway.request_rollback_barrier();
             return core::FlowBlockedOutcome{blocked->blocker};
         }
 
@@ -518,6 +543,18 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             return core::FlowPresentationBoundaryOutcome{};
         }
 
+        if (const auto* clear = std::get_if<core::compiled::DialogueClearWindowSegment>(segment)) {
+            if (clear->condition) {
+                auto condition = evaluate(*clear->condition);
+                if (!condition)
+                    return fault(execution_diagnostics(condition.error()));
+                if (!*condition.value_if())
+                    return commit(next);
+            }
+            if (auto* live = std::get_if<core::DialogueFrame>(&m_state.m_flow_stack.back()))
+                live->window.clear();
+            return commit(next);
+        }
         const auto* script = std::get_if<core::compiled::DialogueRunLuaSegment>(segment);
         if (script == nullptr)
             return fault(execution_error("execution.invalid_dialogue_segment",
@@ -625,7 +662,8 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             }
             if (!enabled && !dialogue->settings.show_disabled_choices)
                 continue;
-            auto resolved = resolve_causal_text(edge->label.source, runtime_locale);
+            auto resolved =
+                resolve_causal_text(edge->label.source, runtime_locale, edge->label.markup);
             if (!resolved)
                 return fault(execution_diagnostics(resolved.error()));
             auto* label = resolved.value_if();
@@ -735,7 +773,8 @@ RuntimeExecutor::choose_dialogue_option(const core::FlowFrameId& owner,
     return m_flow.choose_dialogue_option(owner, handle, edge);
 }
 
-core::Result<core::DialogueView, core::Diagnostics> RuntimeExecutor::dialogue_view() const
+core::Result<core::DialogueView, core::Diagnostics>
+RuntimeExecutor::dialogue_view(std::string_view runtime_locale) const
 {
     if (m_state.flow_stack().empty())
         return core::Result<core::DialogueView, core::Diagnostics>::failure(
@@ -745,24 +784,75 @@ core::Result<core::DialogueView, core::Diagnostics> RuntimeExecutor::dialogue_vi
     if (frame == nullptr)
         return core::Result<core::DialogueView, core::Diagnostics>::failure(execution_error(
             "execution.dialogue_view_unavailable", "Active flow frame is not a Dialogue"));
-    return dialogue_view(*frame);
+    return dialogue_view(*frame, runtime_locale);
 }
 
 core::Result<core::DialogueView, core::Diagnostics>
-RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame) const
+RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame,
+                               std::string_view runtime_locale) const
 {
     core::DialogueView view{.frame = frame.frame_id,
                             .dialogue = frame.dialogue,
                             .segment = frame.position.segment,
                             .reveal_progress = frame.position.reveal_progress,
-                            .line = m_state.presented_text(),
+                            .line = std::nullopt,
                             .choice = std::nullopt,
                             .stage_slots = {},
-                            .media_slots = {}};
+                            .media_slots = {},
+                            .reveal_page = frame.position.reveal_page};
     const auto* definition = m_project.find_dialogue(frame.dialogue);
     if (definition == nullptr)
         return core::Result<core::DialogueView, core::Diagnostics>::failure(execution_error(
             "execution.dialogue_view_unavailable", "Active Dialogue definition is missing"));
+    const bool foreground = !m_state.flow_stack().empty() &&
+                            core::flow_frame_id(m_state.flow_stack().back()) == frame.frame_id;
+    const auto* blocker =
+        m_state.blocker() ? std::get_if<core::InputFlowBlocker>(&*m_state.blocker()) : nullptr;
+    const bool revealing =
+        foreground && blocker && blocker->owner == frame.frame_id &&
+        frame.position.stage == core::DialogueFramePosition::Stage::ApplySegmentEffects &&
+        !frame.position.awaiting_completion && frame.position.segment;
+    const auto locale = runtime_locale.empty()
+                            ? std::string_view(m_project.localization().default_locale)
+                            : runtime_locale;
+    const core::MessageRealizer realizer(m_project.localization());
+    const auto project_entry = [&](const core::DialogueWindowEntry& entry,
+                                   bool current) -> std::optional<core::DialogueView::WindowEntry> {
+        auto text = entry.raw_text;
+        if (entry.localized_message) {
+            const auto realized =
+                realizer.realize({entry.localized_message->message_id, locale,
+                                  entry.localized_message->arguments, entry.markup});
+            if (!realized)
+                return std::nullopt;
+            text = realized->text;
+        }
+        return core::DialogueView::WindowEntry{entry, std::move(text), current};
+    };
+    view.presentation_mode = definition->window.presentation_mode.value_or("adv");
+    view.window_entries.reserve(frame.window.entries.size());
+    for (const auto& entry : frame.window.entries) {
+        const bool current = revealing && entry.kind == core::DialogueWindowEntryKind::Line &&
+                             entry.sequence == frame.window.entries.back().sequence &&
+                             entry.item_id == frame.position.segment->text();
+        auto projected = project_entry(entry, current);
+        if (!projected)
+            return core::Result<core::DialogueView, core::Diagnostics>::failure(
+                execution_error("execution.dialogue_window_localization",
+                                "Dialogue Window message cannot be realized"));
+        view.presentation_mode = entry.presentation_mode;
+        if (current)
+            view.line = core::PresentedTextState{entry.speaker, projected->text, entry.markup,
+                                                 entry.localized_message};
+        view.window_entries.push_back(std::move(*projected));
+    }
+    if (frame.window.previous_line) {
+        view.previous_line = project_entry(*frame.window.previous_line, false);
+        if (!view.previous_line)
+            return core::Result<core::DialogueView, core::Diagnostics>::failure(
+                execution_error("execution.dialogue_window_localization",
+                                "Previous Dialogue Window message cannot be realized"));
+    }
     view.stage_slots.reserve(frame.stage_slots.size());
     for (const auto& state : frame.stage_slots) {
         const auto slot =
@@ -777,10 +867,26 @@ RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame) const
     view.media_slots.reserve(frame.media_slots.size());
     for (const auto& state : frame.media_slots)
         view.media_slots.push_back({state.slot, state.content, state.visible});
-    if (m_state.active_choice()) {
+    if (foreground && m_state.active_choice()) {
         const auto* choice = std::get_if<core::DialogueChoiceState>(&*m_state.active_choice());
-        if (choice != nullptr && choice->dialogue == frame.dialogue)
+        if (choice != nullptr && choice->dialogue == frame.dialogue) {
             view.choice = *choice;
+            view.choice_seen_identities.reserve(choice->options.size());
+            for (const auto& option : choice->options) {
+                std::optional<core::SeenContentId> identity;
+                for (const auto& edge : definition->program.edges) {
+                    const auto* choice_edge =
+                        std::get_if<core::compiled::DialogueChoiceEdge>(&edge);
+                    if (choice_edge && choice_edge->id == option.edge) {
+                        identity = core::resolve_seen_content_id(
+                            core::SeenDialogueChoice{choice->dialogue, option.edge},
+                            !choice_edge->seen_tracking, choice_edge->seen_key);
+                        break;
+                    }
+                }
+                view.choice_seen_identities.push_back(std::move(identity));
+            }
+        }
     }
     return core::Result<core::DialogueView, core::Diagnostics>::success(std::move(view));
 }

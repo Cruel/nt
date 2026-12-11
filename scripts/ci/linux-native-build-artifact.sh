@@ -6,7 +6,7 @@ artifact="${2:?artifact directory}"
 profile="${3:-ctest}"
 build=build/linux-debug
 cli="$build/tools/editor_tool/native-cli"
-runner="$build/tools/editor_tool/noveltea-ui-test-runner"
+runner="$build/tools/editor_tool/noveltea-engine-worker"
 case "$profile" in
   ctest) paths=("$build" build/prebuilt-shader-assets build/prebuilt-shaderc-toolchain editor/dist-electron) ;;
   feature-lab) paths=("$cli" "$build/runtime-assets" build/prebuilt-shader-assets build/prebuilt-shaderc-toolchain) ;;
@@ -19,7 +19,7 @@ identity() {
 }
 verify_feature_lab() {
   test -x "$cli/noveltea"
-  test -x "$cli/noveltea-ui-test-runner"
+  test -x "$cli/noveltea-engine-worker"
   test -d "$cli/assets/system"
   test -d "$build/runtime-assets/system"
 }
@@ -36,7 +36,7 @@ verify_build() {
     test -s "$build/compile_commands.json"
     test -x "$build/tools/editor_tool/noveltea-cli-native-certify"
     test -x "$runner"
-    cmp -s "$runner" "$cli/noveltea-ui-test-runner"
+    cmp -s "$runner" "$cli/noveltea-engine-worker"
   fi
 }
 
@@ -47,13 +47,13 @@ case "$mode" in
     grep -qx 'NOVELTEA_ENABLE_COVERAGE:BOOL=OFF' "$build/CMakeCache.txt"
     grep -qx 'CMAKE_BUILD_TYPE:STRING=Debug' "$build/CMakeCache.txt"
     verify_build
-    cmp -s "$runner" "$cli/noveltea-ui-test-runner"
+    cmp -s "$runner" "$cli/noveltea-engine-worker"
     mkdir -p "$artifact"
     excludes=()
     if [[ "$profile" == ctest ]]; then
       # Restore the redundant CMake-staged runner as a separate file, not a
       # hardlink; tests must not acquire new writable aliasing semantics.
-      excludes+=("--exclude=$cli/noveltea-ui-test-runner")
+      excludes+=("--exclude=$cli/noveltea-engine-worker")
     fi
     time tar -I 'zstd -T4 -1 --long=30' -cf "$artifact/native-test-build.tar.zst" \
       --exclude='*.o' --exclude='*.obj' --exclude='*.a' \
@@ -80,8 +80,8 @@ case "$mode" in
     done
     time tar -I "zstd --long=30" -xf "$artifact/native-test-build.tar.zst"
     if [[ "$profile" == ctest ]]; then
-      test ! -e "$cli/noveltea-ui-test-runner" && test ! -L "$cli/noveltea-ui-test-runner"
-      cp -p "$runner" "$cli/noveltea-ui-test-runner"
+      test ! -e "$cli/noveltea-engine-worker" && test ! -L "$cli/noveltea-engine-worker"
+      cp -p "$runner" "$cli/noveltea-engine-worker"
     fi
     verify_build
     ;;

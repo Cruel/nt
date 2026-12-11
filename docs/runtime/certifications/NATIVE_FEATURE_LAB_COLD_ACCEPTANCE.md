@@ -31,7 +31,8 @@ checkout, explicitly configure a unique development identity with
 `-DNOVELTEA_NATIVE_CLI_BUILD_IDENTITY=dev:<unique-identity>`; the production
 identity must always be derived from its own exact build.
 
-The test asserts the complete **43/43** Feature Lab semantic/UI suite, a warm
+The test asserts the complete **44/44** Feature Lab semantic/UI suite (including
+the Phase 5A VN player-loop witness), a warm
 catalog hit, named Test execution (including an audio-dependent Test), direct
 semantic and UI stdin specs, a deliberately failed runnable assertion, and
 human/JSON verdicts. JSON output must be a

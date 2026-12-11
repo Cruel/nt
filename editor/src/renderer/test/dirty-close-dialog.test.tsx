@@ -31,6 +31,7 @@ import {
 } from '@/workbench/project-editor-state';
 import { emptyEditorProjectState } from '../../shared/project-schema/editor-project-state';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import { registerSpeculativeQueue } from '@/commands/speculative-gesture';
 
 const tab: WorkbenchTab = {
   id: 'tab:rooms:foyer',
@@ -126,6 +127,75 @@ beforeEach(() => {
 });
 
 describe('dirty tab close guard', () => {
+  it('deduplicates close requests while the same released gesture is flushing', async () => {
+    admitNativeRendererCommandFixture(authoringProjectWithRooms());
+    openTestTab();
+    let pending = true;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const flush = vi.fn(async () => {
+      await gate;
+      pending = false;
+    });
+    const unregister = registerSpeculativeQueue({
+      saveUnitId: 'record:rooms:foyer',
+      pending: () => pending,
+      flush,
+      clear: () => undefined,
+    });
+    try {
+      const close = () => useCloseGuardStore.getState().requestCloseTab(ROOT_GROUP_ID, tab.id);
+      close();
+      close();
+      expect(flush).toHaveBeenCalledTimes(1);
+      expect(useWorkbenchStore.getState().tabsById[tab.id]).toBeDefined();
+      finish();
+      await waitFor(() => expect(useWorkbenchStore.getState().tabsById[tab.id]).toBeUndefined());
+    } finally {
+      finish();
+      unregister();
+    }
+  });
+
+  it('does not close a reused tab ID in a different Project after a deferred close flush', async () => {
+    admitNativeRendererCommandFixture(authoringProjectWithRooms());
+    openTestTab();
+    const oldInstance = useProjectStore.getState().projectInstanceId;
+    let pending = true;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const flush = vi.fn(async () => {
+      await gate;
+      pending = false;
+    });
+    const unregister = registerSpeculativeQueue({
+      saveUnitId: 'record:rooms:foyer',
+      pending: () => pending,
+      flush,
+      clear: () => undefined,
+    });
+    try {
+      useCloseGuardStore.getState().requestCloseTab(ROOT_GROUP_ID, tab.id);
+      expect(flush).toHaveBeenCalledTimes(1);
+      useWorkbenchStore.getState().resetWorkbench();
+      admitNativeRendererCommandFixture(authoringProjectWithRooms('New Project Foyer'));
+      openTestTab();
+      expect(useProjectStore.getState().projectInstanceId).not.toBe(oldInstance);
+      await act(async () => {
+        finish();
+        await gate;
+      });
+      expect(useWorkbenchStore.getState().tabsById[tab.id]).toBeDefined();
+      expect(useCloseGuardStore.getState().pendingClose).toBeNull();
+    } finally {
+      finish();
+      unregister();
+    }
+  });
   it("Don't Save waits for an already dispatched field before restoring the owner", async () => {
     const native = admitNativeRendererCommandFixture(authoringProjectWithRooms());
     openTestTab();

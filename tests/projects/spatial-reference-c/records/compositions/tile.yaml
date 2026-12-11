@@ -1,0 +1,109 @@
+id: tile
+label: Parameterized tile
+data:
+  inputs:
+    offset: {
+        type: vec2,
+        default: [
+          240,
+          180
+        ]
+      }
+    color: {
+        type: color,
+        default: "#ffffffff"
+      }
+    speed: {
+        type: number,
+        default: 1
+      }
+    image:
+      type: asset
+      allowedKinds: [
+        image
+        ]
+      default: {
+          $ref: {
+            collection: assets,
+            id: green
+          }
+        }
+  signals:
+    selected: {
+        speed: {
+          type: number
+        }
+      }
+  nodes:
+    - id: anchor
+      motion: {
+          track: ambient-signal
+        }
+      bindings: {
+          transform.position: offset
+        }
+      reactiveDrivers:
+        - {
+            type: pointer-parallax,
+            property: position,
+            axisScale: [
+              60,
+              30,
+              0
+            ],
+            maxOffset: 60,
+            smoothTimeMs: 50
+          }
+        - {
+            type: spring,
+            property: position,
+            stiffness: 100,
+            dampingRatio: 1,
+            maxDisplacement: 24
+          }
+        - {
+            type: noise-drift,
+            property: rotationDeg,
+            clock: unscaled,
+            frequencyHz: 2,
+            amplitude: [
+              0,
+              0,
+              1
+            ]
+          }
+      children:
+        - id: tile
+          bounds: {
+              x: -60,
+              "y": -60,
+              width: 120,
+              height: 120
+            }
+          visual: {
+              kind: image,
+              image: green
+            }
+          bindings: {
+              visual.source: image,
+              visual.tint: color,
+              motion.playbackRate: speed
+            }
+          motion: {
+              track: tile-motion
+            }
+          materialApplication: {
+              material: strength,
+              parameters: {},
+              textures: {}
+            }
+          inputRegion:
+            shape: bounds
+            signal: {
+                name: selected,
+                payload: {
+                  speed: {
+                    input: speed
+                  }
+                }
+              }

@@ -27,6 +27,7 @@ endfunction()
 noveltea_module_sources(NOVELTEA_DOMAIN_FILES noveltea_domain)
 add_library(noveltea_domain STATIC ${NOVELTEA_DOMAIN_FILES})
 noveltea_configure_internal_module(noveltea_domain)
+target_link_libraries(noveltea_domain PRIVATE twink::math twink::evaluation FastFloat::fast_float)
 
 find_package(nlohmann_json CONFIG QUIET)
 if(NOT TARGET nlohmann_json::nlohmann_json)
@@ -56,6 +57,10 @@ target_compile_definitions(noveltea_content PRIVATE
 noveltea_module_sources(NOVELTEA_RUNTIME_FILES noveltea_runtime)
 add_library(noveltea_runtime STATIC ${NOVELTEA_RUNTIME_FILES})
 noveltea_configure_internal_module(noveltea_runtime)
+if(MSVC)
+    # RuntimeSession exceeds the standard COFF section limit.
+    target_compile_options(noveltea_runtime PRIVATE /bigobj)
+endif()
 target_link_libraries(noveltea_runtime
     PUBLIC
         noveltea_domain
@@ -65,6 +70,9 @@ target_link_libraries(noveltea_runtime
 noveltea_module_sources(NOVELTEA_PRESENTATION_FILES noveltea_presentation)
 add_library(noveltea_presentation STATIC ${NOVELTEA_PRESENTATION_FILES})
 noveltea_configure_internal_module(noveltea_presentation)
+target_compile_definitions(noveltea_presentation PUBLIC
+    NOVELTEA_ENABLE_EDITOR_VIEWPORT=$<BOOL:${NOVELTEA_ENABLE_EDITOR_VIEWPORT}>
+)
 target_link_libraries(noveltea_presentation
     PUBLIC
         noveltea_domain
@@ -105,6 +113,16 @@ list(REMOVE_ITEM NOVELTEA_ENGINE_FILES
 )
 add_library(noveltea_engine STATIC ${NOVELTEA_ENGINE_FILES})
 noveltea_configure_internal_module(noveltea_engine)
+if(MSVC)
+    # Focused preview, GameHost, Engine, and editor runtime protocol exceed the
+    # standard COFF object section count in Debug and Release.
+    set_property(SOURCE
+        src/engine.cpp
+        src/core/editor_runtime_protocol.cpp
+        src/host/focused_preview_presenter.cpp
+        src/host/game_host.cpp
+        APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
 target_link_libraries(noveltea_engine PRIVATE noveltea_xxhash)
 if(NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER)
     target_sources(noveltea_engine PRIVATE
@@ -129,6 +147,7 @@ if(NOVELTEA_ENABLE_DEVTOOLS)
 endif()
 target_compile_definitions(noveltea_engine PUBLIC
     NOVELTEA_ENABLE_DEVTOOLS=${NOVELTEA_ENABLE_DEVTOOLS_VALUE}
+    NOVELTEA_ENABLE_EDITOR_VIEWPORT=$<BOOL:${NOVELTEA_ENABLE_EDITOR_VIEWPORT}>
 )
 if(NOVELTEA_ENABLE_THREADS)
     set(NOVELTEA_ENABLE_THREADS_VALUE 1)
@@ -165,7 +184,7 @@ target_link_libraries(noveltea_engine
         nlohmann_json::nlohmann_json
         PNG::PNG
         FastFloat::fast_float
-        twink::twink
+        twink::evaluation
 )
 target_compile_definitions(noveltea_engine PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 include(NovelTeaAudio)
@@ -247,6 +266,43 @@ endif()
 set(NOVELTEA_ACTIVE_SHADER_ASSET_ROOT "${SHADER_ASSET_ROOT}" CACHE INTERNAL "Active NovelTea shader asset root")
 set(NOVELTEA_ACTIVE_SHADER_VARIANTS "${NOVELTEA_SHADER_VARIANTS_ARG}" CACHE INTERNAL "Active NovelTea shader variants")
 
+# The editor shader tree is private to editor preview, not runtime-assets.
+set(NOVELTEA_EDITOR_SHADER_ASSET_ROOT "${CMAKE_BINARY_DIR}/editor-viewport-assets" CACHE INTERNAL "Editor-only shader staging")
+if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
+    if(NOVELTEA_COMPILE_SHADERS)
+        noveltea_add_shader_target(
+            EDITOR_ONLY TARGET noveltea-editor-shaders
+            NOVELTEA "${NOVELTEA_CLI_HOST}"
+            SOURCE_DIR "${SHADER_SRC_DIR}"
+            OUTPUT_ROOT "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}"
+            VARIANTS ${NOVELTEA_SHADER_VARIANTS}
+            BGFX_INCLUDE_DIR "${BGFX_SHADER_INCLUDE_DIR}")
+    else()
+        set(_editor_source "${SHADER_ASSET_ROOT}/editor-viewport")
+        set(NOVELTEA_SHADER_SET editor)
+        noveltea_collect_shader_outputs(VARIANTS ${NOVELTEA_SHADER_VARIANTS}
+            OUTPUT_ROOT "${_editor_source}" OUT_VAR _editor_prebuilt)
+        noveltea_collect_shader_outputs(VARIANTS ${NOVELTEA_SHADER_VARIANTS}
+            OUTPUT_ROOT "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}" OUT_VAR _editor_staged)
+        unset(NOVELTEA_SHADER_SET)
+        add_custom_command(OUTPUT ${_editor_staged}
+            COMMAND "${CMAKE_COMMAND}"
+                "-DNOVELTEA_ENABLE_EDITOR_VIEWPORT=ON"
+                "-DNOVELTEA_SHADER_SET=editor"
+                "-DNOVELTEA_SHADER_VARIANTS=${NOVELTEA_SHADER_VARIANTS_ARG}"
+                "-DNOVELTEA_SHADER_ASSET_SOURCE=${_editor_source}"
+                "-DNOVELTEA_SHADER_ASSET_DESTINATION=${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}"
+                -P "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
+            DEPENDS ${_editor_prebuilt}
+                "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
+                "${CMAKE_SOURCE_DIR}/cmake/NovelTeaEditorShaderManifest.cmake"
+            VERBATIM)
+        add_custom_target(noveltea-editor-shaders DEPENDS ${_editor_staged})
+    endif()
+else()
+    file(REMOVE_RECURSE "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}")
+endif()
+
 target_compile_definitions(noveltea_engine PRIVATE NOVELTEA_HAS_BGFX)
 target_compile_definitions(noveltea_engine PRIVATE NOVELTEA_HAS_RENDER2D)
 target_link_libraries(noveltea_engine PRIVATE bgfx::bgfx)
@@ -309,11 +365,14 @@ if(NOVELTEA_CMAKE_STAGE_RUNTIME_ASSETS)
         COMMAND "${CMAKE_COMMAND}"
             "-DNOVELTEA_PROJECT_ASSET_SOURCE=${NOVELTEA_PROJECT_ASSET_SOURCE}"
             "-DNOVELTEA_SHADER_ASSET_SOURCE=${SHADER_ASSET_ROOT}"
+            "-DNOVELTEA_SHADER_VARIANTS=${NOVELTEA_SHADER_VARIANTS_ARG}"
             "-DNOVELTEA_RUNTIME_ASSET_ROOT=${NOVELTEA_RUNTIME_ASSET_ROOT}"
             "-DNOVELTEA_STAGE_STAMP=${NOVELTEA_RUNTIME_ASSET_STAMP}"
             -P "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaAssets.cmake"
         DEPENDS
             "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaAssets.cmake"
+            "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
+            "${CMAKE_SOURCE_DIR}/cmake/NovelTeaShaderManifest.cmake"
             "${CMAKE_SOURCE_DIR}/editor/src/renderer/test/fixtures/compiled-project-runtime/runtime-presentation-demo.json"
             ${NOVELTEA_PROJECT_ASSET_INPUTS}
             ${NOVELTEA_ENGINE_ASSET_INPUTS}

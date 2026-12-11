@@ -57,7 +57,10 @@ import {
   classifyProjectValidationDiagnostics,
   type ProjectValidationDiagnostic,
 } from '../../shared/project-schema/project-diagnostic-projection';
-import { evaluateTemplateCompatibility } from '../../shared/project-schema/template-compatibility';
+import {
+  evaluateTemplateCompatibility,
+  spatialRequiredFeatures,
+} from '../../shared/project-schema/template-compatibility';
 import {
   hasAuthoringShadersOrMaterials,
   type RuntimeArtifactAssessment,
@@ -602,7 +605,10 @@ export function PackageExportDialog({
           shaderVariants: platformRuntimeProfile?.shaderVariants ?? [],
           graphicsBackends: [],
           capabilities: derivedPlatformCapabilities(selectedPlatformProfile.target),
-          requiredFeatures: [],
+          requiredFeatures: spatialRequiredFeatures(
+            Object.values(currentProject.stages ?? {}).map(({ data }) => data),
+            Object.values(currentProject.compositions ?? {}).map(({ data }) => data),
+          ),
         }),
       }))
     : [];

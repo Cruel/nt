@@ -4,11 +4,13 @@
 #include "host/project_audio_asset_resolver.hpp"
 #include "host/runtime_host_contracts.hpp"
 #include "host/runtime_ui_host.hpp"
+#include "host/vn_playback_controller.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/core/gameplay_pause.hpp"
 #include "noveltea/core/runtime_clock.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
 #include "noveltea/runtime/running_game.hpp"
@@ -29,8 +31,12 @@
 #include <vector>
 
 namespace noveltea {
+struct WorldPointerEvent;
+namespace core {
+struct StageMotionNodeSamples;
+}
 
-class WorldTransitionBackend;
+class PresentationTransitionBackend;
 
 namespace script {
 class ScriptRuntime;
@@ -38,6 +44,8 @@ struct ScriptDebugMessage;
 } // namespace script
 
 namespace host {
+
+class StageControllerHost;
 
 struct GameSessionGenerationTag;
 using GameSessionGeneration = runtime::RuntimeMonotonicId<GameSessionGenerationTag>;
@@ -65,6 +73,8 @@ struct GameHostAdvanceInput {
     core::RuntimeClockUpdate frame_clock{};
     core::EffectiveGameplayPause effective_gameplay_pause;
     bool runtime_input_admitted = true;
+    const core::StageEvaluationSamples* stage_samples = nullptr;
+    const core::StageMotionNodeSamples* stage_motion_samples = nullptr;
 };
 
 struct GameHostLoadRequest {
@@ -100,12 +110,14 @@ public:
         core::RuntimeClock& runtime_clock;
         GameHostHostValues& host_values;
         presentation::RuntimeSystemLayoutHost& system_layout_host;
-        WorldTransitionBackend* world_transitions = nullptr;
+        PresentationTransitionBackend* world_transitions = nullptr;
         script::ScriptRuntime& script_certifier;
         std::function<void(const script::ScriptDebugMessage&)> script_debug_sink;
         std::function<void(const script::ScriptDebugMessage&)> candidate_script_debug_sink;
         std::function<void()> runtime_session_replaced;
         std::function<void(HostFrameStage, const core::Diagnostic&)> diagnostic_sink;
+        std::function<core::Result<void, core::Diagnostics>(const core::StageSnapshot&)>
+            controller_transient_admission;
     };
 
     explicit GameHost(Dependencies dependencies) noexcept;
@@ -144,11 +156,39 @@ public:
     submit_runtime_input(GameSessionGeneration generation, core::RuntimeInputMessage input);
     [[nodiscard]] bool submit_runtime_ui_shell_command(core::RuntimeShellCommand command);
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
+    [[nodiscard]] const std::map<core::StageOccurrenceId, core::StageControllerSample>&
+    stage_controller_samples() const noexcept;
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t>
+    stage_controller_work_counts() const noexcept
+    {
+        return m_stage_controller_work_counts;
+    }
+    [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
+    compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const;
+    [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
+    [[nodiscard]] std::optional<core::StageControllerCursorSelection>
+    stage_controller_cursor(Vec2 normalized_pointer,
+                            const std::optional<core::SpatialHitResult>& hit) const;
+    void clear_stage_controller_input() noexcept;
+    [[nodiscard]] bool
+    route_stage_controller_key(core::StageControllerKey key, bool down, bool gameplay_paused,
+                               const core::StageEvaluationSamples* samples,
+                               const core::StageMotionNodeSamples* motion = nullptr,
+                               bool semantic_arbitrated = false, bool semantic_cancel = false);
+    [[nodiscard]] bool
+    route_stage_controller_action(std::string_view action, bool pressed, bool gameplay_paused,
+                                  const core::StageEvaluationSamples* samples,
+                                  const core::StageMotionNodeSamples* motion = nullptr);
+    void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
+    [[nodiscard]] bool route_stage_controller_pointer(
+        const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit,
+        bool gameplay_paused, const core::StageEvaluationSamples* samples,
+        const core::StageMotionNodeSamples* motion = nullptr);
     [[nodiscard]] bool dispatch_pending_runtime_inputs();
     [[nodiscard]] bool flush_runtime_presentation(core::Diagnostics* diagnostics = nullptr);
     [[nodiscard]] bool mandatory_assets_pending() const noexcept
     {
-        return m_runtime_presentation.mandatory_assets_pending();
+        return m_pending_rollback_replacement || m_runtime_presentation.mandatory_assets_pending();
     }
     [[nodiscard]] bool mandatory_assets_failed() const noexcept
     {
@@ -173,6 +213,7 @@ public:
     {
         return m_session_generation;
     }
+    [[nodiscard]] VnPlaybackFrame vn_playback_frame() const;
     [[nodiscard]] bool accepts(GameSessionGeneration generation) const noexcept
     {
         return generation == m_session_generation;
@@ -228,14 +269,48 @@ public:
     [[nodiscard]] core::TypedSaveSlotStore& save_slots() noexcept { return *m_save_slots; }
     void bind_save_slots(core::TypedSaveSlotStore& save_slots) noexcept
     {
-        m_save_slots = &save_slots;
+        m_fallback_save_slots = &save_slots;
+        if (!m_profile_repository)
+            m_save_slots = &save_slots;
     }
+    // Preview hosts never borrow player-owned storage. Each successful compiled
+    // load owns fresh in-memory slots and defaults; session replacement preserves them.
+    void enable_ephemeral_preview() noexcept
+    {
+        m_ephemeral_preview = true;
+        m_profile_storage = nullptr;
+    }
+    [[nodiscard]] bool ephemeral_preview() const noexcept { return m_ephemeral_preview; }
+    [[nodiscard]] core::Diagnostics seed_preview_profile(const core::ProfileStateSeed&);
+    [[nodiscard]] core::Diagnostics set_preview_rollback_enabled(bool enabled);
+    void bind_profile_storage(core::PlayerProfileStorage* storage) noexcept
+    {
+        m_profile_storage = m_ephemeral_preview ? nullptr : storage;
+    }
+    [[nodiscard]] const core::PlayerProfileRepository* profile_repository() const noexcept
+    {
+        return m_profile_repository.get();
+    }
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    persist_runtime_user_settings(const core::RuntimeUserSettings& settings);
+    using PrepareProfileSettings =
+        std::function<core::Result<std::function<void()>, core::Diagnostics>(
+            const core::RuntimeUserSettings&)>;
+    // Called by the authorized Shell dispatcher, not the gameplay command gateway.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_confirmed_profile_command(const core::RuntimeShellCommand& command,
+                                    const PrepareProfileSettings& prepare_settings);
 
     [[nodiscard]] const std::optional<runtime::RuntimePublication>&
     runtime_publication() const noexcept
     {
         return m_runtime_publication;
     }
+#if !defined(NDEBUG)
+    // Certification-only capture of an actual committed page transition.
+    void arm_smoke_dialogue_advance_capture();
+    [[nodiscard]] bool replay_smoke_dialogue_advance();
+#endif
     [[nodiscard]] const std::vector<runtime::RuntimeEvent>& runtime_events() const noexcept
     {
         return m_runtime_events;
@@ -281,10 +356,7 @@ public:
     {
         return m_runtime_user_settings;
     }
-    void set_runtime_user_settings(core::RuntimeUserSettings settings) noexcept
-    {
-        m_runtime_user_settings = std::move(settings);
-    }
+    void set_runtime_user_settings(core::RuntimeUserSettings settings) noexcept;
     [[nodiscard]] const std::string& compiled_project_path() const noexcept
     {
         return m_compiled_project_path;
@@ -302,6 +374,8 @@ public:
 private:
     class RunningGamePresentationPort;
     class RuntimeUiInputAdapter;
+    struct PendingRollbackReplacement;
+    [[nodiscard]] std::optional<runtime::RuntimeDispatchResult> settle_rollback_replacement();
 
     void advance_session_generation() noexcept;
     void advance_backend_generation() noexcept;
@@ -310,14 +384,16 @@ private:
     void bind_runtime_ui_input_sink();
     [[nodiscard]] bool submit_runtime_ui_shell_command(GameSessionGeneration generation,
                                                        core::RuntimeShellCommand command);
-    [[nodiscard]] bool dispatch_runtime_ui_layout_event(GameSessionGeneration generation,
-                                                        core::MountedLayoutOwner owner,
-                                                        const std::function<bool()>& dispatch);
+    [[nodiscard]] bool dispatch_runtime_ui_layout_event(
+        GameSessionGeneration generation, core::MountedLayoutOwner owner,
+        const std::function<bool()>& dispatch, RuntimeUiLayoutEventCapture* capture = nullptr);
     void deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> events);
+    void refresh_profile_projection();
     [[nodiscard]] core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>
     prepare_runtime_replacement_candidate(const core::RuntimeInputMessage& input,
                                           script::ScriptRuntime& candidate_scripts,
-                                          RunningGamePresentationPort& candidate_presentation);
+                                          RunningGamePresentationPort& candidate_presentation,
+                                          const core::ProfileActivationTarget* profile = nullptr);
     [[nodiscard]] runtime::RuntimeDispatchResult
     replace_runtime_session(const core::RuntimeInputMessage& input,
                             std::vector<script::ScriptDebugMessage>& committed_debug_messages);
@@ -340,13 +416,20 @@ private:
                                                  core::Diagnostics& application_diagnostics);
     [[nodiscard]] bool publish_runtime_publication(const runtime::RuntimePublication& publication,
                                                    std::span<const runtime::RuntimeEvent> events,
-                                                   core::Diagnostics& application_diagnostics);
+                                                   core::Diagnostics& application_diagnostics,
+                                                   bool replace_ui = false);
     [[nodiscard]] bool
     commit_pending_runtime_publication(core::Diagnostics& application_diagnostics);
     [[nodiscard]] core::Result<void, core::Diagnostics> attach_runtime_bindings(bool show_title);
 
     Dependencies m_dependencies;
     core::TypedSaveSlotStore* m_save_slots = nullptr;
+    core::TypedSaveSlotStore* m_fallback_save_slots = nullptr;
+    core::PlayerProfileStorage* m_profile_storage = nullptr;
+    bool m_ephemeral_preview = false;
+    std::unique_ptr<core::TypedMemorySaveSlotStore> m_preview_save_slots;
+    // Repository lifetime encloses all sessions borrowing it.
+    std::unique_ptr<core::PlayerProfileRepository> m_profile_repository;
 
     // Declaration order is intentional: the copied asset lookup outlives the audio adapter, and
     // the audio adapter outlives the presentation bridge that borrows it.
@@ -357,6 +440,17 @@ private:
     presentation::RuntimeSystemLayouts m_system_layouts;
 
     std::optional<runtime::RuntimePublication> m_runtime_publication;
+    std::uint64_t m_accepted_vn_choices = 0;
+#if !defined(NDEBUG)
+    struct SmokeDialogueAdvance {
+        core::AdvanceDialogueRevealInput input;
+        core::DialogueFramePosition predecessor;
+        std::string realized_text;
+        GameSessionGeneration generation;
+    };
+    bool m_smoke_capture_dialogue_advance = false;
+    std::optional<SmokeDialogueAdvance> m_smoke_dialogue_advance;
+#endif
     std::optional<runtime::RuntimePublication> m_pending_runtime_publication;
     std::vector<runtime::RuntimeEvent> m_pending_runtime_publication_events;
     std::vector<runtime::RuntimeEvent> m_runtime_events;
@@ -377,9 +471,12 @@ private:
     bool m_defer_presentation_flush = false;
     bool m_backend_reset_active = false;
     bool m_shutdown = false;
+    std::pair<std::uint32_t, std::uint32_t> m_stage_controller_work_counts{};
+    std::unique_ptr<StageControllerHost> m_stage_controllers;
     std::unique_ptr<script::ScriptRuntime> m_project_scripts;
     std::unique_ptr<RunningGamePresentationPort> m_running_game_presentation_port;
     std::unique_ptr<runtime::RunningGame> m_running_game;
+    std::unique_ptr<PendingRollbackReplacement> m_pending_rollback_replacement;
 };
 
 } // namespace host

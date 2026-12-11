@@ -15,7 +15,6 @@ struct ProjectSession::CompleteProjectCache {
         std::string source_json;
     };
     std::string base_project_json;
-    std::string override_json;
     bool only_test_errors = false;
     bool editor_projection = false;
     jsoncons::ojson complete;
@@ -106,6 +105,7 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
         return prepared;
     }
     if (source_authority_->uncertain()) {
+        prepared.source_conflict = true;
         prepared.error = "Project source authority is uncertain.";
         return prepared;
     }
@@ -141,6 +141,12 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
         project.insert_or_assign("localization", Json::parse(localization_cache_->effective_json));
         Json changed = Json::object();
         for (const auto& [owner, session] : deleted_records_) {
+            if (owner == "typography") {
+                prepared.source_revisions.emplace("typography.yaml",
+                                                  session->snapshot().disk_source_revision);
+                changed.insert_or_assign("typography", Json::null());
+                continue;
+            }
             const auto separator = owner.find('/');
             const auto family = owner.substr(0, separator);
             const auto id = owner.substr(separator + 1);
@@ -185,7 +191,8 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                 prepared.error = "Cannot prepare invalid working record " + owner;
                 return prepared;
             }
-            if (owner == "editor" || owner == "traits" || owner.starts_with("i18n/"))
+            if (owner == "editor" || owner == "traits" || owner == "typography" ||
+                owner.starts_with("i18n/"))
                 continue;
             if (separator == std::string::npos)
                 continue;
@@ -251,6 +258,12 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
             prepared.source_revisions.emplace(
                 "traits.yaml", records_.at("traits")->snapshot().disk_source_revision);
         }
+        if (records_.contains("typography") && records_.at("typography")->snapshot().dirty) {
+            project.insert_or_assign(
+                "typography", Json::parse(records_.at("typography")->snapshot().normalized_json));
+            prepared.source_revisions.emplace(
+                "typography.yaml", records_.at("typography")->snapshot().disk_source_revision);
+        }
         if (records_.contains("editor") && records_.at("editor")->snapshot().dirty) {
             project.insert_or_assign(
                 "editor", Json::parse(records_.at("editor")->snapshot().normalized_json));
@@ -305,6 +318,7 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                                     ? exact_source_revision(bytes_at(absolute))
                                     : std::string("absent");
             if (actual != baseline) {
+                prepared.source_conflict = true;
                 prepared.error = "External source revision changed during preparation: " + path;
                 return prepared;
             }
@@ -375,6 +389,7 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
     }
     if (expected_revision != working_revision_) {
         prepared.working_revision = working_revision_;
+        prepared.source_conflict = true;
         prepared.error = "Project source generation advanced during complete preparation.";
         return prepared;
     }
@@ -404,7 +419,6 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         const bool reuse_assembly =
             complete_project_cache_ &&
             complete_project_cache_->base_project_json == prepared.project_json &&
-            complete_project_cache_->override_json == prepared.record_overrides_json &&
             complete_project_cache_->only_test_errors == only_test_errors &&
             complete_project_cache_->editor_projection == editor_projection;
         auto cache =
@@ -412,9 +426,8 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         cache->reused = 0;
         cache->projected = 0;
         cache->snapshot_reads = 0;
-        if (!reuse_assembly || cache->projected != 0) {
+        if (!reuse_assembly) {
             cache->base_project_json = prepared.project_json;
-            cache->override_json = prepared.record_overrides_json;
             cache->only_test_errors = only_test_errors;
             cache->editor_projection = editor_projection;
             cache->complete = Json::parse(prepared.project_json);
@@ -440,6 +453,8 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
                 continue;
             }
             const auto separator = it->first.find('/');
+            if (it->first == "typography")
+                complete.erase("typography");
             if (separator != std::string::npos && !it->first.starts_with("i18n/")) {
                 const auto family = it->first.substr(0, separator);
                 if (complete.contains(family))
@@ -451,7 +466,7 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             const auto retained = cache->contributors.find(owner);
             if (reuse_assembly && retained != cache->contributors.end() &&
                 (cache->validation_generation == validation_generation_ ||
-                 !validation_invalidated_owners_.contains(owner))) {
+                 !complete_project_pending_owners_.contains(owner))) {
                 ++cache->reused;
                 continue;
             }
@@ -482,7 +497,13 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             }
             ++cache->projected;
             count_validation_work<WorkCounter::CompleteProjectPhysicalProjections>();
-            if (owner == "traits" || owner == "editor") {
+            if (owner == "typography" &&
+                (deleted_records_.contains(owner) ||
+                 (records_.contains(owner) && records_.at(owner)->snapshot().dirty))) {
+                // The working optional owner (or its tombstone) outranks the saved contributor.
+                if (deleted_records_.contains(owner))
+                    complete.erase(owner);
+            } else if (owner == "traits" || owner == "editor" || owner == "typography") {
                 complete.insert_or_assign(owner, Json::parse(record.normalized_json));
             } else if (!owner.starts_with("i18n/")) {
                 const auto separator = owner.find('/');
@@ -513,9 +534,20 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         }
         // Overlay only validated native dirty values (including Layout companion
         // source text). They have precedence over saved validation contributors.
-        if (!reuse_assembly) {
-            const auto overrides = Json::parse(prepared.record_overrides_json);
+        // Retain the contributor assembly independently of working overlays.
+        // Apply the current overlays to a disposable projection, so a changed
+        // or removed overlay does not force every unrelated contributor to
+        // be normalized and decoded again.
+        const auto overrides = Json::parse(prepared.record_overrides_json);
+        std::optional<Json> overlaid;
+        if (!overrides.empty()) {
+            overlaid = complete;
+            auto& complete = *overlaid;
             for (const auto& family : overrides.object_range()) {
+                if (family.key() == "typography" && family.value().is_null()) {
+                    complete.erase("typography");
+                    continue;
+                }
                 if (!complete.contains(family.key()))
                     complete.insert_or_assign(family.key(), Json::object());
                 for (const auto& record : family.value().object_range())
@@ -531,6 +563,8 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
                 relative = "editor.yaml";
             else if (owner == "traits")
                 relative = "traits.yaml";
+            else if (owner == "typography")
+                relative = "typography.yaml";
             else if (owner.starts_with("i18n/"))
                 relative = owner;
             else {
@@ -562,32 +596,39 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             const auto observed = observe_sources();
             if (observed.full_rescan || (!observed.authoritative && !observed.scoped_authority) ||
                 !observed.delta.changed.empty() || !observed.delta.added.empty() ||
-                !observed.delta.removed.empty())
+                !observed.delta.removed.empty()) {
+                prepared.source_conflict = true;
                 throw std::runtime_error(
                     "Project source revision changed during complete preparation.");
+            }
         }
         const auto physical = editor_projection ? source_authority_->scoped_revisions()
                                                 : source_authority_->verified_revisions();
-        if (!physical)
+        if (!physical) {
+            prepared.source_conflict = true;
             throw std::runtime_error("Cannot prove the complete native Project source manifest.");
+        }
         // Include referenced binary Assets and other exact source dependencies,
         // allowing runtime consumers to verify without a TypeScript baseline.
         for (const auto& [relative, revision] : *physical)
             prepared.source_revisions.insert_or_assign(relative, revision);
         std::set<std::string> runtime_assets;
-        collect_runtime_asset_references(complete, "", runtime_assets);
+        const auto& projected = overlaid ? *overlaid : complete;
+        collect_runtime_asset_references(projected, "", runtime_assets);
         prepared.referenced_asset_ids = std::move(runtime_assets);
         count_validation_work<WorkCounter::FullResultAssemblies>();
         {
             ScopedValidationStageTime<WorkCounter::CompleteProjectSerializationMicros> timed;
-            prepared.complete_project_json = complete.to_string();
+            prepared.complete_project_json = projected.to_string();
         }
         count_validation_work<WorkCounter::CompleteProjectBytesSerialized>(
             prepared.complete_project_json.size());
         cache->validation_generation = validation_generation_;
         complete_project_cache_ = std::move(cache);
+        complete_project_pending_owners_.clear();
     } catch (const std::exception& error) {
         complete_project_cache_.reset();
+        complete_project_pending_owners_.clear();
         prepared.accepted = false;
         prepared.error = error.what();
     }

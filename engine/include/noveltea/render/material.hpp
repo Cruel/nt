@@ -157,6 +157,9 @@ using MaterialParseResult = ShaderMaterialProjectParseResult;
 resolve_active_text_material_occurrences(const ShaderMaterialProject& project,
                                          core::RichTextDocument& document);
 
+[[nodiscard]] bool valid_active_text_material_parameter(ShaderUniformType type,
+                                                        std::string_view value);
+
 [[nodiscard]] std::string_view to_string(MaterialDiagnosticCode code) noexcept;
 [[nodiscard]] std::string_view to_string(MaterialDiagnosticSeverity severity) noexcept;
 [[nodiscard]] std::string_view to_string(MaterialTextureSampler sampler) noexcept;

@@ -28,6 +28,13 @@ source-resolution diagnostics. The renderer retains aggregate source edges only
 for impact, presenting individual analyzer occurrences once for Find Usages and
 manual rename/deletion review.
 
+Stage mount dependencies are an exception to the ordinary physical-source
+reference policy: literal Lua Stage mounts carry reference-integrity,
+resource and preview-visual impact. Structured Session Stage mounts, Scene
+mount Events and declared Controller Stage dependencies use the `stage-mount`
+role. Both consume the target Stage's identity and data; the renderer preserves
+the structured edges for its graph consumers.
+
 Unresolvable relative paths and dynamic Lua expressions do **not** become
 invented typed targets or automatic rewrite permissions. Their existing native
 source warnings and declared-dependency checks remain authoritative. When a
@@ -189,21 +196,111 @@ do not originate semantic relationships or external source interpretation.
 
 The existing TypeScript implementation described below remains the **pre-cutover production**
 authority. Issue #536 introduces a separate read-only native Project-session query:
-`ProjectSession::semantic_graph(expected_revision)` in
+`ProjectSession::semantic_graph(expected_revision, known_generation)` in
 `tools/project_authoring/semantic_graph.cpp`. It derives records and reference evidence from
 resident native normalized/working records, native localization contributors, and
 `source_analyses()`. It does not call any TypeScript authoring graph or Project validator.
 
-The opt-in Node-API method `semanticGraph(handle, revision)` is carried through
+The native session owns a monotonic graph generation independent of the working
+revision. With verified source authority, exact-revision queries reuse the resident
+serialized snapshot. Existing record edits with unchanged text-source ownership and
+inputs replace only the affected structural contributions and update missing-target
+diagnostics through a reverse edge index. Text-independent record membership changes
+also rebind affected lexical candidates through a reverse literal index.
+The manifest has its own contribution and cursor consumer index. Named-message and
+translation-realization edits update localized identities and rebind only their
+named-message consumers. Existing physical text overlays and individual inline
+source changes can replace source contributions directly; shared semantic edges
+remain present until their last contributor is removed. Source projections are
+keyed by exact analyzed revision, ownership, and the specific resolved or missing
+identities they consume, not a whole-Project content hash.
+
+Source ownership changes and mixed record/text edits update affected record
+and source contributions in a single transition. A reverse source-path index
+tracks path-dependent consumers. Trait definitions and locale membership have
+resident contributions; observed source changes within the same authority epoch
+can update affected record, text, and localization contributions directly.
+Cross-layer batches install their final owner contributions before rebinding
+affected text sources and publish one net graph transition. Equivalent record
+inspections retain the exact-revision cache. Scoped physical proof can retain
+the graph of an incomplete Project without treating it as runtime admission.
+Uncertain or discontinuous source proof and unsupported contribution collisions
+retain the conservative reassembly path. An inspected owner whose saved baseline
+no longer matches the observer must be reconciled before the graph can be certified.
+The native certification suite
+compares incremental delta chains with a cold rebuild and uses observational
+`graphFullAssemblies`, `graphRecordContributions`, and `graphTextContributions`
+counters to verify the targeted paths.
+
+The Node-API boundary accepts an optional known generation:
+`semanticGraph(handle, revision, knownGeneration?)`. Replies include `mode`,
+`workingRevision`, and `graphGeneration`. An `unchanged` reply has no graph arrays;
+a `full` reply carries the canonical snapshot. A bounded `delta` reply carries
+`baseGraphGeneration`, the new completeness and incomplete-owner evidence,
+exact-value `removed` and `added` arrays for nodes, edges, occurrences and
+diagnostics (including multiplicity), and `removed` keys and `upserted` objects
+for source revisions, text-source revisions and source owners. Only the latest
+bounded transition is retained; unknown bases, wide changes and watcher
+discontinuities require a full snapshot. A stale working revision or revoked source
+proof cannot publish any of these replies.
+
+The three-mode Node-API method is carried through
 `native-authoring-worker.ts`, `NativeAuthoringSessionBridge`,
-`NativeAuthoringWorkingProject.semanticGraph()`, and
-`NativeEditorSessionController.semanticGraph(projectSessionId, expectedRevision)`.
+`NativeAuthoringWorkingProject.semanticGraph(knownGraphGeneration?)`, and
+`NativeEditorSessionController.semanticGraph(projectSessionId, expectedRevision, knownGraphGeneration?)`
+to the guarded preload invocation. A reply without a requested generation must
+be full; unchanged and delta replies must match the exact requested base.
 The latter verifies the main-owned Project identity and revision both **before and after**
 the worker response. `nativeSemanticGraphSchema` is a strict immutable-result DTO with
 native node/edge identities, semantic roles, preview facets, target-impact paths,
 source occurrences, source revisions, incomplete owners, and diagnostics.
 `native-semantic-graph-queries.ts` only filters/projects that DTO; it must not use
 the retired TypeScript derivation algorithms for fallback answers.
+
+The renderer retains the last admitted graph per Project instance and session.
+An accepted ordinary patch publishes its revision-bound native graph proof with
+the command store's acknowledged projection. If generation, completeness and
+incomplete owners match the resident evidence, the graph snapshot is advanced
+synchronously without IPC or rebuilding indexes. Pending or failed commands
+never admit destructive actions. Explicit source-watcher refreshes revoke the
+fast-path proof and query native authority even at the same working revision.
+An observer-triggered unchanged reply retains the graph indexes but advances the
+renderer publication revision, so physical Asset changes not represented in
+semantic evidence still conservatively invalidate a focused preview.
+
+Full renderer admission builds native identity, owner and adjacency indexes in
+linear expected work. Bounded replies path-copy only the affected entries of
+resident immutable hash tries, including the incoming/outgoing and owner indexes;
+earlier preview snapshots retain their own roots. Source occurrence IDs encode
+the native evidence plus its duplicate ordinal instead of a global array offset,
+so unrelated occurrences are not renumbered by a text edit. Owner and target
+indexes identify the additional occurrence projections affected by node
+insertion/removal or a changed owning path. Exact-value removals and multiplicity
+are checked before publication. Complete DTO arrays, source maps and adjacency
+arrays are immutable, deterministic lazy views for consumers that enumerate
+them; neither delta publication nor revision stamping assembles an unrelated
+full collection. Find Usages uses incoming adjacency and sorts source matches
+by source path and numeric location.
+
+Renderer publication benchmark (synthetic, isolated from native IPC and
+preview rendering):
+```sh
+NOVELTEA_RENDERER_GRAPH_BENCHMARK=1 pnpm -C editor exec vp test run src/renderer/test/native-graph-delta-projection.test.ts
+```
+The probe uses 500 or 5,000 nodes and the same number of high-fan-in source
+occurrences, five measured full projections, and 100 measured bounded
+occurrence replacements and revision stamps after warmup. On the Linux
+development host (Node 24.16.0), #673 measured these p50/p95 milliseconds:
+
+| Nodes / occurrences | Full projection | Bounded delta | Revision stamp |
+| --- | ---: | ---: | ---: |
+| 500 / 500 | 7.59 / 20.43 | 0.082 / 0.103 | 0.003 / 0.006 |
+| 5,000 / 5,000 | 98.10 / 122.37 | 0.095 / 0.129 | 0.003 / 0.005 |
+
+The timings exclude explicit full-collection consumer enumeration and are
+observational, not machine-dependent timing assertions. The real native worker
+and renderer command tests separately certify full/delta equivalence and
+zero-query Stage transform/Undo/Redo publication.
 
 Native source evidence distinguishes schema-derived references from
 `exact-rewriteable` managed literals (single-owned physical text with checked

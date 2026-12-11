@@ -2,9 +2,110 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/input_actions.hpp"
 #include "noveltea/core/result.hpp"
 
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
 namespace noveltea::core {
+
+struct RuntimeAudioVolumes {
+    double master = 1.0;
+    double music = 1.0;
+    double ambience = 1.0;
+    double voice = 1.0;
+    double sfx = 1.0;
+    bool operator==(const RuntimeAudioVolumes&) const = default;
+};
+
+struct InstantTextReveal {
+    bool operator==(const InstantTextReveal&) const = default;
+};
+
+using TextRevealSpeed = std::variant<double, InstantTextReveal>;
+
+struct RuntimePlayerPreferences {
+    RuntimeAudioVolumes volumes;
+    TextRevealSpeed text_reveal_speed = 1.0;
+    std::uint32_t auto_advance_delay_ms = 1500;
+    bool auto_wait_for_voice = true;
+    bool skip_unseen = false;
+    bool skip_after_choices = false;
+    bool touch_gestures_enabled = true;
+    std::string text_locale = "en";
+    std::optional<std::string> voice_locale;
+    InputBindingOverrides input_bindings;
+    bool operator==(const RuntimePlayerPreferences&) const = default;
+};
+
+enum class RuntimeAudioVolumeBus : std::uint8_t {
+    Master,
+    Music,
+    Ambience,
+    Voice,
+    Sfx,
+};
+
+struct RuntimeAudioVolumeChange {
+    RuntimeAudioVolumeBus bus;
+    double volume;
+    bool operator==(const RuntimeAudioVolumeChange&) const = default;
+};
+
+struct RuntimeTextRevealSpeedChange {
+    TextRevealSpeed speed;
+    bool operator==(const RuntimeTextRevealSpeedChange&) const = default;
+};
+
+struct RuntimeAutoAdvanceDelayChange {
+    std::uint32_t milliseconds;
+    bool operator==(const RuntimeAutoAdvanceDelayChange&) const = default;
+};
+
+enum class RuntimePlaybackFlag : std::uint8_t {
+    AutoWaitForVoice,
+    SkipUnseen,
+    SkipAfterChoices,
+    TouchGesturesEnabled,
+};
+
+struct RuntimePlaybackFlagChange {
+    RuntimePlaybackFlag flag;
+    bool enabled;
+    bool operator==(const RuntimePlaybackFlagChange&) const = default;
+};
+
+struct RuntimeVoiceLocaleChange {
+    std::optional<std::string> locale;
+    bool operator==(const RuntimeVoiceLocaleChange&) const = default;
+};
+
+enum class InputBindingEditKind : std::uint8_t {
+    Capture,
+    ClearSlot,
+    ResetAction,
+    ResetAll,
+    CancelCapture,
+};
+
+struct RuntimeInputBindingEdit {
+    InputBindingEditKind kind;
+    std::string action = {};
+    bool gamepad = false;
+    std::uint32_t slot = 0;
+    bool operator==(const RuntimeInputBindingEdit&) const = default;
+};
+
+using RuntimePlayerPreferenceChange =
+    std::variant<RuntimeAudioVolumeChange, RuntimeTextRevealSpeedChange,
+                 RuntimeAutoAdvanceDelayChange, RuntimePlaybackFlagChange, RuntimeVoiceLocaleChange,
+                 RuntimeInputBindingEdit>;
 
 class RuntimeUserSettings {
 public:
@@ -21,9 +122,21 @@ public:
     with_ui_scale(double ui_scale, const compiled::AccessibilitySettings& accessibility) const;
     [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
     with_text_scale(double text_scale, const compiled::AccessibilitySettings& accessibility) const;
+    [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+    with_accessibility(const compiled::AccessibilitySettings& accessibility) const;
+    [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+    with_preferences(RuntimePlayerPreferences preferences) const;
+    [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+    with_preference(const RuntimePlayerPreferenceChange& change) const;
+    [[nodiscard]] RuntimeUserSettings
+    reconcile_input_bindings(std::span<const std::string> admitted_action_ids) const;
 
     [[nodiscard]] double ui_scale() const noexcept { return m_ui_scale; }
     [[nodiscard]] double text_scale() const noexcept { return m_text_scale; }
+    [[nodiscard]] const RuntimePlayerPreferences& preferences() const noexcept
+    {
+        return m_preferences;
+    }
     bool operator==(const RuntimeUserSettings&) const = default;
 
 private:
@@ -34,6 +147,31 @@ private:
 
     double m_ui_scale;
     double m_text_scale;
+    RuntimePlayerPreferences m_preferences;
 };
+
+// Effective bindings always contain both device lists for an admitted action.
+[[nodiscard]] InputBindingOverride
+effective_input_binding(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog, std::string_view action);
+
+// Replacing the complete override is atomic, including displacement of overlapping bindings.
+// An inherited device restores its default tokens and can displace other actions too.
+[[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+rebind_input_action(const RuntimeUserSettings& settings,
+                    std::span<const InputActionDefinition> catalog, std::string_view action,
+                    InputBindingOverride replacement);
+
+[[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+edit_input_binding_slot(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog, std::string_view action,
+                        bool gamepad, std::uint32_t slot, std::optional<DesktopInputBinding> token);
+
+[[nodiscard]] RuntimeUserSettings reset_input_actions(const RuntimeUserSettings& settings);
+
+// Validate the effective binding graph without silently displacing a stored assignment.
+[[nodiscard]] Result<void, Diagnostics>
+validate_input_bindings(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog);
 
 } // namespace noveltea::core

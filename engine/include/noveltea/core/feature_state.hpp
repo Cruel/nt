@@ -2,15 +2,21 @@
 
 #include "noveltea/core/message_realization.hpp"
 
+#include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/spatial_math.hpp"
 
 #include <chrono>
+#include <array>
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -56,9 +62,47 @@ struct ShellPresentationOwner {
     auto operator<=>(const ShellPresentationOwner&) const = default;
 };
 
+struct ContinuousStagePresentationOwner {
+    StageId stage;
+    auto operator<=>(const ContinuousStagePresentationOwner&) const = default;
+};
+
 using PresentationOwner =
     std::variant<ScenePresentationOwner, DialoguePresentationOwner, CurrentRoomPresentationOwner,
-                 RoomPresentationOwner, SessionPresentationOwner, ShellPresentationOwner>;
+                 RoomPresentationOwner, SessionPresentationOwner, ShellPresentationOwner,
+                 ContinuousStagePresentationOwner>;
+
+struct StageMountKey {
+    PresentationOwner owner;
+    StageMountSlotId slot;
+    auto operator<=>(const StageMountKey&) const = default;
+};
+
+struct DesiredMountedStage {
+    StageMountKey key;
+    StageId stage;
+    std::int32_t order = 0;
+    std::optional<compiled::NormalizedRect> bounds;
+    bool visible = true;
+    bool admits_input = true;
+    StageDuringModalActivity during_modal_activity = StageDuringModalActivity::Hide;
+    std::uint64_t mount_sequence = 0;
+    bool operator==(const DesiredMountedStage&) const = default;
+};
+
+[[nodiscard]] inline bool valid_stage_mount_bounds(const compiled::NormalizedRect& bounds)
+{
+    return bounds.x >= 0 && bounds.y >= 0 && bounds.width > 0 && bounds.height > 0 &&
+           bounds.x + bounds.width <= 1 && bounds.y + bounds.height <= 1;
+}
+
+[[nodiscard]] inline bool valid_dynamic_stage_owner(const PresentationOwner& owner)
+{
+    return std::holds_alternative<SessionPresentationOwner>(owner) ||
+           std::holds_alternative<ScenePresentationOwner>(owner) ||
+           std::holds_alternative<CurrentRoomPresentationOwner>(owner) ||
+           std::holds_alternative<RoomPresentationOwner>(owner);
+}
 
 enum class PresentationAuthority : std::uint8_t {
     Gameplay,
@@ -96,10 +140,58 @@ struct ScopedActorKey {
 using ActorPresentationKey =
     std::variant<CharacterActorKey, RoomCastActorKey, SceneActorKey, ScopedActorKey>;
 
+[[nodiscard]] inline StageNodeId
+stage_qualified_node_id(std::string_view kind, std::span<const std::string_view> components)
+{
+    std::string name(kind);
+    for (const auto component : components) {
+        name.push_back('-');
+        name += std::to_string(component.size());
+        name.push_back('-');
+        name.append(component);
+    }
+    return StageNodeId::create(std::move(name)).value();
+}
+
+template<class... Ids>
+[[nodiscard]] StageNodeId stage_semantic_node(std::string_view kind, const Ids&... ids)
+{
+    const std::array<std::string_view, sizeof...(Ids)> components{ids.text()...};
+    return stage_qualified_node_id(kind, components);
+}
+
+[[nodiscard]] inline StageNodeAddress stage_actor_address(const ActorPresentationKey& key)
+{
+    const auto node = std::visit(
+        [](const auto& value) -> StageNodeId {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, CharacterActorKey>)
+                return stage_semantic_node("character", value.character);
+            else if constexpr (std::is_same_v<T, RoomCastActorKey>)
+                return stage_semantic_node("cast", value.room, value.entry);
+            else if constexpr (std::is_same_v<T, SceneActorKey>)
+                // The Stage mount owner supplies the invocation identity.
+                // Embedding a transient frame number here would invalidate saved paths.
+                return stage_semantic_node("scene-actor", value.owner.scene, value.slot);
+            else
+                return stage_semantic_node("scoped-actor", value.instance);
+        },
+        key);
+    return {{}, {node}};
+}
+
+[[nodiscard]] inline StageNodeAddress
+stage_actor_layer_address(const ActorPresentationKey& key,
+                          const CharacterPresentationLayerId& layer)
+{
+    auto address = stage_actor_address(key);
+    address.terminal.push_back(stage_semantic_node("layer", layer));
+    return address;
+}
+
 using PresentationPropInstanceId = StrongId<struct PresentationPropInstanceTag>;
 using PresentationEnvironmentInstanceId = StrongId<struct PresentationEnvironmentInstanceTag>;
 using PresentationEnvironmentStopKey = StrongId<struct PresentationEnvironmentStopKeyTag>;
-using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
 using DesiredAudioReplacementKey = StrongId<struct DesiredAudioReplacementKeyTag>;
 using ScopedLayoutInstanceId = StrongId<struct ScopedLayoutInstanceTag>;
 
@@ -145,25 +237,14 @@ struct InteractableDefinitionMaterialOccurrence {
     InteractableDefinitionId definition;
     auto operator<=>(const InteractableDefinitionMaterialOccurrence&) const = default;
 };
-struct BackgroundMaterialOccurrence {
-    auto operator<=>(const BackgroundMaterialOccurrence&) const = default;
-};
-struct ActorMaterialOccurrence {
-    ActorPresentationKey key;
-    CharacterPresentationLayerId layer;
-    auto operator<=>(const ActorMaterialOccurrence&) const = default;
+struct StageNodeMaterialOccurrence {
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    auto operator<=>(const StageNodeMaterialOccurrence&) const = default;
 };
 struct InteractableMaterialOccurrence {
     InteractableInstanceId interactable;
     auto operator<=>(const InteractableMaterialOccurrence&) const = default;
-};
-struct PropMaterialOccurrence {
-    PresentationPropInstanceId instance;
-    auto operator<=>(const PropMaterialOccurrence&) const = default;
-};
-struct EnvironmentMaterialOccurrence {
-    PresentationEnvironmentInstanceId instance;
-    auto operator<=>(const EnvironmentMaterialOccurrence&) const = default;
 };
 struct LayoutMaterialOccurrence {
     MountedLayoutPresentationKey key;
@@ -174,12 +255,64 @@ struct PostprocessMaterialOccurrence {
     PostprocessEffectInstanceId instance;
     auto operator<=>(const PostprocessMaterialOccurrence&) const = default;
 };
-using MaterialOccurrence =
+using MaterialParameterTarget =
     std::variant<MaterialWideMaterialOccurrence, InteractableDefinitionMaterialOccurrence,
-                 BackgroundMaterialOccurrence, ActorMaterialOccurrence,
-                 InteractableMaterialOccurrence, PropMaterialOccurrence,
-                 EnvironmentMaterialOccurrence, LayoutMaterialOccurrence,
-                 PostprocessMaterialOccurrence>;
+                 StageNodeMaterialOccurrence, InteractableMaterialOccurrence,
+                 LayoutMaterialOccurrence, PostprocessMaterialOccurrence>;
+// Concrete, realized applications. Definition/instance/material-wide selectors
+// are authoring scopes, not occurrences, and cannot reach a rendering backend.
+using MaterialOccurrence = std::variant<StageNodeMaterialOccurrence, LayoutMaterialOccurrence,
+                                        PostprocessMaterialOccurrence>;
+
+[[nodiscard]] inline MaterialParameterTarget
+material_parameter_target(const MaterialOccurrence& value)
+{
+    return std::visit([](const auto& occurrence) -> MaterialParameterTarget { return occurrence; },
+                      value);
+}
+[[nodiscard]] inline std::optional<MaterialOccurrence>
+concrete_material_occurrence(const MaterialParameterTarget& value)
+{
+    return std::visit(
+        [](const auto& target) -> std::optional<MaterialOccurrence> {
+            if constexpr (std::is_constructible_v<MaterialOccurrence, decltype(target)>)
+                return MaterialOccurrence{target};
+            else
+                return std::nullopt;
+        },
+        value);
+}
+
+// Semantic authoring instructions lower at the state boundary. These helpers
+// create the same addresses as the Room projection, not a second occurrence family.
+[[nodiscard]] inline StageNodeMaterialOccurrence stage_material_occurrence(StageNodeAddress address)
+{
+    return {StageMountSlotId::create("default").value(), std::move(address)};
+}
+[[nodiscard]] inline StageNodeMaterialOccurrence stage_background_material()
+{
+    return stage_material_occurrence({{}, {StageNodeId::create("background").value()}});
+}
+[[nodiscard]] inline StageNodeMaterialOccurrence
+stage_actor_material(const ActorPresentationKey& key, const CharacterPresentationLayerId& layer)
+{
+    return stage_material_occurrence(stage_actor_layer_address(key, layer));
+}
+[[nodiscard]] inline StageNodeMaterialOccurrence
+stage_prop_material(const PresentationPropInstanceId& instance)
+{
+    return stage_material_occurrence({{}, {stage_semantic_node("scoped-prop", instance)}});
+}
+[[nodiscard]] inline StageNodeMaterialOccurrence stage_room_prop_material(const RoomId& room,
+                                                                          const RoomPropId& prop)
+{
+    return stage_material_occurrence({{}, {stage_semantic_node("prop", room, prop)}});
+}
+[[nodiscard]] inline StageNodeMaterialOccurrence
+stage_environment_material(const PresentationEnvironmentInstanceId& instance)
+{
+    return stage_material_occurrence({{}, {stage_semantic_node("environment", instance)}});
+}
 
 enum class MaterialClockPolicy : std::uint8_t {
     Gameplay,
@@ -206,7 +339,7 @@ using MaterialParameterBinding =
     std::variant<MaterialPropertyBinding, MaterialStandardFacetBinding>;
 struct DesiredMaterialParameter {
     PresentationOwner owner;
-    MaterialOccurrence occurrence;
+    MaterialParameterTarget occurrence;
     MaterialId material;
     std::string parameter;
     std::optional<compiled::MaterialParameterValue> value;
@@ -296,6 +429,8 @@ enum class PresentationCompositionGroup : std::uint8_t {
     Interface,
     Shell,
     Debug,
+    // Derived host-only mount, never persisted in DesiredPresentationState.
+    LayoutSurface,
 };
 
 struct ActorLogicalPlacement {
@@ -393,10 +528,58 @@ struct DesiredAudioInstance {
     bool operator==(const DesiredAudioInstance&) const = default;
 };
 
+struct AudioFilterBusTarget {
+    compiled::AudioPurpose purpose;
+    auto operator<=>(const AudioFilterBusTarget&) const = default;
+};
+
+struct AudioFilterInstanceTarget {
+    PresentationOwner instance_owner;
+    DesiredAudioInstanceId instance_id;
+    auto operator<=>(const AudioFilterInstanceTarget&) const = default;
+};
+
+using AudioFilterTarget = std::variant<AudioFilterBusTarget, AudioFilterInstanceTarget>;
+
+[[nodiscard]] inline bool filterable_audio_purpose(compiled::AudioPurpose purpose) noexcept
+{
+    return purpose <= compiled::AudioPurpose::SoundEffect;
+}
+
+struct DesiredAudioFilter {
+    PresentationOwner owner;
+    AudioFilterTarget target;
+    AudioFilterKind kind;
+    AudioFilterParameters params;
+    bool operator==(const DesiredAudioFilter&) const = default;
+};
+
+// Publication-local transition intent, never serialized with desired state.
+struct AudioFilterTransitionHint {
+    AudioFilterTarget target;
+    AudioFilterKind kind;
+    std::optional<DesiredAudioFilter> from;
+    std::optional<DesiredAudioFilter> to;
+    std::uint32_t fade_ms = 0;
+    bool operator==(const AudioFilterTransitionHint&) const = default;
+};
+
+// A committed drop is independent of the Drop Surface node's subsequent motion.
+// Room-local mounts use the durable Room owner, continuous mounts the Stage owner.
+struct StageRootDropPlacement {
+    StageMountKey mount_key;
+    Vec3 stage_position;
+    Quaternion stage_rotation;
+    float scale = 1;
+    std::int32_t painter_order = 0;
+    float zpos = 0;
+    bool operator==(const StageRootDropPlacement&) const = default;
+};
+
 struct InteractableState {
     struct DynamicRoomOccurrence {
         RoomId room;
-        RoomPlacementId placement;
+        std::variant<RoomPlacementId, StageRootDropPlacement> placement;
         bool operator==(const DynamicRoomOccurrence&) const = default;
     };
 
@@ -464,6 +647,8 @@ struct TextLogEntry {
     std::string text;
     TextMarkup markup = TextMarkup::Plain;
     std::optional<CapturedMessageOccurrence> localized_message;
+    // Session-local identity; disk saves deliberately omit it.
+    std::uint64_t occurrence_id = 0;
 };
 
 struct PresentedTextState {

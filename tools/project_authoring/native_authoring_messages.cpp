@@ -99,7 +99,7 @@ struct Message {
     std::string path;
     Json authored;
     Json markup = "plain";
-    Json cues;
+    Json cues = nullptr;
 };
 
 void register_message(std::map<std::string, Message>& messages, const Json& localization,
@@ -112,6 +112,25 @@ void register_message(std::map<std::string, Message>& messages, const Json& loca
         messages.emplace(stable_id, Message{stable_id, std::move(value), path, {}, markup});
     if (!inserted.second)
         throw std::runtime_error("Colliding structured Message identity at '" + path + "'.");
+}
+
+std::string array_token(const Json& item, std::size_t index, std::string_view parent = {})
+{
+    if (item.is_object()) {
+        if (parent.ends_with("/data/stages") || parent.ends_with("/configuration/stages")) {
+            if (item.contains("inline") && item.at("inline").is_object())
+                return "@" + escape(item.at("inline").value("id", "default"));
+            if (item.contains("slotId") && item.at("slotId").is_string())
+                return "@" + escape(item.at("slotId").get<std::string>());
+        }
+        if (parent.ends_with("/slotClaims") && item.contains("placementId") &&
+            item.at("placementId").is_string())
+            return "@" + escape(item.at("placementId").get<std::string>());
+        if (item.contains("id") && item.at("id").is_string() &&
+            !item.at("id").get<std::string>().empty())
+            return "@" + escape(item.at("id").get<std::string>());
+    }
+    return std::to_string(index);
 }
 
 void visit(const Json& value, std::string path, const Json& localization,
@@ -130,12 +149,7 @@ void visit(const Json& value, std::string path, const Json& localization,
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& child = value.at(i);
-            const auto token = child.is_object() && child.contains("id") &&
-                                       child["id"].is_string() &&
-                                       !child["id"].get<std::string>().empty()
-                                   ? "@" + escape(child["id"].get<std::string>())
-                                   : std::to_string(i);
-            visit(child, path + "/" + token, localization, messages);
+            visit(child, path + "/" + array_token(child, i, path), localization, messages);
         }
     }
 }
@@ -224,14 +238,6 @@ std::string named_stable_id(const Json& project, std::string_view key)
             return stable_id;
     }
     throw std::runtime_error("Named Message '" + std::string(key) + "' was not admitted.");
-}
-
-std::string array_token(const Json& item, std::size_t index)
-{
-    return item.is_object() && item.contains("id") && item.at("id").is_string() &&
-                   !item.at("id").get<std::string>().empty()
-               ? "@" + escape(item.at("id").get<std::string>())
-               : std::to_string(index);
 }
 
 std::size_t utf16_to_byte(std::string_view source, std::size_t units)
@@ -438,7 +444,7 @@ void add_managed_sources(const Json& original, const Json& localization,
         for (const auto& [id, record] : object(original, family).items()) {
             const auto owner = "record:" + std::string(family) + ":" + id;
             scan_strings(scan_strings, object(record, "data"),
-                         "/" + std::string(family) + "/" + escape(id) + "/data", owner);
+                         std::string("/").append(family) + "/" + escape(id) + "/data", owner);
         }
     }
     for (const auto& [id, record] : object(original, "layouts").items()) {
@@ -672,7 +678,7 @@ void collect_dialogue_cues(const Json& project, const Json& localization,
 }
 } // namespace
 
-NativeMessageProjection lower_authoring_messages(const Json& project)
+NativeMessageProjection lower_authoring_messages(const Json& project, bool focused)
 {
     const auto& localization = object(project, "localization");
     std::map<std::string, Message> messages;
@@ -685,41 +691,75 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
         const auto it = records.find(std::string(id));
         return it == records.end() ? std::nullopt : std::optional<std::string>(it->dump());
     };
-    for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
-                               "verbs", "interactions", "maps"}) {
-        for (const auto& [id, record] : object(project, family).items()) {
+    // Detached Stage/Composition rendering uses the same localized Text sources as gameplay.
+    for (const auto* family : {"stages", "compositions"})
+        for (const auto& [id, record] : object(project, family).items())
+            register_record(object(record, "data"),
+                            std::string("/").append(family) + "/" + escape(id) + "/data",
+                            localization, messages);
+    if (focused) {
+        for (const auto& [id, record] : object(project, "rooms").items()) {
             Json resolved;
             if (record.contains("archetype") && !record.at("archetype").is_null()) {
                 const auto effective =
-                    authoring::validate_archetype_owner(family, record.dump(), record_resolver);
+                    authoring::validate_archetype_owner("rooms", record.dump(), record_resolver);
                 if (!effective.accepted || effective.effective_json.empty())
-                    throw std::runtime_error("Admitted archetype owner could not be lowered at /" +
-                                             std::string(family) + "/" + escape(id));
+                    throw std::runtime_error(
+                        "Admitted Room archetype could not be lowered at /rooms/" + escape(id));
                 resolved = Json::parse(effective.effective_json);
             }
             const auto& data =
                 resolved.is_object() ? object(resolved, "data") : object(record, "data");
-            const auto base = "/" + std::string(family) + "/" + escape(id) + "/data";
-            register_record(data, base, localization, messages);
+            const auto& mounts = array(data, "stages");
+            for (const auto& mount : mounts) {
+                const auto local = mount.contains("inline")
+                                       ? mount.at("inline").at("id").get<std::string>()
+                                       : mount.at("slotId").get<std::string>();
+                const auto path = "/rooms/" + escape(id) + "/data/stages/@" + escape(local);
+                if (mount.contains("inline"))
+                    visit(mount.at("inline"), path + "/inline", localization, messages);
+                if (mount.contains("slotClaims"))
+                    visit(mount.at("slotClaims"), path + "/slotClaims", localization, messages);
+            }
         }
+    } else {
+        for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
+                                   "verbs", "interactions", "maps"}) {
+            for (const auto& [id, record] : object(project, family).items()) {
+                Json resolved;
+                if (record.contains("archetype") && !record.at("archetype").is_null()) {
+                    const auto effective =
+                        authoring::validate_archetype_owner(family, record.dump(), record_resolver);
+                    if (!effective.accepted || effective.effective_json.empty())
+                        throw std::runtime_error(
+                            "Admitted archetype owner could not be lowered at /" +
+                            std::string(family) + "/" + escape(id));
+                    resolved = Json::parse(effective.effective_json);
+                }
+                const auto& data =
+                    resolved.is_object() ? object(resolved, "data") : object(record, "data");
+                const auto base = std::string("/").append(family) + "/" + escape(id) + "/data";
+                register_record(data, base, localization, messages);
+            }
+        }
+        for (const auto& [id, record] : object(project, "archetypes").items()) {
+            const auto effective =
+                authoring::validate_archetype_dependencies(id, record.dump(), record_resolver);
+            if (!effective.accepted || effective.effective_json.empty())
+                throw std::runtime_error("Admitted archetype could not be lowered at /archetypes/" +
+                                         escape(id));
+            const auto resolved = Json::parse(effective.effective_json);
+            register_record(object(resolved, "data"),
+                            "/archetypes/" + escape(id) + "/configuration", localization, messages);
+        }
+        const auto& settings = object(object(project, "settings"), "titleScreen");
+        for (const auto* name : {"subtitle", "startLabel"})
+            register_message(messages, localization, std::string("/settings/titleScreen/") + name,
+                             settings.at(name).get<std::string>());
+        visit(project.at("undefinedInteractionProgram"), "/undefinedInteractionProgram",
+              localization, messages);
+        collect_dialogue_cues(project, localization, messages);
     }
-    for (const auto& [id, record] : object(project, "archetypes").items()) {
-        const auto effective =
-            authoring::validate_archetype_dependencies(id, record.dump(), record_resolver);
-        if (!effective.accepted || effective.effective_json.empty())
-            throw std::runtime_error("Admitted archetype could not be lowered at /archetypes/" +
-                                     escape(id));
-        const auto resolved = Json::parse(effective.effective_json);
-        register_record(object(resolved, "data"), "/archetypes/" + escape(id) + "/configuration",
-                        localization, messages);
-    }
-    const auto& settings = object(object(project, "settings"), "titleScreen");
-    for (const auto* name : {"subtitle", "startLabel"})
-        register_message(messages, localization, std::string("/settings/titleScreen/") + name,
-                         settings.at(name).get<std::string>());
-    visit(project.at("undefinedInteractionProgram"), "/undefinedInteractionProgram", localization,
-          messages);
-    collect_dialogue_cues(project, localization, messages);
     std::vector<ManagedSource> lua_sources;
     std::vector<RmlSource> rml_sources;
     add_managed_sources(project, localization, messages, lua_sources, rml_sources);
@@ -733,8 +773,14 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
             ordered.push_back(id);
     }
     ordered.insert(ordered.end(), settings_ids.begin(), settings_ids.end());
-    NativeMessageProjection output{Json::object(), Json::array(),  Json::object(), Json::object(),
-                                   project,        Json::object(), Json::object()};
+    NativeMessageProjection output{.ids = Json::object(),
+                                   .source_entries = Json::array(),
+                                   .translated_entries = Json::object(),
+                                   .compiled_texts = Json::object(),
+                                   .source_text_paths = Json::object(),
+                                   .lowered_project = project,
+                                   .rewritten_sources = Json::object(),
+                                   .rewritten_rml = Json::object()};
     for (const auto& source : rml_sources) {
         std::size_t ordinal = 0;
         for (const auto& occurrence : source.analyzed.messages) {
@@ -760,6 +806,8 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
                                : std::nullopt;
         const auto number = fixed ? *fixed : next_id++;
         output.ids[id] = number;
+        if (!message.path.empty() && message.markup == "active-text")
+            output.source_text_paths[id] = message.path + "/source/text";
 
         Json entry{{"messageId", number}, {"value", message.source}};
         Json args = Json::array();
@@ -820,7 +868,15 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
     }
     output.rewritten_sources =
         rewrite_managed_sources(output.lowered_project, lua_sources, output.ids);
+    for (const auto& source : lua_sources) {
+        std::set<std::uint32_t> ids;
+        for (const auto& id : source.stable_ids)
+            ids.insert(output.ids.at(id).get<std::uint32_t>());
+        output.managed_lua_source_ids[source.path] = ids;
+    }
     output.rewritten_rml = rewrite_rml_sources(output.lowered_project, rml_sources, output.ids);
+    if (focused)
+        return output;
     // Expose compiled text references for the same schema-owned text surfaces
     // that downstream definition lowering will consume. This remains a
     // nonpublishable projection, with its semantic owner paths retained.
@@ -841,14 +897,14 @@ NativeMessageProjection lower_authoring_messages(const Json& project)
                     collect_text(child, path + "/" + escape(key));
             } else if (value.is_array()) {
                 for (std::size_t i = 0; i < value.size(); ++i)
-                    collect_text(value.at(i), path + "/" + array_token(value.at(i), i));
+                    collect_text(value.at(i), path + "/" + array_token(value.at(i), i, path));
             }
         };
     for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
-                               "verbs", "interactions", "maps"})
+                               "verbs", "interactions", "maps", "stages", "compositions"})
         for (const auto& [id, record] : object(output.lowered_project, family).items())
             collect_text(object(record, "data"),
-                         "/" + std::string(family) + "/" + escape(id) + "/data");
+                         std::string("/").append(family) + "/" + escape(id) + "/data");
     collect_text(output.lowered_project.at("undefinedInteractionProgram"),
                  "/undefinedInteractionProgram");
     return output;

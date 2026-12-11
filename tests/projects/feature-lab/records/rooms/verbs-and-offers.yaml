@@ -6,114 +6,226 @@ traits: []
 localProperties: []
 data:
   displayName: Verbs & Offers
-  background:
-    color: "#15212a"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#15212a"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: guide
+            transform: {position: [1574.4, 237.6, 0]}
+            bounds: {x: 0, "y": 0, width: 268.8, height: 626.4}
+            painterOrder: 5
+            children:
+              - id: actor-anchor
+                transform: {position: [134.4, 626.4, 0]}
+                painterOrder: 5
+          - id: primary
+            transform: {position: [76.8, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 10
+          - id: menu
+            transform: {position: [9.6, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 11
+          - id: ambiguous
+            transform: {position: [422.4, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 12
+          - id: exact
+            transform: {position: [76.8, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 20
+          - id: prefix
+            transform: {position: [249.6, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 21
+          - id: trait
+            transform: {position: [422.4, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 22
+          - id: definition
+            transform: {position: [595.2, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 23
+          - id: feature
+            transform: {position: [768, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 24
+          - id: rank
+            transform: {position: [940.8, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 25
+          - id: rule-derived
+            transform: {position: [1113.6, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 26
+          - id: suppressed
+            transform: {position: [1286.4, 388.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 27
+          - id: self-parcel
+            transform: {position: [691.2, 702, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 151.2}
+            painterOrder: 30
+        cast:
+          - id: guide
+            node: [guide, actor-anchor]
+            character: verbs-recipient
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: neutral
+      slotClaims:
+        - node: [guide]
+          placementId: guide
+          label:
+            source:
+              kind: inline
+              text: Recipient
+            markup: plain
+        - node: [primary]
+          placementId: primary
+          label:
+            source:
+              kind: inline
+              text: Primary
+            markup: plain
+          occupants:
+            - id: primary
+              interactable: {$ref: {registry: interactableInstances, id: primary-target}}
+              condition: {kind: always}
+        - node: [menu]
+          placementId: menu
+          label:
+            source:
+              kind: inline
+              text: Menu
+            markup: plain
+          occupants:
+            - id: menu
+              interactable: {$ref: {registry: interactableInstances, id: menu-target}}
+              condition: {kind: always}
+        - node: [ambiguous]
+          placementId: ambiguous
+          label:
+            source:
+              kind: inline
+              text: Ambiguous
+            markup: plain
+          occupants:
+            - id: ambiguous
+              interactable: {$ref: {registry: interactableInstances, id: ambiguous-target}}
+              condition: {kind: always}
+        - node: [exact]
+          placementId: exact
+          label:
+            source:
+              kind: inline
+              text: Exact
+            markup: plain
+          occupants:
+            - id: exact
+              interactable: {$ref: {registry: interactableInstances, id: offer-exact}}
+              condition: {kind: always}
+        - node: [prefix]
+          placementId: prefix
+          label:
+            source:
+              kind: inline
+              text: Prefix
+            markup: plain
+          occupants:
+            - id: prefix
+              interactable: {$ref: {registry: interactableInstances, id: offer-prefix-one}}
+              condition: {kind: always}
+        - node: [trait]
+          placementId: trait
+          label:
+            source:
+              kind: inline
+              text: Trait
+            markup: plain
+          occupants:
+            - id: trait
+              interactable: {$ref: {registry: interactableInstances, id: offer-trait}}
+              condition: {kind: always}
+        - node: [definition]
+          placementId: definition
+          label:
+            source:
+              kind: inline
+              text: Definition
+            markup: plain
+          occupants:
+            - id: definition
+              interactable: {$ref: {registry: interactableInstances, id: offer-definition}}
+              condition: {kind: always}
+        - node: [feature]
+          placementId: feature
+          label:
+            source:
+              kind: inline
+              text: Feature owner
+            markup: plain
+          occupants:
+            - id: feature
+              interactable: {$ref: {registry: interactableInstances, id: offer-feature-owner}}
+              condition: {kind: always}
+        - node: [rank]
+          placementId: rank
+          label:
+            source:
+              kind: inline
+              text: Rank
+            markup: plain
+          occupants:
+            - id: rank
+              interactable: {$ref: {registry: interactableInstances, id: offer-ranked}}
+              condition: {kind: always}
+        - node: [rule-derived]
+          placementId: rule-derived
+          label:
+            source:
+              kind: inline
+              text: Rule Offer
+            markup: plain
+          occupants:
+            - id: rule-derived
+              interactable: {$ref: {registry: interactableInstances, id: offer-rule-derived}}
+              condition: {kind: always}
+        - node: [suppressed]
+          placementId: suppressed
+          label:
+            source:
+              kind: inline
+              text: Suppressed
+            markup: plain
+          occupants:
+            - id: suppressed
+              interactable: {$ref: {registry: interactableInstances, id: offer-suppressed}}
+              condition: {kind: always}
+        - node: [self-parcel]
+          placementId: self-parcel
+          label:
+            source:
+              kind: inline
+              text: Builder parcel
+            markup: plain
+          occupants:
+            - id: self-parcel
+              interactable: {$ref: {registry: interactableInstances, id: builder-self-parcel}}
+              condition: {kind: always}
   description:
     source:
       kind: inline
       text: Exercise Primary Activate, explicit and rule-derived Offers, specificity/rank suppression, and the named-slot Command Builder.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  cast:
-    - id: guide
-      character: verbs-recipient
-      placementId: guide
-      profileId: stage
-      poseId: standing
-      expressionId: neutral
-      appearanceId: null
-      order: 5
-  interactables:
-    - id: primary
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: primary-target
-      placementId: primary
-      order: 10
-    - id: menu
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: menu-target
-      placementId: menu
-      order: 11
-    - id: ambiguous
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: ambiguous-target
-      placementId: ambiguous
-      order: 12
-    - id: exact
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-exact
-      placementId: exact
-      order: 20
-    - id: prefix
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-prefix-one
-      placementId: prefix
-      order: 21
-    - id: trait
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-trait
-      placementId: trait
-      order: 22
-    - id: definition
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-definition
-      placementId: definition
-      order: 23
-    - id: feature
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-feature-owner
-      placementId: feature
-      order: 24
-    - id: rank
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-ranked
-      placementId: rank
-      order: 25
-    - id: rule-derived
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-rule-derived
-      placementId: rule-derived
-      order: 26
-    - id: suppressed
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: offer-suppressed
-      placementId: suppressed
-      order: 27
-    - id: self-parcel
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: builder-self-parcel
-      placementId: self-parcel
-      order: 30
   exits:
     - id: interaction-rules-test-entry
       label: Interaction rules (automation entry)
@@ -123,173 +235,3 @@ data:
       label: Return to Feature Lab home
       direction: west
       target: feature-lab-home
-  placements:
-    - id: guide
-      bounds:
-        x: 0.82
-        "y": 0.22
-        width: 0.14
-        height: 0.58
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Recipient
-          markup: plain
-        layout: null
-    - id: primary
-      bounds:
-        x: 0.04
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Primary
-          markup: plain
-        layout: null
-    - id: menu
-      bounds:
-        x: 0.005
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Menu
-          markup: plain
-        layout: null
-    - id: ambiguous
-      bounds:
-        x: 0.22
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Ambiguous
-          markup: plain
-        layout: null
-    - id: exact
-      bounds:
-        x: 0.04
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Exact
-          markup: plain
-        layout: null
-    - id: prefix
-      bounds:
-        x: 0.13
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Prefix
-          markup: plain
-        layout: null
-    - id: trait
-      bounds:
-        x: 0.22
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Trait
-          markup: plain
-        layout: null
-    - id: definition
-      bounds:
-        x: 0.31
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Definition
-          markup: plain
-        layout: null
-    - id: feature
-      bounds:
-        x: 0.4
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Feature owner
-          markup: plain
-        layout: null
-    - id: rank
-      bounds:
-        x: 0.49
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Rank
-          markup: plain
-        layout: null
-    - id: rule-derived
-      bounds:
-        x: 0.58
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Rule Offer
-          markup: plain
-        layout: null
-    - id: suppressed
-      bounds:
-        x: 0.67
-        "y": 0.36
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Suppressed
-          markup: plain
-        layout: null
-    - id: self-parcel
-      bounds:
-        x: 0.36
-        "y": 0.65
-        width: 0.09
-        height: 0.14
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Builder parcel
-          markup: plain
-        layout: null

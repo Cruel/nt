@@ -31,12 +31,15 @@ enum class RuntimeShellConfirmationKind : std::uint8_t {
     ReturnToTitle,
     Quit,
     LoadSlot,
+    SwitchProfile,
+    DeleteProfile,
 };
 
 struct RuntimeShellConfirmation {
     RuntimeShellConfirmationKind kind;
     std::optional<TypedSaveSlotId> slot;
     std::string prompt;
+    std::optional<PlayerProfileId> profile = std::nullopt;
     bool operator==(const RuntimeShellConfirmation&) const = default;
 };
 
@@ -56,10 +59,18 @@ struct RuntimeLocaleChangeResultView {
     bool operator==(const RuntimeLocaleChangeResultView&) const = default;
 };
 
+struct RuntimeShellProfileView {
+    PlayerProfileId id;
+    std::string label;
+    bool active = false;
+    bool operator==(const RuntimeShellProfileView&) const = default;
+};
+
 struct RuntimeShellViewState {
     RuntimeShellScreen screen = RuntimeShellScreen::None;
     RuntimeUserSettings settings = RuntimeUserSettings::defaults();
     RuntimeLocaleView locale;
+    std::vector<RuntimeLocaleOptionView> available_voice_locales;
     bool locale_change_pending = false;
     std::optional<RuntimeLocaleChangeResultView> locale_change_result;
     compiled::AccessibilitySettings accessibility{
@@ -72,6 +83,10 @@ struct RuntimeShellViewState {
     std::optional<RuntimeShellConfirmation> confirmation;
     std::string status;
     bool game_active = false;
+    bool profiles_allow_multiple = false;
+    std::vector<RuntimeShellProfileView> profiles;
+    InputActionCatalog input_actions = {};
+    std::optional<RuntimeInputBindingEdit> input_capture = std::nullopt;
 };
 
 struct StartGameShellCommand {
@@ -130,11 +145,34 @@ struct RequestRuntimeLocaleShellCommand {
     std::string locale;
     auto operator<=>(const RequestRuntimeLocaleShellCommand&) const = default;
 };
+struct SetRuntimePlayerPreferenceShellCommand {
+    RuntimePlayerPreferenceChange change;
+    bool operator==(const SetRuntimePlayerPreferenceShellCommand&) const = default;
+};
 struct ConfirmShellCommand {
     auto operator<=>(const ConfirmShellCommand&) const = default;
 };
 struct CancelShellCommand {
     auto operator<=>(const CancelShellCommand&) const = default;
+};
+struct CreateProfileShellCommand {
+    PlayerProfileId id;
+    std::string label;
+    std::optional<PlayerProfileId> copy_settings_from = std::nullopt;
+    auto operator<=>(const CreateProfileShellCommand&) const = default;
+};
+struct SwitchProfileShellCommand {
+    PlayerProfileId id;
+    auto operator<=>(const SwitchProfileShellCommand&) const = default;
+};
+struct RenameProfileShellCommand {
+    PlayerProfileId id;
+    std::string label;
+    auto operator<=>(const RenameProfileShellCommand&) const = default;
+};
+struct DeleteProfileShellCommand {
+    PlayerProfileId id;
+    auto operator<=>(const DeleteProfileShellCommand&) const = default;
 };
 
 using RuntimeShellCommand =
@@ -144,6 +182,8 @@ using RuntimeShellCommand =
                  CloseShellScreenCommand, RequestReturnToTitleShellCommand, RequestQuitShellCommand,
                  SaveShellSlotCommand, RequestLoadShellSlotCommand, SetRuntimeUiScaleShellCommand,
                  SetRuntimeTextScaleShellCommand, RequestRuntimeLocaleShellCommand,
-                 ConfirmShellCommand, CancelShellCommand>;
+                 SetRuntimePlayerPreferenceShellCommand, ConfirmShellCommand, CancelShellCommand,
+                 CreateProfileShellCommand, SwitchProfileShellCommand, RenameProfileShellCommand,
+                 DeleteProfileShellCommand>;
 
 } // namespace noveltea::core

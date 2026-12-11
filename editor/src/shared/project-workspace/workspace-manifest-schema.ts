@@ -16,6 +16,11 @@ export const workspaceManifestSchema = z
     bootstrapModule: authoringProjectSchema.shape.bootstrapModule,
     undefinedInteractionProgram: undefinedInteractionProgramSchema.default(null),
     entrypoint: authoringProjectSchema.shape.entrypoint,
+    profiles: authoringProjectSchema.shape.profiles,
+    unlocks: authoringProjectSchema.shape.unlocks,
+    profileProperties: authoringProjectSchema.shape.profileProperties,
+    inputActions: authoringProjectSchema.shape.inputActions,
+    sessionStages: authoringProjectSchema.shape.sessionStages,
     inventories: authoringProjectSchema.shape.inventories,
     interactableInstances: authoringProjectSchema.shape.interactableInstances,
   })

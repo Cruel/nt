@@ -13,6 +13,7 @@ const shaderCompileDiagnosticSchema = z
     outputPath: z.string().optional(),
     commandLine: z.string().optional(),
     exitCode: z.number().int().optional(),
+    line: z.number().int().positive().optional(),
     message: z.string(),
     path: z.string().optional(),
     category: z.string().optional(),
@@ -33,7 +34,7 @@ const shaderCompileOutputSchema = z
       z
         .object({
           identity: z.string().min(1),
-          contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+          contentHash: z.union([z.string().regex(/^sha256:[0-9a-f]{64}$/), z.literal('absent')]),
         })
         .strict(),
     ),

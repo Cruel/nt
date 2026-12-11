@@ -17,6 +17,34 @@ function addRoom(project: ReturnType<typeof createAuthoringProject>, id: string)
 }
 
 describe('typed Hook Registry analysis', () => {
+  it('admits Resolve and rejects retired Compose mappings and literal registrations', () => {
+    const project = createAuthoringProject();
+    const room = addRoom(project, 'foyer');
+    addScript(project, 'room-hooks', 'return { compose = function() end }');
+    const handler = {
+      module: { $ref: { collection: 'scripts' as const, id: 'room-hooks' } },
+      export: 'compose',
+    };
+    room.scriptHooks = [{ hook: 'resolve', handler }];
+    expect(roomDataSchema.safeParse(room).success).toBe(true);
+    expect(
+      roomDataSchema.safeParse({ ...room, scriptHooks: [{ hook: 'compose', handler }] }).success,
+    ).toBe(false);
+    expect(analyzeHookRegistry(project).explain('resolve', 'foyer').winner).toMatchObject({
+      capabilityProfile: 'room-composition',
+      exportName: 'compose',
+    });
+    project.scripts.bootstrap.data = {
+      kind: 'script-module',
+      source: {
+        kind: 'inline-lua',
+        source: "hooks.register('room', 'compose', '*', 'room-hooks', 'compose')\nreturn {}",
+      },
+    };
+    expect(analyzeHookRegistry(project).diagnostics.some((item) => item.severity === 'error')).toBe(
+      true,
+    );
+  });
   it('resolves exact, longest qualified-prefix, and catchall mappings deterministically', () => {
     const project = createAuthoringProject();
     addScript(project, 'direct-hooks', 'return { before_enter = function() end }');

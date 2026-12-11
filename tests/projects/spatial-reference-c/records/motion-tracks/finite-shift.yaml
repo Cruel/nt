@@ -1,0 +1,57 @@
+id: finite-shift
+label: Synchronized finite position writers
+data:
+  durationMs: 1000
+  loop: once
+  root:
+    type: parallel
+    durationMs: 1000
+    children:
+      - type: keyframes
+        durationMs: 1000
+        target: [
+          finite-row,
+          marker
+          ]
+        property: position
+        frames:
+          - {
+              timeMs: 0,
+              value: [
+                300,
+                0,
+                0
+              ]
+            }
+          - {
+              timeMs: 1000,
+              value: [
+                600,
+                0,
+                0
+              ]
+            }
+      - type: keyframes
+        durationMs: 1000
+        target: [
+          combined-row,
+          marker
+          ]
+        property: position
+        frames:
+          - {
+              timeMs: 0,
+              value: [
+                300,
+                0,
+                0
+              ]
+            }
+          - {
+              timeMs: 1000,
+              value: [
+                600,
+                0,
+                0
+              ]
+            }

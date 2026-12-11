@@ -72,9 +72,19 @@ template<class Fn>
 [[nodiscard]] auto with_capabilities(const LuaRuntimeBindingState* binding, Fn&& fn)
 {
     using Result = decltype(fn(*binding->capabilities));
-    if (binding == nullptr || !binding->capabilities)
+    if (binding == nullptr || !binding->capabilities) {
+        if (binding && binding->static_initialization && binding->static_failure.empty())
+            binding->static_failure =
+                "Static Layout initialization: runtime capability unavailable";
         return Result::failure(capabilities_unavailable());
-    return fn(*binding->capabilities);
+    }
+    auto result = fn(*binding->capabilities);
+    if (!result && binding->preview_rejection)
+        binding->preview_rejection(result.error());
+    if (!result && binding->static_initialization && binding->static_failure.empty())
+        binding->static_failure =
+            "Static Layout initialization: " + diagnostic_message(result.error());
+    return result;
 }
 
 [[nodiscard]] inline core::Result<core::RuntimeValue, core::Diagnostics>

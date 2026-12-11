@@ -1,0 +1,13 @@
+<rml>
+<head><title>NVL text and history</title></head>
+<body>
+  <div id="nvl" data-model="noveltea" data-if="gameplay.mode == 'dialogue'">
+    <h1>Typography / NVL</h1>
+    <div id="history">
+      <div data-for="entry : gameplay.text_log.entries" data-rml="entry.body_rml"></div>
+    </div>
+    <nt-active-text id="rt_body"></nt-active-text>
+    <button id="advance" data-event-click="ui_continue()">Continue</button>
+  </div>
+</body>
+</rml>

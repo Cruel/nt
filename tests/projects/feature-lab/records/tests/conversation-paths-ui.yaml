@@ -178,7 +178,7 @@ data:
       saveSlot:
         slotId: autosave
       uiClick:
-        documentId: runtime_game
+        documentId: runtime_dialogue
         mountInstanceId: null
         selector: "#rt_options .option:nth-child(1)"
     - id: step-4-unlock-advance
@@ -218,7 +218,7 @@ data:
       saveSlot:
         slotId: autosave
       uiClick:
-        documentId: runtime_game
+        documentId: runtime_dialogue
         mountInstanceId: null
         selector: "#rt_options .option:nth-child(2)"
     - id: step-6-topic-advance

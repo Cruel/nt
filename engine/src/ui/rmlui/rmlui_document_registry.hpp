@@ -2,6 +2,8 @@
 
 #include "ui/rmlui/rmlui_lifecycle.hpp"
 
+#include <RmlUi/Core/Property.h>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -37,6 +39,7 @@ inline constexpr char kRuntimeModalDocumentId[] = "runtime_modal";
 inline constexpr char kRuntimeCommandBuilderDocumentId[] = "runtime_command_builder";
 inline constexpr char kRuntimeSceneTextDocumentId[] = "runtime_scene_text";
 inline constexpr char kRuntimeSceneChoiceDocumentId[] = "runtime_scene_choice";
+inline constexpr char kRuntimeDialogueDocumentId[] = "runtime_dialogue";
 inline constexpr char kRuntimeLicensesDocumentId[] = "runtime_licenses";
 inline constexpr char kRuntimeInventoryDocumentId[] = "runtime_inventory";
 inline constexpr char kRuntimeVerbMenuDocumentId[] = "runtime_verb_menu";
@@ -68,7 +71,8 @@ public:
                                    bool runtime_input = false);
     [[nodiscard]] bool load_builtin(presentation::RuntimeLayoutBuiltinDocument document,
                                     const std::string& runtime_document_path, bool show,
-                                    ContextKey context = default_context_key());
+                                    ContextKey context = default_context_key(),
+                                    const std::string& id = {});
     [[nodiscard]] bool recreate_in_context(const std::string& id, ContextKey context);
     [[nodiscard]] bool reload_all();
     [[nodiscard]] bool unload(const std::string& id);
@@ -77,6 +81,8 @@ public:
 
     [[nodiscard]] bool show(const std::string& id);
     [[nodiscard]] bool hide(const std::string& id);
+    // Presentation-only suppression; never dispatches authored Show/Hide events.
+    void set_suppressed(const std::string& id, bool suppressed);
     [[nodiscard]] bool set_opacity(const std::string& id, float opacity);
     [[nodiscard]] bool apply_order(const std::vector<std::string>& ordered_document_ids);
 
@@ -113,7 +119,15 @@ private:
         DocumentSource source;
         ContextKey context = default_context_key();
         bool runtime_input = false;
+        struct Suppression {
+            std::optional<Rml::Property> display;
+            bool visible = false;
+        };
+        std::optional<Suppression> suppression = std::nullopt;
     };
+
+    static void suppress(DocumentRecord& record);
+    static void unsuppress(DocumentRecord& record);
 
     class CallbackListener;
     struct BaselineStyles;

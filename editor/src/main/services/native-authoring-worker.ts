@@ -1,15 +1,22 @@
 import { createRequire } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
+import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
+import { workingValidationFailureCode } from './working-validation-error';
 import {
   nativeAuthoringCleanValidationSchema,
   nativeAuthoringWorkingValidationSchema,
+  nativeAuthoringDiagnosticSchema,
   nativeAuthoringCommandSchema,
   nativeAuthoringObservationSchema,
   nativeAuthoringResultSchema,
+  nativePatchAckSchema,
+  assertPatchAck,
   nativeSaveUnitPathsSchema,
   nativeAuthoringPreparationSchema,
+  nativeFocusedWorkingPreparationSchema,
   nativeAuthoringSnapshotSchema,
-  nativeSemanticGraphSchema,
+  nativeSemanticGraphReplySchema,
+  assertNativeSemanticGraphReply,
   type NativeAuthoringEvent,
 } from './native-authoring-worker-contract';
 
@@ -19,9 +26,15 @@ interface NativeBinding {
   close(handle: unknown): void;
   snapshot(handle: unknown): string;
   validateClean(handle: unknown): string;
-  startCacheMaintenance(handle: unknown): void;
-  maintainCache(handle: unknown): void;
   validateWorking(handle: unknown, revision: number): string;
+  validateWorkingDetached(handle: unknown, revision: number): string | Promise<string>;
+  workingValidationProjection(handle: unknown, revision: number): string;
+  locateWorkingDiagnostics(
+    handle: unknown,
+    revision: number,
+    projectionId: string,
+    diagnostics: string,
+  ): string;
   inspect(handle: unknown, owner: string): string;
   reconcile(handle: unknown, owner: string): string;
   recoverOwner(
@@ -62,16 +75,18 @@ interface NativeBinding {
     operations: string,
     preconditions?: string,
     layoutCopySources?: string,
+    knownDiagnosticsGeneration?: number,
   ): string;
   save(handle: unknown, revision: string): string;
   prepareWorking(handle: unknown, revision: number, testId: string): string;
+  prepareFocusedWorking(handle: unknown, revision: number, request: string): string;
   prepareCompleteWorking(
     handle: unknown,
     revision: number,
     testId: string,
     editorProjection: boolean,
   ): string;
-  semanticGraph(handle: unknown, revision: number): string;
+  semanticGraph(handle: unknown, revision: number, knownGraphGeneration?: number): string;
   stageTextSource(
     handle: unknown,
     revision: number,
@@ -107,6 +122,7 @@ let binding: NativeBinding | undefined;
 let stopped = false;
 let sequence = 0;
 let lastStatus: string | null = null;
+let validationQueue: Promise<unknown> = Promise.resolve();
 
 function fail(error: unknown) {
   if (stopped) return;
@@ -172,7 +188,6 @@ const poller =
           try {
             if (!stopped) {
               observe();
-              binding?.maintainCache(handle);
             }
           } catch (error) {
             fail(error);
@@ -184,14 +199,13 @@ const poller =
 try {
   binding = createRequire(start.addonPath)(start.addonPath) as NativeBinding;
   handle = binding.open(start.root);
-  if (start.pollIntervalMs !== 0) binding.startCacheMaintenance(handle);
   const snapshot = nativeAuthoringSnapshotSchema.parse(JSON.parse(binding.snapshot(handle)));
   send({ ...identity, type: 'snapshot', sequence: 0, snapshot });
 } catch (error) {
   fail(error);
 }
 
-parent.on('message', (raw: unknown) => {
+parent.on('message', async (raw: unknown) => {
   // Process shutdown after the current synchronous native operation, instead
   // of forcibly terminating a worker inside the C++ addon on Windows.
   if (raw && typeof raw === 'object' && 'type' in raw && raw.type === 'shutdown') {
@@ -199,30 +213,92 @@ parent.on('message', (raw: unknown) => {
     return;
   }
   if (stopped || !binding || handle === undefined) return;
+  let validationRequestId: number | undefined;
   try {
     const command = nativeAuthoringCommandSchema.parse(raw);
+    if (
+      command.operation === 'validateWorking' ||
+      command.operation === 'workingValidationProjection' ||
+      command.operation === 'locateWorkingDiagnostics'
+    )
+      validationRequestId = command.requestId;
     let result: NativeAuthoringEvent & { type: 'response' };
     switch (command.operation) {
-      case 'semanticGraph':
+      case 'semanticGraph': {
+        const graph = nativeSemanticGraphReplySchema.parse({
+          ...JSON.parse(
+            command.knownGraphGeneration === undefined
+              ? binding.semanticGraph(handle, command.expectedRevision)
+              : binding.semanticGraph(
+                  handle,
+                  command.expectedRevision,
+                  command.knownGraphGeneration,
+                ),
+          ),
+          projectSessionId: start.sessionId,
+          generation: start.generation,
+        });
+        assertNativeSemanticGraphReply(
+          graph,
+          command.expectedRevision,
+          command.knownGraphGeneration,
+        );
         result = {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeSemanticGraphSchema.parse({
-            ...JSON.parse(binding.semanticGraph(handle, command.expectedRevision)),
-            projectSessionId: start.sessionId,
-            generation: start.generation,
-          }),
+          result: graph,
         };
         break;
-      case 'validateWorking':
+      }
+      case 'validateWorking': {
+        const validate = validationQueue.then(() => {
+          if (stopped || !binding || handle === undefined)
+            throw new Error('Native authoring session closed.');
+          return binding.validateWorkingDetached(handle, command.expectedRevision);
+        });
+        validationQueue = validate.catch(() => undefined);
+        const response = await validate;
+        if (stopped) return;
         result = {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeAuthoringWorkingValidationSchema.parse(
-            JSON.parse(binding.validateWorking(handle, command.expectedRevision)),
+          result: nativeAuthoringWorkingValidationSchema.parse(JSON.parse(response)),
+        };
+        break;
+      }
+      case 'workingValidationProjection':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: workingValidationProjectionSchema.parse(
+            JSON.parse(binding.workingValidationProjection(handle, command.expectedRevision)),
           ),
+        };
+        break;
+      case 'locateWorkingDiagnostics':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: {
+            workingRevision: command.expectedRevision,
+            projectionId: command.projectionId,
+            diagnostics: nativeAuthoringDiagnosticSchema
+              .array()
+              .parse(
+                JSON.parse(
+                  binding.locateWorkingDiagnostics(
+                    handle,
+                    command.expectedRevision,
+                    command.projectionId,
+                    JSON.stringify(command.diagnostics),
+                  ),
+                ),
+              ),
+          },
         };
         break;
       case 'validateClean':
@@ -232,6 +308,22 @@ parent.on('message', (raw: unknown) => {
           requestId: command.requestId,
           result: nativeAuthoringCleanValidationSchema.parse(
             JSON.parse(binding.validateClean(handle)),
+          ),
+        };
+        break;
+      case 'prepareFocusedWorking':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: nativeFocusedWorkingPreparationSchema.parse(
+            JSON.parse(
+              binding.prepareFocusedWorking(
+                handle,
+                command.expectedRevision,
+                JSON.stringify(command.request),
+              ),
+            ),
           ),
         };
         break;
@@ -470,31 +562,45 @@ parent.on('message', (raw: unknown) => {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeAuthoringResultSchema.parse(
+          result: nativePatchAckSchema.parse(
             JSON.parse(
-              command.layoutCopySources
+              command.knownDiagnosticsGeneration !== undefined
                 ? binding.patch(
                     handle,
                     command.expectedRevision,
                     JSON.stringify(command.patches),
                     JSON.stringify(command.diskPreconditions ?? {}),
-                    JSON.stringify(command.layoutCopySources),
+                    JSON.stringify(command.layoutCopySources ?? {}),
+                    command.knownDiagnosticsGeneration,
                   )
-                : command.diskPreconditions
+                : command.layoutCopySources
                   ? binding.patch(
                       handle,
                       command.expectedRevision,
                       JSON.stringify(command.patches),
-                      JSON.stringify(command.diskPreconditions),
+                      JSON.stringify(command.diskPreconditions ?? {}),
+                      JSON.stringify(command.layoutCopySources),
                     )
-                  : binding.patch(
-                      handle,
-                      command.expectedRevision,
-                      JSON.stringify(command.patches),
-                    ),
+                  : command.diskPreconditions
+                    ? binding.patch(
+                        handle,
+                        command.expectedRevision,
+                        JSON.stringify(command.patches),
+                        JSON.stringify(command.diskPreconditions),
+                      )
+                    : binding.patch(
+                        handle,
+                        command.expectedRevision,
+                        JSON.stringify(command.patches),
+                      ),
             ),
           ),
         };
+        assertPatchAck(
+          result.result as import('./native-authoring-worker-contract').PatchAck,
+          command.expectedRevision,
+          command.knownDiagnosticsGeneration,
+        );
         break;
       case 'save':
         result = {
@@ -509,6 +615,15 @@ parent.on('message', (raw: unknown) => {
     }
     send(result);
   } catch (error) {
-    fail(error);
+    if (stopped) return;
+    if (validationRequestId !== undefined) {
+      send({
+        ...identity,
+        type: 'requestFailure',
+        requestId: validationRequestId,
+        code: workingValidationFailureCode(error),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } else fail(error);
   }
 });

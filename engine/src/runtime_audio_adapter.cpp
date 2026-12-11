@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -27,7 +28,7 @@ AudioBus audio_bus(core::compiled::AudioPurpose purpose) noexcept
     case core::compiled::AudioPurpose::Ambience:
         return AudioBus::Ambience;
     case core::compiled::AudioPurpose::UiSound:
-        return AudioBus::Sfx;
+        return AudioBus::UiSound;
     }
     return AudioBus::Sfx;
 }
@@ -158,6 +159,13 @@ bool RuntimeAudioAdapter::should_pause(core::compiled::AudioPausePolicy policy,
 
 void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
 {
+    for (const auto& voice : m_controller_voices) {
+        m_audio.set_track_volume(
+            voice.track, effective_gain(core::compiled::AudioPurpose::SoundEffect, voice.gain));
+        m_audio.set_track_paused(
+            voice.track, m_controller_paused || (m_gameplay_paused &&
+                                                 voice.clock == core::LayoutClockDomain::Gameplay));
+    }
     for (const auto& active : m_active) {
         m_audio.set_track_volume(active.track, active.locale_suspended
                                                    ? 0.0F
@@ -174,6 +182,69 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
             desired.track, desired.locale_suspended ||
                                should_pause(desired.desired.pause_policy, desired.desired.owner));
     }
+}
+
+void RuntimeAudioAdapter::set_controller_paused(bool paused) noexcept
+{
+    if (m_controller_paused == paused)
+        return;
+    m_controller_paused = paused;
+    refresh_mix_and_pause();
+}
+
+core::Result<void, core::Diagnostic>
+RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
+                                         core::LayoutClockDomain clock, double gain, double pan)
+{
+    using Result = core::Result<void, core::Diagnostic>;
+    if (!std::isfinite(gain) || gain < 0 || gain > 1 || !std::isfinite(pan) || pan < -1 ||
+        pan > 1 || clock > core::LayoutClockDomain::UnscaledPresentation)
+        return Result::failure(audio_error("stage.sfx_options", "Invalid disposable SFX options"));
+    std::erase_if(m_controller_voices,
+                  [this](const auto& voice) { return !m_audio.track_active(voice.track); });
+    if (std::ranges::count(m_controller_voices, owner, &ControllerVoice::owner) >=
+        static_cast<std::ptrdiff_t>(max_controller_voices))
+        return Result::failure(
+            audio_error("stage.sfx_voice_limit", "Controller SFX voice cap reached"));
+    const auto path = m_assets.resolve(asset, core::compiled::AudioPurpose::SoundEffect);
+    if (!path)
+        return Result::failure(audio_error("stage.sfx_asset_unavailable", "Unknown SFX Asset"));
+    const assets::AudioAssetRequest request{
+        .path = *path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
+    const auto* lease = m_controller_leases ? m_controller_leases(request)
+                                            : m_typed_assets.leased_audio_on_owner(request);
+    if (!lease)
+        return Result::failure(
+            audio_error("stage.sfx_asset_unavailable", "SFX Asset is not resident"));
+    if (m_next_controller_voice == std::numeric_limits<std::uint64_t>::max())
+        return Result::failure(
+            audio_error("stage.sfx_voice_limit", "Controller SFX identities exhausted"));
+    const auto track = m_controller_track_prefix + std::to_string(m_next_controller_voice++);
+    const AudioTrackDesc desc{.track_id = track,
+                              .bus = AudioBus::Sfx,
+                              .volume =
+                                  effective_gain(core::compiled::AudioPurpose::SoundEffect, gain),
+                              .pan = static_cast<float>(pan),
+                              .loop = false,
+                              .start_normalized_position = std::nullopt};
+    if (!m_audio.play_track(track, *lease, desc))
+        return Result::failure(
+            audio_error("stage.sfx_play_failed", "Audio backend rejected disposable SFX"));
+    m_controller_voices.push_back({owner, track, clock, gain});
+    m_audio.set_track_paused(track,
+                             m_controller_paused ||
+                                 (m_gameplay_paused && clock == core::LayoutClockDomain::Gameplay));
+    return Result::success();
+}
+
+void RuntimeAudioAdapter::retire_controller(core::StageOccurrenceId owner) noexcept
+{
+    std::erase_if(m_controller_voices, [&](const auto& voice) {
+        if (voice.owner != owner)
+            return false;
+        m_audio.stop_track(voice.track);
+        return true;
+    });
 }
 
 void RuntimeAudioAdapter::cancel_owner(const core::PresentationOwner& owner) noexcept
@@ -239,7 +310,7 @@ RuntimeAudioAdapter::resolve_request(const core::AudioOperation& operation) cons
         return Result::failure(audio_error("runtime_audio.asset_required",
                                            "Typed audio playback requires an Asset ID"));
     }
-    const auto path = m_assets.resolve(*operation.asset);
+    const auto path = m_assets.resolve(*operation.asset, operation.purpose);
     if (!path) {
         return Result::failure(
             audio_error("runtime_audio.asset_unavailable", "Typed audio Asset cannot be resolved"));
@@ -264,6 +335,17 @@ RuntimeAudioAdapter::find_preparation(core::AudioOperationId operation) const no
         std::find_if(m_preparations.begin(), m_preparations.end(),
                      [&](const auto& candidate) { return candidate.operation.id == operation; });
     return found == m_preparations.end() ? nullptr : &*found;
+}
+
+bool RuntimeAudioAdapter::voice_operation_pending(core::AudioOperationId operation) const noexcept
+{
+    if (const auto* preparation = find_preparation(operation))
+        return preparation->operation.purpose == core::compiled::AudioPurpose::Voice;
+    return std::ranges::any_of(m_active, [&](const auto& track) {
+        return track.operation == operation &&
+               track.purpose == core::compiled::AudioPurpose::Voice &&
+               (track.locale_suspended || m_audio.track_active(track.track));
+    });
 }
 
 core::Result<void, core::Diagnostic>
@@ -662,8 +744,28 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     .fade_in_seconds = 0.0F,
                     .fade_out_seconds = 0.0F,
                     .replace_mode = AudioTrackReplaceMode::Replace,
-                    .start_normalized_position = current->normalized_progress};
+                    .start_normalized_position = current->normalized_progress,
+                    .start_paused = true};
                 started = static_cast<bool>(m_audio.play_track(desired->track, *lease, desc));
+                if (started) {
+                    for (const auto& filter : m_effective_filters) {
+                        const auto* target =
+                            std::get_if<core::AudioFilterInstanceTarget>(&filter.target);
+                        if (!target || target->instance_owner != desired->desired.owner ||
+                            target->instance_id != desired->desired.instance)
+                            continue;
+                        if (!m_audio.prepare_track_filter(desired->track) ||
+                            !m_audio.set_track_filter(
+                                desired->track,
+                                {.kind = filter.kind,
+                                 .parameters = filter.params,
+                                 .transition = AudioFilterTransition::Reconstruct})) {
+                            m_audio.stop_track(desired->track);
+                            started = false;
+                            break;
+                        }
+                    }
+                }
                 if (started) {
                     desired->physical_path = current->request.path;
                     desired->locale_suspended = false;
@@ -748,7 +850,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
     for (auto& active : m_active) {
         if (active.stopping || !m_audio.track_active(active.track))
             continue;
-        const auto target_path = m_assets.resolve(active.asset);
+        const auto target_path = m_assets.resolve(active.asset, active.purpose);
         if (!target_path) {
             fail_active(active,
                         audio_error("runtime_audio.locale_replacement_asset_unavailable",
@@ -791,7 +893,7 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
 
     std::vector<AudioTrackId> failed_desired;
     for (auto& desired : m_desired) {
-        const auto target_path = m_assets.resolve(desired.desired.asset);
+        const auto target_path = m_assets.resolve(desired.desired.asset, desired.desired.purpose);
         if (!target_path) {
             m_audio.stop_track(desired.track);
             m_async_diagnostics.push_back(
@@ -862,11 +964,49 @@ core::Diagnostics RuntimeAudioAdapter::take_async_diagnostics()
 core::Result<void, core::Diagnostics>
 RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesiredAudio>& desired)
 {
+    auto prepared = prepare_desired(desired, {});
+    if (!prepared)
+        return prepared;
+    return commit_prepared_desired();
+}
+
+core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
+    const std::vector<core::PresentationDesiredAudio>& desired,
+    const std::vector<core::DesiredAudioFilter>& effective_filters, bool reconstruct,
+    std::span<const core::AudioFilterTransitionHint> transitions, bool snap)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    discard_prepared_desired();
     struct PendingStart {
         core::PresentationDesiredAudio desired;
         assets::AssetLease<assets::AudioAsset> lease;
         AudioTrackId track;
     };
+    for (std::size_t i = 0; i < effective_filters.size(); ++i) {
+        const auto& filter = effective_filters[i];
+        if (!core::valid_audio_filter_parameters(filter.kind, filter.params) ||
+            std::any_of(effective_filters.begin(), effective_filters.begin() + i,
+                        [&](const auto& earlier) {
+                            return earlier.target == filter.target && earlier.kind == filter.kind;
+                        }))
+            return Result::failure({audio_error("runtime_audio.invalid_effective_filter",
+                                                "Invalid or duplicate effective Audio Filter")});
+        if (const auto* bus = std::get_if<core::AudioFilterBusTarget>(&filter.target)) {
+            if (!core::filterable_audio_purpose(bus->purpose) ||
+                !m_audio.can_filter_bus(audio_bus(bus->purpose)))
+                return Result::failure({audio_error("runtime_audio.filter_bus_unavailable",
+                                                    "Audio Filter bus is not available")});
+        } else {
+            const auto& instance = std::get<core::AudioFilterInstanceTarget>(filter.target);
+            if (std::ranges::none_of(desired, [&](const auto& track) {
+                    return track.owner == instance.instance_owner &&
+                           track.instance == instance.instance_id;
+                }))
+                return Result::failure(
+                    {audio_error("runtime_audio.filter_instance_unavailable",
+                                 "Effective Audio Filter has no desired instance")});
+        }
+    }
     std::vector<PendingStart> starts;
     for (const auto& candidate : desired) {
         const auto current = std::find_if(m_desired.begin(), m_desired.end(),
@@ -875,7 +1015,7 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
                                           });
         if (current != m_desired.end() && desired_playback_equal(current->desired, candidate))
             continue;
-        const auto path = m_assets.resolve(candidate.asset);
+        const auto path = m_assets.resolve(candidate.asset, candidate.purpose);
         if (!path)
             return core::Result<void, core::Diagnostics>::failure(
                 {audio_error("runtime_audio.desired_asset_unavailable",
@@ -894,7 +1034,13 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
                                           "." + std::to_string(m_next_desired_track++)});
     }
 
-    std::vector<AudioTrackId> started_tracks;
+    m_prepared_desired.emplace();
+    auto& prepared = *m_prepared_desired;
+    prepared.filters = effective_filters;
+    const auto fail = [&](std::string code, std::string message) {
+        discard_prepared_desired();
+        return Result::failure({audio_error(std::move(code), std::move(message))});
+    };
     for (const auto& start : starts) {
         AudioTrackDesc desc{.track_id = start.track,
                             .bus = audio_bus(start.desired.purpose),
@@ -905,39 +1051,23 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
                             .fade_in_seconds = seconds(start.desired.fade_in),
                             .fade_out_seconds = seconds(start.desired.fade_out),
                             .replace_mode = AudioTrackReplaceMode::Replace,
-                            .start_normalized_position = std::nullopt};
+                            .start_normalized_position = std::nullopt,
+                            .start_paused = true};
         const bool started = static_cast<bool>(m_audio.play_track(start.track, start.lease, desc));
-        if (!started) {
-            for (const auto& track : started_tracks)
-                m_audio.stop_track(track);
-            return core::Result<void, core::Diagnostics>::failure(
-                {audio_error("runtime_audio.desired_play_failed",
-                             "Audio backend could not realize desired looping playback")});
-        }
-        started_tracks.push_back(start.track);
+        if (!started)
+            return fail("runtime_audio.desired_play_failed",
+                        "Audio backend could not realize desired looping playback");
+        prepared.started_tracks.push_back(start.track);
     }
 
-    for (const auto& current : m_desired) {
-        const auto target = std::find_if(desired.begin(), desired.end(),
-                                         [&current](const core::PresentationDesiredAudio& value) {
-                                             return desired_key_equal(current.desired, value);
-                                         });
-        if (target == desired.end() || !desired_playback_equal(current.desired, *target)) {
-            cancel_locale_replacement(current.track);
-            m_audio.stop_track(current.track, seconds(current.desired.fade_out));
-        }
-    }
-
-    std::vector<RealizedDesiredTrack> realized;
-    realized.reserve(desired.size());
+    prepared.realized.reserve(desired.size());
     for (const auto& candidate : desired) {
         const auto current = std::find_if(
             m_desired.begin(), m_desired.end(), [&candidate](const RealizedDesiredTrack& value) {
                 return desired_playback_equal(value.desired, candidate);
             });
         if (current != m_desired.end()) {
-            m_audio.set_track_pan(current->track, static_cast<float>(candidate.pan));
-            realized.push_back(RealizedDesiredTrack{
+            prepared.realized.push_back(RealizedDesiredTrack{
                 candidate, current->track, current->physical_path, current->locale_suspended});
             continue;
         }
@@ -946,16 +1076,136 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
                 return desired_key_equal(value.desired, candidate);
             });
         if (started != starts.end())
-            realized.push_back(
+            prepared.realized.push_back(
                 RealizedDesiredTrack{candidate, started->track, started->lease->path, false});
     }
-    m_desired = std::move(realized);
+
+    const auto same_filter = [](const auto& a, const auto& b) {
+        return a.target == b.target && a.kind == b.kind;
+    };
+    const auto queue_filter = [&](const core::DesiredAudioFilter& filter, bool clearing,
+                                  bool changed) {
+        const auto previous = std::ranges::find_if(
+            m_effective_filters, [&](const auto& value) { return same_filter(value, filter); });
+        const auto from = previous == m_effective_filters.end()
+                              ? std::nullopt
+                              : std::optional<core::DesiredAudioFilter>{*previous};
+        const auto to = clearing ? std::nullopt : std::optional<core::DesiredAudioFilter>{filter};
+        const auto hint = std::ranges::find_if(transitions, [&](const auto& value) {
+            return value.target == filter.target && value.kind == filter.kind &&
+                   value.from == from && value.to == to;
+        });
+        AudioFilterUpdate update{
+            .kind = filter.kind,
+            .parameters =
+                clearing ? std::nullopt : std::optional<core::AudioFilterParameters>{filter.params},
+            .fade_ms = reconstruct || snap || hint == transitions.end() ? 0U : hint->fade_ms,
+            .transition = reconstruct ? AudioFilterTransition::Reconstruct
+                          : snap      ? AudioFilterTransition::Snap
+                                      : AudioFilterTransition::Ramp,
+        };
+        if (const auto* bus = std::get_if<core::AudioFilterBusTarget>(&filter.target)) {
+            if (changed || reconstruct)
+                prepared.updates.push_back({audio_bus(bus->purpose), update});
+            return true;
+        }
+        const auto& instance = std::get<core::AudioFilterInstanceTarget>(filter.target);
+        const auto track = std::ranges::find_if(prepared.realized, [&](const auto& value) {
+            return value.desired.owner == instance.instance_owner &&
+                   value.desired.instance == instance.instance_id;
+        });
+        if (track == prepared.realized.end())
+            return clearing; // A retiring instance keeps its pre-replacement DSP.
+        const bool new_track = std::ranges::find(prepared.started_tracks, track->track) !=
+                               prepared.started_tracks.end();
+        if (new_track) {
+            if (clearing)
+                return true;
+            update.transition = AudioFilterTransition::Reconstruct;
+            // A staged voice is paused, so preparing its DSP cannot change published output.
+            return m_audio.prepare_track_filter(track->track) &&
+                   m_audio.set_track_filter(track->track, update);
+        }
+        if (!changed && !reconstruct)
+            return true;
+        if (!m_audio.prepare_track_filter(track->track))
+            return false;
+        prepared.updates.push_back({track->track, update});
+        return true;
+    };
+    for (const auto& filter : effective_filters) {
+        const auto old = std::ranges::find_if(
+            m_effective_filters, [&](const auto& value) { return same_filter(value, filter); });
+        if (!queue_filter(filter, false,
+                          old == m_effective_filters.end() || old->params != filter.params))
+            return fail("runtime_audio.filter_preparation_failed",
+                        "Could not prepare an Audio Filter on the desired instance");
+    }
+    for (const auto& filter : m_effective_filters) {
+        if (std::ranges::any_of(effective_filters,
+                                [&](const auto& value) { return same_filter(value, filter); }))
+            continue;
+        if (!queue_filter(filter, true, true))
+            return fail("runtime_audio.filter_preparation_failed",
+                        "Could not prepare clearing an Audio Filter");
+    }
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desired()
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_prepared_desired)
+        return Result::success();
+    auto prepared = std::move(*m_prepared_desired);
+    m_prepared_desired.reset();
+    for (const auto& filter : prepared.updates) {
+        const bool applied = std::visit(
+            [&](const auto& target) {
+                using T = std::decay_t<decltype(target)>;
+                if constexpr (std::is_same_v<T, AudioBus>)
+                    return m_audio.set_bus_filter(target, filter.update);
+                else
+                    return m_audio.set_track_filter(target, filter.update);
+            },
+            filter.target);
+        if (!applied) {
+            for (const auto& track : prepared.started_tracks)
+                m_audio.stop_track(track);
+            return Result::failure({audio_error("runtime_audio.filter_commit_failed",
+                                                "Prepared Audio Filter could not be committed")});
+        }
+    }
+    for (const auto& current : m_desired) {
+        if (std::ranges::none_of(prepared.realized, [&](const auto& target) {
+                return target.track == current.track;
+            })) {
+            cancel_locale_replacement(current.track);
+            m_audio.stop_track(current.track, seconds(current.desired.fade_out));
+        }
+    }
+    m_desired = std::move(prepared.realized);
+    m_effective_filters = std::move(prepared.filters);
+    m_has_filter_state = m_has_filter_state || !m_effective_filters.empty();
+    for (const auto& track : m_desired)
+        m_audio.set_track_pan(track.track, static_cast<float>(track.desired.pan));
     refresh_mix_and_pause();
-    return core::Result<void, core::Diagnostics>::success();
+    return Result::success();
+}
+
+void RuntimeAudioAdapter::discard_prepared_desired() noexcept
+{
+    if (!m_prepared_desired)
+        return;
+    for (const auto& track : m_prepared_desired->started_tracks)
+        m_audio.stop_track(track);
+    m_prepared_desired.reset();
 }
 
 std::vector<core::CompleteAudioInput> RuntimeAudioAdapter::take_completions()
 {
+    std::erase_if(m_controller_voices,
+                  [this](const auto& voice) { return !m_audio.track_active(voice.track); });
     std::vector<core::CompleteAudioInput> completed;
     const auto active_before = m_active.size();
     std::erase_if(m_active, [this](const ActiveTrack& active) {
@@ -1016,9 +1266,63 @@ void RuntimeAudioAdapter::snap_operation(core::AudioOperationId operation) noexc
     }
 }
 
+void RuntimeAudioAdapter::snap_filters() noexcept
+{
+    if (!m_has_filter_state)
+        return;
+    const auto update_for = [&](const core::AudioFilterTarget& target, core::AudioFilterKind kind) {
+        const auto found = std::ranges::find_if(m_effective_filters, [&](const auto& filter) {
+            return filter.target == target && filter.kind == kind;
+        });
+        return AudioFilterUpdate{
+            .kind = kind,
+            .parameters = found == m_effective_filters.end()
+                              ? std::nullopt
+                              : std::optional<core::AudioFilterParameters>{found->params},
+            .transition = AudioFilterTransition::Snap};
+    };
+    for (const auto kind : {core::AudioFilterKind::HighPass, core::AudioFilterKind::LowPass,
+                            core::AudioFilterKind::Reverb}) {
+        for (const auto purpose :
+             {core::compiled::AudioPurpose::Music, core::compiled::AudioPurpose::Ambience,
+              core::compiled::AudioPurpose::Voice, core::compiled::AudioPurpose::SoundEffect}) {
+            const auto bus = audio_bus(purpose);
+            if (m_audio.can_filter_bus(bus))
+                (void)m_audio.set_bus_filter(bus,
+                                             update_for(core::AudioFilterBusTarget{purpose}, kind));
+        }
+        for (const auto& track : m_desired) {
+            (void)m_audio.set_track_filter(
+                track.track, update_for(core::AudioFilterInstanceTarget{track.desired.owner,
+                                                                        track.desired.instance},
+                                        kind));
+        }
+    }
+}
+
 void RuntimeAudioAdapter::reset(
     [[maybe_unused]] core::PresentationCancellationReason reason) noexcept
 {
+    discard_prepared_desired();
+    if (m_has_filter_state) {
+        for (const auto bus :
+             {AudioBus::Music, AudioBus::Ambience, AudioBus::Voice, AudioBus::Sfx}) {
+            if (!m_audio.can_filter_bus(bus))
+                continue;
+            for (const auto kind : {core::AudioFilterKind::HighPass, core::AudioFilterKind::LowPass,
+                                    core::AudioFilterKind::Reverb}) {
+                (void)m_audio.set_bus_filter(bus,
+                                             {.kind = kind,
+                                              .parameters = std::nullopt,
+                                              .transition = AudioFilterTransition::Reconstruct});
+            }
+        }
+    }
+    m_has_filter_state = false;
+    m_effective_filters.clear();
+    for (const auto& voice : m_controller_voices)
+        m_audio.stop_track(voice.track);
+    m_controller_voices.clear();
     for (auto& preparation : m_preparations) {
         if (!preparation.ready_lease)
             preparation.handle.cancel();

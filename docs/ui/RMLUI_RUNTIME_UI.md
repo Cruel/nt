@@ -207,6 +207,36 @@ expose encoded save bytes, checkpoint ownership, a mutable JSON document, or a r
 pointer. Built-in menu documents hide a scale control when its project policy disables it.
 Project-authored system Layouts are resolved and mounted through the same policy path.
 
+Hide UI is disposable RuntimeUI presentation state. It suppresses Game HUD, Dialogue, Scene Text
+and Scene Choice documents, including authored replacements, independently of their mounted
+visibility. Suppression and restoration do not dispatch authored Show/Hide lifecycle events or
+submit gameplay inputs. Stages continue rendering and advancing their normal clocks. The host
+input router gives hidden-UI restoration priority over gameplay and consumes the restoring
+mouse, touch or key sequence (including Android Back). Shell entry and gameplay-session
+replacement clear the suppression.
+
+Auto-Advance and Hold/Toggle Skip share a disposable host playback controller. A line
+occurrence is identified by the accepted session generation, input-wait handle and text
+locale, rather than its authored segment ID or displayed string. Auto waits for the current
+page's pacing completion and, if configured, the active line's Voice operations before
+counting the configured delay on the gameplay clock. Voice activity is sampled by exact
+operation ID from the audio adapter; a completion for an earlier wait cannot satisfy a
+new wait. A voice-locale-only change preserves the existing operation and delay identity.
+Auto and Skip advance via ActiveText's normal page/Continue admission, not the headless
+FastForward command. Skip uses the active profile's authored seen identity, including
+opt-out and explicit keys, and never chooses an option. Toggle Skip resumes after a Choice
+only if the setting permits it and a choice selection was accepted. Opening a Shell screen
+or leaving VN gameplay cancels the controls; manual Continue cancels Auto. These controls
+do not serialize into checkpoints or change Rollforward availability merely by toggling.
+
+The built-in Dialogue Layout includes the `nt-vn-controls` strip. A host-owned GameUi
+fallback document supplies the same controls plus Next during Scene Text or when the
+foreground authored Layout lacks a visible `nt-vn-controls` element. Authored Layouts
+can provide their own complete strip using that ID and the existing RmlUi callbacks,
+including `ui_vn_control('auto_advance')`, `ui_vn_control('skip_toggle')`, and
+`ui_vn_control('hide_ui')`. The fallback is not a persisted Layout mount; Hide UI and
+Shell entry suppress it along with the normal gameplay controls.
+
 Licenses use the existing engine-owned AssetManager namespaces `system:/licenses/` and
 `project:/licenses/`, not Lua filesystem access. The indexes are schema-checked, entries are
 path-confined, and selected text is limited to one MiB and hash-verified before being published
@@ -379,4 +409,7 @@ presentation snapshot to `RuntimePresentationBridge`, applies the gameplay UI vi
 flushes backend work, and queues exact completion inputs for a later non-recursive dispatch.
 Lifecycle, total ordering, checkpoint barriers, backend retry, and terminal decisions belong to the
 coordinator. ActiveText reveal and fade are coordinator-owned causal phases advanced from gameplay
-time; local hover/focus/CSS animation remains disposable.
+time, except at a locked Dialogue beat, where the committed semantic cursor
+is reconstructible and the remaining pause timer is disposable. Independent
+causal audio or presentation barriers still prevent checkpoint capture.
+Local hover/focus/CSS animation remains disposable.

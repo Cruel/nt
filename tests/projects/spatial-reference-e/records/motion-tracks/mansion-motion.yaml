@@ -1,0 +1,14 @@
+id: mansion-motion
+label: mansion-motion
+data:
+  durationMs: 1000
+  clock: unscaled
+  loop: ping-pong
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: position
+    frames:
+      - {timeMs: 0, value: [0,1.2,0]}
+      - {timeMs: 1000, value: [0.7,1.2,0]}

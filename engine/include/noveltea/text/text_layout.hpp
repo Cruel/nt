@@ -25,6 +25,7 @@ enum class TextDirection {
 enum class TextWrap {
     NoWrap,
     Word,
+    Character,
 };
 
 struct TextMetrics {

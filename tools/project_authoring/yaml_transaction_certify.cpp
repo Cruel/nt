@@ -490,6 +490,34 @@ void certify(const fs::path& executable)
                 read(crlf_path) == crlf_source,
             "Formatting still rejects real comment text changes without writing");
 
+    // Hash-prefixed scalar values are not comment text. In particular the
+    // Composition color input can be authored inside a flow mapping which
+    // formatting expands to block notation.
+    const auto color_path = temp.root / "records/rooms/color.yaml";
+    const std::string color_source =
+        "id: color\nlabel: Color\ndata: {tint: \"#10203080\"} # preserve color comment\n";
+    write(color_path, color_source);
+    const auto formatted_color = format_yaml_source(color_source);
+    require(formatted_color.accepted, "Color flow mapping formats without changing scalar data");
+    YamlTransactionTarget color_format;
+    color_format.path = "records/rooms/color.yaml";
+    color_format.baseline_source = color_source;
+    color_format.expected_revision = exact_source_revision(color_source);
+    color_format.replacement_source = formatted_color.source;
+    const auto color_prepared = writer.prepare({color_format}, TransactionDecision::KeepComments);
+    require(color_prepared.accepted, "Hash-prefixed scalar permits formatting-only transaction");
+    auto changed_color_comment = formatted_color.source;
+    const auto color_comment = changed_color_comment.find("# preserve color comment");
+    require(color_comment != std::string::npos, "Color formatting preserves the real comment");
+    changed_color_comment.replace(color_comment, std::string("# preserve color comment").size(),
+                                  "# changed color comment");
+    color_format.replacement_source = changed_color_comment;
+    const auto rejected_color_comment =
+        writer.prepare({color_format}, TransactionDecision::KeepComments);
+    require(!rejected_color_comment.accepted &&
+                rejected_color_comment.error == "YAML formatting must preserve all comment text.",
+            "A real comment following a hash-prefixed scalar cannot be changed");
+
     // Native staged text sources are not YAML. They still need the identical
     // exact-revision lock/journal/recovery guarantees as Project authoring.
     const auto script = temp.root / "scripts/game.lua";
@@ -631,6 +659,73 @@ void certify(const fs::path& executable)
                 read(temp.root / "unrelated.bin") == std::string_view("\0binary", 7),
             "Successful grouped commit atomically coordinates only selected physical paths");
     require(writer.recover().accepted, "Clean recovery performs no unnecessary transaction work");
+
+    // Extraction is a new Stage owner and replacement of one Room's mount
+    // stack in the same journal. In particular, a failed second write must
+    // not leave a dangling mount or an orphan standalone Stage file.
+    {
+        const std::string room_path = "records/rooms/extract.yaml";
+        const std::string stage_path = "records/stages/extracted.yaml";
+        const std::string inline_source = "id: extract\nlabel: Extract\ndata:\n  stages:\n    - "
+                                          "inline:\n        id: foreground\n        nodes: []\n";
+        write(temp.root / room_path, inline_source);
+        auto room_edit = change(room_path, inline_source, "/data/stages",
+                                R"([{"slotId":"foreground","stage":"extracted"}])");
+        YamlTransactionTarget stage_create;
+        stage_create.path = stage_path;
+        stage_create.expected_revision = "absent";
+        stage_create.create_source =
+            "id: extracted\nlabel: Extracted\ndata:\n  space: canvas-2d\n  nodes:\n    - id: "
+            "camera\n      camera: { projection: canvas-2d }\n";
+        const auto extraction =
+            writer.prepare({room_edit, stage_create}, TransactionDecision::KeepComments);
+        require(extraction.accepted && extraction.targets.size() == 2,
+                "Extraction has exactly two physical YAML owners");
+        writer.set_after_target_hook_for_certification([](std::size_t index) {
+            if (index == 0)
+                throw std::runtime_error("Injected failure after first extraction write");
+        });
+        require(
+            !writer.commit(extraction, TransactionDecision::KeepComments).accepted &&
+                read(temp.root / room_path) == inline_source && !fs::exists(temp.root / stage_path),
+            "Extraction partial-write rollback restores inline source and removes created Stage");
+        writer.set_after_target_hook_for_certification({});
+        const auto extracted = writer.commit(extraction, TransactionDecision::KeepComments);
+        require(extracted.accepted, "Extraction commit: " + extracted.error);
+        const auto expected_mount =
+            open_yaml_source("id: extract\nlabel: Extract\ndata:\n  stages:\n    - slotId: "
+                             "foreground\n      stage: extracted\n");
+        require(open_yaml_source(read(temp.root / room_path)).source_json ==
+                        expected_mount.source_json &&
+                    read(temp.root / stage_path) == *stage_create.create_source,
+                "Extraction publishes the mount and standalone source together");
+        const auto mounted_source = read(temp.root / room_path);
+        auto restore_inline = change(room_path, mounted_source, "/data/stages",
+                                     R"([{"inline":{"id":"foreground","nodes":[]}}])");
+        YamlTransactionTarget stage_delete;
+        stage_delete.path = stage_path;
+        stage_delete.baseline_source = read(temp.root / stage_path);
+        stage_delete.expected_revision = exact_source_revision(stage_delete.baseline_source);
+        stage_delete.erase = true;
+        const auto undo =
+            writer.prepare({restore_inline, stage_delete}, TransactionDecision::KeepComments);
+        require(undo.accepted && writer.commit(undo, TransactionDecision::KeepComments).accepted &&
+                    open_yaml_source(read(temp.root / room_path)).source_json ==
+                        open_yaml_source(inline_source).source_json &&
+                    !fs::exists(temp.root / stage_path),
+                "Persisted extraction Undo restores the inline owner and removes the Stage");
+        auto redo_mount = change(room_path, read(temp.root / room_path), "/data/stages",
+                                 R"([{"slotId":"foreground","stage":"extracted"}])");
+        const auto redo =
+            writer.prepare({redo_mount, stage_create}, TransactionDecision::KeepComments);
+        require(redo.accepted && writer.commit(redo, TransactionDecision::KeepComments).accepted &&
+                    open_yaml_source(read(temp.root / room_path)).source_json ==
+                        open_yaml_source(mounted_source).source_json &&
+                    read(temp.root / stage_path) == *stage_create.create_source,
+                "Persisted extraction Redo recreates the same physical sources");
+        require(!writer.prepare({stage_create}, TransactionDecision::KeepComments).accepted,
+                "Stage creation CAS rejects a collision on the physical destination");
+    }
 
     // An active writer has already published its journal and made one physical
     // rename. A second process must reject both recovery and another mutation,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host/layout_realizer.hpp"
+#include "host/stage_controller_host.hpp"
 
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
@@ -9,6 +10,7 @@
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/runtime_ui_contracts.hpp"
 #include "noveltea/script/script_runtime.hpp"
+#include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_presentation.hpp"
 
 #include <functional>
@@ -18,13 +20,14 @@
 
 namespace noveltea {
 class RuntimeUI;
+class AudioSystem;
 namespace host {
 
 enum class FocusedContentKind : std::uint8_t {
     None,
     Layout,
     Shader,
-    Room,
+    Stage,
 };
 
 struct FocusedContentOwnerState {
@@ -33,6 +36,8 @@ struct FocusedContentOwnerState {
     std::string record_id;
     std::string revision;
     std::uint64_t apply_sequence = 0;
+    bool room_adapter = false;
+    bool composition_adapter = false;
 };
 
 class FocusedPreviewPresenter final {
@@ -40,7 +45,10 @@ public:
     struct Dependencies {
         assets::AssetManager& assets;
         AssetWorldPresentationResourceResolver& world_resources;
-        WorldPresentationBackend& world;
+        StagePresentationBackend& stage;
+        std::function<core::Result<void, core::Diagnostics>(
+            StagePresentationBackend&, const core::editor::FocusedEditorDocumentRequest&)>
+            admit_stage;
         LayoutRealizer& layouts;
         script::ScriptRuntime& scripts;
         std::function<core::Result<std::function<void()>, core::Diagnostics>(
@@ -73,9 +81,17 @@ public:
         std::function<std::string_view()> active_shader_variant;
         std::function<std::string(bool fragment)> standalone_layout_style_prefix;
         std::function<void(const core::editor::FocusedEditorDocumentRequest&, std::string_view,
-                           const core::Diagnostics&, const core::RoomPresentationResolution*)>
+                           const core::Diagnostics&)>
             complete;
         std::function<void(core::Diagnostics)> report;
+        StagePresentationBackend::Admission admit_live_stage;
+        std::function<void(const script::ScriptDebugMessage&)> controller_debug_sink;
+        std::function<void(std::uint64_t, core::editor::FocusedControllerMode,
+                           const std::optional<script::PreviewActivitySettlement>&)>
+            controller_state_changed;
+        AudioSystem* controller_audio = nullptr;
+        std::function<core::DiagnosticResult<void>()> enable_controller_audio;
+        std::function<void(std::string)> controller_trace_sink;
     };
 
     explicit FocusedPreviewPresenter(Dependencies dependencies) noexcept;
@@ -85,6 +101,36 @@ public:
     FocusedPreviewPresenter& operator=(const FocusedPreviewPresenter&) = delete;
 
     [[nodiscard]] bool apply(core::editor::FocusedEditorDocumentRequest request);
+    [[nodiscard]] bool
+    apply_transform_delta(const core::editor::StageTransformDeltaRequest& request);
+    [[nodiscard]] bool
+    set_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
+    [[nodiscard]] bool set_controller_mode(const core::editor::FocusedControllerRequest& request);
+    // True when the preview owns its clock (including frozen LivePaused).
+    [[nodiscard]] bool realize_controller_preview(const core::RuntimeClockUpdate& host_clock);
+    [[nodiscard]] bool controller_playing() const noexcept
+    {
+        return m_controller_mode == core::editor::FocusedControllerMode::LivePlay;
+    }
+    [[nodiscard]] core::editor::FocusedControllerMode controller_mode() const noexcept
+    {
+        return m_controller_mode;
+    }
+    [[nodiscard]] const auto& controller_settlement() const noexcept
+    {
+        return m_controller_settlement;
+    }
+    [[nodiscard]] std::optional<StageControllerHost::Inspection>
+    inspect_controller(core::StageOccurrenceId occurrence) const noexcept
+    {
+        return m_controller_host ? m_controller_host->inspect(occurrence) : std::nullopt;
+    }
+    [[nodiscard]] bool route_controller_key(core::StageControllerKey key, bool down);
+    [[nodiscard]] bool route_controller_pointer(const WorldPointerEvent& event,
+                                                const std::optional<core::SpatialHitResult>& hit);
+    void update_controller_pointer(std::optional<Vec2> pointer);
+    void clear_controller_input() noexcept;
+    void reset_controller_preview();
     void update();
     void clear() noexcept;
     void route_captured_runtime_input(core::RuntimeInputMessage input);
@@ -92,6 +138,16 @@ public:
     [[nodiscard]] const FocusedContentOwnerState& committed_owner() const noexcept
     {
         return m_committed.owner;
+    }
+    [[nodiscard]] const core::editor::TypedFocusedRoomWorldDefinition*
+    committed_room_world() const noexcept
+    {
+        return m_committed.world ? &*m_committed.world : nullptr;
+    }
+    [[nodiscard]] const std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus>&
+    committed_hotspot_focus() const noexcept
+    {
+        return m_committed.hotspot_focus;
     }
     [[nodiscard]] const core::RoomPresentationResolution*
     committed_room_resolution_for_testing() const noexcept
@@ -102,12 +158,23 @@ public:
 private:
     struct FocusedState {
         FocusedContentOwnerState owner;
+        std::uint64_t resource_stage_generation = 0;
         std::optional<core::editor::TypedFocusedRoomPreviewEnvironment> environment;
         std::optional<ShaderMaterialProject> materials;
         WorldPresentationResourceCatalog world_catalog;
         std::optional<core::editor::TypedFocusedRoomWorldDefinition> world;
         std::optional<core::RoomPresentationResolution> room_resolution;
         std::optional<core::RuntimePresentationSnapshot> snapshot;
+        core::StageOccurrences occurrences;
+        std::optional<std::uint64_t> sample_time_ms;
+        std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
+        bool static_only = false;
+        std::optional<core::editor::TypedFocusedControllerResources> controllers;
+        std::map<core::AssetId, std::string> controller_audio_paths;
+        std::uint64_t controller_request_seq = 0;
+        std::uint64_t sample_generation = 0;
+        std::uint64_t sample_request_seq = 0;
+        core::editor::TypedEditorPreviewCursorSettings cursors;
         std::uint64_t world_revision = 0;
         std::vector<std::string> layout_instance_ids;
         core::TypedRuntimeUIViewState static_gameplay_values;
@@ -118,17 +185,19 @@ private:
         script::ScriptEnvironmentHandle script_environment;
         std::shared_ptr<runtime::RuntimeQueryProvider> query_provider;
         std::shared_ptr<runtime::RuntimeCursorCommandProvider> cursor_commands;
+        // Borrowed from the owning aliasing query_provider in static Room state.
+        runtime::RuntimeCommandGateway* static_room_gateway = nullptr;
     };
 
     struct Candidate {
         core::editor::FocusedEditorDocumentRequest request;
-        core::editor::TypedEditorRoomPreviewDocument document;
+        std::optional<core::editor::TypedEditorRoomPreviewDocument> room_document;
         FocusedState state;
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted_layouts;
         assets::AssetSourceGeneration source_generation;
         std::unique_ptr<assets::MandatoryAssetRequestGroup> asset_group;
         std::unique_ptr<AssetWorldPresentationResourceResolver> prepared_world_resources;
-        std::unique_ptr<WorldPresentationBackend> prepared_world;
+        std::unique_ptr<StagePresentationBackend> prepared_stage;
     };
 
     struct NonRoomCandidate {
@@ -175,8 +244,15 @@ private:
         const core::editor::FocusedEditorDocumentRequest& request,
         const core::editor::TypedEditorRoomPreviewDocument& document,
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts);
+    [[nodiscard]] core::Result<FocusedState, core::Diagnostics> prepare_stage_state(
+        const core::editor::FocusedEditorDocumentRequest& request,
+        const core::editor::TypedEditorStagePreviewDocument& document,
+        std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
+        std::optional<core::RoomId> room = std::nullopt,
+        std::optional<core::StageOccurrences> projected = std::nullopt);
     void release_state(FocusedState& state) noexcept;
-    void supersede_candidate();
+    void
+    supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);
     void fail_candidate(core::Diagnostics diagnostics);
     void commit_candidate(assets::StructuredAssetLeaseSet leases);
     void fail_non_room_candidate(core::Diagnostics diagnostics);
@@ -184,6 +260,11 @@ private:
     [[nodiscard]] bool dispatch_layout_event(core::MountedLayoutOwner owner,
                                              const std::function<bool()>& dispatch);
     [[nodiscard]] bool submit_focused_preview_input(const core::RuntimeInputMessage& input);
+
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    publish_controller_snapshot(const core::StageSnapshot& snapshot);
+    void accept_controller_frame(StageControllerFrameResult result);
+    void notify_controller_state() const;
 
     Dependencies m_dependencies;
     assets::MandatoryPublicationScope m_publication_scope;
@@ -195,6 +276,14 @@ private:
     std::uint64_t m_latest_apply_sequence = 0;
     std::uint64_t m_resource_generation = 0;
     PassiveInputSink m_passive_input;
+    class ControllerAudio;
+    std::unique_ptr<ControllerAudio> m_controller_audio;
+    std::unique_ptr<StageControllerHost> m_controller_host;
+    std::shared_ptr<runtime::RuntimeQueryProvider> m_controller_queries;
+    core::RuntimeClock m_controller_clock;
+    core::editor::FocusedControllerMode m_controller_mode =
+        core::editor::FocusedControllerMode::Neutral;
+    std::optional<script::PreviewActivitySettlement> m_controller_settlement;
 };
 
 } // namespace host

@@ -238,11 +238,10 @@ CompiledProject project()
                       compiled::WorldRasterPolicy::Capped},
                      {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
                      {},
-                     {std::nullopt},
                      {false, true, "Start", "", std::nullopt}},
         .entrypoint = child,
         .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc1:00000000000000000000000000000000",
+        .save_contract = "sc2:00000000000000000000000000000000",
         .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
         .properties = std::move(properties),
         .traits = std::move(traits),
@@ -602,7 +601,7 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
                              .replacement_key =
                                  id<DesiredAudioReplacementKey>("background-music")}));
 
-    CHECK(state.background_overrides().size() == 1);
+    CHECK(std::ranges::distance(state.background_overrides()) == 1);
     CHECK(state.mounted_layouts().size() == 1);
     CHECK(state.presented_text()->text == "Hello");
     CHECK(std::holds_alternative<SceneChoiceState>(*state.active_choice()));
@@ -649,8 +648,13 @@ TEST_CASE("audio Room Anchor Pan Source resolves from effective Room geometry")
     REQUIRE_FALSE(document.is_discarded());
     auto& start = document["definitions"]["rooms"][1];
     REQUIRE(start["id"] == "start");
-    start["anchors"] = nlohmann::json::array(
-        {{{"id", "door"}, {"bounds", {{"x", 0.7}, {"y", 0.2}, {"width", 0.2}, {"height", 0.4}}}}});
+    auto stage = std::ranges::find_if(
+        document["stages"], [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != document["stages"].end());
+    (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"door","anchor":true,"bounds":{"x":0,"y":0,"width":384,"height":432},
+        "transform":{"position":[1344,216,0]}
+    })"));
     auto decoded = decode_compiled_project(document, "audio-room-anchor.json");
     REQUIRE(decoded);
     auto project = std::move(decoded).value();
@@ -766,7 +770,7 @@ TEST_CASE("desired presentation ownership isolates nested Scene invocations and 
                                                      {},
                                                      true,
                                                      true}));
-    REQUIRE(state.actors().size() == 2);
+    REQUIRE(std::ranges::distance(state.actors()) == 2);
 
     REQUIRE(flow.return_from_flow());
     REQUIRE(state.actor(root_key, root_owner) != nullptr);
@@ -806,10 +810,10 @@ TEST_CASE("desired presentation ownership isolates nested Scene invocations and 
     const PresentationOwner named_room = RoomPresentationOwner{id<RoomId>("start")};
     REQUIRE(state.upsert_presentation_environment(
         project, environment(environment_id, named_room, "room-loop")));
-    REQUIRE(state.presentation_environments().size() == 2);
+    REQUIRE(std::ranges::distance(state.presentation_environments()) == 2);
     REQUIRE(state.upsert_presentation_environment(
         project, environment(environment_id, state.shell_presentation_owner(), "shell-loop")));
-    CHECK(state.presentation_environments().size() == 3);
+    CHECK(std::ranges::distance(state.presentation_environments()) == 3);
 
     noveltea::runtime::RuntimeWorld world(project, state);
     noveltea::runtime::RuntimeCommandGateway gateway(
@@ -828,6 +832,128 @@ TEST_CASE("desired presentation ownership isolates nested Scene invocations and 
     CHECK(gateway.command_queue().size() == 1);
 
     CHECK_FALSE(state.validate_presentation_owner(child_owner));
+}
+
+TEST_CASE("Audio Filter arbitration uses qualified targets and foreground owner precedence")
+{
+    const auto project = load_fixture("scene-program.json");
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    const PresentationOwner session = state.session_presentation_owner();
+    const auto root = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner scene = ScenePresentationOwner{root.frame_id, root.scene};
+    const auto radio = id<DesiredAudioInstanceId>("radio");
+    const AudioFilterTarget session_radio = AudioFilterInstanceTarget{session, radio};
+    const AudioFilterTarget scene_radio = AudioFilterInstanceTarget{scene, radio};
+    const AudioFilterTarget music = AudioFilterBusTarget{compiled::AudioPurpose::Music};
+    const auto low = AudioFilterKind::LowPass;
+    auto set = [&](const PresentationOwner& owner, const AudioFilterTarget& target, double hz) {
+        REQUIRE(state.upsert_desired_audio_filter(
+            project, {owner, target, low, AudioPassFilter{hz, 2, 1.0}}));
+    };
+    auto effective = [&](const AudioFilterTarget& target, const PresentationOwner& owner,
+                         double hz) {
+        const auto* filter = state.effective_audio_filter(target, low);
+        REQUIRE(filter);
+        CHECK(filter->owner == owner);
+        CHECK(std::get<AudioPassFilter>(filter->params).cutoff_hz == hz);
+    };
+    set(session, session_radio, 900);
+    set(scene, session_radio, 300);
+    set(scene, scene_radio, 1200);
+    CHECK(state.effective_audio_filter(session_radio, low) == nullptr);
+    CHECK(state.desired_audio_filter(scene, session_radio, low) != nullptr);
+    REQUIRE(state.upsert_desired_audio(
+        project, {.instance = radio, .owner = session, .asset = id<AssetId>("audio-voice")}));
+    REQUIRE(state.upsert_desired_audio(
+        project, {.instance = radio, .owner = scene, .asset = id<AssetId>("audio-voice")}));
+    effective(session_radio, scene, 300);
+    effective(scene_radio, scene, 1200);
+
+    set(session, music, 1000);
+    const PresentationOwner named = RoomPresentationOwner{id<RoomId>("start")};
+    set(named, music, 800);
+    effective(music, session, 1000);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    effective(music, named, 800);
+    const auto current = state.current_room_presentation_owner();
+    REQUIRE(current);
+    set(*current, music, 600);
+    effective(music, *current, 600);
+    set(scene, music, 400);
+    effective(music, scene, 400);
+    FlowExecutor flow(project, state);
+    REQUIRE(flow.call_child(root.scene, FlowFramePosition{root.position}));
+    const auto child = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner child_owner = ScenePresentationOwner{child.frame_id, child.scene};
+    set(child_owner, music, 200);
+    effective(music, child_owner, 200);
+    REQUIRE(
+        flow.call_child(id<DialogueId>("intro"), std::nullopt, FlowFramePosition{child.position}));
+    const auto dialogue = std::get<DialogueFrame>(state.flow_stack().back());
+    const PresentationOwner dialogue_owner =
+        DialoguePresentationOwner{dialogue.frame_id, dialogue.dialogue};
+    set(dialogue_owner, music, 100);
+    effective(music, dialogue_owner, 100);
+    REQUIRE(state.remove_desired_audio_filter(project, dialogue_owner, music, std::nullopt));
+    effective(music, child_owner, 200);
+    REQUIRE(flow.return_from_flow());
+    REQUIRE(flow.return_from_flow());
+    effective(music, scene, 400);
+
+    REQUIRE(flow.start_detached(id<SceneId>("closing"),
+                                compiled::DetachedSceneOwner::RuntimeSession, {}));
+    auto detached = flow.run_detached_flows([&]() {
+        const auto branch = std::get<SceneFrame>(state.flow_stack().back());
+        const PresentationOwner branch_owner =
+            ScenePresentationOwner{branch.frame_id, branch.scene};
+        set(branch_owner, music, 30);
+        effective(music, scene, 400);
+        effective(session_radio, scene, 300);
+        CHECK(state.desired_audio_filter(branch_owner, music, low) != nullptr);
+        return DetachedFlowStepResult{};
+    });
+    CHECK(detached.diagnostics.empty());
+    effective(music, scene, 400);
+    flow.discard_all_detached();
+
+    state.clear_audio_filter_transitions();
+    const auto scene_filter = *state.effective_audio_filter(music, low);
+    REQUIRE(state.remove_desired_audio_filter(project, scene, music, low, 150));
+    REQUIRE(state.audio_filter_transitions().size() == 1);
+    const auto& transition = state.audio_filter_transitions().front();
+    CHECK(transition.from == scene_filter);
+    REQUIRE(transition.to);
+    CHECK(transition.to->owner == PresentationOwner{*current});
+    CHECK(transition.fade_ms == 150);
+    effective(music, *current, 600);
+    state.clear_audio_filter_transitions();
+    set(scene, music, 400);
+
+    const auto before = state.desired_audio_filters();
+    CHECK_FALSE(state.upsert_desired_audio_filter(
+        project,
+        {scene, AudioFilterBusTarget{compiled::AudioPurpose::UiSound}, low, AudioPassFilter{}}));
+    CHECK_FALSE(state.upsert_desired_audio_filter(
+        project, {scene, music, low, AudioPassFilter{10.0, 3, 2.0}}));
+    CHECK_FALSE(state.upsert_desired_audio_filter(
+        project, {state.shell_presentation_owner(), music, low, AudioPassFilter{}}));
+    CHECK(state.desired_audio_filters() == before);
+    CHECK_FALSE(state.remove_desired_audio_filter(project, scene, music, low, 30001));
+
+    REQUIRE(state.remove_desired_audio(radio, session));
+    CHECK(state.effective_audio_filter(session_radio, low) == nullptr);
+    REQUIRE(state.upsert_desired_audio(
+        project, {.instance = radio, .owner = session, .asset = id<AssetId>("audio-voice")}));
+    effective(session_radio, scene, 300);
+    state.remove_presentation_owned_by(scene);
+    effective(session_radio, session, 900);
+    CHECK(state.desired_audio_filter(scene, scene_radio, low) == nullptr);
+    effective(music, *current, 600);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("hall"), std::nullopt));
+    effective(music, session, 1000);
+    CHECK(state.desired_audio_filter(named, music, low) != nullptr);
 }
 
 TEST_CASE("current Room presentation cleans up per visit while named Room state reactivates")
@@ -851,7 +977,7 @@ TEST_CASE("current Room presentation cleans up per visit while named Room state 
         environment(id<PresentationEnvironmentInstanceId>("room-loop"), named_start, "rain-loop")));
 
     REQUIRE(state.commit_room_entry(project, hall, std::nullopt));
-    CHECK(state.presentation_environments().size() == 1);
+    CHECK(std::ranges::distance(state.presentation_environments()) == 1);
     CHECK_FALSE(state.presentation_owner_is_active(named_start));
     CHECK_FALSE(state.validate_presentation_owner(*first_visit));
 
@@ -860,7 +986,7 @@ TEST_CASE("current Room presentation cleans up per visit while named Room state 
     REQUIRE(second_visit);
     CHECK(second_visit->visit != first_visit->visit);
     CHECK(state.presentation_owner_is_active(named_start));
-    REQUIRE(state.presentation_environments().size() == 1);
+    REQUIRE(std::ranges::distance(state.presentation_environments()) == 1);
     CHECK(state.presentation_environments().front().instance ==
           id<PresentationEnvironmentInstanceId>("room-loop"));
 }
@@ -1028,7 +1154,8 @@ TEST_CASE("presentation target application preserves compatible Layout Mount occ
     auto updated = state.mounted_layouts().front();
     updated.policy.local_order = 17;
     REQUIRE(state.apply_presentation_target(
-        compiled_project, PresentationTargetDraft{.layouts = {std::move(updated)}}));
+        compiled_project, PresentationTargetDraft{.nodes = state.stage_feature_state(),
+                                                  .layouts = {std::move(updated)}}));
     REQUIRE(state.mounted_layouts().size() == 1);
     REQUIRE(state.mounted_layouts().front().occurrence);
     CHECK(*state.mounted_layouts().front().occurrence == occurrence);
@@ -1160,7 +1287,7 @@ TEST_CASE("occurrence Material Parameters enforce binding authority and bounded 
                                              std::nullopt, std::string{"#ffffff"},
                                              compiled::BackgroundFit::Cover, sprite_material}}));
 
-    const MaterialOccurrence background = BackgroundMaterialOccurrence{};
+    const MaterialParameterTarget background = stage_background_material();
     CHECK_FALSE(state.upsert_material_parameter(
         compiled_project,
         DesiredMaterialParameter{owner, background, sprite_material, "u_useTexture", 0.5,
@@ -1183,7 +1310,7 @@ TEST_CASE("occurrence Material Parameters enforce binding authority and bounded 
                 true}));
     }
     const auto bound_instance = id<PostprocessEffectInstanceId>("fx-0");
-    const MaterialOccurrence postprocess = PostprocessMaterialOccurrence{bound_instance};
+    const MaterialParameterTarget postprocess = PostprocessMaterialOccurrence{bound_instance};
     CHECK_FALSE(state.upsert_material_parameter(
         compiled_project, DesiredMaterialParameter{
                               owner, postprocess, postprocess_material, "u_tint", std::nullopt,
@@ -1221,7 +1348,7 @@ TEST_CASE("runtime Material integers enforce the exact float-backed ABI boundary
     REQUIRE(state_result);
     auto state = std::move(state_result).value();
     const PresentationOwner owner{state.session_presentation_owner()};
-    const MaterialOccurrence occurrence = MaterialWideMaterialOccurrence{};
+    const MaterialParameterTarget occurrence = MaterialWideMaterialOccurrence{};
     const auto material = id<MaterialId>("int-material");
 
     REQUIRE(state.upsert_material_parameter(

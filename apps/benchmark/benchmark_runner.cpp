@@ -359,6 +359,21 @@ DiagnosticSummary summarize_diagnostics(const std::vector<DiagnosticObservation>
     result.textures = diagnostic_counts(observations, &DiagnosticObservation::textures);
     result.framebuffers = diagnostic_counts(observations, &DiagnosticObservation::framebuffers);
     result.programs = diagnostic_counts(observations, &DiagnosticObservation::programs);
+    result.spatial_passes = diagnostic_counts(observations, &DiagnosticObservation::spatial_passes);
+    result.spatial_color_allocations =
+        diagnostic_counts(observations, &DiagnosticObservation::spatial_color_allocations);
+    result.spatial_depth_allocations =
+        diagnostic_counts(observations, &DiagnosticObservation::spatial_depth_allocations);
+    result.spatial_merged_quads =
+        diagnostic_counts(observations, &DiagnosticObservation::spatial_merged_quads);
+    result.unchanged_structure_rebuilds =
+        diagnostic_counts(observations, &DiagnosticObservation::unchanged_structure_rebuilds);
+    result.unchanged_batch_rebuilds =
+        diagnostic_counts(observations, &DiagnosticObservation::unchanged_batch_rebuilds);
+    result.controller_callbacks_invoked =
+        diagnostic_counts(observations, &DiagnosticObservation::controller_callbacks_invoked);
+    result.controller_transient_nodes_allocated = diagnostic_counts(
+        observations, &DiagnosticObservation::controller_transient_nodes_allocated);
     result.bgfx_stats_observations = result.draw_calls.count;
 
     // Accept only completed GPU frame IDs that match a measured submission,

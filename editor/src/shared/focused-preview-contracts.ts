@@ -2,15 +2,52 @@ import { z } from 'zod';
 import type { PreviewDisplayPreference } from './preview-display';
 import { assetKindValues, imageSamplingValues } from './project-schema/authoring-assets';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
+import { entityIdSchema } from './project-schema/authoring-common';
+import {
+  spatialTransformSchema,
+  stageNamedInputRegionSchema,
+} from './project-schema/authoring-spatial';
+import { compositionSchemas } from './project-schema/authoring-composition-contract';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 export const sha256Schema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 export type Sha256 = `sha256:${string}`;
 
+export const stageTransformDeltaSchema = strict({
+  projectInstanceId: z.string().min(1).max(16384),
+  recordId: entityIdSchema,
+  baseRevision: sha256Schema,
+  nextRevision: sha256Schema,
+  retiredOverlayIds: z.array(z.string().min(1).max(16384)).max(8192),
+  transforms: z
+    .array(
+      strict({
+        nodeAddress: strict({
+          compositionInstances: z.tuple([]),
+          terminal: z.array(entityIdSchema).min(1).max(128),
+        }),
+        transform: spatialTransformSchema,
+      }),
+    )
+    .min(1)
+    .max(8192),
+}).refine(
+  (delta) =>
+    delta.baseRevision !== delta.nextRevision &&
+    new Set(delta.retiredOverlayIds).size === delta.retiredOverlayIds.length &&
+    new Set(delta.transforms.map(({ nodeAddress }) => JSON.stringify(nodeAddress.terminal)))
+      .size === delta.transforms.length,
+  'Stage transform delta must advance revision and contain unique targets and retired overlays.',
+);
+export type StageTransformDelta = z.infer<typeof stageTransformDeltaSchema>;
+
 export const focusedPreviewDocumentKindValues = [
   'layout-preview',
   'shader-preview',
   'room-preview',
+  'stage-preview',
+  'composition-preview',
+  'text-style-preview',
 ] as const;
 export const focusedPreviewDocumentKindSchema = z.enum(focusedPreviewDocumentKindValues);
 export type FocusedPreviewDocumentKind = (typeof focusedPreviewDocumentKindValues)[number];
@@ -45,6 +82,31 @@ export type RoomPreviewInputs = z.infer<typeof roomPreviewInputsSchema>;
 export const layoutPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
 });
+const spatialPreviewInputsSchema = strict({
+  displayPreference: previewDisplayPreferenceSchema,
+  sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
+});
+export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  hotspotFocus: strict({
+    nodePath: z.array(entityIdSchema).min(1).max(128),
+    storage: z.enum(['single', 'named']),
+    regions: z.array(stageNamedInputRegionSchema).max(128),
+    selectedRegion: entityIdSchema.nullable(),
+    motionId: entityIdSchema.optional(),
+  }).optional(),
+});
+export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
+  testInputs: compositionSchemas.values.default({}),
+});
+export const textStylePreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  playback: z.boolean().optional(),
+  locale: z.string().max(256).optional(),
+  sampleText: z
+    .string()
+    .max(16 * 1024)
+    .optional(),
+});
 export type LayoutPreviewInputs = z.infer<typeof layoutPreviewInputsSchema>;
 export const shaderPreviewInputsSchema = strict({});
 export type ShaderPreviewInputs = Record<string, never>;
@@ -77,6 +139,10 @@ const manifestBase = {
   logicalPath: z.string().min(1),
   contentHash: sha256Schema,
   byteSize: z.number().int().nonnegative().safe(),
+  pinnedFetchPath: z
+    .string()
+    .regex(/^__focused-prepared\/[a-f0-9]{32}\/(?:0|[1-9]\d*)$/u)
+    .optional(),
 };
 const safeProjectRelativePathSchema = z
   .string()
@@ -104,7 +170,7 @@ const projectLogicalPathSchema = z
 
 const authoringManifestBase = {
   ...manifestBase,
-  fetchUrl: z.string().startsWith('noveltea-asset://source/'),
+  fetchUrl: z.string().startsWith('noveltea-asset://source/').optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().regex(/^asset:.+$/),
   sourceKind: z.literal('authoring-asset'),
@@ -118,6 +184,7 @@ const authoringManifestEntrySchema = z
       kind: z.literal('image'),
       sampling: z.enum(imageSamplingValues),
       retainAlphaCoverage: z.boolean().optional(),
+      retainRegionMaskCoverage: z.boolean().optional(),
     }),
     strict({
       ...authoringManifestBase,
@@ -125,6 +192,12 @@ const authoringManifestEntrySchema = z
     }),
   ])
   .superRefine((entry, context) => {
+    if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchUrl))
+      context.addIssue({
+        code: 'custom',
+        path: ['fetchUrl'],
+        message: 'Exactly one focused fetch authority is required.',
+      });
     if (entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/'))
       context.addIssue({
         code: 'custom',
@@ -141,19 +214,25 @@ const authoringManifestEntrySchema = z
 
 const projectSourceManifestEntrySchema = strict({
   ...manifestBase,
-  fetchProjectRelativePath: safeProjectRelativePathSchema,
+  fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().startsWith('source:'),
   sourceKind: z.literal('project-source'),
-  kind: z.literal('lua'),
+  kind: z.enum(['lua', 'rcss']),
 }).superRefine((entry, context) => {
-  if (entry.resourceId !== `source:${entry.fetchProjectRelativePath}`)
+  if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
+    context.addIssue({
+      code: 'custom',
+      path: ['fetchProjectRelativePath'],
+      message: 'Exactly one focused fetch authority is required.',
+    });
+  if (entry.resourceId !== `source:${entry.logicalPath.slice('project:/'.length)}`)
     context.addIssue({
       code: 'custom',
       path: ['resourceId'],
       message: 'Project source resourceId must equal source:<project-relative-path>.',
     });
-  if (entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
+  if (!entry.pinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
     context.addIssue({
       code: 'custom',
       path: ['logicalPath'],
@@ -165,7 +244,7 @@ const shaderResourceIdPattern = /^shader:.+:(vertex|fragment):(glsl-330|essl-300
 
 const shaderManifestEntrySchema = strict({
   ...manifestBase,
-  fetchProjectRelativePath: safeProjectRelativePathSchema,
+  fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().regex(shaderResourceIdPattern),
   sourceKind: z.literal('shader-compiled-output'),
@@ -174,6 +253,12 @@ const shaderManifestEntrySchema = strict({
   shaderVariant: shaderVariantSchema,
   kind: z.literal('shader-binary'),
 }).superRefine((entry, context) => {
+  if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
+    context.addIssue({
+      code: 'custom',
+      path: ['fetchProjectRelativePath'],
+      message: 'Exactly one focused fetch authority is required.',
+    });
   if (entry.resourceId !== `shader:${entry.shaderId}:${entry.shaderStage}:${entry.shaderVariant}`)
     context.addIssue({
       code: 'custom',
@@ -184,7 +269,7 @@ const shaderManifestEntrySchema = strict({
 
 const preparedMediaManifestEntrySchema = strict({
   ...manifestBase,
-  fetchProjectRelativePath: safeProjectRelativePathSchema,
+  fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().regex(/^asset:.+$/),
   sourceKind: z.literal('prepared-media'),
@@ -194,10 +279,16 @@ const preparedMediaManifestEntrySchema = strict({
   width: z.number().int().min(1).max(8192),
   height: z.number().int().min(1).max(8192),
 }).superRefine((entry, context) => {
+  if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
+    context.addIssue({
+      code: 'custom',
+      path: ['fetchProjectRelativePath'],
+      message: 'Exactly one focused fetch authority is required.',
+    });
   if (
     !entry.assetId.startsWith('prepared-video-') ||
     !entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/') ||
-    entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`
+    (!entry.pinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
   )
     context.addIssue({
       code: 'custom',
@@ -236,6 +327,7 @@ export const nativePreviewResourceManifestEntrySchema = z.union([
         kind: z.literal('image'),
         sampling: z.enum(imageSamplingValues),
         retainAlphaCoverage: z.boolean().optional(),
+        retainRegionMaskCoverage: z.boolean().optional(),
       }),
       strict({
         ...nativeBase,
@@ -277,7 +369,7 @@ export const nativePreviewResourceManifestEntrySchema = z.union([
     ...nativeBase,
     resourceId: z.string().startsWith('source:'),
     sourceKind: z.literal('project-source'),
-    kind: z.literal('lua'),
+    kind: z.enum(['lua', 'rcss']),
   }),
   strict({
     ...nativeBase,
@@ -314,6 +406,12 @@ export const projectNativeManifest = (
             byteSize: entry.byteSize,
             kind: entry.kind,
             sampling: entry.sampling,
+            ...(entry.pinnedFetchPath && entry.retainAlphaCoverage === true
+              ? { retainAlphaCoverage: true }
+              : {}),
+            ...(entry.pinnedFetchPath && entry.retainRegionMaskCoverage === true
+              ? { retainRegionMaskCoverage: true }
+              : {}),
           }
         : {
             resourceId: entry.resourceId,
@@ -390,7 +488,8 @@ export const focusedRecordPreviewDocumentSchema = strict({
       });
     resourceIds.add(entry.resourceId);
     const fetchAuthority =
-      entry.sourceKind === 'authoring-asset' ? entry.fetchUrl : entry.fetchProjectRelativePath;
+      entry.pinnedFetchPath ??
+      (entry.sourceKind === 'authoring-asset' ? entry.fetchUrl : entry.fetchProjectRelativePath);
     for (const [map, path, label] of [
       [fetchPaths, fetchAuthority, 'fetch authority'],
       [logicalPaths, entry.logicalPath, 'logical path'],
@@ -435,6 +534,37 @@ export type FocusedEditorDocumentRequestEnvelope = z.infer<
   typeof focusedEditorDocumentRequestEnvelopeSchema
 >;
 
+/** Adapt host-prepared semantic output to the existing editor transport.
+ * The renderer supplies only its local routing identity and revision, never
+ * a resource identity or a second semantic projection. */
+export function transportPinnedFocusedDocument(
+  envelope: FocusedEditorDocumentRequestEnvelope,
+  fetchPaths: Readonly<Record<string, string>>,
+  identity: Pick<
+    FocusedRecordPreviewDocument,
+    'projectInstanceId' | 'projectRevision' | 'inputRevision'
+  >,
+): FocusedRecordPreviewDocument {
+  if (
+    Object.keys(fetchPaths).length !== envelope.resources.length ||
+    envelope.resources.some((entry) => !Object.hasOwn(fetchPaths, entry.resourceId))
+  )
+    throw new Error('Focused pinned resource registration does not cover the host manifest.');
+  return focusedRecordPreviewDocumentSchema.parse({
+    ...identity,
+    kind: envelope.kind,
+    recordId: envelope.recordId,
+    revision: envelope.revision,
+    resourceRevision: envelope.resourceRevision,
+    resources: envelope.resources.map((entry) => ({
+      ...entry,
+      usageRoles: [],
+      pinnedFetchPath: fetchPaths[entry.resourceId],
+    })),
+    data: envelope.data,
+  });
+}
+
 export function encodeFocusedEditorDocumentRequest(
   request: FocusedEditorDocumentRequestEnvelope,
 ): string {
@@ -452,14 +582,11 @@ export const appliedPreviewDocumentResultSchema = strict({
   recordId: z.string().min(1),
   revision: sha256Schema,
   resourceStageGeneration: z.number().int().nonnegative().safe(),
-  roomResolution: strict({
-    castEntryIds: z.array(z.string().min(1)),
-    interactableOccurrenceIds: z.array(z.string().min(1)),
-    propIds: z.array(z.string().min(1)),
-    environmentIds: z.array(z.string().min(1)),
-  }).optional(),
 });
-export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema>;
+export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema> & {
+  /** Transport-local token taken from the native acknowledgment envelope. */
+  sampleGeneration?: number;
+};
 export interface PreviewDiagnosticScope {
   hostId: string;
   leaseId: string;

@@ -327,12 +327,29 @@ TEST_CASE(
     REQUIRE(fragment != first.outputs.end());
     CHECK(std::find(fragment->dependencies.begin(), fragment->dependencies.end(),
                     "project:/shaders/shared.sc") != fragment->dependencies.end());
-    REQUIRE(fragment->dependency_revisions.size() == fragment->dependencies.size());
-    for (std::size_t index = 0; index < fragment->dependency_revisions.size(); ++index) {
-        CHECK(fragment->dependency_revisions[index].identity == fragment->dependencies[index]);
-        CHECK(fragment->dependency_revisions[index].content_hash.starts_with("sha256:"));
-        CHECK(fragment->dependency_revisions[index].content_hash.size() == 71);
+    // Existing includes and negative project-shadow candidates are distinct
+    // proofs. Both participate in the cache identity.
+    for (const auto& dependency : fragment->dependencies) {
+        const auto revision =
+            std::ranges::find(fragment->dependency_revisions, dependency,
+                              &noveltea::ShaderSourceDependencyRevision::identity);
+        REQUIRE(revision != fragment->dependency_revisions.end());
+        CHECK(revision->content_hash.starts_with("sha256:"));
+        CHECK(revision->content_hash.size() == 71);
     }
+    bool has_negative_proof = false;
+    for (const auto& revision : fragment->dependency_revisions) {
+        if (revision.content_hash == "absent") {
+            CHECK(revision.identity.starts_with("project:/shaders/"));
+            CHECK(std::ranges::find(fragment->dependencies, revision.identity) ==
+                  fragment->dependencies.end());
+            has_negative_proof = true;
+        } else {
+            CHECK(std::ranges::find(fragment->dependencies, revision.identity) !=
+                  fragment->dependencies.end());
+        }
+    }
+    CHECK(has_negative_proof);
     const auto first_key = fragment->cache_key;
     const auto first_identity = first.program_identity;
 

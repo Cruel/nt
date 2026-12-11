@@ -54,6 +54,13 @@ const witnesses = {
   shaderc: 'certify-native-cli-public-contracts.mjs',
   texturec: 'certify-native-cli-public-contracts.mjs',
   'media-tool check': 'certify-native-cli-public-contracts.mjs',
+  'render status': '../../tests/native_cli/focused_render.py',
+  'render stage': '../../tests/native_cli/focused_render.py',
+  'render composition': '../../tests/native_cli/focused_render.py',
+  'render animation': '../../tests/native_cli/focused_render.py',
+  'render layout': '../../tests/native_cli/focused_render.py',
+  'render room': '../../tests/native_cli/focused_render.py',
+  'render text-style': '../../tests/native_cli/focused_render.py',
   'daemon status': 'certify-native-cli-owner-lifecycle.mjs',
   'daemon stop': 'certify-native-cli-owner-lifecycle.mjs',
   'test run': 'certify-native-cli-tests.mjs',
@@ -137,8 +144,10 @@ const ipcWitnesses = {
   NATIVE_PROJECT_RECONCILE: 'native-authoring-reconciliation.test.ts',
   NATIVE_PROJECT_USE_DISK_UNIT: 'native-authoring-reconciliation.test.ts',
   NATIVE_PROJECT_VALIDATE: 'native-editor-session-controller.test.ts',
+  NATIVE_PROJECT_VALIDATION_EVENT: 'native-project-diagnostics.test.tsx',
   NATIVE_PROJECT_SEMANTIC_GRAPH: 'native-renderer-graph-runtime.test.ts',
   NATIVE_PROJECT_PREPARE_RUNTIME: 'native-authoring-worker.test.ts',
+  NATIVE_PROJECT_PREPARE_FOCUSED_WORKING: 'native-focused-preview-preparation.test.ts',
   NATIVE_PROJECT_TEST_READINESS: 'native-editor-test-readiness.test.ts',
   NATIVE_PROJECT_RUN_TEST: 'native-authoring-worker.test.ts',
   NATIVE_PROJECT_RUN_SUITE: 'native-authoring-worker.test.ts',
@@ -159,7 +168,10 @@ assert.equal(
   'Retired TypeScript CLI implementation must not be restored.',
 );
 
-const binary = process.argv[2] || process.env.NOVELTEA_NATIVE_CLI_BINARY;
+const binary =
+  process.argv[2] === '--source-only'
+    ? undefined
+    : process.argv[2] || process.env.NOVELTEA_NATIVE_CLI_BINARY;
 if (binary) {
   const probe = spawnSync(path.resolve(binary), ['--help'], { encoding: 'utf8' });
   assert.equal(probe.status, 0, probe.stderr || probe.error?.message);

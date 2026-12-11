@@ -95,9 +95,13 @@ contiguous.
 
 ## Snapshot-Driven World Presentation
 
-`WorldPresentationBackend` is the only production realization path for the ordinary engine-owned
-world. `RuntimePresentationBridge` supplies the immutable `RuntimePresentationSnapshot`; the backend
-does not inspect SessionState, Flow frames, or compiled gameplay definitions while drawing.
+`StagePresentationBackend` is the production realization path for the ordinary engine-owned
+world. `RuntimePresentationBridge` supplies the immutable presentation revision and its mounted
+Stage snapshot; the backend does not inspect SessionState, Flow frames, or compiled gameplay
+definitions while drawing. The retired World presentation and transition renderers are currently
+retained only as test support pending migration of their regression witnesses. Legacy semantic
+snapshot metadata and the Room Stage compatibility projection still require cleanup; this is not
+the final Phase 1 acceptance state.
 
 At project bind time, `AssetWorldPresentationResourceResolver` copies the narrow image catalog and
 uses `AssetManager` only to prepare typed textures and `engine-2d` materials. Reconciliation prepares
@@ -144,7 +148,7 @@ transparent. NovelTea enables the external renderer's opt-in `preserve_backbuffe
 an offscreen RmlUi root and alpha-composites it over the engine world instead of clearing or replacing
 the destination.
 
-`WorldTransitionBackend` owns transient realization for both complete world transitions and typed
+`StageTransitionBackend` owns transient realization for both complete world transitions and typed
 targeted operations. Scene `TransitionGroup` and Room navigation bind explicit source/target snapshot
 revisions. Background cross-fade, actor fade/slide, and Layout fade use the same coordinator
 lifecycle, engine clock, skip/reset handling, and exact terminal acknowledgement. The current target
@@ -162,7 +166,7 @@ See [`ANIMATION_AND_TWEENING.md`](ANIMATION_AND_TWEENING.md).
 Reconstructible long-lived visuals are ordinary snapshot state, not finite coordinator operations.
 Resolved actors may carry one compiled `bob`, `sway`, or `pulse` idle definition. Environment records
 carry a stable owner-plus-instance identity, stop key, resource/geometry parameters, and selected
-clock. `WorldPresentationBackend` owns disposable loop epochs and realizes actor motion, UV scroll,
+clock. `StagePresentationBackend` owns disposable loop epochs and realizes actor motion, UV scroll,
 and per-material shader time each frame. Reset/load discards those epochs; reconciliation starts the
 same target at phase zero. No epoch, shader time, GPU resource, or loop phase enters runtime state or
 save data.
@@ -190,7 +194,7 @@ RmlUi decorator materials use `ShaderRole::RmlUiDecorator` through the NovelTea 
 
 Postprocess materials use `ShaderRole::Postprocess`. The generated role contract owns `s_texColor` at stage 0 as `engine.postprocess_source`; each postprocess draw explicitly binds the current premultiplied composition surface with clamp/linear sampling, so a previous draw's texture state cannot become an implicit source. The role pipeline is replacement/no-blend, and a failed Material bind falls back to a replacement copy rather than alpha blending. `world` versus `full-game-viewport` is Postprocess Effect occurrence state and is not carried by the Material definition, allowing one postprocess Material to serve either scope.
 
-ActiveText rich-text material tags resolve only through `ShaderRole::ActiveText`. The canonical `s_textAtlas` sampler is renderer-owned at stage 0, and both explicit ActiveText Materials and the built-in/default text Material bind through `BgfxMaterialBinder` with the role's premultiplied-alpha pipeline state. Direct vertex/fragment shader metadata is not part of ActiveText runtime state; invalid or unavailable explicit Materials fall back to the built-in ActiveText Material with deduped diagnostics.
+ActiveText rich-text material tags resolve only through `ShaderRole::ActiveText`. The canonical R8 `s_textAtlas` sampler is renderer-owned at stage 0, and both explicit ActiveText Materials and the built-in/default text Material bind through `BgfxMaterialBinder` with the role's premultiplied-alpha pipeline state. Runtime publication requires the regular font faces and explicit Materials used by the candidate text to be admitted before replacing the committed presentation. Direct vertex/fragment shader metadata is not part of ActiveText runtime state. Nontransactional renderer callers retain the diagnostic default-Material fallback.
 
 ## Runtime UI Usage
 
@@ -212,8 +216,10 @@ and `FadeAcross` multiply glyph alpha; `FadeAcross` uses run-local stagger from 
 20 ms default. `Pop` scales only the rendered glyph quad and the bgfx renderer pivots scaling around
 the glyph center. `Nod`, `Shake`, and `Tremble` apply deterministic sine/cosine offsets. `Glow` writes
 a normalized intensity consumed by the bgfx text renderer as a simple warm color boost. `Test` remains
-a diagnostic-only nod/glow combination. High-quality halo/blur glow and outline/border rendering remain
-future work.
+a diagnostic-only nod/glow combination. The legacy CPU effects remain until the playback migration.
+Material effects instead consume logical cluster/reveal data and occurrence-local gameplay time.
+The hybrid atlas uses coverage for ordinary text and SDF for distance-based effects and styling;
+outline and glow use bounded distance thresholds, and shadow uses a separate offset quad pass.
 
 ## Verification
 

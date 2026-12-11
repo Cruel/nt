@@ -68,6 +68,7 @@ describe('agent-editable working-source contract (#624)', () => {
     for (const owner of [
       'project.yaml',
       'traits.yaml',
+      'typography.yaml',
       'editor.yaml',
       'i18n/project.yaml',
       'i18n/messages.yaml',
@@ -117,6 +118,7 @@ describe('agent-editable working-source contract (#624)', () => {
   it('maps native physical ownership without conflating it with logical Save units', () => {
     expect(workingSourceForNativeOwner('project')).toBe('project.yaml');
     expect(workingSourceForNativeOwner('traits')).toBe('traits.yaml');
+    expect(workingSourceForNativeOwner('typography')).toBe('typography.yaml');
     expect(workingSourceForNativeOwner('editor')).toBe('editor.yaml');
     expect(workingSourceForNativeOwner('rooms/hall')).toBe('records/rooms/hall.yaml');
     expect(workingSourceForNativeOwner('layouts/menu')).toBe('records/layouts/menu/layout.yaml');

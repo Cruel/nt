@@ -9,10 +9,12 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <optional>
 #include <regex>
 #include <span>
 #include <sstream>
@@ -45,9 +47,29 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
-struct VideoError : std::runtime_error {
-    using std::runtime_error::runtime_error;
-};
+using VideoError = MediaPreparationError;
+
+[[nodiscard]] MediaFailureKind ffmpeg_failure_kind(bool source_probe, std::uint32_t status)
+{
+    // The pinned FFmpeg CLI returns AVERROR values. POSIX preserves only
+    // their low byte; Windows can report the full process exit value.
+    constexpr auto error_tag = [](std::uint32_t a, std::uint32_t b, std::uint32_t c,
+                                  std::uint32_t d) {
+        return 0U - (a | (b << 8) | (c << 16) | (d << 24));
+    };
+    constexpr auto invalid_data = error_tag('I', 'N', 'D', 'A');
+    constexpr auto stream_not_found = error_tag(0xf8, 'S', 'T', 'R');
+    const auto matches = [status](std::uint32_t error) {
+#if defined(_WIN32)
+        return status == error;
+#else
+        return status == (error & 0xffU);
+#endif
+    };
+    return source_probe && (status == 1 || matches(invalid_data) || matches(stream_not_found))
+               ? MediaFailureKind::InvalidContent
+               : MediaFailureKind::Infrastructure;
+}
 
 [[nodiscard]] std::string digest(std::string_view bytes)
 {
@@ -215,7 +237,7 @@ std::wstring quote(std::wstring_view input)
 // and filter expressions never become executable shell input. Both outputs are
 // bounded after completion, and cancellation kills a running encoder.
 [[nodiscard]] Output run_ffmpeg(const std::vector<std::string>& args, const fs::path& dir,
-                                const std::function<bool()>& cancelled)
+                                const std::function<bool()>& cancelled, bool source_probe = false)
 {
     const auto out_path = dir / "ffmpeg.stdout";
     const auto err_path = dir / "ffmpeg.stderr";
@@ -264,7 +286,8 @@ std::wstring quote(std::wstring_view input)
         throw VideoError("Video preparation cancelled or exceeded its time limit.");
     if (status != 0)
         throw VideoError("FFmpeg video preparation failed: " +
-                         read(err_path, 64 * 1024 * 1024).substr(0, 2048));
+                             read(err_path, 64 * 1024 * 1024).substr(0, 2048),
+                         ffmpeg_failure_kind(source_probe, status));
 #else
     const auto child = ::fork();
     if (child < 0)
@@ -314,7 +337,9 @@ std::wstring quote(std::wstring_view input)
         throw VideoError("Video preparation cancelled or exceeded its time limit.");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw VideoError("FFmpeg video preparation failed: " +
-                         read(err_path, 64 * 1024 * 1024).substr(0, 2048));
+                             read(err_path, 64 * 1024 * 1024).substr(0, 2048),
+                         WIFEXITED(status) ? ffmpeg_failure_kind(source_probe, WEXITSTATUS(status))
+                                           : MediaFailureKind::Infrastructure);
 #endif
     return {read(out_path, 64 * 1024 * 1024), read(err_path, 64 * 1024 * 1024)};
 }
@@ -324,7 +349,8 @@ struct Sample {
     double duration_ms;
 };
 
-[[nodiscard]] std::vector<Sample> samples_from_ffmpeg(std::string_view log)
+[[nodiscard]] std::vector<Sample> samples_from_ffmpeg(std::string_view log,
+                                                      MediaFailureKind failure_kind)
 {
     std::vector<Sample> result;
     std::istringstream stream{std::string(log)};
@@ -352,13 +378,14 @@ struct Sample {
         const double duration = extract("duration_time:");
         if (!std::isfinite(time_ms) || time_ms < 0 || (duration >= 0 && !std::isfinite(duration)) ||
             (!result.empty() && time_ms <= result.back().time_ms))
-            throw VideoError("Video contains invalid or nonmonotonic presentation timestamps.");
+            throw VideoError("Video contains invalid or nonmonotonic presentation timestamps.",
+                             failure_kind);
         result.push_back({time_ms, duration});
         if (result.size() > 65536)
-            throw VideoError("Video exceeds the native sample limit.");
+            throw VideoError("Video exceeds the native sample limit.", failure_kind);
     }
     if (result.empty())
-        throw VideoError("FFmpeg did not report any decoded video samples.");
+        throw VideoError("FFmpeg did not report any decoded video samples.", failure_kind);
     return result;
 }
 
@@ -415,7 +442,8 @@ struct ColorConversion {
     if (hdr) {
         if (matrix != "bt2020nc" || primaries != "bt2020")
             throw VideoError(
-                "HDR video requires BT.2020 primaries and nonconstant luminance matrix.");
+                "HDR video requires BT.2020 primaries and nonconstant luminance matrix.",
+                MediaFailureKind::InvalidContent);
         return {{"zscale=t=linear:m=gbr:npl=100", "format=gbrpf32le",
                  "tonemap=tonemap=hable:desat=0", "zscale=p=bt709:t=bt709:m=bt709:r=tv",
                  "format=yuv420p"},
@@ -481,22 +509,131 @@ struct ColorConversion {
     return Json::parse(response.begin(), response.begin() + static_cast<std::ptrdiff_t>(size));
 }
 
+// One projection for both freshly transcoded and verified cached media.
+[[nodiscard]] Json append_prepared_video(const Json& request, const std::string& key,
+                                         const fs::path& destination, const Json& metadata,
+                                         Json& artifact)
+{
+    const auto animation = request.at("animationId").get<std::string>();
+    const auto motion = request.at("motionId").get<std::string>();
+    const auto& canvas = request.at("canvas");
+    const auto package_path = "assets/.prepared-media/" + segment(animation) + "/" +
+                              segment(motion) + "/" + key.substr(0, 16) + "/opaque.webm";
+    const auto append_file = [&](const std::string& filename, const std::string& path,
+                                 const std::string& suffix, const Json& hash) {
+        Json entry{{"source", (destination / filename).generic_string()},
+                   {"packagePath", path},
+                   {"storage", "stored"},
+                   {"expectedSha256", hash}};
+        artifact["packageOptions"]["fileEntries"].push_back(entry);
+        entry["assetId"] = "prepared-media:" + animation + ":" + motion + ":" + suffix;
+        entry["kind"] = "prepared-media";
+        artifact["fileEntries"].push_back(std::move(entry));
+    };
+    const auto append_warning = [&](std::string code, std::string message) {
+        const auto owner = "/animations/" + animation;
+        artifact["diagnostics"].push_back(
+            {{"code", std::move(code)},
+             {"severity", "warning"},
+             {"path", owner + "/data/motions"},
+             {"message", std::move(message)},
+             {"category", "Animations"},
+             {"boundaries", Json::array({"authoring", "runtime-package"})},
+             {"ownerPaths", Json::array({owner})}});
+    };
+    if (metadata.at("reducedPrecision") == true)
+        append_warning("animation.video.color-precision-reduced",
+                       "Video motion '" + motion +
+                           "' uses HDR or high-bit-depth color. Runtime preparation converts it to "
+                           "SDR/8-bit BT.709.");
+    if (metadata.at("audioIgnored") == true)
+        append_warning("animation.video.audio-ignored",
+                       "Video motion '" + motion +
+                           "' contains audio. Generic Animation is visual-only; embedded audio is "
+                           "ignored and removed from the prepared runtime representation.");
+    append_file("opaque.webm", package_path, "browser", metadata.at("videoSha256"));
+    Json result{
+        {"animationId", animation},
+        {"motionId", motion},
+        {"representation", "opaque-vp9-webm"},
+        {"contentHash", key},
+        {"browserVideo",
+         {{"path", package_path}, {"width", canvas.at("width")}, {"height", canvas.at("height")}}},
+        {"frames", metadata.at("frames")}};
+    if (!metadata.at("alphaSha256").is_null()) {
+        const auto alpha_path = package_path.substr(0, package_path.size() - 11) + "alpha.webp";
+        result["alphaWebp"] = {{"path", alpha_path}};
+        append_file("alpha.webp", alpha_path, "alpha", metadata.at("alphaSha256"));
+    }
+    return result;
+}
+
+[[nodiscard]] std::optional<Json> verified_video_cache(const fs::path& destination,
+                                                       const std::string& key)
+{
+    try {
+        const auto metadata_path = destination / "focused-cache.json";
+        if (fs::is_symlink(fs::symlink_status(destination)) ||
+            fs::is_symlink(fs::symlink_status(metadata_path)) ||
+            !fs::is_regular_file(metadata_path))
+            return std::nullopt;
+        auto metadata = Json::parse(read(metadata_path, 4ull * 1024 * 1024));
+        if (!metadata.is_object() || metadata.size() != 8 ||
+            metadata.at("schema") != "noveltea.private.prepared-media-cache" ||
+            metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
+            !metadata.at("reducedPrecision").is_boolean() ||
+            !metadata.at("audioIgnored").is_boolean())
+            return std::nullopt;
+        const auto& frames = metadata.at("frames");
+        if (!frames.is_array() || frames.empty() || frames.size() > 65536)
+            return std::nullopt;
+        std::uint64_t total = 0;
+        for (const auto& frame : frames) {
+            if (!frame.is_object() || frame.size() != 1 ||
+                !frame.at("durationMs").is_number_unsigned())
+                return std::nullopt;
+            const auto duration = frame.at("durationMs").get<std::uint64_t>();
+            if (duration == 0 || duration > 86'400'000 || total > 86'400'000 - duration)
+                return std::nullopt;
+            total += duration;
+        }
+        const auto matches = [&](const char* name, const Json& hash) {
+            const auto path = destination / name;
+            return hash.is_string() && !fs::is_symlink(fs::symlink_status(path)) &&
+                   fs::is_regular_file(path) &&
+                   "sha256:" + digest(read(path, 128ull * 1024 * 1024)) ==
+                       hash.get_ref<const std::string&>();
+        };
+        if (!matches("opaque.webm", metadata.at("videoSha256")) ||
+            (!metadata.at("alphaSha256").is_null() &&
+             !matches("alpha.webp", metadata.at("alphaSha256"))))
+            return std::nullopt;
+        return metadata;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 [[nodiscard]] Json prepare_video(const Json& request, const Json& revisions, const fs::path& root,
-                                 Json& artifact, const std::function<bool()>& cancelled)
+                                 Json& artifact, const std::function<bool()>& cancelled,
+                                 const fs::path& cache_root, const fs::path& work_root)
 {
     const auto relative = request.at("sourcePath").get<std::string>();
     if (!revisions.contains(relative))
-        throw VideoError("Video source is missing an admitted physical revision.");
+        throw VideoError("Video source is missing an admitted physical revision.",
+                         MediaFailureKind::InvalidContent);
     const auto input = source_path(root, relative);
     const auto source = read(input, 512ull * 1024 * 1024);
     if (!revisions.at(relative).is_string() ||
         !authoring::source_revision_matches(source, revisions.at(relative).get<std::string>()))
-        throw VideoError("Video source changed after Project admission.");
+        throw VideoError("Video source changed after Project admission.",
+                         MediaFailureKind::SourceDrift);
     const auto& canvas = request.at("canvas");
     const int width = canvas.at("width").get<int>();
     const int height = canvas.at("height").get<int>();
     if (width < 1 || height < 1 || width > 10000 || height > 10000)
-        throw VideoError("Video canvas exceeds the native decoder's bounds.");
+        throw VideoError("Video canvas exceeds the native decoder's bounds.",
+                         MediaFailureKind::InvalidContent);
     const Json range = request.value("sourceRange", Json(nullptr));
     const Json sampling = request.value("frameSampling", Json{{"mode", "source"}});
     const nlohmann::ordered_json ordered_canvas{{"width", width}, {"height", height}};
@@ -517,24 +654,29 @@ struct ColorConversion {
                                     {"representationVersion", 5},
                                     {"toolRelease", "ffmpeg-r3"}};
     const auto key = digest(source + std::string(1, '\0') + key_data.dump());
-    const auto parent = root / ".noveltea/build/prepared-media";
-    for (const auto& candidate : {root / ".noveltea", root / ".noveltea/build", parent}) {
+    const auto& cache = cache_root.empty() ? root : cache_root;
+    const auto parent = cache / ".noveltea/build/prepared-media";
+    for (const auto& candidate : {cache / ".noveltea", cache / ".noveltea/build", parent}) {
         std::error_code error;
         if (fs::is_symlink(fs::symlink_status(candidate, error)))
             throw VideoError("Prepared media staging directory traverses a symlink.");
     }
     fs::create_directories(parent);
+    const auto destination = parent / key;
+    if (!cache_root.empty()) {
+        if (const auto cached = verified_video_cache(destination, key))
+            return append_prepared_video(request, key, destination, *cached, artifact);
+    }
     fs::path stage;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     bool created = false;
     for (int attempt = 0; attempt < 32 && !created; ++attempt) {
-        stage =
-            parent / (key + ".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+        stage = (work_root.empty() ? parent : work_root) /
+                (key + ".partial-" + std::to_string(nonce) + "-" + std::to_string(attempt));
         created = fs::create_directory(stage);
     }
     if (!created)
         throw VideoError("Unable to reserve an isolated prepared media staging directory.");
-    const auto destination = parent / key;
     struct Cleanup {
         fs::path path;
         ~Cleanup()
@@ -551,8 +693,9 @@ struct ColorConversion {
     const auto probe = run_ffmpeg({"-hide_banner", "-i", snapshot.string(), "-map", "0:v:0", "-an",
                                    "-sn", "-dn", "-vf", "setpts=PTS-STARTPTS,showinfo", "-fps_mode",
                                    "passthrough", "-f", "null", "-"},
-                                  stage, cancelled);
-    const auto source_samples = samples_from_ffmpeg(probe.stderr_text);
+                                  stage, cancelled, true);
+    const auto source_samples =
+        samples_from_ffmpeg(probe.stderr_text, MediaFailureKind::InvalidContent);
     const auto color = source_color_conversion(probe.stderr_text);
     std::size_t first = 0, end = source_samples.size();
     double endpoint = source_samples.back().time_ms + source_samples.back().duration_ms;
@@ -564,7 +707,8 @@ struct ColorConversion {
         const auto start = range.at("startMs").get<std::int64_t>();
         const auto stop = range.at("endMs").get<std::int64_t>();
         if (start < 0 || stop <= start)
-            throw VideoError("Video motion has an invalid clip range.");
+            throw VideoError("Video motion has an invalid clip range.",
+                             MediaFailureKind::InvalidContent);
         while (first + 1 < source_samples.size() && source_samples[first + 1].time_ms <= start)
             ++first;
         end = first + 1;
@@ -596,7 +740,8 @@ struct ColorConversion {
                       std::to_string(intervals) + "/" + std::to_string(last) + "))'";
         }
     } else if (mode != "source") {
-        throw VideoError("Video motion uses an unsupported frame sampling mode.");
+        throw VideoError("Video motion uses an unsupported frame sampling mode.",
+                         MediaFailureKind::InvalidContent);
     }
     const auto semantic_filter = filter;
     for (const auto& color_filter : color.filters)
@@ -658,7 +803,8 @@ struct ColorConversion {
         run_ffmpeg({"-hide_banner", "-i", stage_video.string(), "-map", "0:v:0", "-an", "-sn",
                     "-dn", "-vf", "showinfo", "-fps_mode", "passthrough", "-f", "null", "-"},
                    stage, cancelled);
-    const auto verified = samples_from_ffmpeg(verification.stderr_text);
+    const auto verified =
+        samples_from_ffmpeg(verification.stderr_text, MediaFailureKind::Infrastructure);
     if (std::round(verified.front().time_ms) != 0 || verified.size() > 65536 ||
         (mode == "source" && verified.size() != end - first))
         throw VideoError("Packaged VP9 samples disagree with source timing.");
@@ -686,7 +832,8 @@ struct ColorConversion {
         const std::regex codec_pattern(R"(Video: (vp8|vp9)\b)");
         std::smatch match;
         if (!std::regex_search(header, match, codec_pattern))
-            throw VideoError("Transparent WebM must contain a supported VP8/VP9 video stream.");
+            throw VideoError("Transparent WebM must contain a supported VP8/VP9 video stream.",
+                             MediaFailureKind::InvalidContent);
         decoder = {"-c:v", match[1] == "vp8" ? "libvpx" : "libvpx-vp9"};
     }
     std::vector<std::string> alpha_probe{"-hide_banner"};
@@ -749,9 +896,20 @@ struct ColorConversion {
         throw VideoError("Video preparation was cancelled.");
     if (!authoring::source_revision_matches(read(input, 512ull * 1024 * 1024),
                                             revisions.at(relative).get<std::string>()))
-        throw VideoError("Video source changed while preparing media.");
+        throw VideoError("Video source changed while preparing media.",
+                         MediaFailureKind::SourceDrift);
     const auto alpha_digest =
         encoded_alpha ? "sha256:" + digest(read(stage_alpha, 128ull * 1024 * 1024)) : std::string{};
+    const Json metadata{{"schema", "noveltea.private.prepared-media-cache"},
+                        {"version", 1},
+                        {"contentHash", key},
+                        {"frames", std::move(frames)},
+                        {"videoSha256", "sha256:" + digest(browser_bytes)},
+                        {"alphaSha256", encoded_alpha ? Json(alpha_digest) : Json(nullptr)},
+                        {"reducedPrecision", color.reduced_precision},
+                        {"audioIgnored", probe.stderr_text.find(" Audio:") != std::string::npos}};
+    if (!cache_root.empty())
+        write(stage / "focused-cache.json", metadata.dump());
     const auto existing_status = fs::symlink_status(destination);
     if (fs::exists(existing_status) &&
         (fs::is_symlink(existing_status) || !fs::is_directory(existing_status)))
@@ -789,90 +947,60 @@ struct ColorConversion {
             std::error_code ignored;
             fs::remove_all(displaced, ignored);
         }
+    } else if (!cache_root.empty()) {
+        fs::rename(stage / "focused-cache.json", destination / "focused-cache.json");
     }
-    const auto package_path = "assets/.prepared-media/" +
-                              segment(request.at("animationId").get<std::string>()) + "/" +
-                              segment(request.at("motionId").get<std::string>()) + "/" +
-                              key.substr(0, 16) + "/opaque.webm";
-    artifact["fileEntries"].push_back(
-        {{"source", (destination / "opaque.webm").generic_string()},
-         {"packagePath", package_path},
-         {"storage", "stored"},
-         {"assetId", "prepared-media:" + request.at("animationId").get<std::string>() + ":" +
-                         request.at("motionId").get<std::string>() + ":browser"},
-         {"kind", "prepared-media"},
-         {"expectedSha256", "sha256:" + digest(browser_bytes)}});
-    artifact["packageOptions"]["fileEntries"].push_back(
-        {{"source", (destination / "opaque.webm").generic_string()},
-         {"packagePath", package_path},
-         {"storage", "stored"},
-         {"expectedSha256", "sha256:" + digest(browser_bytes)}});
-    const auto append_warning = [&](std::string code, std::string message) {
-        const auto path =
-            "/animations/" + request.at("animationId").get<std::string>() + "/data/motions";
-        artifact["diagnostics"].push_back(
-            {{"code", std::move(code)},
-             {"severity", "warning"},
-             {"path", path},
-             {"message", std::move(message)},
-             {"category", "Animations"},
-             {"boundaries", Json::array({"authoring", "runtime-package"})},
-             {"ownerPaths",
-              Json::array({"/animations/" + request.at("animationId").get<std::string>()})}});
-    };
-    if (color.reduced_precision)
-        append_warning("animation.video.color-precision-reduced",
-                       "Video motion '" + request.at("motionId").get<std::string>() +
-                           "' uses HDR or high-bit-depth color. Runtime preparation converts it to "
-                           "SDR/8-bit BT.709.");
-    if (probe.stderr_text.find(" Audio:") != std::string::npos)
-        append_warning("animation.video.audio-ignored",
-                       "Video motion '" + request.at("motionId").get<std::string>() +
-                           "' contains audio. Generic Animation is visual-only; embedded audio is "
-                           "ignored and removed from the prepared runtime representation.");
-    Json result{{"animationId", request.at("animationId")},
-                {"motionId", request.at("motionId")},
-                {"representation", "opaque-vp9-webm"},
-                {"contentHash", key},
-                {"browserVideo", {{"path", package_path}, {"width", width}, {"height", height}}},
-                {"frames", std::move(frames)}};
-    if (encoded_alpha) {
-        const auto alpha_path = package_path.substr(0, package_path.size() - 11) + "alpha.webp";
-        result["alphaWebp"] = {{"path", alpha_path}};
-        artifact["fileEntries"].push_back(
-            {{"source", (destination / "alpha.webp").generic_string()},
-             {"packagePath", alpha_path},
-             {"storage", "stored"},
-             {"assetId", "prepared-media:" + request.at("animationId").get<std::string>() + ":" +
-                             request.at("motionId").get<std::string>() + ":alpha"},
-             {"kind", "prepared-media"},
-             {"expectedSha256", alpha_digest}});
-        artifact["packageOptions"]["fileEntries"].push_back(
-            {{"source", (destination / "alpha.webp").generic_string()},
-             {"packagePath", alpha_path},
-             {"storage", "stored"},
-             {"expectedSha256", alpha_digest}});
-    }
-    return result;
+    return append_prepared_video(request, key, destination, metadata, artifact);
 }
 
 } // namespace
 
+fs::path focused_media_work_directory(const fs::path& cache_root, const fs::path& private_root)
+{
+    return cache_root / ".noveltea/build/prepared-media" /
+           (".focused-" + digest(private_root.generic_string()));
+}
+
 void prepare_native_runtime_media(Json& artifact, const Json& project, const Json& revisions,
-                                  const fs::path& root, const std::function<bool()>& cancelled)
+                                  const fs::path& root, const std::function<bool()>& cancelled,
+                                  const fs::path& cache_root)
 {
     Json manifest{
         {"schema", "noveltea.private.prepared-media"}, {"version", 1}, {"motions", Json::array()}};
+    struct WorkDirectory {
+        fs::path path;
+        ~WorkDirectory()
+        {
+            if (!path.empty()) {
+                std::error_code ignored;
+                fs::remove_all(path, ignored);
+            }
+        }
+    } work;
     const auto animations = project.value("animations", Json::object());
     for (const auto& [id, record] : animations.items()) {
         const auto& data = record.at("data");
         for (const auto& motion : data.at("motions")) {
             if (motion.value("kind", "") != "video")
                 continue;
+            if (!cache_root.empty() && work.path.empty()) {
+                const auto candidate = focused_media_work_directory(cache_root, root.parent_path());
+                for (const auto& parent : {cache_root / ".noveltea", cache_root / ".noveltea/build",
+                                           candidate.parent_path()}) {
+                    if (fs::is_symlink(fs::symlink_status(parent)))
+                        throw VideoError("Prepared media work directory traverses a symlink.");
+                }
+                fs::create_directories(candidate.parent_path());
+                if (!fs::create_directory(candidate))
+                    throw VideoError("Cannot reserve focused media work directory.");
+                work.path = candidate;
+                fs::permissions(work.path, fs::perms::owner_all, fs::perm_options::replace);
+            }
             const auto asset_id = motion.at("video").at("$ref").at("id").get<std::string>();
             const auto& asset = project.at("assets").at(asset_id).at("data");
             if (asset.value("kind", "") != "video")
-                throw VideoError("Animation video motion must reference a Video Asset.");
+                throw VideoError("Animation video motion must reference a Video Asset.",
+                                 MediaFailureKind::InvalidContent);
             Json request{{"animationId", id},
                          {"motionId", motion.at("id")},
                          {"assetId", asset_id},
@@ -882,8 +1010,12 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                 if (motion.contains(optional))
                     request[optional] = motion.at(optional);
             try {
-                manifest["motions"].push_back(
-                    prepare_video(request, revisions, root, artifact, cancelled));
+                manifest["motions"].push_back(prepare_video(request, revisions, root, artifact,
+                                                            cancelled, cache_root, work.path));
+            } catch (const MediaPreparationError& error) {
+                throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
+                                     motion.at("id").get<std::string>() + "': " + error.what(),
+                                 error.kind);
             } catch (const std::exception& error) {
                 throw VideoError("Cannot prepare Animation '" + id + "' motion '" +
                                  motion.at("id").get<std::string>() + "': " + error.what());

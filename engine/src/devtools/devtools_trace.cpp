@@ -94,6 +94,19 @@ void TraceBuffer::append_debugger_mutation(std::string source_frontend, std::str
          .generation_marker = false});
 }
 
+void TraceBuffer::append_controller_preview(std::string detail, std::uint64_t frame)
+{
+    append_record({.host_generation = m_host_generation,
+                   .runtime_generation = std::nullopt,
+                   .kind = TraceRecordKind::ControllerPreview,
+                   .category = "controller-preview",
+                   .first_frame = frame,
+                   .last_frame = frame,
+                   .input = std::nullopt,
+                   .debugger_mutation = std::nullopt,
+                   .detail = std::move(detail)});
+}
+
 bool TraceBuffer::try_coalesce_input(const TraceInputRouting& input, std::uint64_t frame)
 {
     if (m_records.empty())
@@ -116,6 +129,16 @@ bool TraceBuffer::try_coalesce_input(const TraceInputRouting& input, std::uint64
         input_semantic.host_y.reset();
         input_semantic.reference_x.reset();
         input_semantic.reference_y.reset();
+        // Preserve the latest complete hit but coalesce motion over the same occurrence/region.
+        for (auto* hit : {&previous_semantic.spatial.hit, &input_semantic.spatial.hit}) {
+            if (*hit) {
+                (*hit)->local_position = {};
+                (*hit)->world_position = {};
+                (*hit)->ray_distance.reset();
+                (*hit)->uv.reset();
+                (*hit)->surface_normal.reset();
+            }
+        }
     }
     if (previous_semantic != input_semantic)
         return false;
@@ -177,6 +200,8 @@ const char* trace_record_kind_name(TraceRecordKind kind) noexcept
         return "debugger-mutation";
     case TraceRecordKind::Generation:
         return "generation";
+    case TraceRecordKind::ControllerPreview:
+        return "controller-preview";
     }
     return "input-routing";
 }

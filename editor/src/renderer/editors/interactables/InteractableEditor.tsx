@@ -27,6 +27,7 @@ import { FeatureAuthoringPanel } from '@/components/features/FeatureAuthoringPan
 import { HotspotAuthoringPanel } from '@/components/hotspots/HotspotAuthoringPanel';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
+import { interactableFocusItem } from '@/components/hotspots/interactable-visual-focus';
 import { GameplayInventoriesField } from '@/components/inventories/GameplayInventoriesField';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -60,8 +61,10 @@ import { resolveGameplayInstanceRecord } from '../../../shared/project-schema/au
 import {
   defaultInteractableData,
   interactableAssetRef,
+  interactableInputRegionSchema,
   parseInteractableData,
   type InteractableData,
+  type InteractableInputRegion,
 } from '../../../shared/project-schema/authoring-interactables';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import {
@@ -391,13 +394,8 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
   );
   const [spriteSelectorOpen, setSpriteSelectorOpen] = useState(false);
   const hotspotIds = useMemo(
-    () =>
-      data.presentation.hotspots.kind === 'none'
-        ? []
-        : data.presentation.hotspots.kind === 'visual-alpha'
-          ? [data.presentation.hotspots.hotspot.id]
-          : data.presentation.hotspots.hotspots.map((item) => item.id),
-    [data.presentation.hotspots],
+    () => data.presentation.inputRegions.map((region) => region.id),
+    [data.presentation.inputRegions],
   );
   const [hotspotView, setHotspotView] = useState<HotspotEditorViewState>(() => {
     const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
@@ -406,17 +404,11 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
       : defaultHotspotViewState();
   });
   const hotspotFocusSession = useHotspotFocusStore((state) => state.sessionsByTabId[tab.id]);
-  const startHotspotFocus = useHotspotFocusStore((state) => state.start);
+  const startInteractableVisual = useHotspotFocusStore((state) => state.startInteractableVisual);
   const restoreHotspotFocus = useHotspotFocusStore((state) => state.restore);
-  const hotspotMode = data.presentation.hotspots;
-  const hotspotItems = useMemo(
-    () =>
-      hotspotMode.kind === 'none'
-        ? []
-        : hotspotMode.kind === 'visual-alpha'
-          ? [hotspotMode.hotspot]
-          : hotspotMode.hotspots,
-    [hotspotMode],
+  const inputRegionItems = useMemo(
+    () => (data.presentation.inputRegions ?? []).map(interactableFocusItem),
+    [data.presentation.inputRegions],
   );
   useEffect(() => {
     if (!project || !record || !interactableId || hotspotFocusSession) return;
@@ -425,14 +417,13 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
       ownerKind: 'interactable',
       ownerId: interactableId,
       assetId: visualImageAssetId(project, data.presentation.visual),
-      mode: hotspotMode.kind === 'custom' ? 'rectangles' : 'visual-alpha',
-      items: hotspotItems,
+      mode: 'regions',
+      items: inputRegionItems,
     });
   }, [
     data.presentation.visual,
     hotspotFocusSession,
-    hotspotItems,
-    hotspotMode.kind,
+    inputRegionItems,
     interactableId,
     project,
     record,
@@ -481,6 +472,14 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
     });
     if (request) void projectEdits.execute(request);
   };
+  const updateInputRegions = (regions: InteractableInputRegion[], label: string) => {
+    if (
+      new Set(regions.map((region) => region.id)).size !== regions.length ||
+      !interactableInputRegionSchema.array().max(128).safeParse(regions).success
+    )
+      return;
+    commit({ ...data, presentation: { ...data.presentation, inputRegions: regions } }, label);
+  };
   const interactableField = (
     relativePath: string,
     value: string | number | boolean | null,
@@ -491,14 +490,6 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
       field: relativePath,
       value,
       label,
-    });
-  const executeHotspot = (type: string, label: string, payload: Record<string, unknown>) =>
-    void projectEdits.execute({
-      type,
-      label,
-      payload: { interactableId, ...payload },
-      originSaveUnitId: recordSaveUnitId('interactables', interactableId),
-      persistencePolicy: 'manual-save',
     });
   const applyProjectPatches = (label: string, patches: Array<Record<string, unknown>>) =>
     void projectEdits.execute({
@@ -1033,99 +1024,49 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
             applyProjectPatches('Delete Interactable Feature', patches);
           }}
         />
-        <div
-          data-workbench-anchor="interactable.hotspot-mode"
-          className="flex items-center gap-2"
-          tabIndex={-1}
-        >
-          <Label>{t('hotspots.mode.label')}</Label>
-          <Button
-            size="sm"
-            variant={hotspotMode.kind === 'none' ? 'default' : 'outline'}
-            onClick={() =>
-              executeHotspot('interactable.setHotspotMode', 'Disable interactable hotspots', {
-                kind: 'none',
-              })
-            }
-          >
-            {t('hotspots.mode.none')}
-          </Button>
-          <Button
-            size="sm"
-            variant={hotspotMode.kind === 'visual-alpha' ? 'default' : 'outline'}
-            onClick={() =>
-              executeHotspot('interactable.setHotspotMode', 'Use sprite alpha hotspot', {
-                kind: 'visual-alpha',
-              })
-            }
-          >
-            {t('hotspots.mode.alpha')}
-          </Button>
-          <Button
-            size="sm"
-            variant={hotspotMode.kind === 'custom' ? 'default' : 'outline'}
-            onClick={() =>
-              executeHotspot('interactable.setHotspotMode', 'Use custom hotspots', {
-                kind: 'custom',
-              })
-            }
-          >
-            {t('hotspots.mode.custom')}
-          </Button>
-        </div>
-        <div data-workbench-anchor="interactable.hotspots">
-          {hotspotMode.kind === 'none' ? (
-            <p className="text-sm text-muted-foreground">{t('hotspots.mode.noneDescription')}</p>
-          ) : (
-            <HotspotAuthoringPanel
-              anchorPrefix="interactable"
-              project={project}
-              projectFilePath={projectFilePath}
-              title={
-                hotspotMode.kind === 'visual-alpha'
-                  ? t('hotspots.mode.alphaTitle')
-                  : t('hotspots.mode.customTitle')
-              }
-              assetId={visualImageAssetId(project, data.presentation.visual)}
-              hotspots={hotspotItems}
-              selectedView={hotspotView}
-              ownerKind="interactable"
-              ownerId={interactableId}
-              materialProperties={materialProperties}
-              localFeatures={data.features}
-              alphaMode={hotspotMode.kind === 'visual-alpha'}
-              onViewChange={setHotspotView}
-              onDelete={(hotspotId) =>
-                executeHotspot('interactable.deleteHotspot', 'Delete interactable hotspot', {
-                  hotspotId,
-                })
-              }
-              onRename={(hotspotId, nextId) =>
-                executeHotspot('interactable.renameHotspot', 'Rename interactable hotspot', {
-                  hotspotId,
-                  nextId,
-                })
-              }
-              onUpdate={(hotspotId, hotspot) =>
-                executeHotspot('interactable.updateHotspot', 'Update interactable hotspot', {
-                  hotspotId,
-                  hotspot,
-                })
-              }
-              onEditGeometry={(selectedHotspotId) =>
-                startHotspotFocus({
-                  tabId: tab.id,
-                  ownerKind: 'interactable',
-                  ownerId: interactableId,
-                  assetId: visualImageAssetId(project, data.presentation.visual),
-                  mode: hotspotMode.kind === 'custom' ? 'rectangles' : 'visual-alpha',
-                  items: hotspotItems,
-                  selectedHotspotId,
-                })
-              }
-            />
-          )}
-        </div>
+        <HotspotAuthoringPanel
+          anchorPrefix="interactable"
+          project={project}
+          projectFilePath={projectFilePath}
+          title={t('hotspots.focus.regions')}
+          assetId={visualImageAssetId(project, data.presentation.visual)}
+          hotspots={inputRegionItems}
+          selectedView={hotspotView}
+          ownerKind="interactable"
+          ownerId={interactableId}
+          materialProperties={materialProperties}
+          localFeatures={data.features}
+          onViewChange={setHotspotView}
+          onDelete={(id) =>
+            updateInputRegions(
+              (data.presentation.inputRegions ?? []).filter((region) => region.id !== id),
+              'Delete Input Region',
+            )
+          }
+          onRename={(id, nextId) => {
+            if (!entityIdSchema.safeParse(nextId).success || hotspotIds.includes(nextId)) return;
+            updateInputRegions(
+              (data.presentation.inputRegions ?? []).map((region) =>
+                region.id === id ? { ...region, id: nextId } : region,
+              ),
+              'Rename Input Region',
+            );
+            setHotspotView((current) => ({ ...current, selectedHotspotId: nextId }));
+          }}
+          onUpdate={(id, next) => {
+            const { label, condition, inputOrder, highlight, cursor, target } = next;
+            const regions = (data.presentation.inputRegions ?? []).map((region) =>
+              region.id === id
+                ? { ...region, label, condition, inputOrder, highlight, cursor, target }
+                : region,
+            );
+            const parsed = interactableInputRegionSchema.array().safeParse(regions);
+            if (parsed.success) updateInputRegions(parsed.data, 'Update Input Region');
+          }}
+          onEditGeometry={(selectedId) =>
+            startInteractableVisual(tab.id, interactableId, selectedId ?? undefined)
+          }
+        />
       </div>
       <SearchSelectorDialog
         open={spriteSelectorOpen}

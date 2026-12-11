@@ -5,7 +5,7 @@
 </head>
 <body data-model="noveltea">
     <main class="nt-shell-root">
-        <section class="nt-shell-panel">
+        <section class="nt-shell-panel nt-shell-panel-wide">
             <p class="nt-shell-kicker"><nt-tr key="noveltea.shell.game_menu"/></p>
             <h1><nt-tr key="noveltea.shell.settings"/></h1>
             <section id="nt-settings-ui-scale-control" data-if="shell.settings.ui_scale.enabled">
@@ -37,6 +37,126 @@
                     <span data-if="shell.locale_change_result.succeeded"><nt-tr key="noveltea.status.language_updated"/></span>
                     <span data-if="!shell.locale_change_result.succeeded"><nt-tr key="noveltea.status.language_change_failed"/></span>
                 </p>
+            </section>
+            <h2><nt-tr key="noveltea.settings.audio"/></h2>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.volume_master"/></span>
+                <button id="nt-settings-master-down" data-event-click="shell_set_volume('master', shell.settings.volumes.master > 0.05 ? shell.settings.volumes.master - 0.05 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-master-volume">{{ shell.settings.volumes.master * 100 | format(0) }}%</span>
+                <button id="nt-settings-master-up" data-event-click="shell_set_volume('master', shell.settings.volumes.master &lt; 0.95 ? shell.settings.volumes.master + 0.05 : 1)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.volume_music"/></span>
+                <button id="nt-settings-music-down" data-event-click="shell_set_volume('music', shell.settings.volumes.music > 0.05 ? shell.settings.volumes.music - 0.05 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-music-volume">{{ shell.settings.volumes.music * 100 | format(0) }}%</span>
+                <button id="nt-settings-music-up" data-event-click="shell_set_volume('music', shell.settings.volumes.music &lt; 0.95 ? shell.settings.volumes.music + 0.05 : 1)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.volume_ambience"/></span>
+                <button id="nt-settings-ambience-down" data-event-click="shell_set_volume('ambience', shell.settings.volumes.ambience > 0.05 ? shell.settings.volumes.ambience - 0.05 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-ambience-volume">{{ shell.settings.volumes.ambience * 100 | format(0) }}%</span>
+                <button id="nt-settings-ambience-up" data-event-click="shell_set_volume('ambience', shell.settings.volumes.ambience &lt; 0.95 ? shell.settings.volumes.ambience + 0.05 : 1)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.volume_voice"/></span>
+                <button id="nt-settings-voice-down" data-event-click="shell_set_volume('voice', shell.settings.volumes.voice > 0.05 ? shell.settings.volumes.voice - 0.05 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-voice-volume">{{ shell.settings.volumes.voice * 100 | format(0) }}%</span>
+                <button id="nt-settings-voice-up" data-event-click="shell_set_volume('voice', shell.settings.volumes.voice &lt; 0.95 ? shell.settings.volumes.voice + 0.05 : 1)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.volume_sfx"/></span>
+                <button id="nt-settings-sfx-down" data-event-click="shell_set_volume('sfx', shell.settings.volumes.sfx > 0.05 ? shell.settings.volumes.sfx - 0.05 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-sfx-volume">{{ shell.settings.volumes.sfx * 100 | format(0) }}%</span>
+                <button id="nt-settings-sfx-up" data-event-click="shell_set_volume('sfx', shell.settings.volumes.sfx &lt; 0.95 ? shell.settings.volumes.sfx + 0.05 : 1)">+</button>
+            </div>
+            <h2><nt-tr key="noveltea.settings.playback"/></h2>
+            <p><nt-tr key="noveltea.settings.reveal_speed"/>:
+                <span id="nt-settings-reveal-speed" data-if="!shell.settings.text_reveal_instant">{{ shell.settings.text_reveal_speed }}×</span>
+                <span data-if="shell.settings.text_reveal_instant"><nt-tr key="noveltea.settings.instant"/></span>
+            </p>
+            <div class="nt-settings-presets">
+                <button id="nt-settings-speed-0-25" data-event-click="shell_set_reveal_speed(0.25)">0.25×</button>
+                <button id="nt-settings-speed-0-5" data-event-click="shell_set_reveal_speed(0.5)">0.5×</button>
+                <button id="nt-settings-speed-1" data-event-click="shell_set_reveal_speed(1)">1×</button>
+                <button id="nt-settings-speed-2" data-event-click="shell_set_reveal_speed(2)">2×</button>
+                <button id="nt-settings-speed-4" data-event-click="shell_set_reveal_speed(4)">4×</button>
+                <button id="nt-settings-speed-instant" data-event-click="shell_set_reveal_instant()"><nt-tr key="noveltea.settings.instant"/></button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.auto_delay"/></span>
+                <button id="nt-settings-delay-down" data-event-click="shell_set_auto_delay(shell.settings.auto_advance_delay_ms > 500 ? shell.settings.auto_advance_delay_ms - 500 : 0)">−</button>
+                <span class="nt-settings-value" id="nt-settings-auto-delay">{{ shell.settings.auto_advance_delay_ms }} ms</span>
+                <button id="nt-settings-delay-up" data-event-click="shell_set_auto_delay(shell.settings.auto_advance_delay_ms &lt; 9500 ? shell.settings.auto_advance_delay_ms + 500 : 10000)">+</button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.auto_wait_for_voice"/></span>
+                <button id="nt-settings-auto_wait_for_voice" data-event-click="shell_set_playback_flag('auto_wait_for_voice', !shell.settings.auto_wait_for_voice)">
+                    <span data-if="shell.settings.auto_wait_for_voice"><nt-tr key="noveltea.settings.on"/></span>
+                    <span data-if="!shell.settings.auto_wait_for_voice"><nt-tr key="noveltea.settings.off"/></span>
+                </button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.skip_unseen"/></span>
+                <button id="nt-settings-skip_unseen" data-event-click="shell_set_playback_flag('skip_unseen', !shell.settings.skip_unseen)">
+                    <span data-if="shell.settings.skip_unseen"><nt-tr key="noveltea.settings.on"/></span>
+                    <span data-if="!shell.settings.skip_unseen"><nt-tr key="noveltea.settings.off"/></span>
+                </button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.skip_after_choices"/></span>
+                <button id="nt-settings-skip_after_choices" data-event-click="shell_set_playback_flag('skip_after_choices', !shell.settings.skip_after_choices)">
+                    <span data-if="shell.settings.skip_after_choices"><nt-tr key="noveltea.settings.on"/></span>
+                    <span data-if="!shell.settings.skip_after_choices"><nt-tr key="noveltea.settings.off"/></span>
+                </button>
+            </div>
+            <div class="nt-settings-row">
+                <span><nt-tr key="noveltea.settings.touch_gestures_enabled"/></span>
+                <button id="nt-settings-touch_gestures_enabled" data-event-click="shell_set_playback_flag('touch_gestures_enabled', !shell.settings.touch_gestures_enabled)">
+                    <span data-if="shell.settings.touch_gestures_enabled"><nt-tr key="noveltea.settings.on"/></span>
+                    <span data-if="!shell.settings.touch_gestures_enabled"><nt-tr key="noveltea.settings.off"/></span>
+                </button>
+            </div>
+            <section id="nt-settings-voice-language-control" data-if="shell.voice_locales.size > 1">
+                <p><nt-tr key="noveltea.settings.voice_language"/>:
+                    <span data-if="shell.settings.voice_locale == ''"><nt-tr key="noveltea.settings.follow_text_language"/></span>
+                    <span data-for="locale : shell.voice_locales" data-if="locale.active">{{ locale.display_name }}</span>
+                </p>
+                <div class="nt-shell-actions">
+                    <button id="nt-settings-voice-follow" data-if="shell.settings.voice_locale != ''" data-event-click="shell_set_voice_locale('')"><nt-tr key="noveltea.settings.follow_text_language"/></button>
+                    <button data-for="locale : shell.voice_locales" data-if="!locale.active" data-attr-id="'nt-settings-voice-' + locale.locale" data-event-click="shell_set_voice_locale(locale.locale)">{{ locale.display_name }}</button>
+                </div>
+            </section>
+            <section data-if="shell.settings.input_actions.size > 0">
+                <h2><nt-tr key="noveltea.settings.input_bindings"/></h2>
+                <div data-if="shell.settings.capturing_input" class="nt-settings-row">
+                    <span>
+                        <span data-if="!shell.settings.capture_gamepad"><nt-tr key="noveltea.settings.capture_keyboard"/></span>
+                        <span data-if="shell.settings.capture_gamepad"><nt-tr key="noveltea.settings.capture_gamepad"/></span>
+                        : {{ shell.settings.capture_action }}
+                    </span>
+                    <button data-event-click="shell_cancel_capture()"><nt-tr key="noveltea.confirmation.cancel"/></button>
+                </div>
+                <div data-for="action : shell.settings.input_actions" class="nt-input-binding">
+                    <div class="nt-settings-row">
+                        <span>{{ action.id }}</span>
+                        <button data-event-click="shell_reset_action(action.id)"><nt-tr key="noveltea.settings.reset_binding"/></button>
+                    </div>
+                    <div class="nt-settings-row">
+                        <span><nt-tr key="noveltea.settings.keyboard"/></span>
+                        <button data-attr-id="'nt-bind-keyboard-0-' + action.id" data-event-click="shell_capture_binding(action.id, false, 0)">{{ action.keyboard_first == '' ? '—' : action.keyboard_first }}</button>
+                        <button data-if="action.keyboard_first != ''" data-event-click="shell_clear_binding(action.id, false, 0)">×</button>
+                        <button data-attr-id="'nt-bind-keyboard-1-' + action.id" data-event-click="shell_capture_binding(action.id, false, 1)">{{ action.keyboard_second == '' ? '—' : action.keyboard_second }}</button>
+                        <button data-if="action.keyboard_second != ''" data-event-click="shell_clear_binding(action.id, false, 1)">×</button>
+                    </div>
+                    <div class="nt-settings-row">
+                        <span><nt-tr key="noveltea.settings.gamepad"/></span>
+                        <button data-attr-id="'nt-bind-gamepad-0-' + action.id" data-event-click="shell_capture_binding(action.id, true, 0)">{{ action.gamepad_first == '' ? '—' : action.gamepad_first }}</button>
+                        <button data-if="action.gamepad_first != ''" data-event-click="shell_clear_binding(action.id, true, 0)">×</button>
+                        <button data-attr-id="'nt-bind-gamepad-1-' + action.id" data-event-click="shell_capture_binding(action.id, true, 1)">{{ action.gamepad_second == '' ? '—' : action.gamepad_second }}</button>
+                        <button data-if="action.gamepad_second != ''" data-event-click="shell_clear_binding(action.id, true, 1)">×</button>
+                    </div>
+                </div>
+                <button id="nt-settings-reset-bindings" data-event-click="shell_reset_bindings()"><nt-tr key="noveltea.settings.reset_bindings"/></button>
             </section>
             <div class="nt-shell-actions">
                 <button data-event-click="shell_close()"><nt-tr key="noveltea.shell.back"/></button>

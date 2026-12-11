@@ -3,6 +3,7 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <utility>
 
@@ -50,24 +51,39 @@ RuntimePresentationModel::resolve_staged_room(const core::CompiledProject& proje
                                               const core::SessionState& state,
                                               const core::RoomId& room,
                                               core::RoomPresentationConditionEvaluator evaluate,
-                                              core::RoomPresentationTextResolver resolve_text) const
+                                              core::RoomPresentationTextResolver resolve_text,
+                                              core::RoomCompositionCallback* composition) const
 {
     core::RoomPresentationResolver resolver;
     const core::RoomVisitContext staged_visit{
         room, std::nullopt, std::nullopt, core::RoomEntryCause::DirectedRoomChange, 1, 1};
     return resolver.resolve(project, world, state, staged_visit, std::move(evaluate),
-                            std::move(resolve_text), nullptr,
+                            std::move(resolve_text), composition,
                             core::RoomPresentationResolveMode::StagedScene);
 }
 
 core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>
-RuntimePresentationModel::project(
-    const core::CompiledProject& project, const runtime::RuntimeWorld& world,
-    const core::SessionState& state, const core::ResolvedRoomPresentation* room_presentation,
-    const std::vector<core::SceneStageRoomPresentation>* scene_stages) const
+RuntimePresentationModel::project(const core::CompiledProject& project,
+                                  const runtime::RuntimeWorld& world,
+                                  const core::SessionState& state,
+                                  const core::ResolvedRoomPresentation* room_presentation,
+                                  const std::vector<core::SceneStageRoomPresentation>* scene_stages,
+                                  core::StageProjectionTransaction* stages) const
 {
-    return core::PresentationProjector::project(project, world, state, room_presentation,
-                                                scene_stages);
+    using Result = core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>;
+    // RuntimeSession supplies the transactional occurrence owner. Independent
+    // projections still build an actual Stage graph, never a family snapshot.
+    const core::StageOccurrences empty;
+    core::StageProjectionTransaction standalone{empty};
+    auto prepared = core::PresentationProjector::prepare(
+        project, world, state, room_presentation, scene_stages, stages ? stages : &standalone);
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    auto publication = std::move(prepared).value().publication;
+    if (!stages)
+        publication.stages =
+            std::make_shared<const core::StageSnapshot>(standalone.candidate->snapshot());
+    return Result::success(std::move(publication));
 }
 
 } // namespace noveltea::presentation

@@ -33,6 +33,7 @@ export interface LocalizationFontCoverageDiagnostic {
   readonly messageId: string;
   readonly locale: string;
   readonly cluster: string;
+  readonly occurrenceCount?: number;
   readonly fontStack: readonly string[];
   readonly message: string;
 }
@@ -246,8 +247,11 @@ export function localizationFontCoverageLocales(
   return Object.entries(project.localization.locales)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([locale, definition]) => {
-      const stack = definition.fontStack ?? project.settings.text.fontStack;
-      const fontInputs = stack.flatMap((reference) => {
+      const stack = definition.fontStack ?? project.typography?.fallbackFontStack ?? [];
+      const defaultFamily = project.typography?.defaultFontFamily ?? 'sys';
+      const fontInputs = [defaultFamily, ...stack].flatMap((id) => {
+        const reference = project.typography?.fontFamilies[id]?.regular;
+        if (!reference) return [];
         const asset = parseAssetData(project.assets[reference.$ref.id]?.data);
         const path = logicalFontPath(project, reference.$ref.id);
         return path ? [`${path}\u0000${asset?.contentHash ?? ''}`] : [];

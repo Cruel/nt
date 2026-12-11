@@ -28,11 +28,15 @@ export function previewDocumentTarget(document: PreviewDocument) {
             ? 'characters'
             : document.kind === 'room-preview'
               ? 'rooms'
-              : document.kind === 'dialogue-preview'
-                ? 'dialogues'
-                : document.kind === 'scene-preview'
-                  ? 'scenes'
-                  : undefined;
+              : document.kind === 'stage-preview'
+                ? 'stages'
+                : document.kind === 'composition-preview'
+                  ? 'compositions'
+                  : document.kind === 'dialogue-preview'
+                    ? 'dialogues'
+                    : document.kind === 'scene-preview'
+                      ? 'scenes'
+                      : undefined;
   return { collection, entityId: document.recordId, kind: document.kind.replace('-preview', '') };
 }
 

@@ -4,6 +4,7 @@
 #include "noveltea/core/gameplay_pause.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/surface.hpp"
 
@@ -61,12 +62,15 @@ enum class NormalizedHostKey : std::uint8_t {
     Unknown,
     Escape,
     F10,
+    SystemBack,
 };
 
 struct NormalizedHostEvent {
     NormalizedHostEventKind kind = NormalizedHostEventKind::Unknown;
     NormalizedHostKey key = NormalizedHostKey::Unknown;
+    core::StageControllerKey controller_key = core::StageControllerKey::Unknown;
     std::int32_t scancode = 0;
+    std::uint32_t input_device = 0;
     std::uint8_t mouse_button = 0;
     float wheel_x = 0.0f;
     float wheel_y = 0.0f;
@@ -96,8 +100,34 @@ struct RuntimeUiInputResult {
     bool consumed = false;
     bool wants_pointer = false;
     bool wants_keyboard = false;
+    bool scrollable_pointer_target = false;
+    bool active_text_pointer_target = false;
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
+};
+
+enum class HostActionMode : std::uint8_t {
+    Inactive,
+    HiddenUi,
+    Shell,
+    ModalActivity,
+    VN,
+    Exploration,
+};
+
+struct HostActionRoutingContext {
+    HostActionMode mode = HostActionMode::Inactive;
+    const core::RuntimeUserSettings* settings = nullptr;
+    std::span<const core::InputActionDefinition> catalog;
+    std::uint64_t generation = 0;
+    std::optional<bool> capture_gamepad = std::nullopt;
+};
+
+struct HostInputActionEvent {
+    std::string action;
+    bool pressed = true;
+    HostActionMode mode = HostActionMode::Inactive;
+    bool operator==(const HostInputActionEvent&) const = default;
 };
 
 struct HostInputRoutingContext {
@@ -109,6 +139,7 @@ struct HostInputRoutingContext {
     bool preview_visible = true;
     bool devtools_enabled = false;
     bool devtools_touch_gestures = false;
+    HostActionRoutingContext actions{};
 };
 
 struct RequestQuitHostAction {};
@@ -163,6 +194,7 @@ enum class HostGameplayInputBlockReason : std::uint8_t {
     OutsidePresentation,
     MountedLayout,
     EffectivePause,
+    SemanticAction,
 };
 
 struct HostInputRouteDiagnostics {
@@ -170,6 +202,8 @@ struct HostInputRouteDiagnostics {
     bool runtime_ui_processed = false;
     bool gameplay_event = false;
     bool gameplay_admitted = false;
+    // Gameplay pause alone does not block unscaled Controller input.
+    bool controller_input_admitted = false;
     HostGameplayInputBlockReason block_reason = HostGameplayInputBlockReason::None;
     std::optional<core::MountedLayoutInstanceId> governing_layout;
     core::LayoutInputMode governing_layout_mode = core::LayoutInputMode::None;
@@ -184,6 +218,9 @@ struct HostInputRouteResult {
     std::vector<HostLifecycleAction> lifecycle_actions;
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<HostToolingAction> tooling_actions;
+    std::vector<HostInputActionEvent> input_actions;
+    std::optional<core::DesktopInputBinding> captured_binding;
+    bool cancel_binding_capture = false;
     std::optional<HostPointerStateUpdate> pointer_update;
     std::optional<NormalizedHostEvent> canceled_touch;
     DebugInputResult debug_result;
@@ -209,6 +246,9 @@ public:
 
     // Holds must advance even when stationary fingers produce no SDL events.
     [[nodiscard]] bool advance_devtools_touch_hold(std::uint64_t now_ms) noexcept;
+    // The host also synchronizes at publication/frame boundaries without physical input.
+    [[nodiscard]] std::vector<HostInputActionEvent>
+    synchronize_actions(const HostActionRoutingContext& context);
     void reset() noexcept;
 
 private:
@@ -216,6 +256,45 @@ private:
                                                       const HostInputRoutingContext& context) const;
 
     bool route_devtools_touch(const NormalizedHostEvent& event, HostInputRouteResult& result);
+    void release_actions(std::vector<HostInputActionEvent>& events);
+    bool route_action_key(const NormalizedHostEvent& event, const HostActionRoutingContext& context,
+                          bool new_press, bool priority, HostInputRouteResult& result);
+    bool route_action_touch(const NormalizedHostEvent& event,
+                            const HostActionRoutingContext& context, bool blocked,
+                            HostInputRouteResult& result, bool ui_tap = false,
+                            bool allow_swipe = true);
+    void cancel_action_touch(HostInputRouteResult* result = nullptr);
+
+    struct PhysicalActionKey {
+        core::StageControllerKey key;
+        std::int32_t scancode;
+        std::uint32_t device;
+        auto operator<=>(const PhysicalActionKey&) const = default;
+    };
+    struct ActionKeyState {
+        bool claimed = false;
+        std::optional<HostInputActionEvent> held;
+    };
+    struct ActionTouch {
+        NormalizedHostEvent down;
+        float maximum_distance_squared = 0.0f;
+        bool ui_tap = false;
+        bool allow_swipe = true;
+        bool ui_observed = false;
+        bool ui_canceled = false;
+    };
+    HostActionMode m_action_mode = HostActionMode::Inactive;
+    std::uint64_t m_action_generation = 0;
+    core::InputBindingOverrides m_action_bindings;
+    bool m_touch_actions_enabled = false;
+    std::optional<bool> m_capture_gamepad;
+    std::map<PhysicalActionKey, ActionKeyState> m_action_keys;
+    std::unordered_set<std::uint8_t> m_unhide_mouse_buttons;
+    std::unordered_set<std::uint64_t> m_action_touches;
+    std::optional<ActionTouch> m_action_touch;
+    std::optional<NormalizedHostEvent> m_pending_action_touch_cancel;
+    std::unordered_set<std::uint64_t> m_canceled_action_touches;
+    bool m_action_touch_owned = false;
 
     struct GestureTouch {
         NormalizedHostEvent down;

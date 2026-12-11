@@ -14,9 +14,17 @@ import {
   type EditorPreviewLayoutPreference,
 } from '@/components/editor-preview-layout';
 import {
+  defaultWorldViewportStyle,
+  normalizeWorldViewportStyle,
+  type WorldViewportStyle,
   normalizeRmlUiRasterSnapMode,
   type RmlUiRasterSnapMode,
 } from '../../shared/preview-protocol';
+import {
+  DEFAULT_CAMERA_PREVIEW,
+  normalizeCameraPreview,
+  type CameraPreviewPreferences,
+} from '../../shared/camera-preview-preferences';
 import type { NovelTeaUserPreferences } from '../../shared/user-config';
 import {
   DEFAULT_TERMINAL_PREFERENCES,
@@ -32,6 +40,12 @@ import {
 } from '../../shared/repair-harness';
 
 export type Theme = 'system' | 'light' | 'dark';
+export type ProblemsSeverityFilters = Record<'error' | 'warning' | 'info', boolean>;
+export const DEFAULT_PROBLEMS_SEVERITY_FILTERS: ProblemsSeverityFilters = {
+  error: true,
+  warning: true,
+  info: false,
+};
 
 export interface ExportPreferences {
   defaultOutputDirectory: string;
@@ -129,6 +143,9 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     showEmptyRmlUiContexts: state.showEmptyRmlUiContexts,
     previewFpsCap: state.previewFpsCap,
     previewRmlUiRasterSnap: state.previewRmlUiRasterSnap,
+    worldViewportStyle: state.worldViewportStyle,
+    canvasViewportStyle: state.canvasViewportStyle,
+    cameraPreview: state.cameraPreview,
     defaultProjectDirectory: state.defaultProjectDirectory,
     comfyUi: editorLocalComfyUiPreferences(state.comfyUiConfig),
     previewDisplay: state.previewDisplay,
@@ -174,6 +191,11 @@ function sharedPreferencesState(
     previewRmlUiRasterSnap: normalizeRmlUiRasterSnapMode(
       candidate.previewRmlUiRasterSnap ?? current.previewRmlUiRasterSnap,
     ),
+    cameraPreview: normalizeCameraPreview(candidate.cameraPreview),
+    worldViewportStyle: normalizeWorldViewportStyle(candidate.worldViewportStyle),
+    canvasViewportStyle: normalizeWorldViewportStyle(
+      candidate.canvasViewportStyle ?? candidate.worldViewportStyle,
+    ),
     ...(candidate.defaultProjectDirectory === null ||
     typeof candidate.defaultProjectDirectory === 'string'
       ? { defaultProjectDirectory: candidate.defaultProjectDirectory }
@@ -215,6 +237,9 @@ export interface ResettableEditorPreferences {
   showEmptyRmlUiContexts: boolean;
   previewFpsCap: number;
   previewRmlUiRasterSnap: RmlUiRasterSnapMode;
+  worldViewportStyle: WorldViewportStyle;
+  canvasViewportStyle: WorldViewportStyle;
+  cameraPreview: CameraPreviewPreferences;
   defaultProjectDirectory: string | null;
   comfyUiConfig: ComfyUiConfig;
   previewDisplay: PreviewDisplayPreference;
@@ -222,6 +247,7 @@ export interface ResettableEditorPreferences {
   showCategorizedEditorHeaders: boolean;
   materialLibraryLivePreviews: boolean;
   editorPreviewSplitSizes: EditorPreviewSplitSizes;
+  problemsSeverityFilters: ProblemsSeverityFilters;
   terminal: TerminalPreferences;
   repair: RepairPreferences;
   exportPreferences: ExportPreferences;
@@ -230,7 +256,9 @@ export interface ResettableEditorPreferences {
 interface PreferencesState extends ResettableEditorPreferences {
   lastProjectPath: string | null;
   categorizedEditorSidebarCollapsed: boolean;
+  setCameraPreview: (patch: Partial<CameraPreviewPreferences>) => void;
   setTheme: (theme: Theme) => void;
+  toggleProblemsSeverity: (severity: keyof ProblemsSeverityFilters) => void;
   setLanguage: (language: EditorLanguage) => void;
   setCodeEditorTheme: (theme: CodeEditorThemeId) => void;
   setDeveloperMode: (enabled: boolean) => void;
@@ -239,6 +267,10 @@ interface PreferencesState extends ResettableEditorPreferences {
   setShowEmptyRmlUiContexts: (show: boolean) => void;
   setPreviewFpsCap: (cap: number) => void;
   setPreviewRmlUiRasterSnap: (mode: RmlUiRasterSnapMode) => void;
+  setWorldViewportStyle: (patch: Partial<WorldViewportStyle>) => void;
+  resetWorldViewportStyle: () => void;
+  setCanvasViewportStyle: (patch: Partial<WorldViewportStyle>) => void;
+  resetCanvasViewportStyle: () => void;
   setLastProjectPath: (projectPath: string | null) => void;
   setCategorizedEditorSidebarCollapsed: (collapsed: boolean) => void;
   setDefaultProjectDirectory: (projectDirectory: string | null) => void;
@@ -269,6 +301,9 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     showEmptyRmlUiContexts: false,
     previewFpsCap: 0,
     previewRmlUiRasterSnap: 'all',
+    worldViewportStyle: defaultWorldViewportStyle(),
+    canvasViewportStyle: defaultWorldViewportStyle(),
+    cameraPreview: { ...DEFAULT_CAMERA_PREVIEW },
     defaultProjectDirectory: null,
     comfyUiConfig: defaultComfyUiConfig(),
     previewDisplay: { ...DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
@@ -276,6 +311,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     showCategorizedEditorHeaders: true,
     materialLibraryLivePreviews: true,
     editorPreviewSplitSizes: { ...DEFAULT_EDITOR_PREVIEW_SPLIT_SIZES },
+    problemsSeverityFilters: { ...DEFAULT_PROBLEMS_SEVERITY_FILTERS },
     terminal: { ...DEFAULT_TERMINAL_PREFERENCES },
     repair: normalizeRepairPreferences(DEFAULT_REPAIR_PREFERENCES),
     exportPreferences: normalizeExportPreferences(DEFAULT_EXPORT_PREFERENCES),
@@ -294,6 +330,9 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     state.showEmptyRmlUiContexts === defaults.showEmptyRmlUiContexts &&
     state.previewFpsCap === defaults.previewFpsCap &&
     state.previewRmlUiRasterSnap === defaults.previewRmlUiRasterSnap &&
+    JSON.stringify(state.worldViewportStyle) === JSON.stringify(defaults.worldViewportStyle) &&
+    JSON.stringify(state.canvasViewportStyle) === JSON.stringify(defaults.canvasViewportStyle) &&
+    JSON.stringify(state.cameraPreview) === JSON.stringify(defaults.cameraPreview) &&
     state.defaultProjectDirectory === defaults.defaultProjectDirectory &&
     state.editorPreviewLayout === defaults.editorPreviewLayout &&
     state.showCategorizedEditorHeaders === defaults.showCategorizedEditorHeaders &&
@@ -302,6 +341,8 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     JSON.stringify(state.previewDisplay) === JSON.stringify(defaults.previewDisplay) &&
     JSON.stringify(state.editorPreviewSplitSizes) ===
       JSON.stringify(defaults.editorPreviewSplitSizes) &&
+    JSON.stringify(state.problemsSeverityFilters) ===
+      JSON.stringify(defaults.problemsSeverityFilters) &&
     JSON.stringify(state.terminal) === JSON.stringify(defaults.terminal) &&
     JSON.stringify(state.repair) === JSON.stringify(defaults.repair) &&
     JSON.stringify(state.exportPreferences) === JSON.stringify(defaults.exportPreferences)
@@ -315,6 +356,13 @@ export const usePreferencesStore = create<PreferencesState>()(
       lastProjectPath: null,
       categorizedEditorSidebarCollapsed: false,
       setTheme: (theme) => set({ theme }),
+      toggleProblemsSeverity: (severity) =>
+        set((state) => ({
+          problemsSeverityFilters: {
+            ...state.problemsSeverityFilters,
+            [severity]: !state.problemsSeverityFilters[severity],
+          },
+        })),
       setLanguage: (language) => set({ language }),
       setCodeEditorTheme: (codeEditorTheme) => set({ codeEditorTheme }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
@@ -325,6 +373,26 @@ export const usePreferencesStore = create<PreferencesState>()(
         set({ previewFpsCap: normalizePreviewFpsCap(previewFpsCap) }),
       setPreviewRmlUiRasterSnap: (previewRmlUiRasterSnap) =>
         set({ previewRmlUiRasterSnap: normalizeRmlUiRasterSnapMode(previewRmlUiRasterSnap) }),
+      setCameraPreview: (patch) =>
+        set((state) => ({
+          cameraPreview: normalizeCameraPreview({ ...state.cameraPreview, ...patch }),
+        })),
+      setWorldViewportStyle: (patch) =>
+        set((state) => ({
+          worldViewportStyle: normalizeWorldViewportStyle({
+            ...state.worldViewportStyle,
+            ...patch,
+          }),
+        })),
+      resetWorldViewportStyle: () => set({ worldViewportStyle: defaultWorldViewportStyle() }),
+      setCanvasViewportStyle: (patch) =>
+        set((state) => ({
+          canvasViewportStyle: normalizeWorldViewportStyle({
+            ...state.canvasViewportStyle,
+            ...patch,
+          }),
+        })),
+      resetCanvasViewportStyle: () => set({ canvasViewportStyle: defaultWorldViewportStyle() }),
       setLastProjectPath: (lastProjectPath) => set({ lastProjectPath }),
       setCategorizedEditorSidebarCollapsed: (categorizedEditorSidebarCollapsed) =>
         set({ categorizedEditorSidebarCollapsed }),
@@ -381,6 +449,7 @@ export const usePreferencesStore = create<PreferencesState>()(
         lastProjectPath: state.lastProjectPath,
         categorizedEditorSidebarCollapsed: state.categorizedEditorSidebarCollapsed,
         editorPreviewSplitSizes: state.editorPreviewSplitSizes,
+        problemsSeverityFilters: state.problemsSeverityFilters,
       }),
       merge: (persisted, current) => {
         const persistedState =
@@ -401,6 +470,20 @@ export const usePreferencesStore = create<PreferencesState>()(
           editorPreviewSplitSizes: normalizeEditorPreviewSplitSizes(
             persistedState.editorPreviewSplitSizes,
           ),
+          problemsSeverityFilters: {
+            error:
+              typeof persistedState.problemsSeverityFilters?.error === 'boolean'
+                ? persistedState.problemsSeverityFilters.error
+                : true,
+            warning:
+              typeof persistedState.problemsSeverityFilters?.warning === 'boolean'
+                ? persistedState.problemsSeverityFilters.warning
+                : true,
+            info:
+              typeof persistedState.problemsSeverityFilters?.info === 'boolean'
+                ? persistedState.problemsSeverityFilters.info
+                : false,
+          },
         };
       },
     },
@@ -415,11 +498,44 @@ export async function initializeSharedPreferencesPersistence(): Promise<() => vo
   if (JSON.stringify(persisted) !== serialized)
     void window.noveltea.saveUserPreferences(initialSnapshot);
 
-  return usePreferencesStore.subscribe((state) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: NovelTeaUserPreferences | undefined;
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending) {
+      void window.noveltea.saveUserPreferences(pending);
+      pending = undefined;
+    }
+  };
+  const unsubscribe = usePreferencesStore.subscribe((state, previous) => {
     const snapshot = sharedPreferencesSnapshot(state);
     const next = JSON.stringify(snapshot);
     if (next === serialized) return;
     serialized = next;
-    void window.noveltea.saveUserPreferences(snapshot);
+    pending = snapshot;
+    if (
+      (state.worldViewportStyle !== previous.worldViewportStyle ||
+        state.canvasViewportStyle !== previous.canvasViewportStyle) &&
+      JSON.stringify({
+        ...snapshot,
+        worldViewportStyle: undefined,
+        canvasViewportStyle: undefined,
+      }) ===
+        JSON.stringify({
+          ...sharedPreferencesSnapshot(previous),
+          worldViewportStyle: undefined,
+          canvasViewportStyle: undefined,
+        })
+    ) {
+      clearTimeout(timer);
+      timer = setTimeout(flush, 150);
+    } else flush();
   });
+  window.addEventListener('pagehide', flush);
+  return () => {
+    unsubscribe();
+    window.removeEventListener('pagehide', flush);
+    flush();
+  };
 }

@@ -1,0 +1,6 @@
+<rml>
+<head><title>Diegetic monitor</title></head>
+<body style="margin: 0; background-color: #f0f0f0; cursor: none;" onpointer_leave="document:GetElementById('action'):SetClass('left', true)">
+  <div id="action" onclick="element:SetClass('clicked', true); element:SetClass('left', false)"></div>
+</body>
+</rml>

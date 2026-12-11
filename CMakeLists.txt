@@ -109,6 +109,9 @@ add_custom_target(format
 option(NOVELTEA_BUILD_SANDBOX "Build the sandbox application" ON)
 option(NOVELTEA_BUILD_EDITOR_PREVIEW "Build the Web-only editor preview application" OFF)
 option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
+option(NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    "Build the application-owned native editor viewport overlay"
+    ${NOVELTEA_BUILD_EDITOR_PREVIEW})
 # The preview and player share a single engine target; combining them would link
 # the player-facing ImGui frontend into the editor preview when devtools are on.
 # Keep the editor preview a separate instrumentation-only build instead.
@@ -199,7 +202,7 @@ endif()
 set(NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS "JSON_NOEXCEPTION=1" CACHE STRING
     "Semicolon-separated compile definitions for direct nlohmann-json consumers")
 set(NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY "https://github.com/Cruel/rmlui-bgfx.git" CACHE STRING "rmlui-bgfx Git repository used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
-set(NOVELTEA_RMLUI_BGFX_GIT_TAG "master" CACHE STRING "rmlui-bgfx Git ref used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
+set(NOVELTEA_RMLUI_BGFX_GIT_TAG "a1b330d3f9205f120bfec3b7004b1b4dc45d303d" CACHE STRING "rmlui-bgfx Git ref used when NOVELTEA_FETCH_RMLUI_BGFX is enabled")
 set(NOVELTEA_LOCAL_RMLUI_BGFX_DIR "${CMAKE_SOURCE_DIR}/rmlui-bgfx" CACHE PATH "Local rmlui-bgfx checkout used when NOVELTEA_USE_LOCAL_RMLUI_BGFX is enabled")
 include(NovelTeaLocalPackages)
 include(NovelTeaCachedSources)
@@ -427,9 +430,7 @@ elseif(NOVELTEA_FETCH_BGFX)
             message(FATAL_ERROR "Cannot apply pinned bgfx Android surface lifecycle fix")
         endif()
     endif()
-    if(NOT EMSCRIPTEN)
-        target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=512)
-    endif()
+    target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=1024)
     FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_SOURCE_DIR)
     if(NOVELTEA_BUILD_HOST_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android" AND
        NOT TARGET texturec)
@@ -523,16 +524,24 @@ include(FetchContent)
 set(TWINK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TWINK_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(TWINK_INSTALL OFF CACHE BOOL "" FORCE)
+# Twink's standalone strict option enforces exact C++17; use the runtime policy on
+# each compiled component instead so this consumer retains C++20.
+set(TWINK_STRICT OFF CACHE BOOL "" FORCE)
 noveltea_fetchcontent_declare(
     twink
     GIT_REPOSITORY https://github.com/Cruel/twink.git
-    GIT_TAG ea488b2d6a0c032ffefdeb0e5e064749706e29fd
+    GIT_TAG 63db875f21eae5373c6fdc9c6fe0d13705bcebc4 # v0.2.2 (reactive performance and portability)
 )
 FetchContent_MakeAvailable(twink)
-if(NOT TARGET twink::twink)
-    message(FATAL_ERROR "twink::twink is required for NovelTea backend-local interpolation")
-endif()
-noveltea_apply_runtime_dependency_policy(twink::twink)
+foreach(_twink_component IN ITEMS twink::math twink::evaluation twink::twink)
+    if(NOT TARGET ${_twink_component})
+        message(FATAL_ERROR "Missing required Twink component ${_twink_component}")
+    endif()
+    # Upstream sets CXX_STANDARD to 17 even without TWINK_STRICT.
+    get_target_property(_twink_target ${_twink_component} ALIASED_TARGET)
+    set_target_properties(${_twink_target} PROPERTIES CXX_STANDARD 20)
+    noveltea_apply_runtime_dependency_policy(${_twink_component})
+endforeach()
 
 # --- RmlUi + RmlUi Lua: mandatory for the engine ---
 

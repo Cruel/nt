@@ -12,14 +12,6 @@
     "maps": [],
     "rooms": [
       {
-        "anchors": [],
-        "background": {
-          "asset": null,
-          "color": "#204060",
-          "fit": "cover",
-          "material": null
-        },
-        "cast": [],
         "description": {
           "markup": "plain",
           "source": {
@@ -35,11 +27,8 @@
           }
         },
         "exits": [],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "start",
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -54,28 +43,8 @@
           "onEnterRejected": [],
           "onLeaveRejected": []
         },
-        "overlays": [],
-        "placements": [],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
-        },
         "properties": [],
         "propertyAssignments": [],
-        "props": [],
         "scriptHooks": [],
         "traits": []
       }
@@ -233,14 +202,58 @@
         "nativeName": "English",
         "numberFormat": {
           "decimalSeparator": ".",
-          "digits": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+          "digits": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9"
+          ],
           "groupSeparator": ",",
           "primaryGroupSize": 3,
           "secondaryGroupSize": 3
         },
         "parentLocale": null,
-        "pluralCategories": ["one", "other"],
-        "pluralRules": [{"category":"one","alternatives":[[{"operand":"i","modulo":null,"negated":false,"ranges":[{"minimum":1,"maximum":1}]},{"operand":"v","modulo":null,"negated":false,"ranges":[{"minimum":0,"maximum":0}]}]]}],
+        "pluralCategories": [
+          "one",
+          "other"
+        ],
+        "pluralRules": [
+          {
+            "alternatives": [
+              [
+                {
+                  "modulo": null,
+                  "negated": false,
+                  "operand": "i",
+                  "ranges": [
+                    {
+                      "maximum": 1,
+                      "minimum": 1
+                    }
+                  ]
+                },
+                {
+                  "modulo": null,
+                  "negated": false,
+                  "operand": "v",
+                  "ranges": [
+                    {
+                      "maximum": 0,
+                      "minimum": 0
+                    }
+                  ]
+                }
+              ]
+            ],
+            "category": "one"
+          }
+        ],
         "rightToLeft": false,
         "supported": true
       }
@@ -276,7 +289,18 @@
       }
     ]
   },
-  "saveContract": "sc1:bcf309c75ad7534d4fee9ad77a3708d9",
+  "roomStageMounts": {
+    "start": [
+      {
+        "slotId": "default",
+        "stage": {
+          "id": "room:start:default",
+          "kind": "stage"
+        }
+      }
+    ]
+  },
+  "saveContract": "sc2:6e8bbe262e720c50df60055662c0c564",
   "schema": "noveltea.compiled.project",
   "schemaVersion": 1,
   "settings": {
@@ -291,23 +315,6 @@
         "maximum": 2,
         "minimum": 1
       }
-    },
-    "cursors": {
-      "defaults": {
-        "default": {
-          "kind": "system",
-          "cursor": "default"
-        },
-        "pointer": {
-          "kind": "system",
-          "cursor": "pointer"
-        },
-        "hotspot": {
-          "kind": "inherit",
-          "semantic": "pointer"
-        }
-      },
-      "named": []
     },
     "audio": {
       "purposes": {
@@ -337,6 +344,23 @@
         "enabled": false,
         "musicGain": 0.5
       }
+    },
+    "cursors": {
+      "defaults": {
+        "default": {
+          "cursor": "default",
+          "kind": "system"
+        },
+        "hotspot": {
+          "kind": "inherit",
+          "semantic": "pointer"
+        },
+        "pointer": {
+          "cursor": "pointer",
+          "kind": "system"
+        }
+      },
+      "named": []
     },
     "display": {
       "barColor": "#000000",
@@ -407,12 +431,12 @@
       {
         "layout": null,
         "role": "scene-choice"
+      },
+      {
+        "layout": null,
+        "role": "dialogue"
       }
     ],
-    "text": {
-      "defaultFont": null,
-      "fontStack": []
-    },
     "titleScreen": {
       "showAuthor": false,
       "showProjectTitle": true,
@@ -433,5 +457,35 @@
       "titleImage": null
     }
   },
+  "stages": [
+    {
+      "continuity": "room-local",
+      "id": "room:start:default",
+      "nodes": [
+        {
+          "camera": {
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ]
+          },
+          "id": "camera"
+        },
+        {
+          "bounds": {
+            "height": 1080,
+            "width": 1920,
+            "x": 0,
+            "y": 0
+          },
+          "id": "background",
+          "plane": "world-background",
+          "visualColor": "#204060"
+        }
+      ],
+      "space": "canvas-2d"
+    }
+  ],
   "traits": []
 }

@@ -1,0 +1,294 @@
+#pragma once
+
+#include "noveltea/core/spatial_math.hpp"
+#include "noveltea/render/render_host_types.hpp"
+#include "render/bgfx/bgfx_material_binder.hpp"
+#include "render/bgfx/bgfx_typed_asset_loader.hpp"
+#include "render/bgfx/render_surface_pool.hpp"
+
+#include <bgfx/bgfx.h>
+#include <bitset>
+#include <functional>
+
+namespace noveltea::bgfx_backend {
+
+// Render-surface samples use premultiplied alpha and logical top-left UVs.
+[[nodiscard]] inline Rect orient_surface_uv(Rect uv, bool origin_bottom_left) noexcept
+{
+    if (origin_bottom_left) {
+        uv.y = 1.0f - uv.y;
+        uv.height = -uv.height;
+    }
+    return uv;
+}
+
+class RenderHost;
+
+// Reserved once in the real bgfx transient arena, then suballocated without
+// consulting the shared allocator again. Only direct Canvas consumes this
+// storage. Unused reservations can be reused by later admissions in the frame.
+class DirectCanvasArena {
+public:
+    struct Slice {
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+        std::uint32_t first_quad;
+        std::uint32_t quads;
+    };
+
+    [[nodiscard]] bool reserve(std::size_t quads, const bgfx::VertexLayout& layout);
+    [[nodiscard]] std::optional<Slice> take(std::uint32_t quads);
+    [[nodiscard]] std::size_t remaining() const noexcept { return m_reserved - m_used; }
+    [[nodiscard]] std::size_t cursor() const noexcept { return m_used; }
+    // Only unsubmitted preparation may rewind a cursor.
+    void rewind(std::size_t cursor) noexcept { m_used = cursor; }
+    void reset() noexcept
+    {
+        m_chunks.clear();
+        m_reserved = m_used = 0;
+    }
+
+private:
+    std::vector<Slice> m_chunks;
+    std::size_t m_reserved = 0;
+    std::size_t m_used = 0;
+};
+
+struct RenderSurfaceSamplerBinding {
+    std::string_view name;
+    RenderSurface surface;
+};
+
+// The device submission context does not depend on world or UI semantics.
+// Vertex/index buffer binding and submission are independent of the caller's
+// material and state preparation.
+class RenderPassContext {
+public:
+    RenderPassContext(RenderHost& host, bgfx::ViewId view) : m_host(host), m_view(view) {}
+    void touch() const { bgfx::touch(m_view); }
+    void submit(bgfx::ProgramHandle program) const { bgfx::submit(m_view, program); }
+    void set_camera(const core::CameraMatrices& camera) const;
+    [[nodiscard]] core::DiagnosticResult<void>
+    set_target(std::optional<RenderSurface> target) const;
+    void submit_static(bgfx::ProgramHandle program, bgfx::VertexBufferHandle vertices,
+                       bgfx::IndexBufferHandle indices) const
+    {
+        bgfx::setVertexBuffer(0, vertices);
+        bgfx::setIndexBuffer(indices);
+        submit(program);
+    }
+    static bool allocate_transient(const bgfx::VertexLayout& layout, std::uint32_t vertices,
+                                   std::uint32_t indices,
+                                   bgfx::TransientVertexBuffer& vertex_buffer,
+                                   bgfx::TransientIndexBuffer& index_buffer)
+    {
+        return bgfx::allocTransientBuffers(&vertex_buffer, layout, vertices, &index_buffer,
+                                           indices);
+    }
+    static void bind_transient(const bgfx::TransientVertexBuffer& vertices,
+                               const bgfx::TransientIndexBuffer& indices)
+    {
+        bgfx::setVertexBuffer(0, &vertices);
+        bgfx::setIndexBuffer(&indices);
+    }
+    void submit_transient(bgfx::ProgramHandle program, const bgfx::TransientVertexBuffer& vertices,
+                          const bgfx::TransientIndexBuffer& indices) const
+    {
+        bind_transient(vertices, indices);
+        submit(program);
+    }
+    [[nodiscard]] core::DiagnosticResult<BgfxMaterialBindResult>
+    bind_material(const ShaderMaterialProject& project, const MaterialId& material,
+                  BgfxMaterialBindInputs inputs,
+                  std::span<const RenderSurfaceSamplerBinding> surfaces,
+                  std::optional<RenderSurface> output = std::nullopt,
+                  std::vector<ShaderProgramDiagnostic>* diagnostics = nullptr) const;
+
+private:
+    RenderHost& m_host;
+    bgfx::ViewId m_view;
+};
+
+// Owner-thread device and GPU resource lifetime. The presentation facade
+// retains its legacy composition policy, not ownership of device resources.
+class RenderHost {
+public:
+    RenderHost() = default;
+    ~RenderHost();
+    RenderHost(const RenderHost&) = delete;
+    RenderHost& operator=(const RenderHost&) = delete;
+
+    bool initialize(const RendererConfig& config, IntegerSize backbuffer_size);
+    [[nodiscard]] bool windowless() const noexcept { return m_windowless; }
+    void shutdown();
+    void reset(bool vsync, IntegerSize size, void* native_window = nullptr);
+#if defined(NOVELTEA_PLATFORM_ANDROID)
+    [[nodiscard]] bool matches_android_surface(void* window) const noexcept
+    {
+        return m_android_native_window == window;
+    }
+    bool rebind_android_surface(void* window, bool vsync, IntegerSize size);
+#endif
+    std::uint32_t frame();
+    [[nodiscard]] std::uint32_t last_submitted_bgfx_frame() const noexcept { return m_bgfx_frame; }
+    using ScreenshotCopy = std::function<void(const QuadCommand&, bgfx::ViewId)>;
+    bool request_screenshot_capture(RendererScreenshotRequest request);
+    [[nodiscard]] bool game_viewport_capture_pending() const noexcept;
+    [[nodiscard]] bool screenshot_capture_frame_active() const noexcept
+    {
+        return m_active_screenshot_capture.has_value() || m_windowless;
+    }
+    [[nodiscard]] std::uint16_t screenshot_output_framebuffer() const noexcept;
+    [[nodiscard]] RenderSurface screenshot_scene_surface() const noexcept
+    {
+        return m_active_screenshot_capture ? m_screenshot_scene_target : m_windowless_target;
+    }
+    [[nodiscard]] RenderSurfaceExtent screenshot_scene_extent() const noexcept
+    {
+        return m_active_screenshot_capture
+                   ? RenderSurfaceExtent{m_screenshot_scene_width, m_screenshot_scene_height}
+                   : m_windowless_extent;
+    }
+    std::optional<RendererScreenshotCapture> take_screenshot_capture();
+    void begin_screenshot(IntegerSize raster);
+    void finalize_screenshot_capture(const PresentationMetrics&, std::uint32_t bar_color,
+                                     const ScreenshotCopy&);
+    void begin_frame() noexcept
+    {
+        reset_frame_producers();
+        m_spatial_views.reset();
+        m_spatial_counters.passes = 0;
+        m_spatial_counters.merged_quads = 0;
+    }
+    void reset_frame_producers() noexcept
+    {
+        m_frame_producers.begin_frame();
+        m_view_targets = {};
+    }
+    [[nodiscard]] SpatialRenderCounters spatial_render_counters() const noexcept
+    {
+        return m_spatial_counters;
+    }
+    void record_view(bgfx::ViewId view) noexcept;
+    void record_merge(std::uint32_t merged) noexcept { m_spatial_counters.merged_quads += merged; }
+    [[nodiscard]] core::DiagnosticResult<void>
+    declare_producer(RenderSurface surface, bgfx::ViewId first_view, bgfx::ViewId final_view)
+    {
+        return m_frame_producers.declare(m_surfaces, surface, first_view, final_view);
+    }
+    [[nodiscard]] RenderPassContext pass(bgfx::ViewId view)
+    {
+        return RenderPassContext(*this, view);
+    }
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_color_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_color_depth_surface(RenderSurfaceExtent extent);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_editor_mask_surface(RenderSurfaceExtent extent);
+    [[nodiscard]] std::uint16_t editor_bounds_texture(RenderSurface surface) const;
+#endif
+    // Private scratch storage for the panel producer slots, outside the
+    // public generation-checked surface pool and its admission capacity.
+    [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
+    layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
+    [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
+    stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth);
+    void retire_idle_layout_surface_scratch();
+    [[nodiscard]] static Rect surface_uv(Rect logical_uv = {0, 0, 1, 1}) noexcept;
+    // Opaque white surface composites can always use resident quad geometry,
+    // even when a rejected candidate has exhausted the transient arena.
+    [[nodiscard]] bool bind_surface_quad(const QuadCommand& command) const;
+    [[nodiscard]] bool release_surface(RenderSurface surface);
+    [[nodiscard]] bool live(RenderSurface surface) const noexcept
+    {
+        return m_surfaces.live(surface);
+    }
+    [[nodiscard]] bool has_depth(RenderSurface surface) const
+    {
+        const auto resource = m_surfaces.resolve(surface);
+        return resource && resource.value().depth_texture != UINT16_MAX;
+    }
+    [[nodiscard]] std::uint16_t texture_index(RenderSurface surface) const;
+    [[nodiscard]] std::uint16_t framebuffer_index(RenderSurface surface) const;
+    [[nodiscard]] core::DiagnosticResult<void>
+    declare_passes(std::span<const RenderPassDeclaration> passes)
+    {
+        return m_frame_producers.declare_passes(m_surfaces, passes);
+    }
+    [[nodiscard]] core::DiagnosticResult<void>
+    validate_passes(std::span<const RenderPassDeclaration> passes) const
+    {
+        FrameSurfaceProducers producers;
+        return producers.declare_passes(m_surfaces, passes);
+    }
+    [[nodiscard]] bool pass_declared(const RenderPassDeclaration& pass) const
+    {
+        return pass.output && m_frame_producers.declared(m_surfaces, *pass.output);
+    }
+    [[nodiscard]] core::DiagnosticResult<bgfx::TextureHandle>
+    sampler_texture(RenderSurface surface, bgfx::ViewId view,
+                    std::optional<RenderSurface> output = std::nullopt) const;
+
+    std::unique_ptr<BgfxShaderProgramCache> shader_program_cache;
+    std::unique_ptr<BgfxTypedAssetLoader> typed_asset_loader;
+    std::unique_ptr<BgfxMaterialBinder> material_binder;
+    DirectCanvasArena direct_canvas;
+    DirectCanvasArena direct_stage_text;
+
+private:
+    friend class RenderPassContext;
+    [[nodiscard]] core::DiagnosticResult<RenderSurface> create_surface(RenderSurfaceExtent extent,
+                                                                       bool with_depth);
+    [[nodiscard]] core::DiagnosticResult<void> set_view_target(bgfx::ViewId view,
+                                                               std::optional<RenderSurface> target);
+    std::array<std::optional<RenderSurface>, 1024> m_view_targets{};
+    bool m_initialized = false;
+    bool m_windowless = false;
+    RenderSurface m_windowless_target{};
+    RenderSurfaceExtent m_windowless_extent{};
+    bool prepare_screenshot_capture_surfaces(const RendererScreenshotRequest&, IntegerSize raster);
+    void destroy_screenshot_capture_surfaces();
+    bool allocate_screenshot_surface(RenderSurface&, std::uint16_t, std::uint16_t);
+    std::uint16_t sample_screenshot_surface(RenderSurface, bgfx::ViewId,
+                                            std::optional<RenderSurface> = std::nullopt) const;
+    void touch(bgfx::ViewId view)
+    {
+        record_view(view);
+        pass(view).touch();
+    }
+    SpatialRenderCounters m_spatial_counters{};
+    std::bitset<1024> m_spatial_views;
+    RenderSurface m_screenshot_scene_target{};
+    RenderSurface m_screenshot_output_target{};
+    uint16_t m_screenshot_readback_texture = UINT16_MAX;
+    uint16_t m_screenshot_scene_width = 0;
+    uint16_t m_screenshot_scene_height = 0;
+    uint16_t m_screenshot_output_width = 0;
+    uint16_t m_screenshot_output_height = 0;
+    std::optional<RendererScreenshotRequest> m_pending_screenshot_capture;
+    std::optional<RendererScreenshotRequest> m_active_screenshot_capture;
+    std::optional<std::uint64_t> m_outstanding_screenshot_capture;
+    std::vector<std::uint8_t> m_screenshot_readback_pixels;
+    std::uint32_t m_screenshot_readback_ready_frame = 0;
+    std::uint32_t m_bgfx_frame = 0;
+#if defined(NOVELTEA_PLATFORM_ANDROID)
+    void* m_android_native_window = nullptr;
+#endif
+    RenderSurfacePool m_surfaces;
+    std::array<bgfx::VertexBufferHandle, 2> m_surface_quad_vertices{
+        bgfx::VertexBufferHandle{UINT16_MAX}, bgfx::VertexBufferHandle{UINT16_MAX}};
+    bgfx::IndexBufferHandle m_surface_quad_indices = BGFX_INVALID_HANDLE;
+    struct LayoutSurfaceScratch {
+        std::optional<RenderSurfaceResource> resource;
+        RenderSurfaceExtent extent{};
+        bool used = false;
+    };
+    std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_layout_surface_scratch{};
+    std::array<LayoutSurfaceScratch, RenderSurfacePool::capacity> m_stage_surface_scratch{};
+    std::array<bool, RenderSurfacePool::capacity> m_stage_surface_scratch_depth{};
+    FrameSurfaceProducers m_frame_producers;
+};
+
+} // namespace noveltea::bgfx_backend

@@ -12,7 +12,7 @@ import {
   nativeProjectRunTestArgumentsSchema,
   nativeProjectSaveUnitArgumentsSchema,
   nativeProjectFullValidateArgumentsSchema,
-  nativeProjectValidateArgumentsSchema,
+  nativeProjectSemanticGraphArgumentsSchema,
   noArgumentsSchema,
   openProjectArgumentsSchema,
   type EditorIpcEvent,
@@ -118,12 +118,27 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
         (args) => nativeProjectFullValidateArgumentsSchema.parse(args),
-        (id, revision, fullStages) => handoff.current()!.validate(id, revision, fullStages),
+        async (
+          id,
+          revision,
+          fullStages,
+          projectionRevision?: number,
+          knownDiagnosticsId?: string,
+        ) => {
+          const result = await handoff
+            .current()!
+            .validate(id, revision, fullStages, projectionRevision);
+          return result.validationStatus === 'complete' &&
+            knownDiagnosticsId &&
+            result.diagnosticsId === knownDiagnosticsId
+            ? { ...result, diagnostics: [], diagnosticsUnchanged: true as const }
+            : result;
+        },
       );
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
-        (args) => nativeProjectValidateArgumentsSchema.parse(args),
-        (id, revision) => handoff.current()!.semanticGraph(id, revision),
+        (args) => nativeProjectSemanticGraphArgumentsSchema.parse(args),
+        (id, revision, known) => handoff.current()!.semanticGraph(id, revision, known),
       );
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_PREPARE_RUNTIME,
@@ -158,7 +173,17 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         const patched = await ipc.invoke(IPC_CHANNELS.NATIVE_PROJECT_PATCH, trusted, id, 0, [
           { op: 'replace', path: '/project/name', value: 'IPC native edit' },
         ]);
-        expect(patched).toMatchObject({ accepted: true, snapshot: { workingRevision: 1 } });
+        expect(patched).toMatchObject({
+          accepted: true,
+          baseWorkingRevision: 0,
+          workingRevision: 1,
+          graphProof: {
+            graphGeneration: expect.any(Number),
+            graphComplete: true,
+            incompleteOwners: [],
+          },
+        });
+        expect(patched).not.toHaveProperty('snapshot');
         await expect(
           ipc.invoke(IPC_CHANNELS.NATIVE_PROJECT_VALIDATE, trusted, id, 1),
         ).rejects.toThrow();
@@ -180,6 +205,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         expect(graph).toMatchObject({
           projectSessionId: id,
           workingRevision: 1,
+          graphGeneration: (patched as { graphProof: { graphGeneration: number } }).graphProof
+            .graphGeneration,
           nodes: expect.any(Array),
           edges: expect.any(Array),
           occurrences: expect.any(Array),
@@ -187,17 +214,36 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         // Exercise the actual renderer consumer seam using native addon bytes,
         // not a separately hand-authored TypeScript graph fixture.
         const nativeGraph = nativeSemanticGraphSchema.parse(graph);
-        const roomBackground = nativeGraph.edges.find((edge) => edge.role === 'room-background');
+        await expect(
+          ipc.invoke(IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH, trusted, id, 1, -1),
+        ).rejects.toThrow();
+        await expect(
+          ipc.invoke(
+            IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
+            trusted,
+            id,
+            1,
+            nativeGraph.graphGeneration,
+          ),
+        ).resolves.toMatchObject({
+          mode: 'unchanged',
+          workingRevision: 1,
+          graphGeneration: nativeGraph.graphGeneration,
+        });
+        const roomBackground = nativeGraph.edges.find(
+          (edge) =>
+            edge.role === 'stage-visual' &&
+            edge.sourcePath.startsWith('/rooms/') &&
+            edge.target.kind === 'record' &&
+            edge.target.collection === 'assets',
+        );
         expect(roomBackground).toBeDefined();
         expect(roomBackground!.target.kind).toBe('record');
         const referencedAsset = recordTarget(
           'assets',
           roomBackground!.target.kind === 'record' ? roomBackground!.target.id : '',
         );
-        expect(roomBackground?.repair).toEqual({
-          kind: 'set-null',
-          path: roomBackground?.sourcePath.replace(/\/\$ref$/u, ''),
-        });
+        expect(roomBackground?.repair).toMatchObject({ kind: 'blocked' });
         const projected = projectNativeGraphForRenderer(nativeGraph, 'native-ipc-consumer', 1);
         expect(semanticUsagesForTarget(projected, referencedAsset)).toEqual(
           expect.arrayContaining([expect.objectContaining({ edgeId: roomBackground!.id })]),
@@ -228,18 +274,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
             target: referencedAsset,
             deletePath: roomBackground!.targetPath,
           }),
-        ).toMatchObject({
-          status: 'ready',
-          plan: {
-            patches: expect.arrayContaining([
-              {
-                op: 'replace',
-                path: roomBackground!.repair.kind === 'set-null' ? roomBackground!.repair.path : '',
-                value: null,
-              },
-            ]),
-          },
-        });
+        ).toMatchObject({ status: 'blocked' });
         const reopened = await ipc.invoke(IPC_CHANNELS.OPEN_PROJECT, trusted, root);
         expect(reopened).toMatchObject({
           success: true,
@@ -273,7 +308,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           'glsl-330',
           null,
         );
-        expect(nativePreview).toMatchObject({ status: 'prepared' });
+        expect(nativePreview, JSON.stringify(nativePreview)).toMatchObject({ status: 'prepared' });
         expect(nativePreview).toHaveProperty('artifact.compiledProject');
         const testReport = await ipc.invoke(
           IPC_CHANNELS.NATIVE_PROJECT_RUN_TEST,

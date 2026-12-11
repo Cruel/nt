@@ -1,0 +1,7 @@
+id: textures
+label: Text Style samplers
+data:
+  displayName: Text Style samplers
+  description: {markup: plain, source: {kind: inline, text: "Distinct authored sampler bindings."}}
+  stages:
+    - {slotId: witness, stage: texture-witness}

@@ -1,6 +1,8 @@
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/core/session_random.hpp"
 #include "noveltea/core/layout_policies.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,23 +13,129 @@
 #include <utility>
 
 namespace noveltea::core {
+
+compiled::DialogueWindowPresentation
+resolve_dialogue_window_presentation(const compiled::DialogueWindowPresentation& dialogue,
+                                     const compiled::DialogueWindowPresentation& block,
+                                     const compiled::DialogueWindowPresentation& line)
+{
+    compiled::DialogueWindowPresentation result{
+        std::string{"adv"}, compiled::DialogueWindowPolicy::Replace, {}};
+    for (const auto* scope : {&dialogue, &block, &line}) {
+        if (scope->presentation_mode)
+            result.presentation_mode = scope->presentation_mode;
+        if (scope->window_policy)
+            result.window_policy = scope->window_policy;
+        for (const auto& member : scope->meta) {
+            auto found = std::ranges::find(result.meta, member.first,
+                                           &PersistableValue::Object::value_type::first);
+            if (found == result.meta.end())
+                result.meta.push_back(member);
+            else
+                found->second = member.second;
+        }
+    }
+    std::ranges::sort(result.meta, {}, &PersistableValue::Object::value_type::first);
+    return result;
+}
+
+void DialogueWindow::clear() noexcept
+{
+    entries.clear();
+    previous_line.reset();
+}
+
+void DialogueWindow::retain(DialogueWindowEntry entry, compiled::DialogueWindowPolicy policy,
+                            std::size_t max_entries, bool clear_first)
+{
+    if (clear_first)
+        clear();
+    previous_line.reset();
+    if (policy == compiled::DialogueWindowPolicy::Replace) {
+        if (!entries.empty())
+            previous_line = std::move(entries.back());
+        entries.clear();
+    }
+    entry.sequence = next_sequence++;
+    entries.push_back(std::move(entry));
+    if (entries.size() > max_entries)
+        entries.erase(entries.begin(), entries.begin() + (entries.size() - max_entries));
+}
+
+const DialogueFrame* presented_dialogue_frame(const FlowStack& stack) noexcept
+{
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        if (const auto* dialogue = std::get_if<DialogueFrame>(&*it))
+            return it == stack.rbegin() ? dialogue : nullptr;
+        const auto* scene = std::get_if<SceneFrame>(&*it);
+        if (!scene)
+            return nullptr;
+        if (scene->preserved_dialogue_caller) {
+            for (auto caller = std::next(it); caller != stack.rend(); ++caller) {
+                if (const auto* dialogue = std::get_if<DialogueFrame>(&*caller))
+                    return dialogue->frame_id == *scene->preserved_dialogue_caller ? dialogue
+                                                                                   : nullptr;
+            }
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
+
+const FlowFrameId& flow_frame_id(const FlowFrame& frame) noexcept
+{
+    return std::visit([](const auto& value) -> const FlowFrameId& { return value.frame_id; },
+                      frame);
+}
+
+const ReturnDestination& flow_return_destination(const FlowFrame& frame) noexcept
+{
+    return std::visit(
+        [](const auto& value) -> const ReturnDestination& { return value.destination; }, frame);
+}
+
+FlowFramePosition flow_frame_position(const FlowFrame& frame)
+{
+    return std::visit([](const auto& value) -> FlowFramePosition { return value.position; }, frame);
+}
+
+const FlowFrameId& flow_blocker_owner(const FlowBlocker& blocker) noexcept
+{
+    return std::visit([](const auto& value) -> const FlowFrameId& { return value.owner; }, blocker);
+}
+
+AnyFlowBlockerHandle flow_blocker_handle(const FlowBlocker& blocker)
+{
+    return std::visit([](const auto& value) -> AnyFlowBlockerHandle { return value.handle; },
+                      blocker);
+}
+
+FlowBlockerKind flow_blocker_kind(const FlowBlocker& blocker) noexcept
+{
+    return std::visit(
+        [](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, InputFlowBlocker>)
+                return FlowBlockerKind::Input;
+            else if constexpr (std::is_same_v<T, DurationFlowBlocker>)
+                return FlowBlockerKind::Duration;
+            else if constexpr (std::is_same_v<T, PresentationFlowBlocker>)
+                return FlowBlockerKind::Presentation;
+            else if constexpr (std::is_same_v<T, AudioFlowBlocker>)
+                return FlowBlockerKind::Audio;
+            else if constexpr (std::is_same_v<T, StageActivityFlowBlocker>)
+                return FlowBlockerKind::StageActivity;
+            else
+                return FlowBlockerKind::Script;
+        },
+        blocker);
+}
+
 namespace {
 
 std::atomic<std::uint64_t> g_next_presentation_session_id{1};
 std::atomic<std::uint64_t> g_next_shell_presentation_scope_id{1};
 std::atomic<std::uint64_t> g_next_room_visit_instance_id{1};
-
-template<class Id>
-std::optional<Id> allocate_process_identity(std::atomic<std::uint64_t>& next) noexcept
-{
-    std::uint64_t current = next.load(std::memory_order_relaxed);
-    while (current != std::numeric_limits<std::uint64_t>::max()) {
-        if (next.compare_exchange_weak(current, current + 1, std::memory_order_relaxed,
-                                       std::memory_order_relaxed))
-            return Id::from_number(current);
-    }
-    return std::nullopt;
-}
 
 Diagnostics feature_error(std::string code, std::string message)
 {
@@ -893,11 +1001,24 @@ Result<SessionState, Diagnostics> SessionState::create(const CompiledProject& pr
             definition.identity.id, definition.initial_world_state.location,
             definition.initial_world_state.enabled, definition.initial_world_state.visible});
     }
-    return Result<SessionState, Diagnostics>::success(
-        SessionState(FlowMode{}, std::move(*initial_stack), std::move(rooms),
-                     std::move(character_configurations), std::move(interactable_configurations),
-                     std::move(characters), std::move(interactables), 2, *presentation_session,
-                     *shell_presentation_scope));
+    SessionState state(FlowMode{}, std::move(*initial_stack), std::move(rooms),
+                       std::move(character_configurations), std::move(interactable_configurations),
+                       std::move(characters), std::move(interactables), 2, *presentation_session,
+                       *shell_presentation_scope);
+    if (const auto* spatial = project.spatial())
+        for (const auto& mount : spatial->session_stages) {
+            auto mounted = state.upsert_mounted_stage(
+                project, {{state.session_presentation_owner(), mount.slot},
+                          mount.stage,
+                          mount.order,
+                          mount.bounds,
+                          mount.visible,
+                          mount.admits_input,
+                          mount.during_modal_activity});
+            if (!mounted)
+                return Result<SessionState, Diagnostics>::failure(std::move(mounted).error());
+        }
+    return Result<SessionState, Diagnostics>::success(std::move(state));
 }
 
 Result<RoomVisitInstanceId, Diagnostics> SessionState::allocate_room_visit_instance_id()
@@ -911,19 +1032,12 @@ Result<RoomVisitInstanceId, Diagnostics> SessionState::allocate_room_visit_insta
 
 std::uint64_t SessionState::next_random_u64() noexcept
 {
-    // SplitMix64 is fully specified in terms of unsigned 64-bit arithmetic and therefore produces
-    // the same stream on every supported target.
-    m_random_state += 0x9e3779b97f4a7c15ULL;
-    std::uint64_t value = m_random_state;
-    value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-    value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
-    return value ^ (value >> 31U);
+    return advance_session_random(m_random_state);
 }
 
 double SessionState::next_random_unit() noexcept
 {
-    constexpr double denominator = 9007199254740992.0; // 2^53
-    return static_cast<double>(next_random_u64() >> 11U) / denominator;
+    return advance_session_random_unit(m_random_state);
 }
 
 Result<std::int64_t, Diagnostics> SessionState::next_random_integer(std::int64_t minimum,
@@ -1113,6 +1227,8 @@ bool SessionState::presentation_owner_is_active(const PresentationOwner& owner) 
                 return m_room_visit && m_room_visit->room == value.room;
             } else if constexpr (std::is_same_v<T, SessionPresentationOwner>) {
                 return value.session == m_presentation_session;
+            } else if constexpr (std::is_same_v<T, ContinuousStagePresentationOwner>) {
+                return m_continuous_stages.contains(value.stage);
             } else {
                 return value.scope == m_shell_presentation_scope;
             }
@@ -1158,16 +1274,20 @@ SessionState::validate_presentation_owner(const CompiledProject& project,
 
 void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) noexcept
 {
+    std::erase_if(m_desired_mounted_stages,
+                  [&owner](const auto& mount) { return mount.key.owner == owner; });
+    std::erase_if(m_stage_desired,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_motion,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_composition_inputs,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_background_overrides,
+    std::erase_if(m_material_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_camera_views, [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_actors, [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_presentation_props,
-                  [&owner](const auto& value) { return value.owner == owner; });
-    std::erase_if(m_presentation_environments,
-                  [&owner](const auto& value) { return value.owner == owner; });
+    std::erase_if(m_stage_features,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_material_parameters,
                   [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_postprocess_effects,
@@ -1196,6 +1316,196 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
             slot.scope_owner);
     });
     std::erase_if(m_desired_audio, [&owner](const auto& value) { return value.owner == owner; });
+    std::erase_if(m_desired_audio_filters, [&owner](const auto& value) {
+        const auto* instance = std::get_if<AudioFilterInstanceTarget>(&value.target);
+        return value.owner == owner || (instance && instance->instance_owner == owner);
+    });
+    std::erase_if(m_audio_filter_transitions, [&owner](const auto& hint) {
+        const auto* instance = std::get_if<AudioFilterInstanceTarget>(&hint.target);
+        return (hint.to && hint.to->owner == owner) ||
+               (instance && instance->instance_owner == owner);
+    });
+}
+
+const DesiredMountedStage* SessionState::mounted_stage(const StageMountKey& key) const
+{
+    const auto found = std::ranges::find(m_desired_mounted_stages, key, &DesiredMountedStage::key);
+    return found == m_desired_mounted_stages.end() ? nullptr : &*found;
+}
+
+Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey& key)
+{
+    if (!valid_dynamic_stage_owner(key.owner))
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.invalid_mounted_stage", "Invalid dynamic Stage mount owner"));
+    auto valid = validate_presentation_owner(key.owner);
+    if (!valid)
+        return valid;
+    if (!mounted_stage(key))
+        return Result<void, Diagnostics>::success();
+    std::erase_if(m_desired_mounted_stages, [&](const auto& mount) { return mount.key == key; });
+    std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_composition_inputs,
+                  [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_features, [&](const auto& entry) { return entry.first.mount == key; });
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProject& project,
+                                                             DesiredMountedStage mount)
+{
+    auto valid = validate_presentation_owner(project, mount.key.owner);
+    if (!valid)
+        return valid;
+    const auto& owner = mount.key.owner;
+    const auto* spatial = project.spatial();
+    if (!valid_dynamic_stage_owner(owner) || !spatial ||
+        !valid_dynamic_stage_target(*spatial, mount.stage) ||
+        mount.during_modal_activity > StageDuringModalActivity::Visible ||
+        (mount.bounds && !valid_stage_mount_bounds(*mount.bounds)))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "runtime.invalid_mounted_stage", "Invalid Stage mount owner, target, or bounds"));
+    const auto found =
+        std::ranges::find(m_desired_mounted_stages, mount.key, &DesiredMountedStage::key);
+    if (found != m_desired_mounted_stages.end()) {
+        mount.mount_sequence = found->mount_sequence;
+        if (found->stage != mount.stage) {
+            const auto key = mount.key;
+            std::erase_if(m_stage_desired,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_motion,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_composition_inputs,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_features,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+        }
+        *found = std::move(mount);
+    } else {
+        mount.mount_sequence = m_desired_mounted_stages.empty()
+                                   ? 0
+                                   : m_desired_mounted_stages.back().mount_sequence + 1;
+        m_desired_mounted_stages.push_back(std::move(mount));
+    }
+    return Result<void, Diagnostics>::success();
+}
+
+void SessionState::reconcile_continuous_stages(const CompiledProject& project, const RoomId& room,
+                                               bool reset)
+{
+    std::set<StageId> next;
+    if (const auto* spatial = project.spatial()) {
+        const auto record = std::ranges::find(m_runtime_rooms, room, &RuntimeRoomConfiguration::id);
+        const auto* configuration =
+            record == m_runtime_rooms.end() ? nullptr : &record->effective_configuration();
+        if (const auto* mounts = room_configuration_mounts(*spatial, room, configuration))
+            for (const auto& mount : *mounts)
+                if (std::holds_alternative<ContinuousStagePresentationOwner>(
+                        normalize_configured_room_mount(*spatial, RoomPresentationOwner{room},
+                                                        mount)
+                            .owner))
+                    next.insert(mount.stage);
+    }
+    for (const auto& stage : m_continuous_stages)
+        if (reset || !next.contains(stage))
+            remove_presentation_owned_by(ContinuousStagePresentationOwner{stage});
+    m_continuous_stages = std::move(next);
+}
+
+Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledProject& project,
+                                                                 StageNodeKey key,
+                                                                 TransformOverride value)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    if (!valid_stage_node_address(key.address) || !valid_stage_transform_override(value) ||
+        (project.spatial() && !valid_continuous_stage_node(*project.spatial(), key)))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_desired_transform", "Invalid Stage Node address or transform"));
+    if (value == TransformOverride{})
+        m_stage_desired.erase(key);
+    else
+        m_stage_desired.insert_or_assign(std::move(key), std::move(value));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey key,
+                                    std::optional<DesiredStageNodeMotion> value)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    if (!valid_stage_node_address(key.address) ||
+        (project.spatial() && !valid_continuous_stage_node(*project.spatial(), key)))
+        return Result<void, Diagnostics>::failure(
+            feature_error("spatial.invalid_desired_motion", "Invalid Stage Node address"));
+    if (!value) {
+        m_stage_motion.erase(key);
+        return Result<void, Diagnostics>::success();
+    }
+    if (!valid_stage_node_motion(*value))
+        return Result<void, Diagnostics>::failure(
+            feature_error("spatial.invalid_desired_motion", "Invalid Stage Node motion override"));
+    if (const auto* bound = std::get_if<BoundStageNodeMotion>(&*value);
+        bound && bound->track.kind == MotionTrackRefKind::Record) {
+        const auto* spatial = project.spatial();
+        if (!spatial || !spatial->motion_tracks.contains(bound->track.id))
+            return Result<void, Diagnostics>::failure(
+                feature_error("motion.missing_track",
+                              "Unknown standalone Motion Track: " + bound->track.id.text()));
+    }
+    m_stage_motion.insert_or_assign(std::move(key), std::move(*value));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::set_stage_composition_inputs(const CompiledProject& project,
+                                                                     StageNodeKey key,
+                                                                     CompositionInputs inputs)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    const auto room = std::visit(
+        [&](const auto& value) -> std::optional<RoomId> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner> ||
+                          std::is_same_v<T, RoomPresentationOwner>)
+                return value.room;
+            else if constexpr (std::is_same_v<T, ContinuousStagePresentationOwner>)
+                return m_room_visit ? std::optional{m_room_visit->room} : std::nullopt;
+            else if constexpr (std::is_same_v<T, ScenePresentationOwner>) {
+                if (const auto* scene = project.find_scene(value.scene))
+                    if (const auto* staged =
+                            std::get_if<compiled::StagedRoomSceneStage>(&scene->stage))
+                        return staged->room;
+            }
+            return std::nullopt;
+        },
+        key.mount.owner);
+    if (!room)
+        return Result<void, Diagnostics>::failure(feature_error(
+            "composition.invalid_desired_target", "Composition inputs require a Room Stage owner"));
+    auto slot = key.mount.slot;
+    if (const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner)) {
+        const auto* spatial = project.spatial();
+        const auto* mount =
+            spatial ? find_continuous_room_mount(*spatial, *room, continuous->stage) : nullptr;
+        if (!mount || !valid_continuous_stage_node(*spatial, key))
+            return Result<void, Diagnostics>::failure(feature_error(
+                "composition.invalid_desired_target", "Invalid continuous Stage node"));
+        slot = mount->slot;
+    }
+    auto checked = validate_composition_mount_inputs(project, *room, slot, key.address, inputs);
+    if (!checked)
+        return checked;
+    if (inputs.empty())
+        m_stage_composition_inputs.erase(key);
+    else
+        m_stage_composition_inputs.insert_or_assign(std::move(key), std::move(inputs));
+    return Result<void, Diagnostics>::success();
 }
 
 void SessionState::remove_scene_presentation(const FlowFrame& frame) noexcept
@@ -1216,33 +1526,20 @@ Result<void, Diagnostics> SessionState::upsert_background_override(const Compile
             !owner ? owner.error()
                    : feature_error("runtime.invalid_background_override",
                                    "Background override contains an invalid owner or resource"));
-    const auto found = std::find_if(m_background_overrides.begin(), m_background_overrides.end(),
-                                    [&value](const DesiredBackgroundOverride& current) {
-                                        return current.owner == value.owner;
-                                    });
-    if (found == m_background_overrides.end())
-        m_background_overrides.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_background_key(value.owner);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> SessionState::remove_background_override(const PresentationOwner& owner)
 {
-    const auto found = std::find_if(
-        m_background_overrides.begin(), m_background_overrides.end(),
-        [&owner](const DesiredBackgroundOverride& value) { return value.owner == owner; });
-    if (found != m_background_overrides.end())
-        m_background_overrides.erase(found);
+    m_stage_features.erase(stage_background_key(owner));
     return Result<void, Diagnostics>::success();
 }
 
 const DesiredCameraView* SessionState::camera_view(const PresentationOwner& owner) const noexcept
 {
-    const auto found =
-        std::find_if(m_camera_views.begin(), m_camera_views.end(),
-                     [&owner](const DesiredCameraView& value) { return value.owner == owner; });
-    return found == m_camera_views.end() ? nullptr : &*found;
+    return stage_feature<DesiredCameraView>(m_stage_features, stage_camera_key(owner));
 }
 
 Result<void, Diagnostics> SessionState::set_camera_view(const CompiledProject& project,
@@ -1255,20 +1552,14 @@ Result<void, Diagnostics> SessionState::set_camera_view(const CompiledProject& p
                    : feature_error("runtime.invalid_camera_view",
                                    "Camera View must use finite coordinates, positive zoom, and "
                                    "finite rotation"));
-    const auto found = std::find_if(
-        m_camera_views.begin(), m_camera_views.end(),
-        [&value](const DesiredCameraView& current) { return current.owner == value.owner; });
-    if (found == m_camera_views.end())
-        m_camera_views.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_camera_key(value.owner);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> SessionState::remove_camera_view(const PresentationOwner& owner)
 {
-    std::erase_if(m_camera_views,
-                  [&owner](const DesiredCameraView& value) { return value.owner == owner; });
+    m_stage_features.erase(stage_camera_key(owner));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1283,11 +1574,7 @@ Result<void, Diagnostics> SessionState::set_background(const CompiledProject& pr
 const DesiredActorPresentation* SessionState::actor(const ActorPresentationKey& key,
                                                     const PresentationOwner& owner) const noexcept
 {
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    return found == m_actors.end() ? nullptr : &*found;
+    return stage_feature<DesiredActorPresentation>(m_stage_features, stage_actor_key(owner, key));
 }
 
 Result<void, Diagnostics> SessionState::set_actor(const CompiledProject& project,
@@ -1327,14 +1614,8 @@ Result<void, Diagnostics> SessionState::set_actor(const CompiledProject& project
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_actor_state", "Actor desired state must reference a valid owner, "
                                            "identity, Character, pose, expression, and idle"));
-    const auto found = std::find_if(
-        m_actors.begin(), m_actors.end(), [&value](const DesiredActorPresentation& current) {
-            return current.key == value.key && current.owner == value.owner;
-        });
-    if (found == m_actors.end())
-        m_actors.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto address = stage_actor_key(value.owner, value.key);
+    m_stage_features.insert_or_assign(address, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1343,14 +1624,9 @@ Result<void, Diagnostics> SessionState::remove_actor(const CompiledProject& proj
                                                      const PresentationOwner& owner)
 {
     (void)project;
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    if (found == m_actors.end())
+    if (!m_stage_features.erase(stage_actor_key(owner, key)))
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.unknown_actor", "Actor slot has no live state"));
-    m_actors.erase(found);
     return Result<void, Diagnostics>::success();
 }
 
@@ -1360,11 +1636,9 @@ SessionState::set_actor_presentation_complete(const CompiledProject& project,
                                               const PresentationOwner& owner, bool complete)
 {
     (void)project;
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    if (found == m_actors.end())
+    auto* found =
+        stage_feature<DesiredActorPresentation>(m_stage_features, stage_actor_key(owner, key));
+    if (!found)
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.unknown_actor", "Actor slot has no live state"));
     found->presentation_complete = complete;
@@ -1377,11 +1651,9 @@ Result<void, Diagnostics> SessionState::set_actor_speaking(const CompiledProject
                                                            bool speaking)
 {
     (void)project;
-    const auto found = std::find_if(m_actors.begin(), m_actors.end(),
-                                    [&key, &owner](const DesiredActorPresentation& value) {
-                                        return value.key == key && value.owner == owner;
-                                    });
-    if (found == m_actors.end())
+    auto* found =
+        stage_feature<DesiredActorPresentation>(m_stage_features, stage_actor_key(owner, key));
+    if (!found)
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.unknown_actor", "Actor slot has no live state"));
     found->speaking = speaking;
@@ -1399,15 +1671,8 @@ Result<void, Diagnostics> SessionState::upsert_presentation_prop(const CompiledP
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_presentation_prop",
             "Presentation prop contains an invalid owner, resource, placement, bounds, or plane"));
-    const auto found =
-        std::find_if(m_presentation_props.begin(), m_presentation_props.end(),
-                     [&value](const DesiredPresentationProp& current) {
-                         return current.instance == value.instance && current.owner == value.owner;
-                     });
-    if (found == m_presentation_props.end())
-        m_presentation_props.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_prop_key(value.owner, value.instance);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1415,9 +1680,7 @@ Result<void, Diagnostics>
 SessionState::remove_presentation_prop(const PresentationPropInstanceId& instance,
                                        const PresentationOwner& owner)
 {
-    std::erase_if(m_presentation_props, [&instance, &owner](const DesiredPresentationProp& value) {
-        return value.instance == instance && value.owner == owner;
-    });
+    m_stage_features.erase(stage_prop_key(owner, instance));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1439,15 +1702,8 @@ SessionState::upsert_presentation_environment(const CompiledProject& project,
             "runtime.invalid_presentation_environment",
             "Presentation environment contains an invalid owner, resource, bounds, plane, clock, "
             "scroll rate, or opacity"));
-    const auto found =
-        std::find_if(m_presentation_environments.begin(), m_presentation_environments.end(),
-                     [&value](const DesiredPresentationEnvironment& current) {
-                         return current.instance == value.instance && current.owner == value.owner;
-                     });
-    if (found == m_presentation_environments.end())
-        m_presentation_environments.push_back(std::move(value));
-    else
-        *found = std::move(value);
+    const auto key = stage_environment_key(value.owner, value.instance);
+    m_stage_features.insert_or_assign(key, std::move(value));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1455,10 +1711,7 @@ Result<void, Diagnostics>
 SessionState::remove_presentation_environment(const PresentationEnvironmentInstanceId& instance,
                                               const PresentationOwner& owner)
 {
-    std::erase_if(m_presentation_environments,
-                  [&instance, &owner](const DesiredPresentationEnvironment& value) {
-                      return value.instance == instance && value.owner == owner;
-                  });
+    m_stage_features.erase(stage_environment_key(owner, instance));
     return Result<void, Diagnostics>::success();
 }
 
@@ -1466,10 +1719,10 @@ Result<void, Diagnostics>
 SessionState::remove_presentation_environments(const PresentationEnvironmentStopKey& stop_key,
                                                const PresentationOwner& owner)
 {
-    std::erase_if(m_presentation_environments,
-                  [&stop_key, &owner](const DesiredPresentationEnvironment& value) {
-                      return value.stop_key == stop_key && value.owner == owner;
-                  });
+    std::erase_if(m_stage_features, [&stop_key, &owner](const auto& entry) {
+        const auto* value = std::get_if<DesiredPresentationEnvironment>(&entry.second);
+        return value && value->stop_key == stop_key && value->owner == owner;
+    });
     return Result<void, Diagnostics>::success();
 }
 
@@ -1593,7 +1846,7 @@ SessionState::remove_material_selection(const MaterialSelectionTarget& target,
 }
 
 const DesiredMaterialParameter*
-SessionState::material_parameter(const MaterialOccurrence& occurrence,
+SessionState::material_parameter(const MaterialParameterTarget& occurrence,
                                  const PresentationOwner& owner, const MaterialId& material,
                                  std::string_view parameter) const noexcept
 {
@@ -1678,45 +1931,51 @@ Result<void, Diagnostics> SessionState::upsert_material_parameter(const Compiled
             } else if constexpr (std::is_same_v<O, InteractableDefinitionMaterialOccurrence>) {
                 return project.find_interactable_definition(occurrence.definition) != nullptr &&
                        material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, BackgroundMaterialOccurrence>) {
-                const auto background =
-                    std::find_if(m_background_overrides.begin(), m_background_overrides.end(),
-                                 [&](const DesiredBackgroundOverride& item) {
-                                     return item.owner == value.owner;
-                                 });
-                if (background == m_background_overrides.end() ||
-                    background->background.material != std::optional<MaterialId>{value.material})
+            } else if constexpr (std::is_same_v<O, StageNodeMaterialOccurrence>) {
+                if (material->role != compiled::MaterialRole::Engine2D ||
+                    !valid_stage_node_address(occurrence.address))
                     return false;
-                return material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, ActorMaterialOccurrence>) {
-                const auto* desired_actor = actor(occurrence.key, value.owner);
-                if (desired_actor == nullptr)
-                    return false;
-                const auto* character = runtime_character(*this, desired_actor->character);
-                if (character == nullptr)
-                    return false;
-                const auto selected =
-                    resolved_actor_layer_material(*character, *desired_actor, occurrence.layer);
-                return selected == std::optional<MaterialId>{value.material} &&
-                       material->role == compiled::MaterialRole::Engine2D;
+                if (occurrence == stage_background_material())
+                    return std::ranges::any_of(background_overrides(), [&](const auto& item) {
+                        return item.owner == value.owner &&
+                               item.background.material == std::optional{value.material};
+                    });
+                for (const auto& desired : actors()) {
+                    if (desired.owner != value.owner)
+                        continue;
+                    const auto* character = runtime_character(*this, desired.character);
+                    if (!character)
+                        continue;
+                    const auto profile =
+                        std::ranges::find_if(character->profiles, [&](const auto& entry) {
+                            return entry.id == desired.profile;
+                        });
+                    if (profile == character->profiles.end())
+                        continue;
+                    const auto pose = std::ranges::find_if(profile->poses, [&](const auto& entry) {
+                        return entry.id == desired.pose;
+                    });
+                    if (pose == profile->poses.end())
+                        continue;
+                    for (const auto& layer : pose->layers)
+                        if (occurrence == stage_actor_material(desired.key, layer.layer_id))
+                            return resolved_actor_layer_material(*character, desired,
+                                                                 layer.layer_id) ==
+                                   std::optional{value.material};
+                }
+                if (std::ranges::any_of(presentation_props(), [&](const auto& item) {
+                        return item.owner == value.owner &&
+                               occurrence == stage_prop_material(item.instance) &&
+                               item.material == std::optional{value.material};
+                    }))
+                    return true;
+                return std::ranges::any_of(presentation_environments(), [&](const auto& item) {
+                    return item.owner == value.owner &&
+                           occurrence == stage_environment_material(item.instance) &&
+                           item.material == value.material;
+                });
             } else if constexpr (std::is_same_v<O, InteractableMaterialOccurrence>) {
                 return runtime_interactable(*this, occurrence.interactable) != nullptr &&
-                       material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, PropMaterialOccurrence>) {
-                const auto found = std::ranges::find_if(
-                    m_presentation_props, [&](const DesiredPresentationProp& item) {
-                        return item.instance == occurrence.instance && item.owner == value.owner;
-                    });
-                return found != m_presentation_props.end() &&
-                       found->material == std::optional<MaterialId>{value.material} &&
-                       material->role == compiled::MaterialRole::Engine2D;
-            } else if constexpr (std::is_same_v<O, EnvironmentMaterialOccurrence>) {
-                const auto found = std::ranges::find_if(
-                    m_presentation_environments, [&](const DesiredPresentationEnvironment& item) {
-                        return item.instance == occurrence.instance && item.owner == value.owner;
-                    });
-                return found != m_presentation_environments.end() &&
-                       found->material == value.material &&
                        material->role == compiled::MaterialRole::Engine2D;
             } else if constexpr (std::is_same_v<O, LayoutMaterialOccurrence>) {
                 const auto found =
@@ -1766,7 +2025,7 @@ Result<void, Diagnostics> SessionState::upsert_material_parameter(const Compiled
 }
 
 Result<void, Diagnostics>
-SessionState::remove_material_parameter(const MaterialOccurrence& occurrence,
+SessionState::remove_material_parameter(const MaterialParameterTarget& occurrence,
                                         const PresentationOwner& owner, const MaterialId& material,
                                         std::string_view parameter)
 {
@@ -1854,6 +2113,261 @@ SessionState::desired_audio(const DesiredAudioInstanceId& instance,
     return found == m_desired_audio.end() ? nullptr : &*found;
 }
 
+Result<void, Diagnostics>
+SessionState::validate_audio_filter_target(const CompiledProject& project,
+                                           const PresentationOwner& owner,
+                                           const AudioFilterTarget& target) const
+{
+    const auto valid_owner = [&](const PresentationOwner& candidate) {
+        if (std::holds_alternative<ShellPresentationOwner>(candidate) ||
+            std::holds_alternative<ContinuousStagePresentationOwner>(candidate))
+            return false;
+        if (validate_presentation_owner(project, candidate))
+            return true;
+        if (m_detached_flow_active &&
+            std::ranges::find(m_audio_filter_foreground_owners, candidate) !=
+                m_audio_filter_foreground_owners.end())
+            return true;
+        // Stored detached Flow declarations remain valid identities, but cannot
+        // participate in foreground presentation arbitration.
+        return std::ranges::any_of(m_detached_flow_executions, [&](const auto& execution) {
+            return std::ranges::any_of(execution.context.flow_stack, [&](const auto& frame) {
+                if (const auto* scene = std::get_if<SceneFrame>(&frame))
+                    return candidate ==
+                           PresentationOwner{ScenePresentationOwner{scene->frame_id, scene->scene}};
+                if (const auto* dialogue = std::get_if<DialogueFrame>(&frame))
+                    return candidate == PresentationOwner{DialoguePresentationOwner{
+                                            dialogue->frame_id, dialogue->dialogue}};
+                return false;
+            });
+        });
+    };
+    const bool valid_target = std::visit(
+        [&](const auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, AudioFilterBusTarget>)
+                return filterable_audio_purpose(value.purpose);
+            else
+                return valid_owner(value.instance_owner);
+        },
+        target);
+    if (!valid_owner(owner) || !valid_target)
+        return Result<void, Diagnostics>::failure(feature_error(
+            "runtime.invalid_audio_filter_target", "Audio Filter requires a valid gameplay owner "
+                                                   "and a filterable bus or qualified instance"));
+    return Result<void, Diagnostics>::success();
+}
+
+const DesiredAudioFilter* SessionState::desired_audio_filter(const PresentationOwner& owner,
+                                                             const AudioFilterTarget& target,
+                                                             AudioFilterKind kind) const noexcept
+{
+    const auto found = std::ranges::find_if(m_desired_audio_filters, [&](const auto& value) {
+        return value.owner == owner && value.target == target && value.kind == kind;
+    });
+    return found == m_desired_audio_filters.end() ? nullptr : &*found;
+}
+
+const DesiredAudioFilter* SessionState::effective_audio_filter(const AudioFilterTarget& target,
+                                                               AudioFilterKind kind) const noexcept
+{
+    const auto active = [&](const PresentationOwner& owner) {
+        if (m_detached_flow_active && (std::holds_alternative<ScenePresentationOwner>(owner) ||
+                                       std::holds_alternative<DialoguePresentationOwner>(owner)))
+            return std::ranges::find(m_audio_filter_foreground_owners, owner) !=
+                   m_audio_filter_foreground_owners.end();
+        return presentation_owner_is_active(owner);
+    };
+    if (const auto* instance = std::get_if<AudioFilterInstanceTarget>(&target)) {
+        if (!active(instance->instance_owner) ||
+            !desired_audio(instance->instance_id, instance->instance_owner))
+            return nullptr;
+    }
+    const auto precedence =
+        [&](const PresentationOwner& owner) -> std::optional<std::pair<int, std::size_t>> {
+        if (!active(owner))
+            return std::nullopt;
+        return std::visit(
+            [&](const auto& value) -> std::optional<std::pair<int, std::size_t>> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, DialoguePresentationOwner> ||
+                              std::is_same_v<T, ScenePresentationOwner>) {
+                    if (m_detached_flow_active) {
+                        const auto found =
+                            std::ranges::find(m_audio_filter_foreground_owners, owner);
+                        return std::pair{std::is_same_v<T, DialoguePresentationOwner> ? 4 : 3,
+                                         static_cast<std::size_t>(
+                                             found - m_audio_filter_foreground_owners.begin())};
+                    }
+                    for (std::size_t i = 0; i < m_flow_stack.size(); ++i) {
+                        if (flow_frame_id(m_flow_stack[i]) == value.invocation)
+                            return std::pair{std::is_same_v<T, DialoguePresentationOwner> ? 4 : 3,
+                                             i};
+                    }
+                    return std::nullopt;
+                } else if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner>) {
+                    return std::pair{2, std::size_t{0}};
+                } else if constexpr (std::is_same_v<T, RoomPresentationOwner>) {
+                    return std::pair{1, std::size_t{0}};
+                } else if constexpr (std::is_same_v<T, SessionPresentationOwner>) {
+                    return std::pair{0, std::size_t{0}};
+                } else {
+                    return std::nullopt;
+                }
+            },
+            owner);
+    };
+    const DesiredAudioFilter* result = nullptr;
+    std::optional<std::pair<int, std::size_t>> best;
+    for (const auto& filter : m_desired_audio_filters) {
+        if (filter.target != target || filter.kind != kind)
+            continue;
+        const auto rank = precedence(filter.owner);
+        if (rank && (!best || *rank > *best)) {
+            best = rank;
+            result = &filter;
+        }
+    }
+    return result;
+}
+
+Result<void, Diagnostics> SessionState::apply_audio_filter_mutation(
+    const CompiledProject& project, const PresentationOwner& owner,
+    const compiled::AudioFilterMutation& mutation, bool skipping)
+{
+    using Selector = compiled::AudioFilterOwnerSelector;
+    const auto invalid = [] {
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.invalid_audio_filter_target",
+                          "Audio Filter target owner or instance is invalid"));
+    };
+    AudioFilterTarget target;
+    if (const auto* bus = std::get_if<compiled::AudioFilterBusSelector>(&mutation.target)) {
+        target = AudioFilterBusTarget{bus->purpose};
+    } else {
+        const auto& instance = std::get<compiled::AudioFilterInstanceSelector>(mutation.target);
+        std::optional<PresentationOwner> selected;
+        switch (instance.owner) {
+        case Selector::Declaring:
+            selected = owner;
+            break;
+        case Selector::Session:
+            selected = session_presentation_owner();
+            break;
+        case Selector::CurrentRoom:
+            if (auto room = current_room_presentation_owner())
+                selected = *room;
+            break;
+        case Selector::Room:
+            if (instance.room)
+                selected = RoomPresentationOwner{*instance.room};
+            break;
+        case Selector::Scene:
+        case Selector::Dialogue:
+            for (auto frame = m_flow_stack.rbegin(); frame != m_flow_stack.rend(); ++frame) {
+                if (instance.owner == Selector::Scene) {
+                    if (const auto* scene = std::get_if<SceneFrame>(&*frame)) {
+                        selected = ScenePresentationOwner{scene->frame_id, scene->scene};
+                        break;
+                    }
+                } else if (const auto* dialogue = std::get_if<DialogueFrame>(&*frame)) {
+                    selected = DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue};
+                    break;
+                }
+            }
+            break;
+        }
+        if (!selected || (instance.room.has_value() != (instance.owner == Selector::Room)))
+            return invalid();
+        target = AudioFilterInstanceTarget{*selected, instance.instance_id};
+    }
+    if (mutation.fade_ms > max_audio_filter_fade_ms)
+        return invalid();
+    const auto fade = skipping ? 0U : mutation.fade_ms;
+    if (mutation.params) {
+        if (!mutation.kind)
+            return invalid();
+        return upsert_desired_audio_filter(project,
+                                           {owner, target, *mutation.kind, *mutation.params}, fade);
+    }
+    return remove_desired_audio_filter(project, owner, target, mutation.kind, fade);
+}
+
+void SessionState::record_audio_filter_transition(const AudioFilterTarget& target,
+                                                  AudioFilterKind kind,
+                                                  std::optional<DesiredAudioFilter> before,
+                                                  std::uint32_t fade_ms)
+{
+    const auto* winner = effective_audio_filter(target, kind);
+    const auto after = winner ? std::optional<DesiredAudioFilter>{*winner} : std::nullopt;
+    if (before == after)
+        return;
+    auto previous = std::ranges::find_if(m_audio_filter_transitions, [&](const auto& hint) {
+        return hint.target == target && hint.kind == kind;
+    });
+    if (previous != m_audio_filter_transitions.end()) {
+        if (previous->to == before)
+            before = previous->from;
+        m_audio_filter_transitions.erase(previous);
+    }
+    // A zero-duration intermediate mutation may share the publication with
+    // a later authored fade. Retain the original effective predecessor even
+    // when this individual mutation did not request a ramp.
+    if (before != after)
+        m_audio_filter_transitions.push_back({target, kind, std::move(before), after, fade_ms});
+}
+
+Result<void, Diagnostics> SessionState::upsert_desired_audio_filter(const CompiledProject& project,
+                                                                    DesiredAudioFilter value,
+                                                                    std::uint32_t fade_ms)
+{
+    auto valid = validate_audio_filter_target(project, value.owner, value.target);
+    if (!valid)
+        return valid;
+    if (fade_ms > max_audio_filter_fade_ms ||
+        !valid_audio_filter_parameters(value.kind, value.params))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "runtime.invalid_audio_filter_parameters", "Audio Filter parameters are invalid"));
+    const auto target = value.target;
+    const auto kind = value.kind;
+    const auto* winner = effective_audio_filter(target, kind);
+    const auto before = winner ? std::optional<DesiredAudioFilter>{*winner} : std::nullopt;
+    const auto found = std::ranges::find_if(m_desired_audio_filters, [&](const auto& existing) {
+        return existing.owner == value.owner && existing.target == value.target &&
+               existing.kind == value.kind;
+    });
+    if (found == m_desired_audio_filters.end())
+        m_desired_audio_filters.push_back(std::move(value));
+    else
+        *found = std::move(value);
+    record_audio_filter_transition(target, kind, before, fade_ms);
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::remove_desired_audio_filter(
+    const CompiledProject& project, const PresentationOwner& owner, const AudioFilterTarget& target,
+    std::optional<AudioFilterKind> kind, std::uint32_t fade_ms)
+{
+    auto valid = validate_audio_filter_target(project, owner, target);
+    if (!valid)
+        return valid;
+    if (fade_ms > max_audio_filter_fade_ms || (kind && *kind > AudioFilterKind::Reverb))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "runtime.invalid_audio_filter_parameters", "Audio Filter kind is invalid"));
+    for (const auto k :
+         {AudioFilterKind::HighPass, AudioFilterKind::LowPass, AudioFilterKind::Reverb}) {
+        if (kind && *kind != k)
+            continue;
+        const auto* winner = effective_audio_filter(target, k);
+        const auto before = winner ? std::optional<DesiredAudioFilter>{*winner} : std::nullopt;
+        std::erase_if(m_desired_audio_filters, [&](const auto& filter) {
+            return filter.owner == owner && filter.target == target && filter.kind == k;
+        });
+        record_audio_filter_transition(target, k, before, fade_ms);
+    }
+    return Result<void, Diagnostics>::success();
+}
+
 Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProject& project,
                                                              DesiredAudioInstance value)
 {
@@ -1869,7 +2383,7 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
                 if constexpr (std::is_same_v<T, compiled::SceneActorAudioPanSource>) {
                     const auto* scene_owner = std::get_if<ScenePresentationOwner>(&value.owner);
                     return scene_owner && std::ranges::any_of(
-                                              m_actors, [&](const DesiredActorPresentation& actor) {
+                                              actors(), [&](const DesiredActorPresentation& actor) {
                                                   const auto* key =
                                                       std::get_if<SceneActorKey>(&actor.key);
                                                   return key && key->owner == *scene_owner &&
@@ -1953,17 +2467,18 @@ SessionState::resolve_audio_pan(const CompiledProject& project, const Presentati
                 const auto* scene_owner = std::get_if<ScenePresentationOwner>(&owner);
                 if (scene_owner == nullptr)
                     return std::nullopt;
+                auto actor_records = actors();
                 const auto actor =
-                    std::find_if(m_actors.begin(), m_actors.end(),
+                    std::find_if(actor_records.begin(), actor_records.end(),
                                  [&](const DesiredActorPresentation& candidate) {
                                      const auto* key = std::get_if<SceneActorKey>(&candidate.key);
                                      return key != nullptr && key->owner == *scene_owner &&
                                             key->slot == value.slot;
                                  });
-                if (actor == m_actors.end())
+                if (actor == actor_records.end())
                     return std::nullopt;
                 double normalized_x = 0.5;
-                switch (actor->placement.position) {
+                switch ((*actor).placement.position) {
                 case compiled::ActorPosition::Left:
                     normalized_x = 0.25;
                     break;
@@ -1974,7 +2489,7 @@ SessionState::resolve_audio_pan(const CompiledProject& project, const Presentati
                 case compiled::ActorPosition::Custom:
                     break;
                 }
-                normalized_x += actor->placement.offset.x;
+                normalized_x += (*actor).placement.offset.x;
                 return std::clamp(normalized_x * 2.0 - 1.0, -1.0, 1.0);
             } else {
                 const auto* room = runtime_room(*this, value.room);
@@ -2220,7 +2735,8 @@ Result<void, Diagnostics> SessionState::record_room_visit(const CompiledProject&
 
 Result<void, Diagnostics>
 SessionState::commit_room_entry(const CompiledProject& project, const RoomId& room,
-                                std::optional<compiled::RoomExitRef> entry_exit)
+                                std::optional<compiled::RoomExitRef> entry_exit,
+                                bool reset_continuous)
 {
     const auto* definition = runtime_room(*this, room);
     if (definition == nullptr)
@@ -2301,6 +2817,9 @@ SessionState::commit_room_entry(const CompiledProject& project, const RoomId& ro
         ++candidate_visit->second;
     if (const auto current_owner = candidate.current_room_presentation_owner())
         candidate.remove_presentation_owned_by(*current_owner);
+    candidate.reconcile_continuous_stages(project, room, reset_continuous);
+    if (reset_continuous)
+        candidate.m_continuous_reset = *visit_instance.value_if();
     ++candidate.m_room_entry_sequence;
     candidate.m_room_visit = RoomVisitContext{room,
                                               source_room,
@@ -2315,9 +2834,8 @@ SessionState::commit_room_entry(const CompiledProject& project, const RoomId& ro
     return Result<void, Diagnostics>::success();
 }
 
-Result<void, Diagnostics>
-SessionState::commit_room_navigation(const CompiledProject& project,
-                                     const RoomPresentationResolution& target)
+Result<void, Diagnostics> SessionState::commit_room_navigation(
+    const CompiledProject& project, const RoomPresentationResolution& target, bool reset_continuous)
 {
     const auto& target_visit = target.presentation.visit;
     const auto* definition = runtime_room(*this, target_visit.room);
@@ -2366,6 +2884,9 @@ SessionState::commit_room_navigation(const CompiledProject& project,
         visit->second = target_visit.visit_index;
     if (const auto current_owner = candidate.current_room_presentation_owner())
         candidate.remove_presentation_owned_by(*current_owner);
+    candidate.reconcile_continuous_stages(project, target_visit.room, reset_continuous);
+    if (reset_continuous)
+        candidate.m_continuous_reset = *visit_instance.value_if();
 
     for (const auto& overlay : target.presentation.overlays) {
         const auto authored = std::find_if(
@@ -2461,6 +2982,10 @@ Result<void, Diagnostics> SessionState::append_text_log(const CompiledProject& p
         return Result<void, Diagnostics>::failure(
             feature_error("runtime.invalid_text_log_entry",
                           "Text-log entry contains an invalid typed reference"));
+    if (m_next_text_log_occurrence_id == std::numeric_limits<std::uint64_t>::max())
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.text_log_occurrence_overflow", "Text log identity exhausted"));
+    entry.occurrence_id = m_next_text_log_occurrence_id++;
     m_text_log.push_back(std::move(entry));
     return Result<void, Diagnostics>::success();
 }
@@ -3068,9 +3593,7 @@ SessionState::apply_presentation_target(const CompiledProject& project,
                                         const PresentationTargetDraft& target)
 {
     SessionState candidate = *this;
-    candidate.m_background_overrides.clear();
-    candidate.m_camera_views.clear();
-    candidate.m_actors.clear();
+    candidate.m_stage_features.clear();
     candidate.m_mounted_layouts.erase(
         std::remove_if(candidate.m_mounted_layouts.begin(), candidate.m_mounted_layouts.end(),
                        [&](const DesiredMountedLayout& mounted) {
@@ -3082,18 +3605,26 @@ SessionState::apply_presentation_target(const CompiledProject& project,
                        }),
         candidate.m_mounted_layouts.end());
 
-    for (const auto& background : target.background_overrides) {
-        auto applied = candidate.upsert_background_override(project, background);
-        if (!applied)
-            return applied;
-    }
-    for (const auto& camera : target.camera_views) {
-        auto applied = candidate.set_camera_view(project, camera);
-        if (!applied)
-            return applied;
-    }
-    for (const auto& actor : target.actors) {
-        auto applied = candidate.set_actor(project, actor);
+    for (const auto& [key, feature] : target.nodes) {
+        if (key != stage_feature_key(feature))
+            return Result<void, Diagnostics>::failure(
+                feature_error("spatial.invalid_stage_feature_key",
+                              "Feature state does not match its Stage Node key"));
+        auto applied = std::visit(
+            [&](const auto& value) -> Result<void, Diagnostics> {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, DesiredBackgroundOverride>)
+                    return candidate.upsert_background_override(project, value);
+                else if constexpr (std::is_same_v<T, DesiredCameraView>)
+                    return candidate.set_camera_view(project, value);
+                else if constexpr (std::is_same_v<T, DesiredActorPresentation>)
+                    return candidate.set_actor(project, value);
+                else if constexpr (std::is_same_v<T, DesiredPresentationProp>)
+                    return candidate.upsert_presentation_prop(project, value);
+                else
+                    return candidate.upsert_presentation_environment(project, value);
+            },
+            feature);
         if (!applied)
             return applied;
     }
@@ -3103,9 +3634,7 @@ SessionState::apply_presentation_target(const CompiledProject& project,
             return applied;
     }
 
-    m_background_overrides = std::move(candidate.m_background_overrides);
-    m_camera_views = std::move(candidate.m_camera_views);
-    m_actors = std::move(candidate.m_actors);
+    m_stage_features = std::move(candidate.m_stage_features);
     m_mounted_layouts = std::move(candidate.m_mounted_layouts);
     m_next_layout_mount_occurrence = candidate.m_next_layout_mount_occurrence;
     return Result<void, Diagnostics>::success();

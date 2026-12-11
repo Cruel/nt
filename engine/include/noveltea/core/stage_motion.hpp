@@ -1,0 +1,87 @@
+#pragma once
+
+#include "noveltea/core/presentation_operation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include <chrono>
+
+namespace noveltea::core {
+
+using StageMaterialReadback =
+    std::map<StageOccurrenceId, std::map<std::string, compiled::MaterialParameterValue>>;
+
+struct StageMotionNodeSamples {
+    StageEvaluationSamples eval = {};
+    std::map<StageOccurrenceId, std::pair<MotionBlend, double>> opacity = {};
+    std::map<StageOccurrenceId, double> text_reveal = {};
+    struct MaterialSample {
+        MotionBlend blend;
+        std::string parameter;
+        MotionValue value;
+    };
+    std::map<StageOccurrenceId, std::vector<MaterialSample>> material_parameters = {};
+    // CPU-side paint uniforms, after standard facets and motion but before
+    // disposable Controller overrides. No GPU readback or synchronization.
+    StageMaterialReadback evaluated_material_parameters = {};
+    struct ViewportOscillation {
+        Vec2 translation{0, 0};
+        Vec2 scale{1, 1};
+    };
+    std::map<StageOccurrenceId, ViewportOscillation> viewport_oscillation = {};
+};
+
+[[nodiscard]] Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>
+resolve_node_ambient_motion(const StageSnapshot& snapshot, const MountedStage& stage,
+                            const MountedStageNode& node);
+
+std::optional<StageOccurrenceId> resolve_motion_target_occurrence(const MountedStage& stage,
+                                                                  StageOccurrenceId binding_node,
+                                                                  MotionTrackRefKind track_kind,
+                                                                  const StageNodePath& target);
+Result<void, Diagnostics> validate_text_reveal_targets(const MountedStage& stage,
+                                                       StageOccurrenceId binding_node,
+                                                       MotionTrackRefKind track_kind,
+                                                       const MotionTrack& track);
+void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId binding_node,
+                                    MotionTrackRefKind track_kind,
+                                    const MotionTrackSampleView& sample, bool as_finite,
+                                    StageMotionNodeSamples& out);
+Result<StageMotionNodeSamples, Diagnostics>
+sample_static_stage_motion(const StageSnapshot& snapshot, const MountedStage& stage,
+                           double elapsed_ms);
+
+// Session-owned logical epochs are independent of renderer frame realization.
+// Reconcile only committed publications; retained occurrences keep their epoch.
+struct LogicalStageMotionClock {
+    std::chrono::microseconds gameplay_time{0};
+    std::chrono::microseconds unscaled_presentation_time{0};
+    bool operator==(const LogicalStageMotionClock&) const = default;
+};
+
+class LogicalStageMotionTimeline {
+public:
+    void reconcile(const StageSnapshot* snapshot, const LogicalStageMotionClock& clock);
+    [[nodiscard]] bool active() const noexcept { return !m_tracks.empty(); }
+    [[nodiscard]] Result<StageEvaluationSamples, Diagnostics>
+    sample(const StageSnapshot& snapshot, const LogicalStageMotionClock& clock) const;
+
+private:
+    struct Entry {
+        StageMountKey mount;
+        MotionTrack track;
+        MotionTrackRefKind kind;
+        std::chrono::microseconds started_at;
+        PreparedMotionTrack prepared;
+    };
+    std::map<StageOccurrenceId, Entry> m_tracks;
+    Diagnostics m_diagnostics;
+};
+
+[[nodiscard]] StageNodeAddress stage_motion_address(const MotionOperationTarget& target);
+// Select the unique visible mounted Animation at the same semantic address
+// used by finite operation delivery. No fallback to Room family data.
+[[nodiscard]] const compiled::AnimationVisual*
+mounted_motion_visual(const StageSnapshot& stages, const MotionOperationTarget& target);
+[[nodiscard]] compiled::AnimationVisual* mounted_motion_visual(StageSnapshot& stages,
+                                                               const MotionOperationTarget& target);
+
+} // namespace noveltea::core

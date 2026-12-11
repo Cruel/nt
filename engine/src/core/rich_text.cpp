@@ -1,481 +1,207 @@
 #include <noveltea/core/rich_text.hpp>
+
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cctype>
-#include <cstdlib>
 #include <map>
-#include <sstream>
+#include <type_traits>
+
+#include <fast_float/fast_float.h>
 
 namespace noveltea::core {
 namespace {
 
-struct StyleTag {
-    TextStyleType type = TextStyleType::None;
+struct Span {
     std::string name;
-    std::map<std::string, std::string> params;
+    std::string value;
+    std::vector<RichTextMaterialAttribute> attributes;
+    float number = 1.0f;
+    bool absolute_speed = false;
 };
 
-std::string lower(std::string value)
+bool valid_id(std::string_view value)
 {
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return value;
+    return !value.empty() && std::all_of(value.begin(), value.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == '-' || c == '.' || c == '/';
+    });
 }
 
-std::vector<std::string> split(std::string_view value, char delimiter)
+template<class T> std::optional<T> number(std::string_view value)
 {
-    std::vector<std::string> result;
-    std::size_t begin = 0;
-    while (begin <= value.size()) {
-        auto end = value.find(delimiter, begin);
-        if (end == std::string_view::npos)
-            end = value.size();
-        result.emplace_back(value.substr(begin, end - begin));
-        if (end == value.size())
-            break;
-        begin = end + 1;
-    }
+    T result{};
+    const auto parsed = [&] {
+        if constexpr (std::is_floating_point_v<T>)
+            return fast_float::from_chars(value.data(), value.data() + value.size(), result);
+        else
+            return std::from_chars(value.data(), value.data() + value.size(), result);
+    }();
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size())
+        return std::nullopt;
     return result;
 }
 
-int parse_int(const std::string& value, int fallback = 0)
+std::optional<RichTextColor> color(std::string_view value)
 {
-    int out = fallback;
-    auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), out);
-    if (ec != std::errc{})
-        return fallback;
-    return out;
-}
-
-float parse_float(const std::string& value, float fallback = 0.0f)
-{
-    char* end = nullptr;
-    float out = std::strtof(value.c_str(), &end);
-    return end == value.c_str() ? fallback : out;
-}
-
-RichTextColor parse_color(std::string value)
-{
-    value = lower(std::move(value));
-    if (value == "black")
-        return {};
-    if (value.empty() || value[0] != '#')
-        return {};
-
-    value.erase(0, 1);
-    while (value.size() < 3)
-        value.insert(value.begin(), '0');
-    if (value.size() == 3) {
-        value = {value[0], value[0], value[1], value[1], value[2], value[2]};
-    }
-    while (value.size() < 6)
-        value.push_back('0');
-    if (value.size() != 6)
-        return {};
-
-    const int v = static_cast<int>(std::strtol(value.c_str(), nullptr, 16));
-    return RichTextColor{
-        static_cast<std::uint8_t>((v >> 16) & 0xff),
-        static_cast<std::uint8_t>((v >> 8) & 0xff),
-        static_cast<std::uint8_t>(v & 0xff),
-        255,
-    };
-}
-
-std::optional<TextEffect> effect_from_string(const std::string& raw)
-{
-    static const std::map<std::string, TextEffect> effects = {
-        {"0", TextEffect::None},
-        {"no", TextEffect::None},
-        {"none", TextEffect::None},
-        {"f", TextEffect::Fade},
-        {"fade", TextEffect::Fade},
-        {"fa", TextEffect::FadeAcross},
-        {"fadeacross", TextEffect::FadeAcross},
-        {"glow", TextEffect::Glow},
-        {"g", TextEffect::Glow},
-        {"n", TextEffect::Nod},
-        {"nod", TextEffect::Nod},
-        {"s", TextEffect::Shake},
-        {"shake", TextEffect::Shake},
-        {"p", TextEffect::Pop},
-        {"pop", TextEffect::Pop},
-        {"t", TextEffect::Tremble},
-        {"tremble", TextEffect::Tremble},
-        {"test", TextEffect::Test},
-    };
-    auto it = effects.find(lower(raw));
-    if (it == effects.end())
+    if (value.empty() || value.front() != '#')
         return std::nullopt;
-    return it->second;
+    value.remove_prefix(1);
+    if (value.size() != 3 && value.size() != 6 && value.size() != 8)
+        return std::nullopt;
+    unsigned parsed = 0;
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed, 16);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size())
+        return std::nullopt;
+    if (value.size() == 3)
+        return RichTextColor{static_cast<uint8_t>(((parsed >> 8) & 15) * 17),
+                             static_cast<uint8_t>(((parsed >> 4) & 15) * 17),
+                             static_cast<uint8_t>((parsed & 15) * 17), 255};
+    if (value.size() == 6)
+        parsed = (parsed << 8) | 255;
+    return RichTextColor{static_cast<uint8_t>(parsed >> 24), static_cast<uint8_t>(parsed >> 16),
+                         static_cast<uint8_t>(parsed >> 8), static_cast<uint8_t>(parsed)};
 }
 
-std::string replace_object_shorthand(std::string_view text)
+std::optional<int> duration(std::string_view value)
 {
-    std::string result;
-    std::size_t search = 0;
-    std::size_t processed = 0;
-    while (true) {
-        auto start = text.find("[[", search);
-        if (start == std::string_view::npos)
-            break;
-        auto end = text.find("]]", start);
-        auto mid = text.find('|', start);
-        if (end == std::string_view::npos)
-            break;
-        if (mid == std::string_view::npos || end < mid) {
-            search = end + 2;
-            continue;
+    float multiplier = 1.0f;
+    if (value.ends_with("ms"))
+        value.remove_suffix(2);
+    else if (value.ends_with("s")) {
+        value.remove_suffix(1);
+        multiplier = 1000.0f;
+    } else
+        return std::nullopt;
+    const auto parsed = number<float>(value);
+    if (!parsed || !std::isfinite(*parsed) || *parsed <= 0.0f || *parsed * multiplier > 60000.0f)
+        return std::nullopt;
+    return std::max(1, static_cast<int>(std::round(*parsed * multiplier)));
+}
+
+std::string_view take_word(std::string_view& input)
+{
+    const auto start = input.find_first_not_of(" \t");
+    if (start == std::string_view::npos) {
+        input = {};
+        return {};
+    }
+    input.remove_prefix(start);
+    const auto end = input.find_first_of(" \t");
+    const auto word = input.substr(0, end);
+    input.remove_prefix(word.size());
+    return word;
+}
+
+std::optional<Span> parse_span(std::string_view tag, std::string& error)
+{
+    Span span;
+    const auto sep = tag.find_first_of("= ");
+    span.name = tag.substr(0, sep);
+    auto operand = sep == std::string_view::npos ? std::string_view{} : tag.substr(sep + 1);
+    if (span.name == "b" || span.name == "i" || span.name == "u" || span.name == "s") {
+        if (sep == std::string_view::npos)
+            return span;
+    } else if (span.name == "font" || span.name == "style" || span.name == "obj") {
+        if (sep != std::string_view::npos && tag[sep] == '=' && valid_id(operand)) {
+            span.value = operand;
+            return span;
         }
-        result.append(text.substr(processed, start - processed));
-        result += "[o=";
-        result.append(text.substr(mid + 1, end - mid - 1));
-        result += "]";
-        result.append(text.substr(start + 2, mid - start - 2));
-        result += "[/o]";
-        processed = search = end + 2;
-    }
-    result.append(text.substr(processed));
-    return result;
-}
-
-std::optional<std::string> parse_tag_at(std::string_view text, std::size_t start,
-                                        std::size_t& end_out)
-{
-    static constexpr std::string_view allowed = " =_,.-#/";
-    if (start >= text.size() || text[start] != '[')
-        return std::nullopt;
-    std::string tag;
-    for (std::size_t i = start + 1; i < text.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(text[i]);
-        if (std::isalnum(c) || allowed.find(static_cast<char>(c)) != std::string_view::npos) {
-            tag.push_back(static_cast<char>(c));
-        } else if (text[i] == ']') {
-            end_out = i;
-            return tag;
-        } else if (text[i] == '/') {
-            if (i == start + 1)
-                tag.push_back('/');
-            else
-                return std::nullopt;
-        } else {
-            return std::nullopt;
+    } else if (span.name == "size") {
+        const auto size = number<unsigned>(operand);
+        if (sep != std::string_view::npos && tag[sep] == '=' && size && *size >= 4 &&
+            *size <= 512) {
+            span.number = static_cast<float>(*size);
+            return span;
+        }
+    } else if (span.name == "color") {
+        if (sep != std::string_view::npos && tag[sep] == '=' && color(operand)) {
+            span.value = operand;
+            return span;
+        }
+    } else if (span.name == "speed") {
+        if (sep != std::string_view::npos && tag[sep] == ' ') {
+            operand = take_word(operand);
+            span.absolute_speed = !operand.starts_with('*');
+            if (!span.absolute_speed)
+                operand.remove_prefix(1);
+            const auto speed = number<float>(operand);
+            if (speed && std::isfinite(*speed) && *speed >= (span.absolute_speed ? 1.0f : 0.1f) &&
+                *speed <= (span.absolute_speed ? 1000.0f : 10.0f) &&
+                tag.find_first_of(" \t", sep + 1) == std::string_view::npos) {
+                span.number = *speed;
+                return span;
+            }
+        }
+    } else if (span.name == "fx") {
+        if (sep != std::string_view::npos && tag[sep] == '=') {
+            const auto id = take_word(operand);
+            if (valid_id(id)) {
+                span.value = id;
+                while (true) {
+                    const auto attr = take_word(operand);
+                    if (attr.empty())
+                        return span;
+                    const auto eq = attr.find('=');
+                    if (eq == std::string_view::npos || !valid_id(attr.substr(0, eq)) ||
+                        eq + 1 == attr.size() || attr.find('=', eq + 1) != std::string_view::npos ||
+                        attr.find_first_of("{}[]", eq + 1) != std::string_view::npos)
+                        break;
+                    const auto name = attr.substr(0, eq);
+                    if (std::any_of(span.attributes.begin(), span.attributes.end(),
+                                    [&](const auto& existing) { return existing.name == name; })) {
+                        error = "duplicate material attribute";
+                        return std::nullopt;
+                    }
+                    span.attributes.push_back(
+                        {std::string(name), std::string(attr.substr(eq + 1))});
+                }
+            }
         }
     }
+    error = "unknown tag or invalid operand: " + std::string(tag);
     return std::nullopt;
 }
 
-void parse_single_arg(StyleTag& tag, std::string_view full, std::string key)
-{
-    auto parts = split(full, '=');
-    tag.name = parts.empty() ? std::string{} : split(parts[0], ' ')[0];
-    if (parts.size() > 1)
-        tag.params[std::move(key)] = parts[1];
-}
-
-bool parse_key_values(StyleTag& tag, std::string_view full, bool make_lower)
-{
-    auto parts = split(full, ' ');
-    tag.name = parts.empty() ? std::string{} : parts[0];
-    for (std::size_t i = 1; i < parts.size(); ++i) {
-        auto kv = split(parts[i], '=');
-        if (kv.size() != 2)
-            return false;
-        if (make_lower) {
-            kv[0] = lower(std::move(kv[0]));
-            kv[1] = lower(std::move(kv[1]));
-        }
-        tag.params[kv[0]] = kv[1];
-    }
-    return true;
-}
-
-bool parse_material_key_values(StyleTag& tag, std::string_view full, bool closing,
-                               std::string& error)
-{
-    auto parts = split(full, ' ');
-    tag.name = parts.empty() ? std::string{} : parts[0];
-    if (closing)
-        return parts.size() == 1;
-
-    for (std::size_t i = 1; i < parts.size(); ++i) {
-        auto kv = split(parts[i], '=');
-        if (kv.size() != 2 || kv[0].empty() || kv[1].empty()) {
-            error = "invalid material attribute";
-            return false;
-        }
-        if (tag.params.contains(kv[0])) {
-            error = "duplicate material attribute '" + kv[0] + "'";
-            return false;
-        }
-        tag.params.emplace(std::move(kv[0]), std::move(kv[1]));
-    }
-    if (!tag.params.contains("id")) {
-        error = "material tag requires explicit id";
-        return false;
-    }
-    return true;
-}
-
-std::optional<StyleTag> parse_style_tag(std::string tag_full, bool& closing, std::string& error)
-{
-    if (tag_full.empty()) {
-        error = "empty tag";
-        return std::nullopt;
-    }
-    closing = tag_full[0] == '/';
-    if (closing)
-        tag_full.erase(0, 1);
-
-    auto tag_lower = lower(tag_full);
-    const char c = tag_lower.empty() ? '\0' : tag_lower[0];
-    StyleTag tag;
-    tag.name = split(tag_full, ' ')[0];
-
-    if (c == 'a') {
-        tag.type = TextStyleType::Animation;
-        if (!parse_key_values(tag, tag_full, true)) {
-            error = "bad key/value tag";
-            return std::nullopt;
-        }
-        std::map<std::string, std::string> normalized;
-        for (const auto& [key, value] : tag.params) {
-            if (key.empty())
-                continue;
-            switch (key[0]) {
-            case 'e':
-                normalized["effect"] = value;
-                break;
-            case 'f':
-                normalized["func"] = value;
-                break;
-            case 't':
-                normalized["time"] = value;
-                break;
-            case 'd':
-                normalized["delay"] = value;
-                break;
-            case 'l':
-                normalized["loop"] = value;
-                break;
-            case 's':
-                normalized["speed"] = value;
-                break;
-            case 'c':
-                normalized["cs"] = value;
-                break;
-            case 'v':
-                normalized["value"] = value;
-                break;
-            case 'w':
-                normalized["wait"] = value;
-                break;
-            }
-        }
-        tag.params = std::move(normalized);
-    } else if (c == 'b') {
-        tag.type = TextStyleType::Bold;
-        if (tag_lower.size() > 1) {
-            auto parts = split(tag_lower, '=');
-            if (closing)
-                parts.push_back("");
-            tag.name = parts[0];
-            if (parts.size() != 2) {
-                error = "bad border tag";
-                return std::nullopt;
-            }
-            if (tag_lower[1] == 'c' || parts[0] == "border-color") {
-                tag.type = TextStyleType::BorderColor;
-                tag.params["color"] = parts[1];
-            } else if (tag_lower[1] == 's' || parts[0] == "border-size") {
-                tag.type = TextStyleType::BorderSize;
-                tag.params["size"] = parts[1];
-            }
-        }
-    } else if (c == 'c') {
-        tag.type = TextStyleType::Color;
-        parse_single_arg(tag, tag_full, "color");
-    } else if (c == 'd') {
-        tag.type = TextStyleType::Diff;
-    } else if (c == 'i') {
-        tag.type = TextStyleType::Italic;
-    } else if (c == 'f') {
-        tag.type = TextStyleType::Font;
-        parse_single_arg(tag, tag_full, "id");
-    } else if (c == 'm') {
-        if (lower(tag.name) == "mat") {
-            tag.type = TextStyleType::Material;
-            if (!parse_material_key_values(tag, tag_full, closing, error)) {
-                if (error.empty())
-                    error = "invalid material tag";
-                return std::nullopt;
-            }
-        } else {
-            error = "unknown tag";
-            return std::nullopt;
-        }
-    } else if (c == 'o') {
-        tag.type = TextStyleType::Object;
-        parse_single_arg(tag, tag_full, "id");
-    } else if (c == 'p') {
-        tag.type = TextStyleType::PageBreak;
-        parse_single_arg(tag, tag_full, "delay");
-    } else if (c == 's') {
-        if (tag_lower.size() > 1 && tag_lower[1] == 'h') {
-            error = "unknown tag";
-            return std::nullopt;
-        }
-        if (tag_lower == "strike" || tag_lower == "strikethrough") {
-            tag.type = TextStyleType::Strike;
-        } else {
-            tag.type = TextStyleType::Size;
-            parse_single_arg(tag, tag_full, "size");
-        }
-    } else if (c == 'u') {
-        if (tag_lower == "u" || tag_lower == "underline") {
-            tag.type = TextStyleType::Underline;
-        } else {
-            error = "unknown tag";
-            return std::nullopt;
-        }
-    } else if (c == 'x') {
-        tag.type = TextStyleType::XOffset;
-        parse_single_arg(tag, tag_full, "x");
-    } else if (c == 'y') {
-        tag.type = TextStyleType::YOffset;
-        parse_single_arg(tag, tag_full, "y");
-    } else {
-        error = "unknown tag";
-        return std::nullopt;
-    }
-    return tag;
-}
-
-void apply_tag(RichTextStyle& style, RichTextAnimation& anim, const StyleTag& tag)
-{
-    const auto parameter = [&tag](std::string_view key) -> const std::string& {
-        static const std::string empty;
-        const auto iterator = tag.params.find(std::string(key));
-        return iterator == tag.params.end() ? empty : iterator->second;
-    };
-
-    switch (tag.type) {
-    case TextStyleType::Bold:
-        style.font_style |= FontBold;
-        break;
-    case TextStyleType::BorderColor:
-        style.outline_color = parse_color(parameter("color"));
-        break;
-    case TextStyleType::BorderSize:
-        style.outline_thickness = std::max(parse_float(parameter("size")), 0.0f);
-        break;
-    case TextStyleType::Color:
-        style.color = parse_color(parameter("color"));
-        break;
-    case TextStyleType::Diff:
-        style.diff = true;
-        style.color = {150, 0, 0, 255};
-        break;
-    case TextStyleType::Font:
-        style.font_alias = parameter("id");
-        break;
-    case TextStyleType::Italic:
-        style.font_style |= FontItalic;
-        break;
-    case TextStyleType::Object:
-        style.object_id = parameter("id");
-        break;
-    case TextStyleType::Size:
-        style.font_size = static_cast<unsigned int>(std::max(parse_int(parameter("size")), 0));
-        break;
-    case TextStyleType::Strike:
-        style.font_style |= FontStrikeThrough;
-        break;
-    case TextStyleType::Underline:
-        style.font_style |= FontUnderlined;
-        break;
-    case TextStyleType::XOffset:
-        style.x_offset = parse_int(parameter("x"));
-        break;
-    case TextStyleType::YOffset:
-        style.y_offset = parse_int(parameter("y"));
-        break;
-    case TextStyleType::Material:
-        style.material_id.clear();
-        style.material_attributes.clear();
-        style.material_overrides.clear();
-        if (auto it = tag.params.find("id"); it != tag.params.end())
-            style.material_id = it->second;
-        for (const auto& [name, value] : tag.params) {
-            if (name != "id")
-                style.material_attributes.push_back(RichTextMaterialAttribute{name, value});
-        }
-        break;
-    case TextStyleType::PageBreak:
-        if (auto it = tag.params.find("delay"); it != tag.params.end()) {
-            int delay = static_cast<int>(std::max(parse_float(it->second), 0.0f) * 1000.0f);
-            anim.delay_ms += anim.delay_ms >= 0 ? delay : -delay;
-            anim.wait_for_click = false;
-        }
-        break;
-    case TextStyleType::Animation:
-        for (const auto& [key, value] : tag.params) {
-            if (key == "effect") {
-                if (auto effect = effect_from_string(value))
-                    anim.type = *effect;
-                const int default_delay = anim.type == TextEffect::FadeAcross ? -1 : 0;
-                if (!tag.params.contains("delay"))
-                    anim.delay_ms = default_delay;
-                if (!tag.params.contains("time"))
-                    anim.duration_ms = default_delay;
-            } else if (key == "func") {
-                anim.equation = value;
-            } else if (key == "loop") {
-                auto values = split(value, ',');
-                anim.loop_count = parse_int(values[0]);
-                if (values.size() > 1)
-                    anim.loop_delay_ms = static_cast<int>(parse_float(values[1]) * 1000.0f);
-                if (values.size() > 2)
-                    anim.loop_yoyo = values[2] != "0";
-            } else if (key == "delay") {
-                anim.delay_ms = static_cast<int>(parse_float(value) * 1000.0f);
-            } else if (key == "time") {
-                anim.duration_ms = static_cast<int>(parse_float(value) * 1000.0f);
-            } else if (key == "speed") {
-                anim.speed = std::max(parse_float(value, 1.0f), 0.01f);
-            } else if (key == "cs") {
-                anim.skippable = value == "1";
-            } else if (key == "value") {
-                anim.value = value;
-            } else if (key == "wait") {
-                anim.wait_for_click = value == "1";
-            }
-        }
-        break;
-    default:
-        break;
-    }
-}
-
-RichTextRun make_run(std::string text, const std::vector<StyleTag>& stack,
-                     const RichTextParseOptions& options, bool new_group, bool start_on_new_line)
+RichTextRun make_run(std::string text, const std::vector<Span>& stack,
+                     const RichTextParseOptions& options)
 {
     RichTextRun run;
     run.text = std::move(text);
     run.style = options.default_style;
-    run.animation = options.default_animation;
-    run.new_group = new_group;
-    run.start_on_new_line = start_on_new_line;
-    for (const auto& tag : stack)
-        apply_tag(run.style, run.animation, tag);
+    for (const auto& span : stack) {
+        if (span.name == "b")
+            run.style.font_style |= FontBold;
+        else if (span.name == "i")
+            run.style.font_style |= FontItalic;
+        else if (span.name == "u")
+            run.style.font_style |= FontUnderlined;
+        else if (span.name == "s")
+            run.style.font_style |= FontStrikeThrough;
+        else if (span.name == "font")
+            run.style.font_alias = span.value;
+        else if (span.name == "style") {
+            run.style.style_id = span.value;
+            run.style.font_alias.clear();
+            run.style.explicit_size = false;
+            run.style.explicit_color = false;
+        } else if (span.name == "obj")
+            run.style.object_id = span.value;
+        else if (span.name == "size") {
+            run.style.font_size = static_cast<unsigned>(span.number);
+            run.style.explicit_size = true;
+        } else if (span.name == "color") {
+            run.style.color = *color(span.value);
+            run.style.explicit_color = true;
+        } else if (span.name == "fx") {
+            run.style.material_id = span.value;
+            run.style.material_attributes = span.attributes;
+            run.style.material_overrides.clear();
+        } else if (span.name == "speed") {
+            run.speed = span.number;
+            run.absolute_speed = span.absolute_speed;
+        }
+    }
     return run;
-}
-
-void append_run_text(RichTextDocument& document, const RichTextRun& run)
-{
-    if (run.start_on_new_line && !document.plain_text.empty())
-        document.plain_text.push_back('\n');
-    document.plain_text += run.text;
 }
 
 } // namespace
@@ -483,126 +209,166 @@ void append_run_text(RichTextDocument& document, const RichTextRun& run)
 RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOptions& options)
 {
     RichTextDocument document;
-    document.source = std::string(input);
-
-    std::string text = replace_object_shorthand(input);
-    std::vector<StyleTag> stack;
-    std::ostringstream buffer;
+    document.source = input;
+    std::vector<Span> stack;
+    std::string buffer;
     bool new_group = true;
-    bool new_line = false;
+    bool no_wait = false;
 
-    auto push_run = [&](bool force = false) {
-        auto value = buffer.str();
-        if (value.empty() && !new_line && !force)
+    const auto flush = [&](bool force = false) {
+        if (buffer.empty() && !force)
             return;
-        auto run = make_run(value, stack, options, new_group, new_line);
-        append_run_text(document, run);
+        auto run = make_run(std::move(buffer), stack, options);
+        run.new_group = new_group;
+        document.plain_text += run.text;
         document.runs.push_back(std::move(run));
-        new_group = false;
-        new_line = false;
-        buffer.str("");
         buffer.clear();
-        stack.erase(std::remove_if(stack.begin(), stack.end(),
-                                   [](const StyleTag& tag) {
-                                       return tag.type == TextStyleType::XOffset ||
-                                              tag.type == TextStyleType::YOffset;
-                                   }),
-                    stack.end());
+        new_group = false;
+    };
+    const auto invalid = [&](std::size_t at, std::string message, bool material = false) {
+        document.diagnostics.push_back(
+            Diagnostic{material ? "rich_text.invalid_material_tag" : "rich_text.invalid_tag",
+                       std::move(message),
+                       ErrorSeverity::Error,
+                       {},
+                       "/" + std::to_string(at),
+                       {}});
+    };
+    const auto beat = [&](RichTextBeat kind, int milliseconds = 0) {
+        auto run = make_run({}, stack, options);
+        run.beat = kind;
+        run.duration_ms = milliseconds;
+        document.runs.push_back(std::move(run));
     };
 
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (c == '[') {
-            if (i + 1 < text.size() && text[i + 1] == '!') {
-                buffer << c;
-                ++i;
-                continue;
-            }
-            std::size_t tag_end = i;
-            auto tag_text = parse_tag_at(text, i, tag_end);
-            if (!tag_text) {
-                buffer << c;
-                continue;
-            }
-            bool closing = false;
-            std::string parse_error;
-            auto parsed_tag = parse_style_tag(*tag_text, closing, parse_error);
-            if (parsed_tag && parsed_tag->type == TextStyleType::PageBreak && closing) {
-                parse_error = "closing page break";
-                parsed_tag.reset();
-            }
-            if (!parsed_tag) {
-                const std::string normalized_tag = lower(*tag_text);
-                const bool material_tag =
-                    normalized_tag == "mat" || normalized_tag.starts_with("mat ") ||
-                    normalized_tag == "/mat" || normalized_tag.starts_with("/mat ");
-                document.diagnostics.push_back(Diagnostic{
-                    material_tag ? "rich_text.invalid_material_tag" : "rich_text.invalid_tag",
-                    std::move(parse_error),
-                    material_tag ? ErrorSeverity::Error : ErrorSeverity::Warning,
-                    {},
-                    "/" + std::to_string(i),
-                    {}});
-                buffer << c;
-                continue;
-            }
-            auto tag = std::move(*parsed_tag);
-            if (tag.type == TextStyleType::PageBreak) {
-                stack.push_back(tag);
-                push_run(true);
-                int delay = 0;
-                if (auto it = tag.params.find("delay"); it != tag.params.end())
-                    delay = static_cast<int>(std::max(parse_float(it->second), 0.0f) * 1000.0f);
-                document.page_breaks.push_back(RichTextPageBreak{document.runs.size(), delay});
-                stack.pop_back();
-                new_group = true;
-                i = tag_end;
-                continue;
-            }
-
-            auto it = std::find_if(stack.rbegin(), stack.rend(),
-                                   [&](const StyleTag& active) { return active.name == tag.name; });
-            if (closing && it == stack.rend()) {
-                i = tag_end;
-                continue;
-            }
-
-            push_run();
-            if (tag.type == TextStyleType::Animation || tag.type == TextStyleType::XOffset ||
-                tag.type == TextStyleType::YOffset || tag.type == TextStyleType::Material) {
-                new_group = true;
-            }
-            if (closing) {
-                stack.erase(std::next(it).base());
-            } else {
-                stack.push_back(std::move(tag));
-            }
-            i = tag_end;
-        } else if (c == '\n') {
-            push_run();
-            new_line = true;
-        } else {
-            buffer << c;
+    for (std::size_t i = 0; i < input.size();) {
+        const char ch = input[i];
+        if ((ch == '[' || ch == ']') && i + 1 < input.size() && input[i + 1] == ch) {
+            if (no_wait)
+                invalid(i, "text after [nw]");
+            buffer.push_back(ch);
+            i += 2;
+            continue;
         }
+        if (ch != '[') {
+            if (ch == ']')
+                invalid(i, "unescaped closing bracket");
+            if (no_wait)
+                invalid(i, "text after [nw]");
+            buffer.push_back(ch);
+            ++i;
+            continue;
+        }
+
+        const auto end = input.find(']', i + 1);
+        if (end == std::string_view::npos) {
+            invalid(i, "unterminated tag");
+            break;
+        }
+        const auto tag = input.substr(i + 1, end - i - 1);
+        if (options.static_text &&
+            (tag == "wait" || tag == "fast" || tag == "nw" || tag == "page" ||
+             tag.starts_with("page ") || tag.starts_with("pause "))) {
+            invalid(i, "Dialogue-flow tags are not permitted in static text");
+            i = end + 1;
+            continue;
+        }
+        if (tag.starts_with('/')) {
+            if (stack.empty() || stack.back().name != tag.substr(1)) {
+                invalid(i, "unmatched or misnested closing tag");
+            } else {
+                flush();
+                stack.pop_back();
+            }
+        } else if (no_wait) {
+            invalid(i, "tag after [nw]");
+        } else if (tag == "wait" || tag == "fast" || tag == "nw") {
+            flush();
+            beat(tag == "wait"   ? RichTextBeat::Wait
+                 : tag == "fast" ? RichTextBeat::Fast
+                                 : RichTextBeat::NoWait);
+            no_wait = tag == "nw";
+        } else if (tag == "page" || tag.starts_with("page ") || tag.starts_with("pause ")) {
+            const bool page = tag.starts_with("page");
+            auto operands = tag.substr(page ? 4 : 6);
+            const auto time = take_word(operands);
+            const auto lock = take_word(operands);
+            const auto extra = take_word(operands);
+            const auto ms = time.empty() && tag == "page" ? std::optional<int>{0} : duration(time);
+            if (!ms || !extra.empty() || (!lock.empty() && (page || lock != "lock"))) {
+                invalid(i, "invalid page/pause duration or lock");
+            } else if (page) {
+                flush(document.runs.empty() ||
+                      (!document.page_breaks.empty() &&
+                       document.page_breaks.back().run_index == document.runs.size()));
+                document.page_breaks.push_back({document.runs.size(), *ms});
+                new_group = true;
+            } else {
+                flush();
+                beat(lock.empty() ? RichTextBeat::Pause : RichTextBeat::LockedPause, *ms);
+            }
+        } else {
+            std::string error;
+            const auto span = parse_span(tag, error);
+            if (!span) {
+                invalid(i, std::move(error),
+                        tag == "fx" || tag.starts_with("fx=") || tag.starts_with("fx "));
+            } else if (options.static_text && (span->name == "obj" || span->name == "speed")) {
+                invalid(i, "Interactive or pacing spans are not permitted in static text");
+            } else if (span->name == "obj" &&
+                       std::any_of(stack.begin(), stack.end(),
+                                   [](const auto& active) { return active.name == "obj"; })) {
+                invalid(i, "nested object link");
+            } else {
+                if (options.validate_reference && !span->value.empty() &&
+                    (span->name == "obj" || span->name == "font" || span->name == "style" ||
+                     span->name == "fx")) {
+                    if (auto reason =
+                            options.validate_reference(span->name, span->value, span->attributes))
+                        invalid(i, std::move(*reason), span->name == "fx");
+                }
+                flush();
+                stack.push_back(*span);
+            }
+        }
+        i = end + 1;
     }
 
-    if (buffer.str().empty() && !document.runs.empty() && new_group &&
-        !document.runs.back().animation.wait_for_click)
-        push_run(true);
-    push_run(text.empty());
+    if (!stack.empty())
+        invalid(input.size(), "unclosed span");
+    flush(document.runs.empty() || (!document.page_breaks.empty() &&
+                                    document.page_breaks.back().run_index == document.runs.size()));
+    if (!document.diagnostics.empty()) {
+        // Malformed authoring is never allowed to expose a partial active object or Material.
+        document.plain_text = input;
+        document.runs = {make_run(std::string(input), {}, options)};
+        document.page_breaks.clear();
+    }
     return document;
 }
 
 std::string strip_rich_text_tags(std::string_view text) { return parse_rich_text(text).plain_text; }
 
+std::string escape_rich_text_literal(std::string_view text)
+{
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (const char ch : text) {
+        escaped.push_back(ch);
+        if (ch == '[' || ch == ']')
+            escaped.push_back(ch);
+    }
+    return escaped;
+}
+
 RichTextDocument diff_room_description(std::string_view previous, std::string_view current,
                                        const RichTextParseOptions& options)
 {
     const std::string prev_plain = strip_rich_text_tags(previous);
-    const std::string curr(current);
-    const std::string curr_plain = strip_rich_text_tags(current);
-    if (prev_plain.empty() || curr_plain == prev_plain)
-        return parse_rich_text(current, options);
+    auto document = parse_rich_text(current, options);
+    const auto& curr_plain = document.plain_text;
+    if (prev_plain.empty() || curr_plain == prev_plain || !document.diagnostics.empty())
+        return document;
 
     std::size_t prefix = 0;
     while (prefix < prev_plain.size() && prefix < curr_plain.size() &&
@@ -610,19 +376,32 @@ RichTextDocument diff_room_description(std::string_view previous, std::string_vi
         ++prefix;
     std::size_t suffix = 0;
     while (suffix + prefix < prev_plain.size() && suffix + prefix < curr_plain.size() &&
-           prev_plain[prev_plain.size() - suffix - 1] ==
-               curr_plain[curr_plain.size() - suffix - 1]) {
+           prev_plain[prev_plain.size() - suffix - 1] == curr_plain[curr_plain.size() - suffix - 1])
         ++suffix;
-    }
+    while (prefix > 0 && prefix < curr_plain.size() &&
+           (static_cast<unsigned char>(curr_plain[prefix]) & 0xc0) == 0x80)
+        --prefix;
+    while (suffix > 0 && suffix < curr_plain.size() &&
+           (static_cast<unsigned char>(curr_plain[curr_plain.size() - suffix]) & 0xc0) == 0x80)
+        --suffix;
 
-    std::string marked;
-    marked += curr_plain.substr(0, prefix);
-    marked += "[d]";
-    marked += curr_plain.substr(prefix, curr_plain.size() - prefix - suffix);
-    marked += "[/d]";
-    marked += curr_plain.substr(curr_plain.size() - suffix);
-    (void)curr;
-    return parse_rich_text(marked, options);
+    document.runs.clear();
+    document.page_breaks.clear();
+    const auto append = [&](std::string text, bool diff) {
+        if (text.empty())
+            return;
+        auto run = make_run(std::move(text), {}, options);
+        run.style.diff = diff;
+        if (diff) {
+            run.style.color = {150, 0, 0, 255};
+            run.style.explicit_color = true;
+        }
+        document.runs.push_back(std::move(run));
+    };
+    append(curr_plain.substr(0, prefix), false);
+    append(curr_plain.substr(prefix, curr_plain.size() - prefix - suffix), true);
+    append(curr_plain.substr(curr_plain.size() - suffix), false);
+    return document;
 }
 
 std::vector<RichTextPage> paginate_rich_text(const RichTextDocument& document,

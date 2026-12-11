@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { PageHeader } from '@/components/page-header';
+import { WorldViewportSettings } from '@/components/WorldViewportSettings';
 import {
   CategorizedEditorLayout,
   type CategorizedEditorCategory,
@@ -108,6 +109,7 @@ export type EditorSettingsCategory =
   | 'workspace'
   | 'terminal'
   | 'preview'
+  | 'viewport3d'
   | 'export'
   | 'templates'
   | 'comfyui';
@@ -123,6 +125,7 @@ function editorSettingsCategoryForTarget(targetId: string): EditorSettingsCatego
   if (targetId.startsWith('settings.workspace')) return 'workspace';
   if (targetId.startsWith('settings.terminal')) return 'terminal';
   if (targetId.startsWith('settings.preview')) return 'preview';
+  if (targetId.startsWith('settings.viewport3d')) return 'viewport3d';
   if (targetId.startsWith('settings.export')) return 'export';
   if (targetId.startsWith('settings.templates')) return 'templates';
   if (targetId.startsWith('settings.comfyui')) return 'comfyui';
@@ -563,6 +566,12 @@ export function SettingsPage({
       label: t('settings:categories.preview'),
       description: t('settings:preview.description'),
       icon: Play,
+    },
+    {
+      id: 'viewport3d',
+      label: t('settings:viewport.title'),
+      description: t('settings:viewport.description'),
+      icon: Boxes,
     },
     {
       id: 'export',
@@ -1707,6 +1716,7 @@ export function SettingsPage({
         </Card>
       ) : null}
 
+      {activeCategory === 'viewport3d' ? <WorldViewportSettings /> : null}
       {activeCategory === 'export' ? (
         <Card size="sm" data-workbench-anchor="settings.export">
           <CardHeader className="gap-0">

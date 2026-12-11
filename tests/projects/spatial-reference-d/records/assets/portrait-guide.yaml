@@ -1,0 +1,15 @@
+id: portrait-guide
+label: Reference character portrait
+data:
+  kind: image
+  source:
+    type: project-file
+    path: assets/images/girl_normal.webp
+  sampling: linear
+  mimeType: image/webp
+  extension: .webp
+  imageMetadata:
+    width: 384
+    height: 768
+    hasAlpha: true
+    orientation: 1

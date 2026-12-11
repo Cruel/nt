@@ -27,7 +27,7 @@ of this concept layer.
 ## Assets, shaders, and Materials have different identities
 
 An **Asset** is imported media/resource identity such as an image, audio file, video, or font. An
-Asset does not become a Room Prop or Interactable merely because it can be rendered.
+Asset does not become a Stage Node or Interactable merely because it can be rendered.
 
 A **Material** is reusable semantic rendering appearance rooted in an engine Material Preset or
 another Material. Gameplay/presentation records apply Materials and may supply the admitted parameter
@@ -38,6 +38,16 @@ Project-owned shader code is source used by Materials; it is not itself an Asset
 The selected Material role defines renderer-owned inputs and pipeline expectations. Use the generated
 reference and shader/material technical documentation when exact roles, parameters, sampler rules, or
 output conventions matter.
+
+## Typography controls text appearance
+
+`typography.yaml` owns **Font Families** (regular and optional bold/italic Asset faces) and
+reusable **Text Styles**. Default and fallback stacks reference families, not font Assets.
+Text Styles can inherit other styles and override appearance by locale. Inline ActiveText spans
+can select a named family or style; Stage Text uses the same formatting without dialogue pacing
+or object links. Typography is separate from `project.yaml`; `settings.text` is not a current field.
+Use the generated Typography reference for declarations and the ActiveText technical reference for
+the markup language.
 
 ## Localization preserves semantic identity
 

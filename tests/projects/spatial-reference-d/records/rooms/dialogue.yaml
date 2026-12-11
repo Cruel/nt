@@ -1,0 +1,14 @@
+id: dialogue
+label: Dialogue pacing
+data:
+  displayName: Dialogue pacing
+  description: {markup: plain, source: {kind: inline, text: "Dialogue paging and playback beats."}}
+  stages:
+    - inline:
+        background:
+          visualColor: "#101018"
+  lifecycle:
+    afterEnter:
+      - {id: begin, kind: call-dialogue, dialogue: pacing}
+  exits:
+    - {id: hall, label: Gallery, direction: east, target: hall}

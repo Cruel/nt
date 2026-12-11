@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/devtools_sequence.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,16 @@ struct TraceElementRef {
     std::string pointer_events;
 
     bool operator==(const TraceElementRef&) const = default;
+};
+
+struct TraceSpatialRouting {
+    bool evaluated = false;
+    std::optional<core::SpatialHitResult> hit;
+    std::optional<std::string> layout_surface_candidate;
+    std::vector<std::string> layout_surface_documents;
+    bool layout_surface_consumed = false;
+
+    bool operator==(const TraceSpatialRouting&) const = default;
 };
 
 struct TraceInputRouting {
@@ -50,6 +61,7 @@ struct TraceInputRouting {
     std::optional<std::string> world_hovered;
     std::optional<std::string> world_pressed;
     std::optional<std::string> world_target;
+    TraceSpatialRouting spatial = {};
 
     bool operator==(const TraceInputRouting&) const = default;
 };
@@ -58,6 +70,7 @@ enum class TraceRecordKind : std::uint8_t {
     InputRouting,
     DebuggerMutation,
     Generation,
+    ControllerPreview,
 };
 
 struct TraceDebuggerMutation {
@@ -103,6 +116,7 @@ public:
     void append_input(TraceInputRouting input, std::uint64_t frame);
     void append_debugger_mutation(std::string source_frontend, std::string operation,
                                   std::uint64_t frame);
+    void append_controller_preview(std::string detail, std::uint64_t frame);
     [[nodiscard]] TraceDelta delta_after(std::uint64_t after_sequence) const;
     [[nodiscard]] std::span<const TraceRecord> records() const noexcept { return m_records; }
     [[nodiscard]] std::uint64_t latest_sequence() const noexcept { return m_next_sequence - 1; }

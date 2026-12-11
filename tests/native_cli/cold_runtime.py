@@ -141,3 +141,69 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-cold-runtime-") as temp
     assert (project / ".noveltea/cache/runtime/generations" / third / "manifest.json").is_file()
 
     print("Native runtime cold/warm, stale/corrupt recovery, forced build and cache safety passed.")
+
+    # Exercise authored Test lowering and the public sweep flag without a
+    # compiled fixture or a rendered runner. JSON is also valid YAML.
+    project = base / "spatial-game"
+    created = subprocess.run([generator, str(project), "--create-small"],
+                             text=True, capture_output=True, check=True, timeout=45)
+    assert json.loads(created.stdout)["created"]
+    with (project / "project.yaml").open("a", encoding="utf-8") as source:
+        source.write("\nentrypoint:\n  kind: room\n  id: starting-room\n")
+    room_file = project / "records/rooms/starting-room.yaml"
+    target = {"id": "door", "inputRegions": [
+        {"id": "door", "shape": "rect", "rect": {"x": 1922, "y": 500,
+         "width": 20, "height": 50}, "hitTolerance": 5}]}
+    room = {"id": "starting-room", "label": "Spatial Room", "data": {
+        "displayName": "Spatial Room", "stages": [{"inline": {
+            "id": "default", "space": "canvas-2d", "nodes": [
+                {"id": "camera", "camera": {"projection": "canvas-2d",
+                 "referenceSize": [1920, 1080], "containment": {
+                     "x": 0, "y": 0, "width": 1920, "height": 1080}}}, target]}}],
+        "features": [{"id": "door", "label": "Door", "traits": [],
+                      "localProperties": [], "defaultProperties": [], "inventories": []}],
+        "regionBindings": [{"slotId": "default", "node": {"compositionInstances": [],
+                            "terminal": ["door"]}, "regionId": "door",
+                            "target": {"kind": "owner-feature", "featureId": "door"}}]}}
+    room_file.write_text(json.dumps(room), encoding="utf-8")
+    run("entity", "create", "tests", "spatial", expected=0)
+    test_file = project / "records/tests/spatial.yaml"
+    expectation = {"id": "door-clickable", "type": "spatial-clickable", "operator": "present",
+                   "spatialClickable": {"targetKind": "room-feature", "targetId": "door",
+                                        "roomId": "starting-room"}}
+    action = {"id": "open", "label": "Open menu", "input": "open-verb-menu",
+              "subjectAction": {"subject": {"kind": "feature", "feature": {
+                  "ownerKind": "room", "room": {"$ref": {"collection": "rooms",
+                  "id": "starting-room"}}, "featureId": "door"}}}}
+    test = {"id": "spatial", "label": "Spatial", "data": {"displayName": "Spatial",
+            "steps": [{"id": "start", "label": "Start", "input": "tick",
+                       "expectations": [expectation]}, action]}}
+    test_file.write_text(json.dumps(test), encoding="utf-8")
+    verified = run("test", "run", "spatial", "--verify-spatial", expected=0)
+    steps = verified["native"]["report"]["steps"]
+    assert steps[0]["expectations"][0]["spatial"]["verdict"] == "verified", verified
+    assert steps[1]["preActionSpatial"]["verdict"] == "verified", verified
+
+    target["inputRegions"][0]["rect"]["x"] = 1926
+    room_file.write_text(json.dumps(room), encoding="utf-8")
+    unreachable = run("test", "run", "--verify-spatial", expected=6)
+    assert any(d["code"] == "test.spatial.proven-unreachable"
+               for d in unreachable["diagnostics"]), unreachable
+
+    target["visible"] = False
+    target["controller"] = {"script": {"$ref": {"collection": "scripts", "id": "bootstrap"}}}
+    room_file.write_text(json.dumps(room), encoding="utf-8")
+    validation = run("validate", expected=0)
+    assert not any(d.get("code", "").startswith("test.spatial.")
+                   for d in validation["diagnostics"]), validation
+    strict = run("test", "run", "spatial", "--verify-spatial", expected=6)
+    steps = strict["native"]["report"]["steps"]
+    assert steps[0]["expectations"][0]["spatial"]["verdict"] == "inconclusive", strict
+    assert steps[0]["expectations"][0]["passed"] is False, strict
+    assert steps[1]["handled"] is True, strict
+    expectation["spatialClickable"]["allowInconclusive"] = True
+    test_file.write_text(json.dumps(test), encoding="utf-8")
+    allowed = run("test", "run", "--verify-spatial", expected=0)
+    assert any(d["code"] == "test.spatial.inconclusive" and d["severity"] == "warning"
+               for d in allowed["diagnostics"]), allowed
+    print("Authored spatial Test, suite sweep, and validation warning isolation passed.")

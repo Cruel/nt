@@ -1,0 +1,2271 @@
+#include "internal.hpp"
+
+#include "noveltea/core/spatial_stage.hpp"
+
+#include <limits>
+#include <charconv>
+#include <memory>
+
+namespace noveltea::core::compiled::wire::detail {
+namespace {
+using Json = nlohmann::json;
+
+const Json* field(const Json& value, std::string_view key)
+{
+    const auto it = value.find(key);
+    return it == value.end() ? nullptr : &*it;
+}
+
+float number(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto parsed = decoder.finite_number(value, path);
+    if (!parsed)
+        return 0;
+    if (std::abs(*parsed) > std::numeric_limits<float>::max()) {
+        decoder.error(k_code_number, "Number is outside the spatial float range.", path);
+        return 0;
+    }
+    return static_cast<float>(*parsed);
+}
+
+float number_field(Decoder& decoder, const Json& value, const std::string& path,
+                   std::string_view key, float fallback)
+{
+    const auto* item = field(value, key);
+    return item ? number(decoder, *item, pointer_child(path, key)) : fallback;
+}
+
+bool boolean_field(Decoder& decoder, const Json& value, const std::string& path,
+                   std::string_view key, bool fallback)
+{
+    const auto* item = field(value, key);
+    return item ? decoder.boolean(*item, pointer_child(path, key)).value_or(fallback) : fallback;
+}
+
+Vec3 vector3(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!value.is_array() || value.size() != 3) {
+        decoder.error(k_code_type, "Expected three spatial coordinates.", path);
+        return {};
+    }
+    return {number(decoder, value[0], pointer_index(path, 0)),
+            number(decoder, value[1], pointer_index(path, 1)),
+            number(decoder, value[2], pointer_index(path, 2))};
+}
+
+Rect rectangle(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!decoder.object(value, path, {"x", "y", "width", "height"}))
+        return {};
+    auto component = [&](std::string_view key) {
+        const auto* item = decoder.member(value, key, path);
+        return item ? number(decoder, *item, pointer_child(path, key)) : 0.0f;
+    };
+    return {component("x"), component("y"), component("width"), component("height")};
+}
+
+std::optional<Color> visual_color(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto text = decoder.string(value, path);
+    if (!text)
+        return std::nullopt;
+    const auto invalid = [&]() -> std::optional<Color> {
+        decoder.error(k_code_type, "Expected a hexadecimal RGB or RGBA color.", path);
+        return std::nullopt;
+    };
+    if ((text->size() != 4 && text->size() != 7 && text->size() != 9) || text->front() != '#')
+        return invalid();
+    const auto width = text->size() == 4 ? 1u : 2u;
+    unsigned channels[]{0, 0, 0, 255};
+    for (std::size_t i = 0; i < (text->size() - 1) / width; ++i) {
+        const auto* start = text->data() + 1 + i * width;
+        const auto* end = start + width;
+        const auto parsed = std::from_chars(start, end, channels[i], 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            return invalid();
+        if (width == 1)
+            channels[i] *= 17;
+    }
+    return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
+}
+
+template<class Id>
+std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std::string& path,
+                                  std::string_view key, std::string_view kind,
+                                  bool required = false)
+{
+    const auto* item = required ? decoder.member(value, key, path) : field(value, key);
+    return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
+                : std::nullopt;
+}
+
+// A qualified inline identity is legal only in the compiled Stage catalogue
+// and its owning Room's mount. Ordinary record references remain kebab-case.
+std::optional<StageId> spatial_stage_id(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    const auto text = decoder.string(value, path);
+    if (!text)
+        return std::nullopt;
+    const bool archetype = text->starts_with("archetype:");
+    if (!archetype && !text->starts_with("room:"))
+        return decoder.id<StageId>(value, path);
+    const auto identity = std::string_view(*text).substr(archetype ? 10 : 5);
+    const auto delimiter = identity.find(':');
+    if (delimiter != std::string_view::npos) {
+        auto id = archetype ? StageId::create_archetype_stage(identity.substr(0, delimiter),
+                                                              identity.substr(delimiter + 1))
+                            : StageId::create_inline_stage(identity.substr(0, delimiter),
+                                                           identity.substr(delimiter + 1));
+        if (id)
+            return std::move(id.value());
+    }
+    decoder.error("spatial.invalid_inline_stage_identity", "Invalid inline Stage identity.", path);
+    return std::nullopt;
+}
+
+std::optional<StageId> room_mount_stage(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    const auto* reference = decoder.member(value, "stage", path);
+    const auto reference_path = pointer_child(path, "stage");
+    if (!reference || !decoder.object(*reference, reference_path, {"kind", "id"}))
+        return std::nullopt;
+    const auto* kind = decoder.member(*reference, "kind", reference_path);
+    const auto* id = decoder.member(*reference, "id", reference_path);
+    if (!kind || !id)
+        return std::nullopt;
+    if (*kind != "stage") {
+        decoder.error(k_code_variant, "Expected Stage reference.",
+                      pointer_child(reference_path, "kind"));
+        return std::nullopt;
+    }
+    return spatial_stage_id(decoder, *id, pointer_child(reference_path, "id"));
+}
+
+std::optional<MaterialApplication> material(Decoder& decoder, const Json& value,
+                                            const std::string& path)
+{
+    const auto* item = field(value, "materialApplication");
+    return item ? decode_material_application(decoder, *item,
+                                              pointer_child(path, "materialApplication"))
+                : std::nullopt;
+}
+
+Transform transform(Decoder& decoder, const Json& value, const std::string& path)
+{
+    Transform result;
+    if (!decoder.object(value, path, {"position", "rotationDeg", "scale", "pivot", "billboard"}))
+        return result;
+    if (const auto* item = field(value, "position"))
+        result.position = vector3(decoder, *item, pointer_child(path, "position"));
+    if (const auto* item = field(value, "rotationDeg"))
+        result.rotation =
+            euler_yxz_degrees(vector3(decoder, *item, pointer_child(path, "rotationDeg")));
+    if (const auto* item = field(value, "scale"))
+        result.scale = vector3(decoder, *item, pointer_child(path, "scale"));
+    if (const auto* item = field(value, "pivot"))
+        result.pivot = vector3(decoder, *item, pointer_child(path, "pivot"));
+    if (const auto* item = field(value, "billboard"))
+        result.billboard = decoder
+                               .enumeration<Billboard>(*item, pointer_child(path, "billboard"),
+                                                       {{"none", Billboard::None},
+                                                        {"y-axis", Billboard::YAxis},
+                                                        {"full", Billboard::Full}})
+                               .value_or(Billboard::None);
+    return result;
+}
+
+std::optional<Camera> camera(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto* projection = decoder.member(value, "projection", path);
+    const auto kind =
+        projection ? decoder.string(*projection, pointer_child(path, "projection")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "canvas-2d") {
+        if (!decoder.object(value, path,
+                            {"projection", "referenceSize", "zoom", "parallaxReferenceDistance",
+                             "containment"}))
+            return std::nullopt;
+        Canvas2D result;
+        if (const auto* size = field(value, "referenceSize")) {
+            const auto size_path = pointer_child(path, "referenceSize");
+            if (!size->is_array() || size->size() != 2)
+                decoder.error(k_code_type, "Expected two reference dimensions.", size_path);
+            else
+                result.reference_size = {number(decoder, (*size)[0], pointer_index(size_path, 0)),
+                                         number(decoder, (*size)[1], pointer_index(size_path, 1))};
+        }
+        result.zoom = number_field(decoder, value, path, "zoom", result.zoom);
+        result.parallax_reference_distance = number_field(
+            decoder, value, path, "parallaxReferenceDistance", result.parallax_reference_distance);
+        std::optional<WorldPresentationRect> containment;
+        if (const auto* item = field(value, "containment")) {
+            const auto bounds = rectangle(decoder, *item, pointer_child(path, "containment"));
+            if (bounds.width <= 0 || bounds.height <= 0)
+                decoder.error(k_code_number, "Camera containment requires positive dimensions.",
+                              pointer_child(path, "containment"));
+            else
+                containment =
+                    WorldPresentationRect{bounds.x, bounds.y, bounds.width, bounds.height};
+        }
+        return Camera{result, containment};
+    }
+    if (*kind == "orthographic-3d") {
+        if (!decoder.object(value, path, {"projection", "verticalSize", "near", "far"}))
+            return std::nullopt;
+        Orthographic3D result;
+        result.vertical_size =
+            number_field(decoder, value, path, "verticalSize", result.vertical_size);
+        result.near_clip = number_field(decoder, value, path, "near", result.near_clip);
+        result.far_clip = number_field(decoder, value, path, "far", result.far_clip);
+        return Camera{result};
+    }
+    if (*kind == "perspective-3d") {
+        if (!decoder.object(value, path, {"projection", "fovDeg", "near", "far"}))
+            return std::nullopt;
+        Perspective3D result;
+        result.vertical_fov_degrees =
+            number_field(decoder, value, path, "fovDeg", result.vertical_fov_degrees);
+        result.near_clip = number_field(decoder, value, path, "near", result.near_clip);
+        result.far_clip = number_field(decoder, value, path, "far", result.far_clip);
+        return Camera{result};
+    }
+    decoder.error(k_code_variant, "Unknown spatial Camera projection.", path);
+    return std::nullopt;
+}
+
+std::optional<ResolvedHotspotTarget> target(Decoder& decoder, const Json& value,
+                                            const std::string& path)
+{
+    const auto* kind_value = decoder.member(value, "kind", path);
+    const auto kind =
+        kind_value ? decoder.string(*kind_value, pointer_child(path, "kind")) : std::nullopt;
+    const auto room = reference_field<RoomId>(decoder, value, path, "room", "room", true);
+    if (!kind || !room)
+        return std::nullopt;
+    if (*kind == "feature") {
+        if (!decoder.object(value, path, {"kind", "room", "feature"}))
+            return std::nullopt;
+        const auto* id = decoder.member(value, "feature", path);
+        const auto feature =
+            id ? decoder.id<FeatureId>(*id, pointer_child(path, "feature")) : std::nullopt;
+        if (feature)
+            return ResolvedHotspotTarget{
+                InteractionSubject{FeatureInteractionSubject{RoomFeatureRef{*room, *feature}}}};
+    } else if (*kind == "exit") {
+        if (!decoder.object(value, path, {"kind", "room", "exit"}))
+            return std::nullopt;
+        const auto* id = decoder.member(value, "exit", path);
+        const auto exit =
+            id ? decoder.id<RoomExitId>(*id, pointer_child(path, "exit")) : std::nullopt;
+        if (exit)
+            return ResolvedHotspotTarget{RoomExitRef{*room, *exit}};
+    } else {
+        decoder.error(k_code_variant, "Unknown spatial Input Region target.", path);
+    }
+    return std::nullopt;
+}
+
+std::optional<CompositionValue> composition_value(Decoder& decoder, const Json& value,
+                                                  const std::string& path)
+{
+    if (value.is_boolean())
+        return CompositionValue{*decoder.boolean(value, path)};
+    if (value.is_number_integer()) {
+        if (auto v = decoder.integer<std::int64_t>(value, path))
+            return CompositionValue{*v};
+    } else if (value.is_number()) {
+        if (auto v = decoder.finite_number(value, path))
+            return CompositionValue{*v};
+    } else if (value.is_string()) {
+        if (auto v = decoder.string(value, path))
+            return CompositionValue{std::move(*v)};
+    } else if (value.is_array() && value.size() == 2) {
+        return CompositionValue{Vec2{number(decoder, value[0], pointer_index(path, 0)),
+                                     number(decoder, value[1], pointer_index(path, 1))}};
+    } else if (value.is_array() && value.size() == 3) {
+        return CompositionValue{vector3(decoder, value, path)};
+    } else if (value.is_object()) {
+        const auto* kind = decoder.member(value, "kind", path);
+        if (kind == nullptr)
+            return std::nullopt;
+        if (*kind == "asset") {
+            if (auto id = decode_reference<AssetId>(decoder, value, path, "asset"))
+                return CompositionValue{*id};
+        } else if (*kind == "animation") {
+            if (auto id = decode_reference<AnimationId>(decoder, value, path, "animation"))
+                return CompositionValue{*id};
+        } else if (*kind == "material") {
+            if (auto id = decode_reference<MaterialId>(decoder, value, path, "material"))
+                return CompositionValue{*id};
+        } else if (*kind == "motion-track") {
+            if (auto id = decode_reference<MotionTrackId>(decoder, value, path, "motion-track"))
+                return CompositionValue{*id};
+        } else if (*kind == "text-style") {
+            if (auto id = decode_reference<TextStyleId>(decoder, value, path, "text-style"))
+                return CompositionValue{*id};
+        }
+    }
+    decoder.error(k_code_type, "Invalid Composition value.", path);
+    return std::nullopt;
+}
+
+std::optional<CompositionInputType> composition_type(Decoder& decoder, const Json& value,
+                                                     const std::string& path)
+{
+    using K = CompositionInputKind;
+    const auto* entry = decoder.member(value, "type", path);
+    if (!entry)
+        return std::nullopt;
+    auto kind = decoder.enumeration<K>(*entry, pointer_child(path, "type"),
+                                       {{"boolean", K::Boolean},
+                                        {"integer", K::Integer},
+                                        {"number", K::Number},
+                                        {"string", K::String},
+                                        {"enum", K::Enum},
+                                        {"color", K::Color},
+                                        {"vec2", K::Vec2},
+                                        {"vec3", K::Vec3},
+                                        {"asset", K::Asset},
+                                        {"animation", K::Animation},
+                                        {"material", K::Material},
+                                        {"motion-track", K::MotionTrack},
+                                        {"text-style", K::TextStyle}});
+    if (!kind)
+        return std::nullopt;
+    CompositionInputType result{*kind};
+    if (const auto* values = field(value, "values")) {
+        auto decoded = decoder.array<std::string>(
+            *values, pointer_child(path, "values"),
+            [&](const Json& v, const std::string& p) { return decoder.string(v, p, true); });
+        if (decoded)
+            result.enum_values = std::move(*decoded);
+    }
+    if (const auto* values = field(value, "allowedKinds")) {
+        auto decoded = decoder.array<AssetKind>(
+            *values, pointer_child(path, "allowedKinds"), [&](const Json& v, const std::string& p) {
+                return decoder.enumeration<AssetKind>(v, p,
+                                                      {{"image", AssetKind::Image},
+                                                       {"font", AssetKind::Font},
+                                                       {"audio", AssetKind::Audio},
+                                                       {"video", AssetKind::Video},
+                                                       {"text", AssetKind::Text},
+                                                       {"data", AssetKind::Data},
+                                                       {"binary", AssetKind::Binary}});
+            });
+        if (decoded)
+            result.allowed_kinds = std::move(*decoded);
+    }
+    if (const auto* values = field(value, "allowedStyles")) {
+        if (*kind != K::TextStyle)
+            decoder.error(k_code_variant, "Only Text Style inputs have allowedStyles.",
+                          pointer_child(path, "allowedStyles"));
+        auto decoded = decoder.array<TextStyleId>(
+            *values, pointer_child(path, "allowedStyles"),
+            [&](const Json& v, const std::string& p) { return decoder.id<TextStyleId>(v, p); });
+        if (decoded)
+            result.allowed_styles = std::move(*decoded);
+    }
+    if (auto valid = validate_composition_type(result, path); !valid)
+        for (const auto& diagnostic : valid.error())
+            decoder.error(diagnostic.code, diagnostic.message, diagnostic.json_pointer);
+    return result;
+}
+
+CompositionContract composition_contract(Decoder& decoder, const Json& value,
+                                         const std::string& path)
+{
+    CompositionContract result;
+    if (const auto* declarations = field(value, "inputs")) {
+        const auto p = pointer_child(path, "inputs");
+        if (!declarations->is_object())
+            decoder.error(k_code_type, "Expected Composition input declarations.", p);
+        else
+            for (const auto& [name, declaration] : declarations->items()) {
+                const auto ip = pointer_child(p, name);
+                if (!decoder.object(declaration, ip,
+                                    {"type", "values", "allowedKinds", "allowedStyles", "default",
+                                     "label", "group", "min", "max", "step", "viewportHandle"}))
+                    continue;
+                auto type = composition_type(decoder, declaration, ip);
+                const auto* raw = decoder.member(declaration, "default", ip);
+                auto default_value =
+                    raw ? composition_value(decoder, *raw, pointer_child(ip, "default"))
+                        : std::nullopt;
+                if (!type || !default_value)
+                    continue;
+                CompositionInput input{*type, *default_value};
+                for (const auto& [key, target] :
+                     {std::pair{"label", &input.label}, std::pair{"group", &input.group}})
+                    if (const auto* v = field(declaration, key))
+                        *target = decoder.string(*v, pointer_child(ip, key));
+                for (const auto& [key, target] :
+                     {std::pair{"min", &input.min}, std::pair{"max", &input.max},
+                      std::pair{"step", &input.step}})
+                    if (const auto* v = field(declaration, key))
+                        *target = decoder.finite_number(*v, pointer_child(ip, key));
+                input.viewport_handle =
+                    boolean_field(decoder, declaration, ip, "viewportHandle", false);
+                result.inputs.emplace(name, std::move(input));
+            }
+    }
+    if (const auto* signals = field(value, "signals")) {
+        const auto p = pointer_child(path, "signals");
+        if (!signals->is_object())
+            decoder.error(k_code_type, "Expected Composition Signal declarations.", p);
+        else
+            for (const auto& [name, fields] : signals->items()) {
+                const auto sp = pointer_child(p, name);
+                if (!fields.is_object()) {
+                    decoder.error(k_code_type, "Expected Composition Signal payload fields.", sp);
+                    continue;
+                }
+                auto& signal = result.signals[name];
+                for (const auto& [key, type] : fields.items()) {
+                    const auto fp = pointer_child(sp, key);
+                    if (decoder.object(type, fp,
+                                       {"type", "values", "allowedKinds", "allowedStyles"}))
+                        if (auto decoded = composition_type(decoder, type, fp))
+                            signal.emplace(key, std::move(*decoded));
+                }
+            }
+    }
+    if (auto valid = validate_composition_contract(result, path); !valid)
+        for (const auto& diagnostic : valid.error())
+            decoder.error(diagnostic.code, diagnostic.message, diagnostic.json_pointer);
+    return result;
+}
+
+std::optional<CompositionSignalEmission> composition_signal(Decoder& decoder, const Json& value,
+                                                            const std::string& path)
+{
+    if (!decoder.object(value, path, {"name", "payload"}))
+        return std::nullopt;
+    const auto* name = decoder.member(value, "name", path);
+    const auto* payload = decoder.member(value, "payload", path);
+    auto decoded_name =
+        name ? decoder.string(*name, pointer_child(path, "name"), true) : std::nullopt;
+    if (!decoded_name || !payload)
+        return std::nullopt;
+    CompositionSignalEmission result{*decoded_name, {}};
+    const auto pp = pointer_child(path, "payload");
+    if (!payload->is_object()) {
+        decoder.error(k_code_type, "Expected a Composition Signal payload mapping.", pp);
+        return std::nullopt;
+    }
+    for (const auto& [key, source] : payload->items()) {
+        const auto p = pointer_child(pp, key);
+        if (!decoder.object(source, p, {"literal", "input"}))
+            continue;
+        const auto* literal = field(source, "literal");
+        const auto* input = field(source, "input");
+        if (static_cast<bool>(literal) == static_cast<bool>(input)) {
+            decoder.error(k_code_variant, "Expected exactly one literal or input source.", p);
+            continue;
+        }
+        if (literal) {
+            if (auto v = composition_value(decoder, *literal, pointer_child(p, "literal")))
+                result.payload.emplace(key, std::move(*v));
+        } else if (auto ref = decoder.string(*input, pointer_child(p, "input"), true)) {
+            result.payload.emplace(key, CompositionInputReference{std::move(*ref)});
+        }
+    }
+    return result;
+}
+
+std::vector<StageNode> nodes(Decoder&, const Json&, const std::string&, std::size_t, std::size_t&);
+
+std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& value,
+                                              const std::string& path)
+{
+    const auto* type_value = decoder.member(value, "type", path);
+    const auto type =
+        type_value ? decoder.string(*type_value, pointer_child(path, "type")) : std::nullopt;
+    if (type == "pointer-parallax") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "axisScale", "maxOffset",
+                             "smoothTimeMs"}))
+            return std::nullopt;
+    } else if (type == "spring") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "stiffness", "dampingRatio",
+                             "maxDisplacement"}))
+            return std::nullopt;
+    } else if (type == "smooth-damp") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "smoothTimeMs", "maxSpeed"}))
+            return std::nullopt;
+    } else if (type == "noise-drift") {
+        if (!decoder.object(value, path,
+                            {"type", "property", "parameter", "clock", "frequencyHz", "amplitude"}))
+            return std::nullopt;
+    } else {
+        decoder.error(k_code_variant, "Unknown Reactive Driver type.", path);
+        return std::nullopt;
+    }
+    const auto* property_value = decoder.member(value, "property", path);
+    using P = ReactiveProperty;
+    auto property = property_value
+                        ? decoder.enumeration<P>(*property_value, pointer_child(path, "property"),
+                                                 {{"position", P::Position},
+                                                  {"rotationDeg", P::Rotation},
+                                                  {"scale", P::Scale},
+                                                  {"pivot", P::Pivot},
+                                                  {"materialParameter", P::MaterialParameter}})
+                        : std::nullopt;
+    if (!property)
+        return std::nullopt;
+    ReactiveDriver result{*property, {}, LayoutClockDomain::Gameplay, PointerParallax{0.0, 0}};
+    if (const auto* parameter = field(value, "parameter"))
+        result.parameter =
+            decoder.string(*parameter, pointer_child(path, "parameter"), true).value_or("");
+    if (const auto* clock = field(value, "clock"))
+        result.clock = decoder
+                           .enumeration<LayoutClockDomain>(
+                               *clock, pointer_child(path, "clock"),
+                               {{"gameplay", LayoutClockDomain::Gameplay},
+                                {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                           .value_or(result.clock);
+    const auto numeric = [&](std::string_view name, bool required = true) {
+        const auto* item = required ? decoder.member(value, name, path) : field(value, name);
+        return item ? decoder.finite_number(*item, pointer_child(path, name)).value_or(0) : 0.;
+    };
+    const auto channel_value = [&](std::string_view name) -> ReactiveValue {
+        const auto* item = decoder.member(value, name, path);
+        const auto p = pointer_child(path, name);
+        if (*property == P::MaterialParameter)
+            return item ? decoder.finite_number(*item, p).value_or(0) : 0.;
+        return item ? vector3(decoder, *item, p) : Vec3{};
+    };
+    if (type == "pointer-parallax")
+        result.filter = PointerParallax{channel_value("axisScale"), numeric("maxOffset"),
+                                        numeric("smoothTimeMs", false)};
+    else if (type == "spring")
+        result.filter = ReactiveSpring{numeric("stiffness"), numeric("dampingRatio"),
+                                       numeric("maxDisplacement")};
+    else if (type == "smooth-damp")
+        result.filter = ReactiveSmoothDamp{
+            numeric("smoothTimeMs"),
+            field(value, "maxSpeed") ? std::optional{numeric("maxSpeed")} : std::nullopt};
+    else
+        result.filter = NoiseDrift{numeric("frequencyHz"), channel_value("amplitude")};
+    if (!valid_reactive_driver(result)) {
+        decoder.error("spatial.invalid_reactive_driver", "Invalid Reactive Driver parameters.",
+                      path);
+        return std::nullopt;
+    }
+    return result;
+}
+
+std::optional<StageNodeAddress> stage_address(Decoder& decoder, const Json& value,
+                                              const std::string& path);
+
+std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected Drop Surface object.", path);
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(value, "kind", path);
+    if (!kind_value)
+        return std::nullopt;
+    const auto kind = decoder.string(*kind_value, pointer_child(path, "kind"));
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "world-slots") {
+        if (!decoder.object(value, path, {"kind", "slots"}))
+            return std::nullopt;
+        const auto* entries = decoder.member(value, "slots", path);
+        if (!entries)
+            return std::nullopt;
+        auto slots = decoder.array<DropSlot>(
+            *entries, pointer_child(path, "slots"),
+            [&](const Json& entry, const std::string& p) -> std::optional<DropSlot> {
+                if (!decoder.object(entry, p, {"anchor", "radius"}))
+                    return std::nullopt;
+                const auto* address_value = decoder.member(entry, "anchor", p);
+                if (!address_value)
+                    return std::nullopt;
+                auto anchor = stage_address(decoder, *address_value, pointer_child(p, "anchor"));
+                if (!anchor)
+                    return std::nullopt;
+                return DropSlot{std::move(*anchor), number_field(decoder, entry, p, "radius", 0)};
+            });
+        if (!slots)
+            return std::nullopt;
+        return DropSurface{WorldDropSlots{std::move(*slots)}};
+    }
+    const bool canvas = *kind == "canvas-region";
+    if (!canvas && *kind != "world-plane") {
+        decoder.error(k_code_variant, "Unknown Drop Surface kind.", pointer_child(path, "kind"));
+        return std::nullopt;
+    }
+    if (canvas) {
+        if (!decoder.object(value, path, {"kind", "bounds", "polygon", "mask", "depthMask"}))
+            return std::nullopt;
+    } else if (!decoder.object(value, path, {"kind", "bounds", "mask"})) {
+        return std::nullopt;
+    }
+    const auto* bounds = decoder.member(value, "bounds", path);
+    if (!bounds)
+        return std::nullopt;
+    DropRegion region{rectangle(decoder, *bounds, pointer_child(path, "bounds")),
+                      {},
+                      reference_field<AssetId>(decoder, value, path, "mask", "asset")};
+    if (const auto* polygon = field(value, "polygon")) {
+        const auto p = pointer_child(path, "polygon");
+        if (!polygon->is_array() || polygon->size() < 3 ||
+            polygon->size() > max_input_region_polygon_vertices) {
+            decoder.error(k_code_type, "Expected 3–128 normalized polygon vertices.", p);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < polygon->size(); ++i) {
+            const auto& point = (*polygon)[i];
+            const auto ip = pointer_index(p, i);
+            if (!point.is_array() || point.size() != 2) {
+                decoder.error(k_code_type, "Expected two UV coordinates.", ip);
+                return std::nullopt;
+            }
+            region.polygon.push_back({number(decoder, point[0], pointer_index(ip, 0)),
+                                      number(decoder, point[1], pointer_index(ip, 1))});
+        }
+    }
+    if (!canvas)
+        return DropSurface{WorldDropPlane{std::move(region)}};
+    std::optional<DropDepthMask> depth;
+    if (const auto* entry = field(value, "depthMask")) {
+        const auto p = pointer_child(path, "depthMask");
+        if (!decoder.object(*entry, p, {"image", "minScale", "maxScale", "painterOrder", "zpos"}))
+            return std::nullopt;
+        auto image = reference_field<AssetId>(decoder, *entry, p, "image", "asset", true);
+        const auto* min_scale = decoder.member(*entry, "minScale", p);
+        const auto* max_scale = decoder.member(*entry, "maxScale", p);
+        if (!image || !min_scale || !max_scale)
+            return std::nullopt;
+        depth = DropDepthMask{*image, number(decoder, *min_scale, pointer_child(p, "minScale")),
+                              number(decoder, *max_scale, pointer_child(p, "maxScale"))};
+        if (const auto* order = field(*entry, "painterOrder")) {
+            const auto op = pointer_child(p, "painterOrder");
+            if (!order->is_array() || order->size() != 2) {
+                decoder.error(k_code_type, "Expected painter order range.", op);
+                return std::nullopt;
+            }
+            const auto low = decoder.integer<std::int32_t>((*order)[0], pointer_index(op, 0));
+            const auto high = decoder.integer<std::int32_t>((*order)[1], pointer_index(op, 1));
+            if (!low || !high)
+                return std::nullopt;
+            depth->painter_order = std::array<std::int32_t, 2>{*low, *high};
+        }
+        if (const auto* zpos = field(*entry, "zpos")) {
+            const auto zp = pointer_child(p, "zpos");
+            if (!zpos->is_array() || zpos->size() != 2) {
+                decoder.error(k_code_type, "Expected zpos range.", zp);
+                return std::nullopt;
+            }
+            depth->zpos = std::array<float, 2>{number(decoder, (*zpos)[0], pointer_index(zp, 0)),
+                                               number(decoder, (*zpos)[1], pointer_index(zp, 1))};
+        }
+    }
+    return DropSurface{CanvasDropRegion{std::move(region), std::move(depth)}};
+}
+
+std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, const Json& value,
+                                                          const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"script", "clock", "fixedStepMs", "escapeBehavior", "maxTransientNodes",
+                         "activityContract", "dependencies", "inferredDependencies",
+                         "requiresSpatial3D"}))
+        return std::nullopt;
+    const auto script = reference_field<ScriptId>(decoder, value, path, "script", "script", true);
+    if (!script)
+        return std::nullopt;
+    StageControllerAttachment result{*script};
+    if (const auto* clock = field(value, "clock"))
+        result.clock = decoder
+                           .enumeration<LayoutClockDomain>(
+                               *clock, pointer_child(path, "clock"),
+                               {{"gameplay", LayoutClockDomain::Gameplay},
+                                {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                           .value_or(LayoutClockDomain::Gameplay);
+    if (const auto* step = field(value, "fixedStepMs"))
+        result.fixed_step_ms =
+            decoder.integer<std::uint32_t>(*step, pointer_child(path, "fixedStepMs"), true);
+    if (const auto* cap = field(value, "maxTransientNodes"))
+        result.max_transient_nodes =
+            decoder.integer<std::uint32_t>(*cap, pointer_child(path, "maxTransientNodes"), true)
+                .value_or(0);
+    if (const auto* behavior = field(value, "escapeBehavior")) {
+        using E = StageControllerEscapeBehavior;
+        result.escape_behavior =
+            decoder
+                .enumeration<E>(*behavior, pointer_child(path, "escapeBehavior"),
+                                {{"shell-pause", E::ShellPause},
+                                 {"cancel-activity", E::CancelActivity},
+                                 {"controller-input", E::ControllerInput}})
+                .value_or(E::ShellPause);
+    }
+    if (const auto* contract = field(value, "activityContract")) {
+        const auto p = pointer_child(path, "activityContract");
+        if (decoder.object(*contract, p, {"inputs", "outcomes", "allowCancel"})) {
+            auto& activity = result.activity_contract.emplace();
+            activity.allow_cancel = boolean_field(decoder, *contract, p, "allowCancel", false);
+            if (const auto* inputs = field(*contract, "inputs")) {
+                const auto ip = pointer_child(p, "inputs");
+                if (!inputs->is_object())
+                    decoder.error(k_code_type, "Expected activity input declarations.", ip);
+                else
+                    for (const auto& [name, raw] : inputs->items()) {
+                        const auto entry = pointer_child(ip, name);
+                        if (decoder.object(raw, entry,
+                                           {"type", "values", "allowedKinds", "allowedStyles"}))
+                            if (auto type = composition_type(decoder, raw, entry))
+                                activity.inputs.emplace(name, std::move(*type));
+                    }
+            }
+            if (const auto* outcomes = decoder.member(*contract, "outcomes", p)) {
+                const auto op = pointer_child(p, "outcomes");
+                if (!outcomes->is_object())
+                    decoder.error(k_code_type, "Expected named activity outcomes.", op);
+                else
+                    for (const auto& [name, raw] : outcomes->items()) {
+                        const auto entry = pointer_child(op, name);
+                        if (!decoder.object(raw, entry, {"payload"}))
+                            continue;
+                        std::optional<CompositionInputType> type;
+                        if (const auto* payload = field(raw, "payload")) {
+                            const auto pp = pointer_child(entry, "payload");
+                            if (decoder.object(*payload, pp, {"type", "values"}))
+                                type = composition_type(decoder, *payload, pp);
+                        }
+                        activity.outcomes.emplace(name, std::move(type));
+                    }
+            }
+        }
+    }
+    const auto decode_dependencies = [&](std::string_view field_name,
+                                         StageControllerDependencies& target) {
+        const auto* dependencies = field(value, field_name);
+        if (!dependencies)
+            return;
+        const auto p = pointer_child(path, field_name);
+        if (decoder.object(*dependencies, p,
+                           {"assets", "materials", "animations", "textStyles", "compositions",
+                            "audio", "stages"})) {
+            const auto refs = [&]<class Id>(std::string_view key, std::string_view kind,
+                                            std::set<Id>& target) {
+                if (const auto* entries = field(*dependencies, key)) {
+                    const auto ep = pointer_child(p, key);
+                    auto decoded = decoder.array<Id>(
+                        *entries, ep, [&](const Json& raw, const std::string& rp) {
+                            return kind.empty() ? decoder.id<Id>(raw, rp)
+                                                : decode_reference<Id>(decoder, raw, rp, kind);
+                        });
+                    if (decoded)
+                        for (const auto& id : *decoded)
+                            if (!target.insert(id).second)
+                                decoder.error("stage.duplicate_controller_dependency",
+                                              "Duplicate Controller dependency.", ep);
+                }
+            };
+            refs("assets", "asset", target.assets);
+            refs("materials", "material", target.materials);
+            refs("animations", "animation", target.animations);
+            refs("textStyles", "", target.text_styles);
+            refs("compositions", "composition", target.compositions);
+            refs("audio", "asset", target.audio);
+            refs("stages", "stage", target.stages);
+        }
+    };
+    decode_dependencies("dependencies", result.dependencies);
+    decode_dependencies("inferredDependencies", result.inferred_dependencies);
+    if (!result.inferred_dependencies.stages.empty())
+        decoder.error(k_code_variant, "Unexpected inferred Stage dependency.",
+                      pointer_child(path, "inferredDependencies"));
+    result.requires_spatial_3d = boolean_field(decoder, value, path, "requiresSpatial3D", false);
+    return result;
+}
+
+std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
+                              std::size_t depth, std::size_t& count)
+{
+    if (!decoder.object(value, path,
+                        {"id",
+                         "transform",
+                         "visible",
+                         "bounds",
+                         "zpos",
+                         "zzoom",
+                         "painterOrder",
+                         "plane",
+                         "anchor",
+                         "flatten",
+                         "gridMesh",
+                         "flattenMaterialApplication",
+                         "visual",
+                         "visualColor",
+                         "sourceUv",
+                         "visualClock",
+                         "visualOpacity",
+                         "scrollPerSecond",
+                         "canvasLayout",
+                         "materialApplication",
+                         "mesh",
+                         "camera",
+                         "inputRegion",
+                         "inputRegions",
+                         "layoutSurface",
+                         "dropSurface",
+                         "text",
+                         "composition",
+                         "children",
+                         "inputs",
+                         "bindings",
+                         "motion",
+                         "reactiveDrivers",
+                         "controller"}))
+        return std::nullopt;
+    const auto* id_value = decoder.member(value, "id", path);
+    auto id =
+        id_value ? decoder.id<StageNodeId>(*id_value, pointer_child(path, "id")) : std::nullopt;
+    if (!id)
+        return std::nullopt;
+    StageNode result{*id};
+    if (const auto* item = field(value, "controller"))
+        if (auto decoded = stage_controller(decoder, *item, pointer_child(path, "controller")))
+            result.attachments.emplace_back(std::move(*decoded));
+    if (const auto* drivers = field(value, "reactiveDrivers")) {
+        const auto p = pointer_child(path, "reactiveDrivers");
+        if (!drivers->is_array() || drivers->size() > 64)
+            decoder.error(k_code_type, "Expected at most 64 Reactive Drivers.", p);
+        else
+            result.reactive_drivers =
+                decoder
+                    .array<ReactiveDriver>(*drivers, p,
+                                           [&](const Json& v, const std::string& entry) {
+                                               return reactive_driver(decoder, v, entry);
+                                           })
+                    .value_or(std::vector<ReactiveDriver>{});
+    }
+    if (const auto* item = field(value, "transform"))
+        result.transform = transform(decoder, *item, pointer_child(path, "transform"));
+    result.visible = boolean_field(decoder, value, path, "visible", true);
+    result.canvas.zpos = number_field(decoder, value, path, "zpos", 0);
+    result.canvas.zzoom = boolean_field(decoder, value, path, "zzoom", true);
+    if (const auto* item = field(value, "painterOrder"))
+        result.canvas.painter_order =
+            decoder.integer<std::int32_t>(*item, pointer_child(path, "painterOrder")).value_or(0);
+    if (const auto* item = field(value, "plane"))
+        result.canvas.plane = decoder
+                                  .enumeration<PresentationPlane>(
+                                      *item, pointer_child(path, "plane"),
+                                      {{"world-background", PresentationPlane::WorldBackground},
+                                       {"world-content", PresentationPlane::WorldContent},
+                                       {"world-overlay", PresentationPlane::WorldOverlay}})
+                                  .value_or(PresentationPlane::WorldContent);
+    result.anchor = boolean_field(decoder, value, path, "anchor", false);
+    result.flatten = boolean_field(decoder, value, path, "flatten", false);
+    if (const auto* item = field(value, "gridMesh")) {
+        const auto p = pointer_child(path, "gridMesh");
+        if (decoder.object(*item, p, {"columns", "rows"})) {
+            const auto dimension = [&](std::string_view key) -> std::uint16_t {
+                const auto* entry = decoder.member(*item, key, p);
+                return entry ? decoder.integer<std::uint16_t>(*entry, pointer_child(p, key), true)
+                                   .value_or(0)
+                             : 0;
+            };
+            result.grid_mesh = CanvasGridMesh{dimension("columns"), dimension("rows")};
+        }
+    }
+    if (const auto* item = field(value, "flattenMaterialApplication"))
+        result.flatten_material = decode_material_application(
+            decoder, *item, pointer_child(path, "flattenMaterialApplication"));
+    if (const auto* item = field(value, "bounds"))
+        result.canvas_bounds = rectangle(decoder, *item, pointer_child(path, "bounds"));
+    result.composition =
+        reference_field<CompositionId>(decoder, value, path, "composition", "composition");
+    if (const auto* values = field(value, "inputs")) {
+        const auto p = pointer_child(path, "inputs");
+        if (!values->is_object())
+            decoder.error(k_code_type, "Expected Composition input overrides.", p);
+        else
+            for (const auto& [name, raw] : values->items())
+                if (auto decoded = composition_value(decoder, raw, pointer_child(p, name)))
+                    result.inputs.emplace(name, std::move(*decoded));
+    }
+    if (const auto* values = field(value, "bindings")) {
+        const auto p = pointer_child(path, "bindings");
+        if (!values->is_object())
+            decoder.error(k_code_type, "Expected Composition input bindings.", p);
+        else
+            for (const auto& [target, raw] : values->items())
+                if (auto decoded = decoder.string(raw, pointer_child(p, target), true))
+                    result.bindings.emplace(target, std::move(*decoded));
+    }
+    if (const auto* motion = field(value, "motion")) {
+        const auto p = pointer_child(path, "motion");
+        if (decoder.object(*motion, p, {"track", "enabled", "playbackRate"})) {
+            result.motion.emplace();
+            result.motion->track =
+                reference_field<MotionTrackId>(decoder, *motion, p, "track", "motion-track", true);
+            result.motion->enabled = boolean_field(decoder, *motion, p, "enabled", true);
+            if (const auto* rate = field(*motion, "playbackRate"))
+                result.motion->playback_rate =
+                    decoder.finite_number(*rate, pointer_child(p, "playbackRate")).value_or(0);
+        }
+    }
+    if (field(value, "visual") || field(value, "visualColor") || field(value, "sourceUv") ||
+        field(value, "materialApplication") || result.bindings.contains("visual.source") ||
+        result.bindings.contains("visual.tint")) {
+        core::Visual visual;
+        if (const auto* item = field(value, "visual"))
+            visual.source = decode_visual(decoder, *item, pointer_child(path, "visual"));
+        if (const auto* item = field(value, "visualColor"))
+            visual.color = visual_color(decoder, *item, pointer_child(path, "visualColor"));
+        if (const auto* item = field(value, "visualOpacity")) {
+            const auto p = pointer_child(path, "visualOpacity");
+            const auto opacity = number(decoder, *item, p);
+            if (opacity < 0 || opacity > 1)
+                decoder.error(k_code_number, "Visual opacity must be in [0, 1].", p);
+            auto color = visual.color.value_or(Color{1, 1, 1, 1});
+            color.a *= opacity;
+            visual.color = color;
+        }
+        if (const auto* item = field(value, "visualClock"))
+            visual.clock =
+                decoder
+                    .enumeration<LayoutClockDomain>(
+                        *item, pointer_child(path, "visualClock"),
+                        {{"gameplay", LayoutClockDomain::Gameplay},
+                         {"unscaled-presentation", LayoutClockDomain::UnscaledPresentation}})
+                    .value_or(LayoutClockDomain::Gameplay);
+        if (const auto* item = field(value, "scrollPerSecond")) {
+            const auto p = pointer_child(path, "scrollPerSecond");
+            if (item->is_array() && item->size() == 2) {
+                visual.scroll_per_second = {number(decoder, (*item)[0], pointer_index(p, 0)),
+                                            number(decoder, (*item)[1], pointer_index(p, 1))};
+            } else
+                decoder.error(k_code_type, "Expected two finite scroll components.", p);
+        }
+        if (const auto* item = field(value, "sourceUv")) {
+            visual.source_uv = rectangle(decoder, *item, pointer_child(path, "sourceUv"));
+            if (!visual.source && !result.bindings.contains("visual.source"))
+                decoder.error(k_code_variant, "Raster source UVs require a Visual source.",
+                              pointer_child(path, "sourceUv"));
+        }
+        visual.material = material(decoder, value, path);
+        if (result.canvas_bounds)
+            visual.bounds = *result.canvas_bounds;
+        result.attachments.emplace_back(std::move(visual));
+    }
+    std::optional<Mesh> mesh;
+    if (const auto* item = field(value, "mesh")) {
+        const auto p = pointer_child(path, "mesh");
+        if (decoder.object(
+                *item, p, {"primitive", "size", "texture", "materialApplication", "transparent"})) {
+            const auto* primitive = decoder.member(*item, "primitive", p);
+            auto kind = primitive
+                            ? decoder.enumeration<MeshPrimitive>(
+                                  *primitive, pointer_child(p, "primitive"),
+                                  {{"box", MeshPrimitive::Box}, {"plane", MeshPrimitive::Plane}})
+                            : std::nullopt;
+            if (kind) {
+                mesh = Mesh{*kind};
+                mesh->texture = reference_field<AssetId>(decoder, *item, p, "texture", "asset");
+                mesh->material = material(decoder, *item, p);
+                mesh->transparent = boolean_field(decoder, *item, p, "transparent", false);
+                if (const auto* size = field(*item, "size"))
+                    mesh->size = vector3(decoder, *size, pointer_child(p, "size"));
+                result.attachments.emplace_back(*mesh);
+            }
+        }
+    }
+    if (const auto* item = field(value, "camera")) {
+        if (id->text() == "inherit") {
+            decoder.error("spatial.reserved_camera_id",
+                          "Camera node ID 'inherit' is reserved for Room mount policy",
+                          pointer_child(path, "id"));
+            return std::nullopt;
+        }
+        if (auto decoded = camera(decoder, *item, pointer_child(path, "camera")))
+            result.attachments.emplace_back(*decoded);
+    }
+    const auto decode_region = [&](const Json* item, const std::string& p, bool named) {
+        if (decoder.object(*item, p,
+                           {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
+                            "sampleVisualAlpha", "target", "signal", "polygon", "hitTolerance",
+                            "inputOrder", "id", "maskMode", "maskIndex", "highlight", "cursor"})) {
+            const auto* shape_value = decoder.member(*item, "shape", p);
+            const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
+                                           : std::nullopt;
+            InputRegion region{InputRegionId::create(id->text()).value(), Rect{0, 0, 1, 1}};
+            if (named) {
+                const auto* region_id = decoder.member(*item, "id", p);
+                if (!region_id)
+                    return;
+                const auto decoded = decoder.id<InputRegionId>(*region_id, pointer_child(p, "id"));
+                if (!decoded)
+                    return;
+                region.id = *decoded;
+            } else if (field(*item, "id")) {
+                decoder.error(k_code_variant, "Named Input Regions require inputRegions.", p);
+            }
+            if (shape == "bounds" || shape == "polygon" || shape == "normalized-rect") {
+                if (mesh && mesh->primitive == MeshPrimitive::Box)
+                    region.shape =
+                        InputBox{{-mesh->size.x / 2, -mesh->size.y / 2, -mesh->size.z / 2},
+                                 {mesh->size.x / 2, mesh->size.y / 2, mesh->size.z / 2}};
+                else if (mesh)
+                    region.shape =
+                        Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y};
+                else if (result.canvas_bounds) {
+                    region.shape = *result.canvas_bounds;
+                    region.canvas_bounds_linked = true;
+                }
+                if (shape != "bounds" && (!std::holds_alternative<Rect>(region.shape) ||
+                                          (!mesh && !result.canvas_bounds)))
+                    decoder.error(k_code_variant, "Normalized Input Region requires planar bounds.",
+                                  p);
+                if (shape == "polygon") {
+                    const auto* points = decoder.member(*item, "polygon", p);
+                    const auto pp = pointer_child(p, "polygon");
+                    if (points && (!points->is_array() || points->size() < 3 ||
+                                   points->size() > max_input_region_polygon_vertices)) {
+                        decoder.error(k_code_type, "Expected 3–128 polygon vertices.", pp);
+                    } else if (points) {
+                        for (std::size_t i = 0; i < points->size(); ++i) {
+                            const auto& point = (*points)[i];
+                            const auto ip = pointer_index(pp, i);
+                            if (!point.is_array() || point.size() != 2) {
+                                decoder.error(k_code_type, "Expected two UV coordinates.", ip);
+                                continue;
+                            }
+                            region.polygon.push_back(
+                                {number(decoder, point[0], pointer_index(ip, 0)),
+                                 number(decoder, point[1], pointer_index(ip, 1))});
+                        }
+                    }
+                } else if (shape == "normalized-rect") {
+                    if (const auto* entry = decoder.member(*item, "rect", p)) {
+                        const auto r = rectangle(decoder, *entry, pointer_child(p, "rect"));
+                        if (!(r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 &&
+                              r.x + r.width <= 1 && r.y + r.height <= 1))
+                            decoder.error(k_code_number, "Expected normalized rectangle in [0, 1].",
+                                          pointer_child(p, "rect"));
+                        region.polygon = {{r.x, r.y},
+                                          {r.x + r.width, r.y},
+                                          {r.x + r.width, r.y + r.height},
+                                          {r.x, r.y + r.height}};
+                    }
+                }
+            } else if (shape == "rect") {
+                if (const auto* rect = decoder.member(*item, "rect", p))
+                    region.shape = rectangle(decoder, *rect, pointer_child(p, "rect"));
+            } else if (shape == "box") {
+                const auto* minimum = decoder.member(*item, "minimum", p);
+                const auto* maximum = decoder.member(*item, "maximum", p);
+                if (minimum && maximum)
+                    region.shape =
+                        InputBox{vector3(decoder, *minimum, pointer_child(p, "minimum")),
+                                 vector3(decoder, *maximum, pointer_child(p, "maximum"))};
+            } else {
+                decoder.error(k_code_variant, "Unknown spatial Input Region shape.", p);
+            }
+            if ((shape != "rect" && shape != "normalized-rect" && field(*item, "rect")) ||
+                (shape != "polygon" && field(*item, "polygon")) ||
+                (shape != "box" && (field(*item, "minimum") || field(*item, "maximum"))))
+                decoder.error(k_code_variant, "Input Region geometry does not match its shape.", p);
+            region.alpha_mask = reference_field<AssetId>(decoder, *item, p, "alphaMask", "asset");
+            region.alpha_threshold = number_field(decoder, *item, p, "alphaThreshold", 0.5f);
+            if (const auto* mode = field(*item, "maskMode"))
+                region.mask_mode = decoder
+                                       .enumeration<InputMaskMode>(
+                                           *mode, pointer_child(p, "maskMode"),
+                                           {{"alpha", InputMaskMode::Alpha},
+                                            {"alpha-or-luminance", InputMaskMode::AlphaOrLuminance},
+                                            {"indexed", InputMaskMode::Indexed}})
+                                       .value_or(InputMaskMode::Alpha);
+            if (const auto* key = field(*item, "maskIndex"))
+                region.mask_index = decoder.unsigned_integer<std::uint8_t>(
+                    *key, pointer_child(p, "maskIndex"), true);
+            if (const auto* entry = field(*item, "highlight"))
+                if (auto decoded =
+                        decode_region_highlight(decoder, *entry, pointer_child(p, "highlight")))
+                    region.highlight = std::move(*decoded);
+            region.sample_visual_alpha =
+                boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
+            if (const auto* entry = field(*item, "cursor"))
+                region.cursor = decode_region_cursor(decoder, *entry, pointer_child(p, "cursor"));
+            if (named && region.alpha_mask && region.sample_visual_alpha)
+                decoder.error(k_code_variant, "Explicit and visual-alpha masks are exclusive.", p);
+            region.hit_tolerance_px = number_field(decoder, *item, p, "hitTolerance", 0);
+            if (const auto* order = field(*item, "inputOrder"))
+                region.input_order =
+                    decoder.integer<std::int32_t>(*order, pointer_child(p, "inputOrder"))
+                        .value_or(0);
+            if (const auto* entry = field(*item, "target"))
+                region.target = target(decoder, *entry, pointer_child(p, "target"));
+            if (const auto* entry = field(*item, "signal"))
+                region.signal = composition_signal(decoder, *entry, pointer_child(p, "signal"));
+            if (named)
+                region.admits_input = region.target.has_value() || region.signal.has_value() ||
+                                      field(value, "layoutSurface") != nullptr;
+            // Named planar coverage is expressed in the displayed Visual's
+            // local bounds. Preserve the raster crop for CPU alpha and
+            // highlight sampling instead of interpreting it as the full image.
+            if (!mesh && (field(value, "sourceUv") ||
+                          (named && (region.has_highlight() || region.sample_visual_alpha)))) {
+                const auto owner = std::ranges::find_if(result.attachments, [](const auto& a) {
+                    return std::holds_alternative<core::Visual>(a);
+                });
+                if (owner != result.attachments.end())
+                    if (const auto* bounds = std::get_if<Rect>(&region.shape)) {
+                        const auto& visual = std::get<core::Visual>(*owner);
+                        const auto& uv = visual.source_uv;
+                        const auto& full = visual.bounds;
+                        if (full.width > 0 && full.height > 0)
+                            region.source_uv = {uv.x + (bounds->x - full.x) / full.width * uv.width,
+                                                uv.y +
+                                                    (bounds->y - full.y) / full.height * uv.height,
+                                                bounds->width / full.width * uv.width,
+                                                bounds->height / full.height * uv.height};
+                    }
+            }
+            result.attachments.emplace_back(std::move(region));
+        }
+    };
+    if (const auto* item = field(value, "inputRegion"))
+        decode_region(item, pointer_child(path, "inputRegion"), false);
+    if (const auto* items = field(value, "inputRegions")) {
+        const auto p = pointer_child(path, "inputRegions");
+        if (field(value, "inputRegion"))
+            decoder.error(k_code_variant, "Use either inputRegion or inputRegions, not both.", p);
+        if (!items->is_array() || items->size() > 128)
+            decoder.error(k_code_type, "Expected at most 128 named Input Regions.", p);
+        else
+            for (std::size_t i = 0; i < items->size(); ++i)
+                decode_region(&(*items)[i], pointer_index(p, i), true);
+    }
+    if (const auto* item = field(value, "layoutSurface")) {
+        const auto p = pointer_child(path, "layoutSurface");
+        if (decoder.object(*item, p, {"layout", "surface", "materialApplication"})) {
+            auto layout = reference_field<LayoutId>(decoder, *item, p, "layout", "layout", true);
+            const auto* surface_value = decoder.member(*item, "surface", p);
+            auto surface = surface_value ? decoder.id<RenderSurfaceId>(*surface_value,
+                                                                       pointer_child(p, "surface"))
+                                         : std::nullopt;
+            if (layout && surface)
+                result.attachments.emplace_back(
+                    LayoutSurface{*layout, *surface, material(decoder, *item, p)});
+        }
+    }
+    if (const auto* item = field(value, "dropSurface"))
+        if (auto surface = drop_surface(decoder, *item, pointer_child(path, "dropSurface")))
+            result.attachments.emplace_back(std::move(*surface));
+    if (const auto* item = field(value, "canvasLayout")) {
+        const auto p = pointer_child(path, "canvasLayout");
+        if (decoder.object(*item, p, {"layout", "mode", "condition", "order"})) {
+            auto layout = reference_field<LayoutId>(decoder, *item, p, "layout", "layout", true);
+            const auto* mode = decoder.member(*item, "mode", p);
+            auto screen = mode ? decoder.enumeration<bool>(*mode, pointer_child(p, "mode"),
+                                                           {{"screen", true}, {"bounds", false}})
+                               : std::nullopt;
+            bool valid = false;
+            auto condition = decode_optional_condition(decoder, *item, p, valid);
+            if (layout && screen && valid) {
+                auto order = result.canvas.painter_order;
+                if (const auto* raw = field(*item, "order"))
+                    order = decoder.integer<std::int32_t>(*raw, pointer_child(p, "order"))
+                                .value_or(order);
+                result.canvas_layout = StageNode::CanvasLayout{
+                    *layout, *screen, condition.value_or(Condition{}), order};
+            }
+        }
+    }
+    if (const auto* item = field(value, "text")) {
+        const auto p = pointer_child(path, "text");
+        if (decoder.object(*item, p,
+                           {"content", "style", "bounds", "alignment", "wrap", "reveal",
+                            "revealFeatherGlyphs", "pixelsPerMeter"})) {
+            const auto* content = decoder.member(*item, "content", p);
+            const auto* bounds = decoder.member(*item, "bounds", p);
+            if (content && bounds) {
+                if (auto decoded = decode_text(decoder, *content, pointer_child(p, "content"))) {
+                    StageText text{std::move(*decoded)};
+                    text.bounds = rectangle(decoder, *bounds, pointer_child(p, "bounds"));
+                    if (const auto* style = field(*item, "style"))
+                        text.style = decoder.id<TextStyleId>(*style, pointer_child(p, "style"));
+                    if (const auto* alignment = field(*item, "alignment"))
+                        text.alignment = decoder
+                                             .enumeration<StageTextAlignment>(
+                                                 *alignment, pointer_child(p, "alignment"),
+                                                 {{"start", StageTextAlignment::Start},
+                                                  {"center", StageTextAlignment::Center},
+                                                  {"end", StageTextAlignment::End}})
+                                             .value_or(StageTextAlignment::Start);
+                    if (const auto* wrap = field(*item, "wrap"))
+                        text.wrap = decoder
+                                        .enumeration<StageTextWrap>(
+                                            *wrap, pointer_child(p, "wrap"),
+                                            {{"none", StageTextWrap::None},
+                                             {"word", StageTextWrap::Word},
+                                             {"character", StageTextWrap::Character}})
+                                        .value_or(StageTextWrap::Word);
+                    const auto read_number = [&](const char* key, double fallback) {
+                        const auto* entry = field(*item, key);
+                        return entry ? decoder.finite_number(*entry, pointer_child(p, key))
+                                           .value_or(fallback)
+                                     : fallback;
+                    };
+                    text.reveal = read_number("reveal", 1.0);
+                    text.reveal_feather_glyphs = read_number("revealFeatherGlyphs", 1.0);
+                    text.pixels_per_meter = read_number("pixelsPerMeter", 100.0);
+                    result.attachments.emplace_back(std::move(text));
+                }
+            }
+        }
+    }
+    if (const auto* item = field(value, "children"))
+        result.children = nodes(decoder, *item, pointer_child(path, "children"), depth + 1, count);
+    return result;
+}
+
+std::vector<StageNode> nodes(Decoder& decoder, const Json& value, const std::string& path,
+                             std::size_t depth, std::size_t& count)
+{
+    if (!value.is_array() || (!value.empty() && depth >= max_stage_node_depth) ||
+        value.size() > max_expanded_stage_nodes - count) {
+        decoder.error(k_code_type, "Spatial node array exceeds its bounded hierarchy.", path);
+        return {};
+    }
+    count += value.size();
+    auto result =
+        decoder.array<StageNode>(value, path, [&](const Json& child, const std::string& p) {
+            return node(decoder, child, p, depth, count);
+        });
+    return result.value_or(std::vector<StageNode>{});
+}
+
+std::optional<StageNodePath> node_path(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!value.is_array() || value.empty() || value.size() > max_stage_node_depth) {
+        decoder.error(k_code_type, "Expected a bounded, nonempty Stage Node path.", path);
+        return std::nullopt;
+    }
+    return decoder.array<StageNodeId>(value, path, [&](const Json& item, const std::string& p) {
+        return decoder.id<StageNodeId>(item, p);
+    });
+}
+
+std::optional<StageNodePath> motion_target(Decoder& decoder, const Json& value,
+                                           const std::string& path)
+{
+    if (value == "self")
+        return StageNodePath{};
+    return node_path(decoder, value, path);
+}
+
+template<class E>
+E motion_enum(Decoder& decoder, const Json& value, const std::string& path, std::string_view name,
+              E fallback, std::initializer_list<std::pair<std::string_view, E>> entries)
+{
+    const auto* item = field(value, name);
+    return item ? decoder.enumeration<E>(*item, pointer_child(path, name), entries)
+                      .value_or(fallback)
+                : fallback;
+}
+
+std::int64_t motion_time(Decoder& decoder, const Json& value, const std::string& path,
+                         std::string_view name, bool required = true)
+{
+    const auto* item = required ? decoder.member(value, name, path) : field(value, name);
+    if (!item)
+        return 0;
+    const auto p = pointer_child(path, name);
+    auto n = decoder.integer<std::int64_t>(*item, p);
+    if (n && (*n < 0 || *n > max_motion_time_ms)) {
+        decoder.error(k_code_number, "Motion time exceeds its integer millisecond range.", p);
+        return 0;
+    }
+    return n.value_or(0);
+}
+
+LayoutClockDomain motion_clock(Decoder& decoder, const Json& value, const std::string& path)
+{
+    return motion_enum(decoder, value, path, "clock", LayoutClockDomain::Gameplay,
+                       {{"gameplay", LayoutClockDomain::Gameplay},
+                        {"unscaled", LayoutClockDomain::UnscaledPresentation}});
+}
+
+MotionEasing motion_easing(Decoder& decoder, const Json& value, const std::string& path)
+{
+    using E = MotionEasingPreset;
+    if (value.is_object()) {
+        if (!decoder.object(value, path, {"x1", "y1", "x2", "y2"}))
+            return E::Linear;
+        const auto component = [&](std::string_view name) {
+            const auto* v = decoder.member(value, name, path);
+            return v ? decoder.finite_number(*v, pointer_child(path, name)).value_or(0) : 0.;
+        };
+        return MotionBezier{component("x1"), component("y1"), component("x2"), component("y2")};
+    }
+    return decoder
+        .enumeration<E>(value, path,
+                        {{"linear", E::Linear},
+                         {"quadratic-in", E::QuadraticIn},
+                         {"quadratic-out", E::QuadraticOut},
+                         {"quadratic-in-out", E::QuadraticInOut},
+                         {"cubic-in", E::CubicIn},
+                         {"cubic-out", E::CubicOut},
+                         {"cubic-in-out", E::CubicInOut},
+                         {"quartic-in", E::QuarticIn},
+                         {"quartic-out", E::QuarticOut},
+                         {"quartic-in-out", E::QuarticInOut},
+                         {"quintic-in", E::QuinticIn},
+                         {"quintic-out", E::QuinticOut},
+                         {"quintic-in-out", E::QuinticInOut},
+                         {"sine-in", E::SineIn},
+                         {"sine-out", E::SineOut},
+                         {"sine-in-out", E::SineInOut},
+                         {"exponential-in", E::ExponentialIn},
+                         {"exponential-out", E::ExponentialOut},
+                         {"exponential-in-out", E::ExponentialInOut},
+                         {"circular-in", E::CircularIn},
+                         {"circular-out", E::CircularOut},
+                         {"circular-in-out", E::CircularInOut},
+                         {"back-in", E::BackIn},
+                         {"back-out", E::BackOut},
+                         {"back-in-out", E::BackInOut},
+                         {"bounce-in", E::BounceIn},
+                         {"bounce-out", E::BounceOut},
+                         {"bounce-in-out", E::BounceInOut},
+                         {"elastic-in", E::ElasticIn},
+                         {"elastic-out", E::ElasticOut},
+                         {"elastic-in-out", E::ElasticInOut}})
+        .value_or(E::Linear);
+}
+
+template<std::size_t N>
+std::array<double, N> motion_vector(Decoder& decoder, const Json& value, const std::string& path)
+{
+    std::array<double, N> result{};
+    for (std::size_t i = 0; i < N; ++i)
+        result[i] = decoder.finite_number(value[i], pointer_index(path, i)).value_or(0);
+    return result;
+}
+
+std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
+                                        const std::string& path, MotionProperty property)
+{
+    switch (property) {
+    case MotionProperty::Position:
+    case MotionProperty::Scale:
+    case MotionProperty::Pivot:
+        return vector3(decoder, value, path);
+    case MotionProperty::Rotation:
+        return euler_yxz_degrees(vector3(decoder, value, path));
+    case MotionProperty::Visible:
+        if (auto v = decoder.boolean(value, path))
+            return *v;
+        return std::nullopt;
+    case MotionProperty::Opacity:
+    case MotionProperty::TextReveal:
+        if (auto v = decoder.finite_number(value, path))
+            return *v;
+        return std::nullopt;
+    case MotionProperty::MaterialParameter:
+        if (value.is_number()) {
+            if (auto v = decoder.finite_number(value, path))
+                return *v;
+        } else if (value.is_array()) {
+            switch (value.size()) {
+            case 2:
+                return motion_vector<2>(decoder, value, path);
+            case 3:
+                return motion_vector<3>(decoder, value, path);
+            case 4:
+                return motion_vector<4>(decoder, value, path);
+            }
+        } else if (value.is_object()) {
+            decoder.object(value, path, {"r", "g", "b", "a"});
+            const auto component = [&](std::string_view name) {
+                const auto* v = decoder.member(value, name, path);
+                return v ? decoder.finite_number(*v, pointer_child(path, name)).value_or(0) : 0.;
+            };
+            return MaterialColorValue{component("r"), component("g"), component("b"),
+                                      component("a")};
+        }
+        decoder.error(k_code_type, "Expected a numeric or RGBA Motion Track parameter.", path);
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+struct MotionDecodeBudget {
+    std::size_t segments = 0, frames = 0;
+};
+
+std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
+                                            const std::string& path, unsigned depth,
+                                            MotionDecodeBudget& budget)
+{
+    if (depth > 16 || budget.segments >= 64) {
+        decoder.error("motion.complexity_limit", "Motion Track segment limit exceeded.", path);
+        return std::nullopt;
+    }
+    ++budget.segments;
+    const auto* type_value = decoder.member(value, "type", path);
+    auto type =
+        type_value ? decoder.string(*type_value, pointer_child(path, "type")) : std::nullopt;
+    if (!type)
+        return std::nullopt;
+    const auto duration = motion_time(decoder, value, path, "durationMs");
+    if (*type == "keyframes" || *type == "oscillate") {
+        const auto* target_value = decoder.member(value, "target", path);
+        auto target = target_value
+                          ? motion_target(decoder, *target_value, pointer_child(path, "target"))
+                          : std::nullopt;
+        if (!target)
+            return std::nullopt;
+        if (*type == "oscillate") {
+            if (!decoder.object(value, path,
+                                {"type", "durationMs", "target", "kind", "amplitude", "periodMs",
+                                 "phaseOffsetMs", "space", "clock"}))
+                return std::nullopt;
+            const auto* kind_value = decoder.member(value, "kind", path);
+            const auto* amp = decoder.member(value, "amplitude", path);
+            auto kind = kind_value ? decoder.enumeration<MotionOscillationKind>(
+                                         *kind_value, pointer_child(path, "kind"),
+                                         {{"horizontal", MotionOscillationKind::Horizontal},
+                                          {"vertical", MotionOscillationKind::Vertical},
+                                          {"scale", MotionOscillationKind::Scale}})
+                                   : std::nullopt;
+            auto amplitude =
+                amp ? decoder.finite_number(*amp, pointer_child(path, "amplitude")) : std::nullopt;
+            if (!kind || !amplitude)
+                return std::nullopt;
+            return MotionSegment{
+                duration,
+                MotionOscillate{std::move(*target), *kind, *amplitude,
+                                motion_time(decoder, value, path, "periodMs"),
+                                motion_time(decoder, value, path, "phaseOffsetMs", false),
+                                motion_enum(decoder, value, path, "space", MotionSpace::Local,
+                                            {{"local", MotionSpace::Local},
+                                             {"viewport", MotionSpace::Viewport}}),
+                                motion_clock(decoder, value, path)}};
+        }
+        if (!decoder.object(value, path,
+                            {"type", "durationMs", "target", "property", "parameter", "frames"}))
+            return std::nullopt;
+        const auto* property_value = decoder.member(value, "property", path);
+        const auto* frames_value = decoder.member(value, "frames", path);
+        using P = MotionProperty;
+        auto property =
+            property_value
+                ? decoder.enumeration<P>(*property_value, pointer_child(path, "property"),
+                                         {{"position", P::Position},
+                                          {"rotationDeg", P::Rotation},
+                                          {"scale", P::Scale},
+                                          {"pivot", P::Pivot},
+                                          {"visible", P::Visible},
+                                          {"opacity", P::Opacity},
+                                          {"textReveal", P::TextReveal},
+                                          {"materialParameter", P::MaterialParameter}})
+                : std::nullopt;
+        if (!property || !frames_value)
+            return std::nullopt;
+        if (!frames_value->is_array() || frames_value->size() > 256 - budget.frames) {
+            decoder.error("motion.complexity_limit", "Motion Track keyframe limit exceeded.", path);
+            return std::nullopt;
+        }
+        budget.frames += frames_value->size();
+        std::string parameter;
+        if (const auto* item = field(value, "parameter"))
+            parameter = decoder.string(*item, pointer_child(path, "parameter"), true).value_or("");
+        auto frames = decoder.array<MotionKeyframe>(
+            *frames_value, pointer_child(path, "frames"),
+            [&](const Json& frame, const std::string& p) -> std::optional<MotionKeyframe> {
+                if (!decoder.object(frame, p, {"timeMs", "value", "easing"}))
+                    return std::nullopt;
+                const auto time = motion_time(decoder, frame, p, "timeMs");
+                const auto* item = decoder.member(frame, "value", p);
+                auto decoded =
+                    item ? motion_value(decoder, *item, pointer_child(p, "value"), *property)
+                         : std::nullopt;
+                if (!decoded)
+                    return std::nullopt;
+                const auto* ease = field(frame, "easing");
+                return MotionKeyframe{
+                    time, std::move(*decoded),
+                    ease ? motion_easing(decoder, *ease, pointer_child(p, "easing"))
+                         : MotionEasing{MotionEasingPreset::Linear}};
+            });
+        if (!frames)
+            return std::nullopt;
+        return MotionSegment{duration,
+                             MotionKeyframes{{std::move(*target), *property, std::move(parameter)},
+                                             std::move(*frames)}};
+    }
+    const bool stagger = *type == "stagger";
+    if (*type != "sequence" && *type != "parallel" && !stagger) {
+        decoder.error(k_code_variant, "Unknown Motion Track segment type.", path);
+        return std::nullopt;
+    }
+    if (stagger) {
+        if (!decoder.object(value, path, {"type", "durationMs", "children", "targets", "stepMs"}))
+            return std::nullopt;
+    } else if (!decoder.object(value, path, {"type", "durationMs", "children"}))
+        return std::nullopt;
+    const auto* children_value = decoder.member(value, "children", path);
+    if (!children_value || !children_value->is_array() ||
+        children_value->size() > 64 - budget.segments) {
+        decoder.error("motion.complexity_limit", "Invalid Motion Track children.", path);
+        return std::nullopt;
+    }
+    auto children = decoder.array<MotionSegment>(*children_value, pointer_child(path, "children"),
+                                                 [&](const Json& child, const std::string& p) {
+                                                     return motion_segment(decoder, child, p,
+                                                                           depth + 1, budget);
+                                                 });
+    if (!children)
+        return std::nullopt;
+    if (!stagger) {
+        if (*type == "sequence")
+            return MotionSegment{duration, MotionSequence{std::move(*children)}};
+        return MotionSegment{duration, MotionParallel{std::move(*children)}};
+    }
+    std::vector<StageNodePath> targets;
+    if (const auto* values = field(value, "targets")) {
+        if (!values->is_array() || values->empty() || values->size() > 64) {
+            decoder.error("motion.complexity_limit", "Invalid stagger targets.", path);
+            return std::nullopt;
+        }
+        auto decoded = decoder.array<StageNodePath>(
+            *values, pointer_child(path, "targets"),
+            [&](const Json& v, const std::string& p) { return motion_target(decoder, v, p); });
+        if (decoded)
+            targets = std::move(*decoded);
+    }
+    return MotionSegment{duration, MotionStagger{motion_time(decoder, value, path, "stepMs"),
+                                                 std::move(*children), std::move(targets)}};
+}
+
+std::optional<MotionTrack> motion_track(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    if (!decoder.object(
+            value, path,
+            {"id", "durationMs", "root", "loop", "blend", "playbackRate", "clock", "markers"}))
+        return std::nullopt;
+    const auto* id_value = decoder.member(value, "id", path);
+    const auto* root_value = decoder.member(value, "root", path);
+    auto id =
+        id_value ? decoder.id<MotionTrackId>(*id_value, pointer_child(path, "id")) : std::nullopt;
+    MotionDecodeBudget budget;
+    auto root = root_value
+                    ? motion_segment(decoder, *root_value, pointer_child(path, "root"), 1, budget)
+                    : std::nullopt;
+    if (!id || !root)
+        return std::nullopt;
+    MotionTrack track{*id,
+                      motion_time(decoder, value, path, "durationMs"),
+                      std::move(*root),
+                      MotionTrackLoop::Once,
+                      MotionBlend::Replace,
+                      1,
+                      LayoutClockDomain::Gameplay,
+                      {}};
+    track.loop = motion_enum(decoder, value, path, "loop", MotionTrackLoop::Once,
+                             {{"once", MotionTrackLoop::Once},
+                              {"loop", MotionTrackLoop::Loop},
+                              {"ping-pong", MotionTrackLoop::PingPong}});
+    track.blend =
+        motion_enum(decoder, value, path, "blend", MotionBlend::Replace,
+                    {{"replace", MotionBlend::Replace}, {"additive", MotionBlend::Additive}});
+    if (const auto* rate = field(value, "playbackRate"))
+        track.playback_rate =
+            decoder.finite_number(*rate, pointer_child(path, "playbackRate")).value_or(0);
+    track.clock = motion_clock(decoder, value, path);
+    if (const auto* markers = field(value, "markers")) {
+        if (!markers->is_array() || markers->size() > 32) {
+            decoder.error("motion.complexity_limit", "Invalid Motion Track marker count.", path);
+            return std::nullopt;
+        }
+        auto decoded = decoder.array<MotionMarker>(
+            *markers, pointer_child(path, "markers"),
+            [&](const Json& marker, const std::string& p) -> std::optional<MotionMarker> {
+                if (!decoder.object(marker, p, {"timeMs", "name", "payload", "signal"}))
+                    return std::nullopt;
+                const auto* name_value = decoder.member(marker, "name", p);
+                auto name = name_value ? decoder.string(*name_value, pointer_child(p, "name"), true)
+                                       : std::nullopt;
+                if (!name)
+                    return std::nullopt;
+                MotionMarker result{
+                    motion_time(decoder, marker, p, "timeMs"), std::move(*name), {}, std::nullopt};
+                if (const auto* signal = field(marker, "signal")) {
+                    const auto sp = pointer_child(p, "signal");
+                    if (signal->is_string()) {
+                        auto decoded_signal = decoder.string(*signal, sp, true);
+                        if (!decoded_signal)
+                            return std::nullopt;
+                        result.signal = std::move(*decoded_signal);
+                    } else {
+                        result.composition_signal = composition_signal(decoder, *signal, sp);
+                        if (!result.composition_signal)
+                            return std::nullopt;
+                    }
+                }
+                if (const auto* payload = field(marker, "payload")) {
+                    const auto pp = pointer_child(p, "payload");
+                    if (payload->is_boolean())
+                        result.payload = decoder.boolean(*payload, pp).value_or(false);
+                    else if (payload->is_string())
+                        result.payload = decoder.string(*payload, pp).value_or("");
+                    else if (payload->is_number_integer()) {
+                        const auto integer = json_access::get<std::int64_t>(*payload);
+                        if (integer)
+                            result.payload = *integer;
+                        else
+                            decoder.error(k_code_number,
+                                          "Marker integer is outside the signed 64-bit range.", pp);
+                    } else if (payload->is_number())
+                        result.payload = decoder.finite_number(*payload, pp).value_or(0);
+                    else
+                        decoder.error(k_code_type, "Expected a scalar marker payload.", pp);
+                }
+                return result;
+            });
+        if (decoded)
+            track.markers = std::move(*decoded);
+    }
+    const auto checked = validate_motion_track(track);
+    if (!checked) {
+        for (const auto& error : checked.error())
+            decoder.error(error.code, error.message, path);
+        return std::nullopt;
+    }
+    return track;
+}
+
+std::vector<MotionTrack> motion_tracks(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto* tracks = field(value, "motionTracks");
+    if (!tracks)
+        return {};
+    auto decoded = decoder.array<MotionTrack>(
+        *tracks, pointer_child(path, "motionTracks"),
+        [&](const Json& v, const std::string& p) { return motion_track(decoder, v, p); });
+    return decoded.value_or(std::vector<MotionTrack>{});
+}
+
+std::optional<StageNodeAddress> stage_address(Decoder& decoder, const Json& value,
+                                              const std::string& path)
+{
+    if (!decoder.object(value, path, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = decoder.member(value, "compositionInstances", path);
+    const auto* terminal = decoder.member(value, "terminal", path);
+    if (!instances || !terminal)
+        return std::nullopt;
+    if (!instances->is_array() || instances->size() > max_composition_depth) {
+        decoder.error(k_code_type, "Composition instance address exceeds its limit.", path);
+        return std::nullopt;
+    }
+    auto segments = decoder.array<StageNodePath>(
+        *instances, pointer_child(path, "compositionInstances"),
+        [&](const Json& item, const std::string& p) { return node_path(decoder, item, p); });
+    auto last = node_path(decoder, *terminal, pointer_child(path, "terminal"));
+    if (!segments || !last)
+        return std::nullopt;
+    return StageNodeAddress{std::move(*segments), std::move(*last)};
+}
+
+std::optional<RoomCompositionSignalBinding> room_signal_binding(Decoder& decoder, const Json& value,
+                                                                const std::string& path)
+{
+    if (!decoder.object(value, path, {"instance", "signalId", "target"}))
+        return std::nullopt;
+    const auto* instance_value = decoder.member(value, "instance", path);
+    const auto* signal_value = decoder.member(value, "signalId", path);
+    const auto* target_value = decoder.member(value, "target", path);
+    if (!instance_value || !signal_value || !target_value)
+        return std::nullopt;
+    auto instance = stage_address(decoder, *instance_value, pointer_child(path, "instance"));
+    auto signal = decoder.string(*signal_value, pointer_child(path, "signalId"));
+    const auto tp = pointer_child(path, "target");
+    if (!instance || !signal || signal->empty() ||
+        !decoder.object(*target_value, tp, {"kind", "id"}))
+        return std::nullopt;
+    const auto* kind = decoder.member(*target_value, "kind", tp);
+    const auto* id = decoder.member(*target_value, "id", tp);
+    if (!kind || !id)
+        return std::nullopt;
+    if (*kind == "feature") {
+        if (auto feature = decoder.id<FeatureId>(*id, pointer_child(tp, "id")))
+            return RoomCompositionSignalBinding{std::move(*instance), std::move(*signal), *feature};
+    } else if (*kind == "exit") {
+        if (auto exit = decoder.id<RoomExitId>(*id, pointer_child(tp, "id")))
+            return RoomCompositionSignalBinding{std::move(*instance), std::move(*signal), *exit};
+    }
+    decoder.error(k_code_variant, "Unknown Room Composition Signal target.", tp);
+    return std::nullopt;
+}
+
+std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!decoder.object(value, path, {"camera", "target"}))
+        return std::nullopt;
+    const auto* camera_value = decoder.member(value, "camera", path);
+    const auto* target_value = decoder.member(value, "target", path);
+    if (!camera_value || !target_value)
+        return std::nullopt;
+    const auto cp = pointer_child(path, "camera");
+    if (!decoder.object(*camera_value, cp, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = decoder.member(*camera_value, "compositionInstances", cp);
+    const auto* terminal = decoder.member(*camera_value, "terminal", cp);
+    if (!instances || !terminal)
+        return std::nullopt;
+    if (!instances->is_array() || instances->size() > max_composition_depth) {
+        decoder.error(k_code_type, "Composition instance address exceeds its limit.", cp);
+        return std::nullopt;
+    }
+    auto segments = decoder.array<StageNodePath>(
+        *instances, pointer_child(cp, "compositionInstances"),
+        [&](const Json& item, const std::string& p) { return node_path(decoder, item, p); });
+    auto last = node_path(decoder, *terminal, pointer_child(cp, "terminal"));
+    if (!segments || !last)
+        return std::nullopt;
+    StageNodeAddress address{std::move(*segments), std::move(*last)};
+    const auto tp = pointer_child(path, "target");
+    const auto* kind_value = decoder.member(*target_value, "kind", tp);
+    auto kind = kind_value ? decoder.string(*kind_value, pointer_child(tp, "kind")) : std::nullopt;
+    if (kind == "viewport") {
+        if (!decoder.object(*target_value, tp, {"kind", "bounds", "admitsInput", "visible"}))
+            return std::nullopt;
+        ViewportOutput viewport;
+        if (const auto* bounds = field(*target_value, "bounds"))
+            viewport.bounds = rectangle(decoder, *bounds, pointer_child(tp, "bounds"));
+        viewport.admits_input = boolean_field(decoder, *target_value, tp, "admitsInput", true);
+        viewport.visible = boolean_field(decoder, *target_value, tp, "visible", true);
+        return StageOutput{std::move(address), viewport};
+    }
+    if (kind == "surface") {
+        if (!decoder.object(*target_value, tp, {"kind", "surface"}))
+            return std::nullopt;
+        const auto* surface_value = decoder.member(*target_value, "surface", tp);
+        auto surface = surface_value ? decoder.id<RenderSurfaceId>(*surface_value,
+                                                                   pointer_child(tp, "surface"))
+                                     : std::nullopt;
+        if (surface)
+            return StageOutput{std::move(address), *surface};
+        return std::nullopt;
+    }
+    decoder.error(k_code_variant, "Unknown Stage output target.", tp);
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<CompositionValue> decode_composition_value(Decoder& decoder, const Json& value,
+                                                         const std::string& path)
+{
+    return composition_value(decoder, value, path);
+}
+
+Transform decode_spatial_transform(Decoder& decoder, const Json& value, const std::string& path)
+{
+    return transform(decoder, value, path);
+}
+
+std::optional<StageMountDeclaration>
+decode_stage_mount_declaration(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto* slot_value = decoder.member(value, "slotId", path);
+    auto slot = slot_value
+                    ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(path, "slotId"))
+                    : std::nullopt;
+    auto stage = room_mount_stage(decoder, value, path);
+    if (!slot || !stage)
+        return std::nullopt;
+    if (stage->text().starts_with("room:") || stage->text().starts_with("archetype:")) {
+        decoder.error("spatial.invalid_inline_stage_owner",
+                      "Dynamic Stage mounts require a standalone Stage.",
+                      pointer_child(path, "stage"));
+        return std::nullopt;
+    }
+    StageMountDeclaration result{.slot = *slot, .stage = *stage, .bounds = std::nullopt};
+    if (const auto* v = field(value, "order")) {
+        auto order = decoder.integer<std::int32_t>(*v, pointer_child(path, "order"));
+        if (!order)
+            return std::nullopt;
+        result.order = *order;
+    }
+    if (const auto* v = field(value, "bounds")) {
+        const auto p = pointer_child(path, "bounds");
+        if (!decoder.object(*v, p, {"x", "y", "width", "height"}))
+            return std::nullopt;
+        const auto coordinate = [&](const char* name) -> std::optional<double> {
+            const auto* item = decoder.member(*v, name, p);
+            return item ? decoder.finite_number(*item, pointer_child(p, name)) : std::nullopt;
+        };
+        auto x = coordinate("x"), y = coordinate("y"), width = coordinate("width"),
+             height = coordinate("height");
+        if (!x || !y || !width || !height)
+            return std::nullopt;
+        result.bounds = NormalizedRect{*x, *y, *width, *height};
+        if (!valid_stage_mount_bounds(*result.bounds)) {
+            decoder.error(k_code_number, "Expected normalized Stage viewport bounds.", p);
+            return std::nullopt;
+        }
+    }
+    for (const auto& [key, destination] :
+         {std::pair{"visible", &result.visible}, std::pair{"admitsInput", &result.admits_input}}) {
+        if (const auto* v = field(value, key)) {
+            auto flag = decoder.boolean(*v, pointer_child(path, key));
+            if (!flag)
+                return std::nullopt;
+            *destination = *flag;
+        }
+    }
+    if (const auto* v = field(value, "duringModalActivity")) {
+        auto modal = decoder.enumeration<StageDuringModalActivity>(
+            *v, pointer_child(path, "duringModalActivity"),
+            {{"hide", StageDuringModalActivity::Hide},
+             {"visible", StageDuringModalActivity::Visible}});
+        if (!modal)
+            return std::nullopt;
+        result.during_modal_activity = *modal;
+    }
+    return result;
+}
+
+std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& decoder,
+                                                                     const Json& document)
+{
+    if (!field(document, "stages") && !field(document, "compositions") &&
+        !field(document, "sessionStages") && !field(document, "roomStageMounts") &&
+        !field(document, "roomDropSurfaces") && !field(document, "motionTracks") &&
+        !field(document, "roomArchetypeStageMounts") &&
+        !field(document, "roomArchetypeDropSurfaces"))
+        return {};
+    auto definitions = std::make_shared<SpatialDefinitions>();
+    if (const auto* values = field(document, "stages")) {
+        auto stages = decoder.array<Stage>(
+            *values, "/stages",
+            [&](const Json& value, const std::string& path) -> std::optional<Stage> {
+                if (!decoder.object(
+                        value, path,
+                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity", "cast"}))
+                    return std::nullopt;
+                const auto* id_value = decoder.member(value, "id", path);
+                const auto* space_value = decoder.member(value, "space", path);
+                const auto* node_values = decoder.member(value, "nodes", path);
+                auto id = id_value ? spatial_stage_id(decoder, *id_value, pointer_child(path, "id"))
+                                   : std::nullopt;
+                auto space = space_value ? decoder.enumeration<StageSpace>(
+                                               *space_value, pointer_child(path, "space"),
+                                               {{"canvas-2d", StageSpace::Canvas2D},
+                                                {"world-3d", StageSpace::World3D}})
+                                         : std::nullopt;
+                if (!id || !space || !node_values)
+                    return std::nullopt;
+                std::size_t count = 0;
+                Stage stage{*id,
+                            *space,
+                            nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
+                            {}};
+                stage.motion_tracks = motion_tracks(decoder, value, path);
+                if (const auto* entries = field(value, "cast")) {
+                    auto cast = decoder.array<StageCastEntry>(
+                        *entries, pointer_child(path, "cast"),
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<StageCastEntry> {
+                            if (!decoder.object(item, p,
+                                                {"id", "node", "character", "condition", "visible",
+                                                 "profileId", "poseId", "expressionId",
+                                                 "appearanceId", "idleId"}))
+                                return std::nullopt;
+                            const auto* id = decoder.member(item, "id", p);
+                            const auto* node = decoder.member(item, "node", p);
+                            auto entry_id =
+                                id ? decoder.id<StageCastEntryId>(*id, pointer_child(p, "id"))
+                                   : std::nullopt;
+                            auto slot = node ? node_path(decoder, *node, pointer_child(p, "node"))
+                                             : std::nullopt;
+                            auto character = reference_field<CharacterId>(
+                                decoder, item, p, "character", "character", true);
+                            bool valid = false;
+                            auto condition = decode_optional_condition(decoder, item, p, valid);
+                            if (!entry_id || !slot || !character || !valid || !condition)
+                                return std::nullopt;
+                            bool visible = true;
+                            if (const auto* v = field(item, "visible")) {
+                                const auto decoded =
+                                    decoder.boolean(*v, pointer_child(p, "visible"));
+                                if (!decoded)
+                                    return std::nullopt;
+                                visible = *decoded;
+                            }
+                            StageCastEntry result{*entry_id, std::move(*slot), *character,
+                                                  std::move(*condition), visible};
+                            const auto optional_id = [&]<class Id>(std::string_view key,
+                                                                   std::optional<Id>& output) {
+                                if (const auto* v = field(item, key))
+                                    output = decoder.id<Id>(*v, pointer_child(p, key));
+                            };
+                            optional_id("profileId", result.profile_id);
+                            optional_id("poseId", result.pose_id);
+                            optional_id("expressionId", result.expression_id);
+                            optional_id("appearanceId", result.appearance_id);
+                            optional_id("idleId", result.idle_id);
+                            return result;
+                        });
+                    if (!cast)
+                        return std::nullopt;
+                    stage.cast = std::move(*cast);
+                }
+                if (const auto* continuity = field(value, "continuity")) {
+                    const auto decoded = decoder.enumeration<StageContinuity>(
+                        *continuity, pointer_child(path, "continuity"),
+                        {{"room-local", StageContinuity::RoomLocal},
+                         {"continuous", StageContinuity::Continuous}});
+                    if (!decoded)
+                        return std::nullopt;
+                    stage.continuity = *decoded;
+                }
+                if (const auto* outputs = field(value, "outputs")) {
+                    auto decoded =
+                        decoder.array<StageOutput>(*outputs, pointer_child(path, "outputs"),
+                                                   [&](const Json& item, const std::string& p) {
+                                                       return output(decoder, item, p);
+                                                   });
+                    if (decoded)
+                        stage.outputs = std::move(*decoded);
+                } else {
+                    // The compact authoring form defaults a single direct Camera
+                    // to a full viewport. Multiple Cameras require explicit outputs.
+                    for (const auto& root : stage.nodes)
+                        if (std::ranges::any_of(root.attachments, [](const auto& attachment) {
+                                return std::holds_alternative<Camera>(attachment);
+                            }))
+                            stage.outputs.push_back({{{}, {root.id}}, ViewportOutput{}});
+                    if (stage.outputs.size() > 1)
+                        decoder.error(k_code_variant, "Multiple Cameras require explicit outputs.",
+                                      path);
+                }
+                return stage;
+            });
+        if (stages)
+            for (auto& stage : *stages)
+                if (!definitions->stages.emplace(stage.id, std::move(stage)).second)
+                    decoder.error(k_code_duplicate, "Duplicate Stage ID.", "/stages");
+    }
+    if (const auto* values = field(document, "compositions")) {
+        auto compositions = decoder.array<Composition>(
+            *values, "/compositions",
+            [&](const Json& value, const std::string& path) -> std::optional<Composition> {
+                if (!decoder.object(value, path,
+                                    {"id", "nodes", "motionTracks", "inputs", "signals"}))
+                    return std::nullopt;
+                const auto* id_value = decoder.member(value, "id", path);
+                const auto* node_values = decoder.member(value, "nodes", path);
+                auto id = id_value ? decoder.id<CompositionId>(*id_value, pointer_child(path, "id"))
+                                   : std::nullopt;
+                if (!id || !node_values)
+                    return std::nullopt;
+                std::size_t count = 0;
+                return Composition{
+                    *id, nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
+                    motion_tracks(decoder, value, path),
+                    composition_contract(decoder, value, path)};
+            });
+        if (compositions)
+            for (auto& composition : *compositions)
+                if (!definitions->compositions.emplace(composition.id, std::move(composition))
+                         .second)
+                    decoder.error(k_code_duplicate, "Duplicate Composition ID.", "/compositions");
+    }
+    for (auto& track : motion_tracks(decoder, document, ""))
+        if (!definitions->motion_tracks.emplace(track.id, std::move(track)).second)
+            decoder.error(k_code_duplicate, "Duplicate Motion Track ID.", "/motionTracks");
+    for (const auto* mapping : {"roomStageMounts", "roomArchetypeStageMounts"}) {
+        const bool archetype = std::string_view(mapping) == "roomArchetypeStageMounts";
+        const auto root = pointer_child("", mapping);
+        if (const auto* values = field(document, mapping)) {
+            if (!values->is_object())
+                decoder.error(k_code_type, "Expected Room mount mapping.", root);
+            else
+                for (const auto& [key, value] : values->items()) {
+                    const auto path = pointer_child(root, key);
+                    auto room = decoder.id<RoomId>(key, path);
+                    auto mounts = decoder.array<RoomStageMount>(
+                        value, path,
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<RoomStageMount> {
+                            if (!decoder.object(item, p,
+                                                {"slotId", "stage", "signalBindings", "camera",
+                                                 "slotClaims", "regionBindings"}))
+                                return std::nullopt;
+                            const auto* slot_value = decoder.member(item, "slotId", p);
+                            auto slot = slot_value ? decoder.id<StageMountSlotId>(
+                                                         *slot_value, pointer_child(p, "slotId"))
+                                                   : std::nullopt;
+                            auto stage = room_mount_stage(decoder, item, p);
+                            if (!slot || !stage)
+                                return std::nullopt;
+                            if (stage->text().starts_with("room:") ||
+                                stage->text().starts_with("archetype:")) {
+                                const auto expected =
+                                    archetype ? StageId::create_archetype_stage(key, slot->text())
+                                              : StageId::create_inline_stage(key, slot->text());
+                                if (!expected || expected.value() != *stage) {
+                                    decoder.error("spatial.invalid_inline_stage_owner",
+                                                  "Inline Stage must be mounted by its owning Room "
+                                                  "and local slot.",
+                                                  pointer_child(p, "stage"));
+                                    return std::nullopt;
+                                }
+                            }
+                            std::vector<RoomCompositionSignalBinding> bindings;
+                            if (const auto* binding_values = field(item, "signalBindings")) {
+                                auto decoded = decoder.array<RoomCompositionSignalBinding>(
+                                    *binding_values, pointer_child(p, "signalBindings"),
+                                    [&](const Json& value, const std::string& bp) {
+                                        return room_signal_binding(decoder, value, bp);
+                                    });
+                                if (!decoded)
+                                    return std::nullopt;
+                                bindings = std::move(*decoded);
+                            }
+                            std::optional<StageNodeId> camera;
+                            if (const auto* camera_value = field(item, "camera")) {
+                                if (*camera_value != "inherit") {
+                                    camera = decoder.id<StageNodeId>(*camera_value,
+                                                                     pointer_child(p, "camera"));
+                                    if (!camera)
+                                        return std::nullopt;
+                                }
+                            }
+                            std::vector<RoomStageSlotClaim> claims;
+                            if (const auto* claim_values = field(item, "slotClaims")) {
+                                auto decoded = decoder.array<RoomStageSlotClaim>(
+                                    *claim_values, pointer_child(p, "slotClaims"),
+                                    [&](const Json& claim, const std::string& cp)
+                                        -> std::optional<RoomStageSlotClaim> {
+                                        if (!decoder.object(claim, cp,
+                                                            {"node", "placementId", "group",
+                                                             "label", "occupants"}))
+                                            return std::nullopt;
+                                        const auto* node = decoder.member(claim, "node", cp);
+                                        const auto* placement =
+                                            decoder.member(claim, "placementId", cp);
+                                        if (!node || !placement)
+                                            return std::nullopt;
+                                        auto path =
+                                            node_path(decoder, *node, pointer_child(cp, "node"));
+                                        auto id = decoder.id<RoomPlacementId>(
+                                            *placement, pointer_child(cp, "placementId"));
+                                        if (!path || !id)
+                                            return std::nullopt;
+                                        std::optional<std::string> group;
+                                        if (const auto* value = field(claim, "group")) {
+                                            auto parsed = decoder.id<RoomPlacementId>(
+                                                *value, pointer_child(cp, "group"));
+                                            if (!parsed)
+                                                return std::nullopt;
+                                            group = parsed->text();
+                                        }
+                                        RoomStageSlotClaim result{std::move(*path), *id,
+                                                                  std::move(group)};
+                                        if (const auto* label = field(claim, "label"))
+                                            result.label = decode_text(decoder, *label,
+                                                                       pointer_child(cp, "label"));
+                                        if (const auto* occupants = field(claim, "occupants")) {
+                                            auto decoded = decoder.array<RoomStageSlotOccupant>(
+                                                *occupants, pointer_child(cp, "occupants"),
+                                                [&](const Json& entry, const std::string& op)
+                                                    -> std::optional<RoomStageSlotOccupant> {
+                                                    if (!decoder.object(entry, op,
+                                                                        {"id", "interactable",
+                                                                         "condition", "visible"}))
+                                                        return std::nullopt;
+                                                    const auto* raw_id =
+                                                        decoder.member(entry, "id", op);
+                                                    auto occurrence =
+                                                        raw_id
+                                                            ? decoder.id<RoomInteractableEntryId>(
+                                                                  *raw_id, pointer_child(op, "id"))
+                                                            : std::nullopt;
+                                                    auto instance =
+                                                        reference_field<InteractableInstanceId>(
+                                                            decoder, entry, op, "interactable",
+                                                            "interactable", true);
+                                                    bool valid = false;
+                                                    auto condition = decode_optional_condition(
+                                                        decoder, entry, op, valid);
+                                                    if (!occurrence || !instance || !condition ||
+                                                        !valid)
+                                                        return std::nullopt;
+                                                    return RoomStageSlotOccupant{
+                                                        *occurrence, *instance,
+                                                        std::move(*condition),
+                                                        boolean_field(decoder, entry, op, "visible",
+                                                                      true)};
+                                                });
+                                            if (!decoded)
+                                                return std::nullopt;
+                                            result.occupants = std::move(*decoded);
+                                        }
+                                        return result;
+                                    });
+                                if (!decoded)
+                                    return std::nullopt;
+                                claims = std::move(*decoded);
+                            }
+                            std::vector<RoomStageRegionBinding> regions;
+                            if (const auto* entries = field(item, "regionBindings")) {
+                                auto decoded = decoder.array<RoomStageRegionBinding>(
+                                    *entries, pointer_child(p, "regionBindings"),
+                                    [&](const Json& entry, const std::string& bp)
+                                        -> std::optional<RoomStageRegionBinding> {
+                                        if (!decoder.object(entry, bp,
+                                                            {"node", "regionId", "target"}))
+                                            return std::nullopt;
+                                        const auto* node = decoder.member(entry, "node", bp);
+                                        const auto* region = decoder.member(entry, "regionId", bp);
+                                        const auto* target = decoder.member(entry, "target", bp);
+                                        if (!node || !region || !target)
+                                            return std::nullopt;
+                                        auto address = stage_address(decoder, *node,
+                                                                     pointer_child(bp, "node"));
+                                        auto id = decoder.id<InputRegionId>(
+                                            *region, pointer_child(bp, "regionId"));
+                                        auto resolved = decode_room_region_target(
+                                            decoder, *target, pointer_child(bp, "target"));
+                                        if (!address || !id || !resolved)
+                                            return std::nullopt;
+                                        return RoomStageRegionBinding{std::move(*address), *id,
+                                                                      std::move(*resolved)};
+                                    });
+                                if (!decoded)
+                                    return std::nullopt;
+                                regions = std::move(*decoded);
+                            }
+                            return RoomStageMount{*slot,
+                                                  *stage,
+                                                  std::move(bindings),
+                                                  camera,
+                                                  std::move(claims),
+                                                  std::move(regions)};
+                        });
+                    if (room && mounts) {
+                        if (archetype) {
+                            const auto id = ArchetypeId::create(key);
+                            if (id)
+                                definitions->room_archetypes[id.value()].mounts =
+                                    std::move(*mounts);
+                        } else
+                            definitions->room_mounts.emplace(*room, std::move(*mounts));
+                    }
+                }
+        }
+    }
+    for (const auto* mapping : {"roomDropSurfaces", "roomArchetypeDropSurfaces"}) {
+        const bool archetype = std::string_view(mapping) == "roomArchetypeDropSurfaces";
+        const auto root = pointer_child("", mapping);
+        if (const auto* values = field(document, mapping)) {
+            if (!values->is_object())
+                decoder.error(k_code_type, "Expected Room Drop Surface mapping.", root);
+            else
+                for (const auto& [key, value] : values->items()) {
+                    const auto path = pointer_child(root, key);
+                    const auto room = decoder.id<RoomId>(key, path);
+                    auto claims = decoder.array<DropSurfaceClaim>(
+                        value, path,
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<DropSurfaceClaim> {
+                            if (!decoder.object(item, p, {"slotId", "node"}))
+                                return std::nullopt;
+                            const auto* slot_value = decoder.member(item, "slotId", p);
+                            const auto* node_value = decoder.member(item, "node", p);
+                            if (!slot_value || !node_value)
+                                return std::nullopt;
+                            auto slot = decoder.id<StageMountSlotId>(*slot_value,
+                                                                     pointer_child(p, "slotId"));
+                            auto node =
+                                stage_address(decoder, *node_value, pointer_child(p, "node"));
+                            if (!slot || !node)
+                                return std::nullopt;
+                            return DropSurfaceClaim{std::move(*slot), std::move(*node)};
+                        });
+                    if (room && claims) {
+                        if (archetype) {
+                            const auto id = ArchetypeId::create(key);
+                            const auto found = id ? definitions->room_archetypes.find(id.value())
+                                                  : definitions->room_archetypes.end();
+                            if (found == definitions->room_archetypes.end())
+                                decoder.error(
+                                    "spatial.room_stage_stack_required",
+                                    "Archetype Drop Surface requires an explicit Stage stack.",
+                                    path);
+                            else
+                                found->second.drop_surfaces = std::move(*claims);
+                        } else
+                            definitions->room_drop_surfaces.emplace(*room, std::move(*claims));
+                    }
+                }
+        }
+    }
+    for (const auto& [id, stage] : definitions->stages) {
+        if (id.text().starts_with("archetype:")) {
+            std::size_t owners = 0;
+            for (const auto& [archetype, configuration] : definitions->room_archetypes)
+                for (const auto& mount : configuration.mounts)
+                    if (mount.stage == id)
+                        ++owners;
+            if (owners != 1 || stage.continuity != StageContinuity::RoomLocal)
+                decoder.error("spatial.invalid_inline_stage_owner",
+                              "Archetype inline Stage requires exactly one owning mount and "
+                              "room-local continuity.",
+                              "/stages");
+            continue;
+        }
+        if (!id.text().starts_with("room:"))
+            continue;
+        if (stage.continuity != StageContinuity::RoomLocal ||
+            !resolve_focused_stage_identity(*definitions, id.text()))
+            decoder.error("spatial.invalid_inline_stage_owner",
+                          "Inline Stage must be room-local and have its owning Room mount.",
+                          "/stages");
+    }
+    if (const auto* values = field(document, "sessionStages")) {
+        auto mounts = decoder.array<StageMountDeclaration>(
+            *values, "/sessionStages",
+            [&](const Json& value,
+                const std::string& path) -> std::optional<StageMountDeclaration> {
+                if (!decoder.object(value, path,
+                                    {"slotId", "stage", "order", "bounds", "visible", "admitsInput",
+                                     "duringModalActivity"}))
+                    return std::nullopt;
+                auto mount = decode_stage_mount_declaration(decoder, value, path);
+                if (mount && !definitions->stages.contains(mount->stage)) {
+                    decoder.error("spatial.missing_stage", "Unknown Session Stage.", path);
+                    return std::nullopt;
+                }
+                return mount;
+            });
+        if (mounts) {
+            decoder.duplicate_ids(*mounts, "/sessionStages",
+                                  [](const auto& mount) { return mount.slot; });
+            definitions->session_stages = std::move(*mounts);
+        }
+    }
+    return definitions;
+}
+
+} // namespace noveltea::core::compiled::wire::detail

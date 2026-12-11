@@ -100,27 +100,30 @@ ValidationResult validate_interactable_definition_local(std::string_view record_
         inventories_unique(result, inventories, "/data/inventories");
         feature_inventories(result, features, "/data/features");
         const auto* presentation = member(data, "presentation");
-        const auto* hotspots = member(presentation, "hotspots");
-        const auto kind = string(hotspots, "kind");
-        const auto* entries = kind == "custom" ? member(hotspots, "hotspots") : nullptr;
-        const auto* alpha = kind == "visual-alpha" ? member(hotspots, "hotspot") : nullptr;
-        const std::size_t count = alpha ? 1 : entries && entries->is_array() ? entries->size() : 0;
-        std::set<std::string> hotspot_ids;
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto* hotspot = alpha ? alpha : &entries->at(i);
-            const auto path = std::string("/data/presentation/hotspots/") +
-                              (alpha ? "hotspot" : "hotspots/" + std::to_string(i));
-            if (!hotspot_ids.insert(string(hotspot, "id")).second)
+        const auto* regions = member(presentation, "inputRegions");
+        const auto region_count = regions && regions->is_array() ? regions->size() : 0;
+        const auto* mesh = member(presentation, "mesh");
+        if (mesh && ((member(presentation, "visual") && !presentation->at("visual").is_null()) ||
+                     (member(presentation, "materialApplication") &&
+                      !presentation->at("materialApplication").is_null())))
+            error(result, "/data/presentation/mesh", "spatial.cross_space_interactable",
+                  "World3D mesh cannot coexist with a Canvas Visual or Material.");
+        std::set<std::string> region_ids;
+        for (std::size_t i = 0; i < region_count; ++i) {
+            const auto* region = &regions->at(i);
+            const auto path = "/data/presentation/inputRegions/" + std::to_string(i);
+            if (!region_ids.insert(string(region, "id")).second)
                 error(result, path + "/id", "hotspot.authoring.id.duplicate",
-                      "Hotspot ID is duplicated on this Interactable.");
-            const auto* target = member(hotspot, "target");
+                      "Input Region ID is duplicated on this Interactable.");
+            const auto* target = member(region, "target");
             if (string(target, "kind") == "owner-feature" &&
                 !named(features, string(target, "featureId")))
                 error(result, path + "/target/featureId",
                       "hotspot.authoring.target.feature-missing",
-                      "Hotspot target Feature does not belong to this Definition.");
+                      "Input Region target Feature does not belong to this Definition.");
         }
-        if (count > 0 && (!member(presentation, "visual") || presentation->at("visual").is_null()))
+        if (region_count > 0 && !mesh &&
+            (!member(presentation, "visual") || presentation->at("visual").is_null()))
             error(result, "/data/presentation/visual", "hotspot.authoring.visual-missing",
                   "Interactable Hotspots require an image or Animation Visual.");
     } catch (const std::exception& e) {
@@ -219,10 +222,13 @@ ValidationResult validate_interactable_inventory_project(
                 error(result, base + "/id", "authoring.interactable.instance-id-mismatch",
                       "Instance ID must match its registry key.");
             const auto* definition = definition_for(instance);
-            if (!definition && !exists("interactables", ref(member(&instance, "definition")))) {
-                error(result, base + "/definition/$ref",
-                      "authoring.interactable.definition-missing",
-                      "Referenced Interactable Definition is missing or invalid.");
+            if (!definition) {
+                // A present but invalid record already has its own schema
+                // diagnostics. Never dereference a failed resolver result.
+                if (!exists("interactables", ref(member(&instance, "definition"))))
+                    error(result, base + "/definition/$ref",
+                          "authoring.interactable.definition-missing",
+                          "Referenced Interactable Definition is missing or invalid.");
             } else {
                 const auto* data = member(definition, "data");
                 const bool stackable = member(data, "stackable") && data->at("stackable") == true;

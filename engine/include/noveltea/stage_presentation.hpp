@@ -1,0 +1,422 @@
+#pragma once
+
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
+#include "noveltea/core/runtime_clock.hpp"
+#include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/render/sprite_resources.hpp"
+#include "noveltea/render/stage_surface_pass.hpp"
+
+#include <map>
+#include <memory>
+#include <span>
+
+namespace noveltea {
+
+struct StageSpriteKey {
+    core::StageOccurrenceId node;
+    std::size_t attachment;
+    auto operator<=>(const StageSpriteKey&) const = default;
+};
+
+struct StageMotionPause {};
+struct StageMotionResume {};
+struct StageMotionRestart {};
+struct StageMotionSeekTime {
+    double time_ms;
+};
+struct StageMotionSeekFrame {
+    std::size_t frame_index;
+};
+using StageMotionControl = std::variant<StageMotionPause, StageMotionResume, StageMotionRestart,
+                                        StageMotionSeekTime, StageMotionSeekFrame>;
+enum class StageMotionControlError {
+    MissingOccurrence,
+    Unsupported,
+    InvalidPosition,
+    FiniteOperationActive
+};
+struct StageMotionPosition {
+    double time_ms = 0;
+    std::size_t frame_index = 0;
+    std::size_t frame_count = 0;
+    bool paused = false;
+};
+
+struct PreparedSpriteTrackFrame {
+    core::SpriteTrackFrame pose;
+    std::optional<PreparedSpriteVisual> replacement;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_overrides;
+    std::vector<MaterialTextureOverride> texture_bindings;
+    std::optional<assets::AssetLease<assets::TextureAsset>> sampled_lease = std::nullopt;
+};
+struct PreparedSpriteTrack {
+    std::string id;
+    core::LayoutClockDomain clock;
+    std::vector<PreparedSpriteTrackFrame> frames;
+};
+
+// Sprite resource ownership is by occurrence/attachment, not by output. A
+// Stage observed through two cameras has one playback stream and one lease set.
+struct StageSpriteResource {
+    core::Visual visual;
+    PreparedSpriteVisual resource;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_overrides;
+    std::vector<MaterialTextureOverride> texture_bindings;
+    std::optional<assets::AssetLease<assets::TextureAsset>> displayed_lease;
+    std::optional<assets::TextureAsset> displayed_texture;
+    std::optional<std::chrono::microseconds> started_at;
+    std::optional<std::chrono::microseconds> material_started_at;
+    std::optional<std::chrono::microseconds> material_unscaled_started_at = std::nullopt;
+    std::optional<std::chrono::microseconds> scroll_started_at = std::nullopt;
+    std::vector<PreparedSpriteTrack> tracks = {};
+    std::optional<std::chrono::microseconds> automatic_started_at = std::nullopt;
+    long double motion_phase_ms = 0;
+    std::optional<long double> motion_anchor_ms = std::nullopt;
+    bool motion_paused = false;
+};
+
+struct RealizedStageOutput {
+    core::CanvasStageOutputFrame geometry;
+    QuadBatch batch;
+    struct Group {
+        core::StageOccurrenceId node;
+        std::optional<core::StageOccurrenceId> parent;
+        core::CanvasPlacement placement;
+        RenderSurfaceLease surface;
+        QuadCommand composite;
+        PreparedSpriteVisual material;
+        std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
+        std::optional<core::compiled::MaterialApplication> application = std::nullopt;
+        std::optional<std::chrono::microseconds> started_at = std::nullopt;
+        std::map<std::string, core::compiled::MaterialParameterValue> controller_parameters = {};
+        std::vector<core::StageMotionNodeSamples::MaterialSample> motion_parameters = {};
+    };
+    // Children are evaluated before their enclosing flattened group.
+    std::vector<Group> groups = {};
+    std::map<core::StageOccurrenceId, core::StageOccurrenceId> sprite_groups = {};
+    std::map<core::StageOccurrenceId, std::size_t> node_order = {};
+    std::optional<core::RenderSurfaceId> surface_id = std::nullopt;
+    RenderSurfaceLease surface = nullptr;
+    bool input_transforms_sampled = false;
+    struct MotionSample {
+        std::optional<core::AnimationMotionId> motion;
+        long double phase_ms;
+        std::optional<assets::AssetLease<assets::TextureAsset>> texture;
+        std::shared_ptr<SpriteVideoStream> stream;
+        std::map<float, std::shared_ptr<const SpriteVideoAlphaHighlight>> video_highlights = {};
+    };
+    std::map<StageSpriteKey, MotionSample> motion_samples = {};
+    struct World {
+        core::StageOutputSnapshot definition;
+        core::WorldStageOutputFrame geometry;
+        StageSurfacePass pass;
+        // Finite Stage Motion samples the producer paint along with the mesh.
+        // The retained frame still owns the neutral producer lease.
+        std::map<core::StageOccurrenceId, StageSurfacePass> layout_material_samples = {};
+    };
+    std::optional<World> world = std::nullopt;
+    bool reactive_visual_only = false;
+    std::optional<core::StageMaterialReadback> material_readback = std::nullopt;
+};
+
+struct CanvasOutputComposition {
+    std::vector<StageSurfacePass> passes;
+    QuadBatch batch;
+    std::vector<core::CanvasPlacement> placements;
+};
+
+struct StageHotspotSelection {
+    core::StageOccurrenceId node;
+    core::InputRegionId region;
+    auto operator<=>(const StageHotspotSelection&) const = default;
+};
+struct CanvasHighlight {
+    std::size_t sprite;
+    QuadCommand command;
+    std::vector<QuadCommand> additional_commands = {};
+};
+
+struct StageDirectReplay;
+
+[[nodiscard]] CanvasOutputComposition
+compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,
+                      core::StageMaterialReadback* readback = nullptr);
+
+using StageMotionNodeSamples = core::StageMotionNodeSamples;
+
+struct RealizedStageFrame {
+    std::shared_ptr<const core::StageSnapshot> snapshot;
+    Size viewport;
+    bool workspace_viewport = false;
+    std::vector<RealizedStageOutput> outputs;
+    std::map<core::StageOccurrenceId, StageSurfacePass> layout_surfaces;
+    std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
+    std::map<StageSpriteKey, StageSpriteResource> sprites;
+    std::map<StageSpriteKey, PreparedStageText> texts;
+    struct AmbientMotion {
+        core::StageMountKey mount;
+        core::StageOccurrenceId binding_node;
+        core::MotionTrack track;
+        core::MotionTrackRefKind track_kind = core::MotionTrackRefKind::Record;
+        std::optional<std::chrono::microseconds> started_at = std::nullopt;
+        core::PreparedMotionTrack prepared;
+    };
+    std::map<core::StageOccurrenceId, AmbientMotion> ambient_motions = {};
+    StageMotionNodeSamples ambient_samples = {};
+    // Hidden mounted Animation occurrences retain clock anchors, not media
+    // leases or decoders. A reappearance resumes its elapsed phase without keeping an
+    // invisible video decoder alive. Removing the node drops the anchor.
+    struct DormantMotion {
+        core::compiled::AnimationVisual source;
+        core::LayoutClockDomain clock;
+        std::optional<std::chrono::microseconds> started_at;
+        std::optional<long double> anchor_ms;
+        bool paused = false;
+        std::string resource_key;
+        std::uint64_t initial_ms = 0;
+        std::optional<std::pair<std::uint64_t, std::uint64_t>> loop_ms;
+    };
+    std::map<StageSpriteKey, DormantMotion> dormant_motions;
+    std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
+    std::map<core::AssetId, PreparedSpriteVisual> explicit_region_masks;
+    struct HotspotHighlight {
+        core::PresentationHotspot definition;
+        PreparedHotspotResources resources;
+        std::optional<std::chrono::microseconds> gameplay_start;
+        std::optional<std::chrono::microseconds> unscaled_start;
+    };
+    std::map<StageHotspotSelection, HotspotHighlight> highlights;
+    struct RegionHighlight {
+        std::optional<core::InputRegionMaskDependency> dependency;
+        core::compiled::HotspotHighlight definition;
+        std::size_t owner_attachment;
+        // Explicit masks use an empty path as a wildcard. Visual-alpha
+        // masks use the resolved Image path, not a recyclable GPU handle.
+        std::map<std::string, PreparedRegionHighlight> resources;
+        std::optional<std::chrono::microseconds> gameplay_start;
+        std::optional<std::chrono::microseconds> unscaled_start;
+        std::optional<std::vector<std::array<Vec2, 3>>> triangles = std::nullopt;
+        std::optional<float> visual_alpha_threshold = std::nullopt;
+    };
+    std::map<StageHotspotSelection, RegionHighlight> region_highlights;
+    std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;
+    // Renderer-owned, immutable CPU sample; installed only by successful
+    // admission or complete frame preparation. Never stores transient slices.
+    mutable std::shared_ptr<const StageDirectReplay> direct_replay = nullptr;
+    mutable std::shared_ptr<const RealizedStageFrame> direct_input_sample = nullptr;
+    // Only immutable replay resource snapshots populate these. The normal
+    // realized frame continues to own the stream's speculative current page.
+    std::vector<std::shared_ptr<const assets::VideoTextureReplayPin>> replay_video_pages = {};
+    std::map<std::uint16_t, std::shared_ptr<const SpriteVideoAlphaSample>> replay_video_alpha = {};
+};
+
+// Source-image coverage of an actual realized draw. Includes current
+// animation/video sample and evaluated opacity. Unknown shader/surface
+// coverage remains unknown, never an invented opaque or transparent pixel.
+[[nodiscard]] std::optional<float> sample_stage_draw_alpha(const RealizedStageFrame& frame,
+                                                           const RealizedStageOutput& output,
+                                                           StageSpriteKey key, Vec2 uv);
+
+// Direct Canvas uses ordinary quads, not a separately promoted render surface.
+[[nodiscard]] inline bool direct_canvas_output(const RealizedStageOutput& output) noexcept
+{
+    return !output.world && !output.surface && output.groups.empty();
+}
+
+struct DirectCanvasDemand {
+    std::size_t quads = 0;
+    std::size_t text_quads = 0;
+    std::vector<const QuadBatch*> batches;
+    std::vector<std::pair<const RealizedStageFrame*, const RealizedStageOutput*>> outputs;
+    void add(const QuadBatch& batch, std::size_t extra = 0);
+    void add_quads(std::size_t count) noexcept;
+    void add_text_quads(std::size_t count) noexcept;
+    void add_frame(const RealizedStageFrame& frame);
+    void add_output(const RealizedStageFrame& frame, const RealizedStageOutput& output,
+                    std::size_t extra = 0);
+};
+
+struct PreparedStageMotion {
+    StageSpriteKey key;
+    StageSpriteResource sprite;
+    std::chrono::milliseconds duration;
+};
+
+// The Canvas Feature Modules produce an immutable structural candidate and
+// a resource-owning realized frame. No candidate output is visible or input
+// eligible until all outputs have prepared and the publication is admitted.
+class StagePresentationBackend {
+public:
+    using SurfaceAllocator =
+        std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(Rect)>;
+    explicit StagePresentationBackend(SpriteResourceResolver& resources,
+                                      SurfaceAllocator surfaces = {},
+                                      SurfaceAllocator depth_surfaces = {})
+        : m_resources(resources), m_surfaces(std::move(surfaces)),
+          m_depth_surfaces(std::move(depth_surfaces))
+    {
+    }
+
+    using Admission =
+        std::function<core::Result<void, core::Diagnostics>(const RealizedStageFrame&)>;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
+              core::PresentationSnapshotRevision revision, Size viewport,
+              const Admission& admit = {});
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    reconcile(const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+              const Admission& admit = {});
+    // Focused preview resources belong to the candidate's manifest, not the
+    // currently published catalog. Prepare independently, preserving only
+    // compatible playback epochs; publish after the asset transaction commits.
+    [[nodiscard]] core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
+    prepare_replacement(SpriteResourceResolver& resources,
+                        const core::RuntimePresentationSnapshot& snapshot, Size viewport,
+                        const Admission& admit = {},
+                        std::optional<std::uint64_t> sample_time_ms = std::nullopt);
+    void adopt_replacement(StagePresentationBackend& prepared);
+    // Focused-only publication: evaluate new authored transforms using the
+    // current frame's leases, without changing its resource generation.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_focused_transform_snapshot(std::shared_ptr<const core::StageSnapshot> snapshot);
+    [[nodiscard]] bool set_focused_preview_sample_time(std::optional<std::uint64_t> time_ms);
+    [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click);
+    [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept
+    {
+        return m_fixed_sample && m_clock ? &*m_clock : nullptr;
+    }
+    [[nodiscard]] const core::RuntimePresentationSnapshot*
+    snapshot(core::PresentationSnapshotRevision revision) const noexcept;
+    void invalidate_resources() noexcept { m_resources_dirty = true; }
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    resize(Size viewport, bool raster_changed = false, const Admission& admit = {},
+           bool current_only = false, std::optional<bool> workspace_viewport = std::nullopt);
+    void realize(const core::RuntimeClockUpdate& clock);
+    void set_controller_samples(
+        const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
+    {
+        m_controller_samples = samples;
+    }
+    // A render-only copy. Never publish these outputs as gameplay input.
+    [[nodiscard]] std::optional<RealizedStageFrame>
+    sample_reactive(const RealizedStageFrame& source,
+                    const std::vector<RealizedStageOutput>& neutral,
+                    const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer);
+    void reset_reactive() noexcept { m_reactive.clear(); }
+    [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
+
+    [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
+    // Tooling samples use the committed resource leases but never replace the
+    // authoritative frame, revision, or gameplay input geometry.
+    [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics>
+    sample_disposable(const core::StageTransformSamples& transforms,
+                      const core::StageViewOverrides& views = {},
+                      const core::StageBoundsSamples& bounds = {});
+    // Also used to prepare a replacement or resize with an editor workspace
+    // lens before its first GPU surface submission.
+    [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics> sample_disposable(
+        const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
+        const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds = {},
+        std::optional<Size> camera_preview_viewport = std::nullopt,
+        const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface = {});
+    [[nodiscard]] const RealizedStageFrame*
+    frame(core::PresentationSnapshotRevision revision) const noexcept;
+    [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept
+    {
+        return m_revision;
+    }
+    [[nodiscard]] std::uint64_t generation() const noexcept { return m_generation; }
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> rebuild_counts() const noexcept
+    {
+        return {m_retained_structure_rebuilds, m_clock_batch_rebuilds};
+    }
+    [[nodiscard]] bool restore_revision(core::PresentationSnapshotRevision revision) noexcept;
+    void retain_only(std::span<const core::PresentationSnapshotRevision> revisions);
+    void reset() noexcept;
+    [[nodiscard]] core::Result<StageMotionPosition, StageMotionControlError>
+    motion_position(StageSpriteKey key, const core::RuntimeClockUpdate& clock) const;
+
+    // A finite Sprite motion owns an independent decoder and its leases until
+    // its operation is retired. Preparation does not change the published frame.
+    [[nodiscard]] core::Result<PreparedStageMotion, core::Diagnostics>
+    prepare_motion(const RealizedStageFrame& frame, StageSpriteKey key,
+                   const core::AnimationMotionId& motion, const core::MotionPlaybackPolicy& policy);
+    [[nodiscard]] static core::Result<bool, core::Diagnostics>
+    sample_motion(PreparedStageMotion& motion, std::chrono::microseconds elapsed);
+    static void apply_motion(const PreparedStageMotion& motion, QuadCommand& command);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    sample_track(core::PresentationSnapshotRevision revision, StageSpriteKey key,
+                 std::string_view track, std::uint64_t elapsed_ms,
+                 const core::CanvasSpriteDraw& draw, QuadCommand& command);
+
+    // Screen UI admission is decided before selecting the topmost admitting
+    // output. A miss in that output never falls through to a lower camera.
+    [[nodiscard]] std::optional<core::SpatialHitResult>
+    pick(Vec2 logical_position, core::LayoutInputMode screen_ui = core::LayoutInputMode::Normal,
+         bool screen_consumed = false) const;
+    void set_input_sample(std::vector<RealizedStageOutput> outputs,
+                          std::shared_ptr<const RealizedStageFrame> resources = {});
+    [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
+    [[nodiscard]] std::optional<core::StageMotionNodeSamples> controller_motion_sample() const;
+    [[nodiscard]] const RealizedStageFrame* input_resource_frame() const noexcept;
+
+    [[nodiscard]] std::optional<CanvasHighlight>
+    highlight(core::PresentationSnapshotRevision revision, const RealizedStageOutput& output,
+              const StageHotspotSelection& selection, bool pressed) const;
+    [[nodiscard]] core::Result<QuadBatch, core::Diagnostics>
+    direct_canvas_binding_samples(const DirectCanvasDemand& demand) const;
+
+private:
+    [[nodiscard]] std::optional<CanvasHighlight> highlight(const RealizedStageFrame& source,
+                                                           const RealizedStageOutput& output,
+                                                           const StageHotspotSelection& selection,
+                                                           bool pressed) const;
+    friend class StageTransitionBackend;
+    [[nodiscard]] core::Result<bool, StageMotionControlError>
+    control_motion(StageSpriteKey key, const StageMotionControl& control,
+                   const core::RuntimeClockUpdate& clock);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    reconcile(std::shared_ptr<const core::StageSnapshot> snapshot,
+              core::PresentationSnapshotRevision revision, Size viewport, const Admission& admit,
+              const core::RuntimePresentationSnapshot* metadata);
+    [[nodiscard]] core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
+    prepare(std::shared_ptr<const core::StageSnapshot> snapshot, Size viewport,
+            core::PresentationSnapshotRevision revision, const RealizedStageFrame* previous,
+            bool refresh_resources, const core::RuntimePresentationSnapshot* metadata,
+            bool workspace_viewport = false);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    prepare_highlights(RealizedStageFrame& frame, const RealizedStageFrame* previous,
+                       const core::RuntimePresentationSnapshot& metadata);
+    void rebuild_batches(RealizedStageFrame& frame, bool sample_media = true);
+    void
+    retire_unreferenced_streams(const std::vector<std::shared_ptr<RealizedStageFrame>>& retired);
+
+    SpriteResourceResolver& m_resources;
+    SurfaceAllocator m_surfaces;
+    SurfaceAllocator m_depth_surfaces;
+    std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> m_frames;
+    std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
+    std::optional<core::PresentationSnapshotRevision> m_revision;
+    std::optional<core::RuntimeClockUpdate> m_clock;
+    std::map<core::StageOccurrenceId, core::StageControllerSample> m_controller_samples;
+    std::vector<RealizedStageOutput> m_input_sample;
+    std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;
+    std::uint64_t m_input_sample_generation = 0;
+    core::Diagnostics m_diagnostics;
+    std::uint64_t m_generation = 0;
+    std::uint32_t m_retained_structure_rebuilds = 0;
+    std::uint32_t m_clock_batch_rebuilds = 0;
+    bool m_resources_dirty = false;
+    bool m_fixed_sample = false;
+    bool m_focused_replacement = false;
+    struct ReactiveEpoch {
+        core::ReactiveDriver driver;
+        core::ReactiveFilterState filter;
+        std::chrono::microseconds time;
+    };
+    std::map<std::pair<core::StageOccurrenceId, std::size_t>, ReactiveEpoch> m_reactive;
+    void prune_reactive(const core::StageSnapshot& snapshot);
+};
+
+} // namespace noveltea

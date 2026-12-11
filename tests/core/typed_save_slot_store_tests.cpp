@@ -46,7 +46,7 @@ TEST_CASE("typed save slots preserve checkpoint metadata and thumbnail with exac
         .metadata =
             SaveCheckpointMetadata{.project = ProjectId::create("checkpoint-project").value(),
                                    .project_version = "9C",
-                                   .save_contract = "sc1:0123456789abcdef0123456789abcdef",
+                                   .save_contract = "sc2:0123456789abcdef0123456789abcdef",
                                    .play_time = std::chrono::milliseconds{3210},
                                    .generations = {7, 7, 5, 5}},
         .thumbnail = SaveCheckpointThumbnail{.encoding = SaveCheckpointThumbnailEncoding::Png,
@@ -83,6 +83,33 @@ TEST_CASE("typed filesystem slots contain paths and replace files atomically")
     CHECK(std::filesystem::is_regular_file(root / "slot-42.ntsav"));
     CHECK(std::filesystem::is_regular_file(root / "autosave.ntsav"));
 
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
+TEST_CASE("quicksave is independent of manual slot zero and autosave", "[rollback]")
+{
+    const auto root = temporary_root("typed-quicksave");
+    TypedMemorySaveSlotStore memory;
+    TypedFilesystemSaveSlotStore filesystem(root);
+    const auto manual = TypedSaveSlotId::manual(0);
+    const auto autosave = TypedSaveSlotId::autosave();
+    const auto quicksave = TypedSaveSlotId::quicksave();
+    for (TypedSaveSlotStore* store : {static_cast<TypedSaveSlotStore*>(&memory),
+                                      static_cast<TypedSaveSlotStore*>(&filesystem)}) {
+        REQUIRE(store->write_slot(manual, "manual"));
+        REQUIRE(store->write_slot(autosave, "auto"));
+        REQUIRE(store->write_slot(quicksave, "quick"));
+        CHECK(store->read_slot(quicksave).value() == "quick");
+        REQUIRE(store->write_slot(quicksave, "replacement"));
+        CHECK(store->read_slot(quicksave).value() == "replacement");
+        if (store == &filesystem)
+            CHECK(std::filesystem::is_regular_file(root / "quicksave.ntsav"));
+        REQUIRE(store->delete_slot(quicksave));
+        CHECK_FALSE(store->has_slot(quicksave).value());
+        CHECK(store->read_slot(manual).value() == "manual");
+        CHECK(store->read_slot(autosave).value() == "auto");
+    }
     std::error_code error;
     std::filesystem::remove_all(root, error);
 }

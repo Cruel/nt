@@ -83,11 +83,9 @@ try {
     ),
   );
   assert.equal(changed.accepted, true);
-  assert.equal(changed.snapshot.valid, false);
+  assert.equal(changed.projectValid, false);
   assert.ok(
-    changed.snapshot.diagnostics.some((issue) =>
-      issue.path.endsWith('/parameters/u_strength/type'),
-    ),
+    changed.projectDiagnostics.some((issue) => issue.path.endsWith('/parameters/u_strength/type')),
     'Native must diagnose the same invalid inherited override path.',
   );
   console.log('Native/TypeScript Material differential certification passed.');

@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-repair-cli-') as temporary:
         path = root / 'records' / collection / f'{ident}.yaml'
         path.parent.mkdir(parents=True, exist_ok=True)
         shapes = {
-            'rooms': '  presentationSpace:\n    size:\n      width: 1920\n      height: 1080\n',
+            'rooms': '  displayName: Room\n  stages: []\n',
             'characters': '  profiles: []\n',
         }
         path.write_text(f'id: {ident}\nlabel: {ident}\ndata:\n{shapes[collection]}')
@@ -133,6 +133,15 @@ with tempfile.TemporaryDirectory(prefix='noveltea-repair-cli-') as temporary:
     (contextual / 'i18n/project.yaml').write_text(
         'sourceLocale: en\ndefaultLocale: en\nlocales:\n  en:\n    supported: true\n')
     assert repair(contextual)['candidateRecognition'] == 'strong'
+
+    typography_context = candidate('typography-context')
+    shutil.copy2(contextual / 'editor.yaml', typography_context / 'editor.yaml')
+    typography = typography_context / 'typography.yaml'
+    typography.write_text('unrelated: true\n')
+    assert repair(typography_context, code=3)['diagnostics'][0]['code'] == \
+        'REPAIR_CANDIDATE_NOT_RECOGNIZED'
+    typography.write_text('styles:\n  body:\n    size: 28\n')
+    assert repair(typography_context)['candidateRecognition'] == 'strong'
 
     # Valid managed markers alone identify the Project Candidate. Bootstrap
     # creation/insertion must leave user text unchanged outside the block.

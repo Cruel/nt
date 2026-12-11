@@ -2,6 +2,7 @@
 
 #include "noveltea/core/package_export.hpp"
 #include "noveltea/core/rich_text.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 
 #include <algorithm>
@@ -64,8 +65,13 @@ void collect_material_ids(const CompiledProject& project, std::unordered_set<std
         for (const auto& appearance : character.appearances)
             add_overrides(appearance);
     }
-    for (const auto& room : project.rooms())
+    add(project.settings().room_navigation_transition.material);
+    for (const auto& room : project.rooms()) {
         add(room.background.material);
+        for (const auto& exit : room.exits)
+            if (exit.transition)
+                add(exit.transition->material);
+    }
     for (const auto& interactable : project.interactables())
         add(interactable.presentation.material);
     for (const auto& instance : project.interactable_instances())
@@ -115,6 +121,8 @@ void validate_localized_active_text(const CompiledProject& project,
         const auto& catalog = project.localization().catalogs[catalog_index];
         for (std::size_t entry_index = 0; entry_index < catalog.entries.size(); ++entry_index) {
             const auto& entry = catalog.entries[entry_index];
+            if (!project.is_active_text_message(entry.message_id))
+                continue;
             const std::string entry_path = "/localization/catalogs/" +
                                            std::to_string(catalog_index) + "/entries/" +
                                            std::to_string(entry_index);
@@ -146,17 +154,29 @@ void collect_hotspot_material_ids(const CompiledProject& project,
     for (const auto& room : project.rooms())
         for (const auto& hotspot : room.hotspots)
             add(hotspot.highlight);
-    for (const auto& interactable : project.interactables())
-        std::visit(
-            [&](const auto& definitions) {
-                using T = std::decay_t<decltype(definitions)>;
-                if constexpr (std::is_same_v<T, compiled::VisualAlphaHotspots>)
-                    add(definitions.hotspot.highlight);
-                else if constexpr (std::is_same_v<T, compiled::CustomInteractableHotspots>)
-                    for (const auto& hotspot : definitions.hotspots)
-                        add(hotspot.highlight);
-            },
-            interactable.presentation.hotspots);
+    for (const auto& interactable : project.interactables()) {
+        for (const auto& region : interactable.presentation.input_regions)
+            add(region.highlight);
+    }
+    for (const auto& archetype : project.archetypes())
+        if (const auto* definition =
+                std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
+            for (const auto& region : definition->presentation.input_regions)
+                add(region.highlight);
+    if (const auto* spatial = project.spatial()) {
+        const auto nodes = [&](const auto& self, const std::vector<StageNode>& values) -> void {
+            for (const auto& node : values) {
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<InputRegion>(&attachment))
+                        add(region->highlight);
+                self(self, node.children);
+            }
+        };
+        for (const auto& [_, stage] : spatial->stages)
+            nodes(nodes, stage.nodes);
+        for (const auto& [_, composition] : spatial->compositions)
+            nodes(nodes, composition.nodes);
+    }
 }
 
 } // namespace
@@ -381,11 +401,17 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
             // packaged locale resolves this logical Asset to a different physical realization.
             const bool source_path_required =
                 manifest.kind != RuntimePackageKind::Runtime || asset.localized.empty() ||
-                std::ranges::any_of(
-                    project.localization().locales, [&](const compiled::LocaleDefinition& locale) {
-                        return locale.supported &&
-                               project.resolve_asset(asset.id, locale.locale) == &asset;
-                    });
+                std::ranges::any_of(project.localization().locales,
+                                    [&](const compiled::LocaleDefinition& locale) {
+                                        return locale.supported &&
+                                               project.resolve_asset(asset.id, locale.locale) ==
+                                                   &asset;
+                                    }) ||
+                (asset.kind == compiled::AssetKind::Audio &&
+                 std::ranges::any_of(
+                     project.localization().audio_locales, [&](const std::string& locale) {
+                         return project.find_asset_realization(asset.id, locale) == &asset;
+                     }));
             if (source_path_required && !declared.contains(path))
                 add_assembly_error(diagnostics, "runtime_package.missing_asset",
                                    "Gameplay asset '" + asset.id.text() +
@@ -597,6 +623,52 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                                    "/materials");
                 continue;
             }
+        }
+        const auto validate_region_highlight = [&](const InputRegion& region) {
+            if (!region.has_highlight())
+                return;
+            const auto* highlight =
+                std::get_if<compiled::MaterialHotspotHighlight>(&region.highlight);
+            if (!highlight)
+                return;
+            const auto* material =
+                find_material(*shader_materials, noveltea::MaterialId(highlight->material.text()));
+            const auto* shader =
+                material ? find_shader(*shader_materials, material->shader) : nullptr;
+            if (!shader || std::ranges::none_of(shader->samplers, [](const auto& sampler) {
+                    return sampler.name == "s_hotspotMask" && sampler.stage == 1 &&
+                           sampler.binding == ShaderSamplerSemantic::EngineHotspotMask;
+                }))
+                add_assembly_error(
+                    diagnostics, "runtime_package.region_highlight_mask_sampler_missing",
+                    "Region highlight Material must declare the stage-1 mask sampler.",
+                    "/materials");
+        };
+        const auto validate_interactable_regions =
+            [&](const compiled::InteractableDefinition& definition) {
+                for (const auto& region : definition.presentation.input_regions)
+                    validate_region_highlight(
+                        lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+            };
+        for (const auto& definition : project.interactables())
+            validate_interactable_regions(definition);
+        for (const auto& archetype : project.archetypes())
+            if (const auto* definition =
+                    std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
+                validate_interactable_regions(*definition);
+        if (const auto* spatial = project.spatial()) {
+            const auto nodes = [&](const auto& self, const std::vector<StageNode>& values) -> void {
+                for (const auto& node : values) {
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* region = std::get_if<InputRegion>(&attachment))
+                            validate_region_highlight(*region);
+                    self(self, node.children);
+                }
+            };
+            for (const auto& [_, stage] : spatial->stages)
+                nodes(nodes, stage.nodes);
+            for (const auto& [_, composition] : spatial->compositions)
+                nodes(nodes, composition.nodes);
         }
     }
 

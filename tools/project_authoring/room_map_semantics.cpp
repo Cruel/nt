@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -110,6 +111,12 @@ public:
                     interactable_hotspots(*value, base + "/data/presentation",
                                           std::string(entry.key()));
             }
+        for (const auto* family : {"stages", "compositions"})
+            if (const auto* records = field(&project_, family); records && records->is_object())
+                for (const auto& entry : records->object_range())
+                    if (const auto* body = field(&entry.value(), "data"))
+                        stage_visuals(*body, "/" + std::string(family) + "/" +
+                                                 path_token(entry.key()) + "/data");
         ValidationResult result;
         result.diagnostics = std::move(diagnostics_);
         result.accepted = true;
@@ -135,6 +142,8 @@ public:
                     map(id, *body, base + "/data");
                 else if (family == "interactables")
                     interactable_hotspots(*body, base + "/data/presentation", id);
+                else if (family == "stages" || family == "compositions")
+                    stage_visuals(*body, base + "/data");
             }
         }
         ValidationResult result;
@@ -159,6 +168,19 @@ private:
             return in_project;
         if (!lookup_)
             return nullptr;
+        // Traits are a single registry owner, not individual record files.
+        // Per-owner spatial validation must resolve them through the same
+        // registry used by whole-Project validation.
+        if (collection == "traits") {
+            auto cached = referenced_records_.find("traits");
+            if (cached == referenced_records_.end()) {
+                const auto normalized = lookup_("traits");
+                if (normalized.empty())
+                    return nullptr;
+                cached = referenced_records_.emplace("traits", Json::parse(normalized)).first;
+            }
+            return field(&cached->second, id);
+        }
         const auto owner = std::string(collection) + "/" + std::string(id);
         if (const auto cached = referenced_records_.find(owner);
             cached != referenced_records_.end())
@@ -418,23 +440,20 @@ private:
                                const std::string& owner_id)
     {
         const auto* presentation = field(&interactable, "presentation");
-        const auto* definition = field(presentation, "hotspots");
-        const auto kind = attribute(definition, "kind");
-        const auto* entries = field(definition, "hotspots");
-        const auto* alpha = field(definition, "hotspot");
-        if (kind == "none")
-            return;
+        if (field(presentation, "hotspots"))
+            report(base + "/hotspots", "hotspot.authoring.legacy-shape",
+                   "Retired InteractableHotspots contract is not supported; use inputRegions.");
+        const auto* regions = field(presentation, "inputRegions");
+        const auto* mesh = field(presentation, "mesh");
+        const auto region_count = regions && regions->is_array() ? regions->size() : 0;
         std::set<std::string> ids;
-        const auto count = kind == "visual-alpha"           ? std::size_t{1}
-                           : entries && entries->is_array() ? entries->size()
-                                                            : 0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const auto* hotspot = kind == "visual-alpha" ? alpha : item(entries, i);
+        std::set<std::pair<std::string, std::string>> indexed_masks;
+        bool samples_visual_alpha = false;
+        for (std::size_t i = 0; i < region_count; ++i) {
+            const auto* hotspot = item(regions, i);
             if (!hotspot)
                 continue;
-            const auto path =
-                base + (kind == "visual-alpha" ? "/hotspots/hotspot"
-                                               : "/hotspots/hotspots/" + std::to_string(i));
+            const auto path = base + "/inputRegions/" + std::to_string(i);
             const auto hotspot_id = attribute(hotspot, "id");
             if (!ids.insert(hotspot_id).second)
                 report(path + "/id", "hotspot.authoring.id.duplicate",
@@ -452,9 +471,71 @@ private:
                                "' does not belong to Interactable '" + owner_id + "'.");
             } else if (target_kind == "subject")
                 subject(field(target, "subject"), path + "/target/subject");
-            highlight(field(hotspot, "highlight"), path + "/highlight", kind);
+            highlight(field(hotspot, "highlight"), path + "/highlight", "custom");
+            const auto* mask = field(hotspot, "alphaMask");
+            const auto sample = field(hotspot, "sampleVisualAlpha");
+            const bool visual_alpha = sample && *sample == true;
+            samples_visual_alpha |= visual_alpha;
+            const auto mask_id = reference(mask);
+            const auto mask_mode = attribute(hotspot, "maskMode");
+            const auto* mask_index = field(hotspot, "maskIndex");
+            if (mask && visual_alpha)
+                report(path, "spatial.invalid_input_region",
+                       "Explicit and visual-alpha masks are exclusive.");
+            if (mask && attribute(data("assets", mask_id), "kind") != "image")
+                report(path + "/alphaMask", "spatial.invalid_input_region",
+                       "Region mask requires an Image Asset.");
+            if (mask_mode == "indexed") {
+                if (mask_id.empty() || !mask_index || !mask_index->is_number() ||
+                    mask_index->as<double>() < 1 || mask_index->as<double>() > 255)
+                    report(path, "spatial.invalid_input_region",
+                           "Indexed masks require an Image and nonzero key.");
+                else {
+                    if (!indexed_masks.emplace(mask_id, std::to_string(mask_index->as<int>()))
+                             .second)
+                        report(path, "spatial.duplicate_mask_index", "Duplicate indexed mask key.");
+                    if (attribute(data("assets", mask_id), "sampling") != "nearest")
+                        report(path + "/alphaMask", "spatial.indexed_mask_requires_nearest",
+                               "Indexed masks require Nearest Image sampling.");
+                }
+            } else if (mask_index)
+                report(path + "/maskIndex", "spatial.invalid_input_region",
+                       "Only indexed masks accept a key.");
+            if (mask_mode == "alpha-or-luminance" && mask_id.empty())
+                report(path + "/alphaMask", "spatial.invalid_input_region",
+                       "Explicit mask mode requires an Image.");
+            const auto* shape = field(hotspot, "shape");
+            if (attribute(shape, "kind") == "box") {
+                const auto* minimum = field(shape, "minimum");
+                const auto* maximum = field(shape, "maximum");
+                bool ordered = minimum && maximum && minimum->is_array() && maximum->is_array() &&
+                               minimum->size() == 3 && maximum->size() == 3;
+                if (ordered)
+                    for (std::size_t axis = 0; axis < 3; ++axis) {
+                        const auto* lo = item(minimum, axis);
+                        const auto* hi = item(maximum, axis);
+                        ordered = ordered && lo && hi && lo->is_number() && hi->is_number() &&
+                                  lo->as<double>() < hi->as<double>();
+                    }
+                const auto* tolerance = field(hotspot, "hitTolerance");
+                if (!mesh || !ordered || field(hotspot, "polygon") || mask || visual_alpha ||
+                    (tolerance && *tolerance != 0) || mask_mode == "indexed" ||
+                    mask_mode == "alpha-or-luminance" || mask_index ||
+                    attribute(field(hotspot, "highlight"), "kind") != "none")
+                    report(path + "/shape", "spatial.cross_space_interactable",
+                           "InputBox requires World3D mesh, ordered bounds and no planar mask, "
+                           "polygon, tolerance or highlight.");
+            } else if (mesh) {
+                const auto* tracks = field(shape, "motionTracks");
+                if (attribute(mesh, "primitive") != "plane" ||
+                    ((mask || visual_alpha) && !field(mesh, "texture")) ||
+                    (tracks && !tracks->empty()))
+                    report(path + "/shape", "spatial.cross_space_interactable",
+                           "World3D UV regions require a plane, a texture for masks and no "
+                           "Animation tracks.");
+            }
         }
-        if (kind == "custom" && count == 0)
+        if (region_count == 0 || mesh)
             return;
         const auto* visual = field(presentation, "visual");
         const auto visual_kind = attribute(visual, "kind");
@@ -479,35 +560,10 @@ private:
                 if (frames && frames->is_array())
                     for (const auto& frame : frames->array_range())
                         source_image(reference(field(&frame, "image")), base + "/visual",
-                                     kind == "visual-alpha");
+                                     samples_visual_alpha);
             }
         } else
-            source_image(reference(field(visual, "image")), base + "/visual",
-                         kind == "visual-alpha");
-    }
-
-    void hotspot(const Json& value, const std::string& path, const std::string& owner_id,
-                 const Json& room_data)
-    {
-        const auto* target = field(&value, "target");
-        const auto kind = attribute(target, "kind");
-        if (kind == "none")
-            report(path + "/target", "hotspot.authoring.target.none",
-                   "Hotspot has no target and will not be interactive.", "info");
-        else if (kind == "owner-feature") {
-            const auto id = attribute(target, "featureId");
-            if (!has_id(field(&room_data, "features"), id))
-                report(path + "/target/featureId", "hotspot.authoring.target.feature-missing",
-                       "Room Feature '" + id + "' does not belong to Room '" + owner_id + "'.");
-        } else if (kind == "exit") {
-            const auto id = attribute(target, "exitId");
-            if (!has_id(field(&room_data, "exits"), id))
-                report(path + "/target/exitId", "hotspot.authoring.exit.foreign",
-                       "Room hotspot exit '" + id + "' does not belong to Room '" + owner_id +
-                           "'.");
-        } else if (kind == "subject")
-            subject(field(target, "subject"), path + "/target/subject");
-        highlight(field(&value, "highlight"), path + "/highlight", "custom");
+            source_image(reference(field(visual, "image")), base + "/visual", samples_visual_alpha);
     }
 
     void before_commands(const Json* commands, const std::string& base)
@@ -602,69 +658,263 @@ private:
                    std::string(label) + " Material must use the engine-2d role.");
     }
 
-    void presentation_orders(const Json& value, const std::string& base)
+    void region_bindings(const Json& value, const std::string& base)
     {
-        std::map<std::pair<std::string, std::int64_t>, std::string> seen;
-        auto register_order = [&](const Json* entry, std::string plane, const std::string& path,
-                                  std::string_view property) {
-            const auto* number = field(entry, property);
-            if (!number || !number->is_number())
-                return;
-            const auto order = number->as<std::int64_t>();
-            const auto key = std::make_pair(plane, order);
-            if (const auto found = seen.find(key); found != seen.end())
-                report(path, "room.presentation-order-duplicate",
-                       "Presentation order " + std::to_string(order) + " is already used in '" +
-                           plane + "' by '" + found->second + "'.");
-            else
-                seen.emplace(key, path);
+        const auto* bindings = field(&value, "regionBindings");
+        if (!bindings || !bindings->is_array())
+            return;
+        const auto* mounts = field(&value, "stages");
+        const auto find_path = [](const Json* nodes, const Json* path) -> const Json* {
+            const Json* node = nullptr;
+            if (!path || !path->is_array() || path->empty())
+                return nullptr;
+            for (const auto& segment : path->array_range()) {
+                node = find_id(nodes, string(&segment));
+                if (!node)
+                    return nullptr;
+                nodes = field(node, "children");
+            }
+            return node;
         };
-        for (const auto& name : {"cast", "props", "interactables", "environments", "overlays"}) {
-            const auto* list = field(&value, name);
-            if (!list || !list->is_array())
-                continue;
-            for (std::size_t i = 0; i < list->size(); ++i) {
-                const auto* entry = item(list, i);
-                const std::string plane = std::string_view(name) == "overlays" ? "world-overlay"
-                                          : std::string_view(name) == "environments"
-                                              ? attribute(entry, "plane")
-                                              : "world-content";
-                register_order(entry, plane, base + "/" + name + "/" + std::to_string(i) + "/order",
-                               "order");
+        std::map<std::string, Json> expanded;
+        std::set<std::tuple<std::string, std::string, std::string>> seen;
+        for (std::size_t index = 0; index < bindings->size(); ++index) {
+            const auto* binding = item(bindings, index);
+            const auto path = base + "/regionBindings/" + std::to_string(index);
+            const auto slot = attribute(binding, "slotId");
+            const auto region_id = attribute(binding, "regionId");
+            const auto* address = field(binding, "node");
+            const Json* stage = nullptr;
+            if (mounts && mounts->is_array()) {
+                for (const auto& mount : mounts->array_range()) {
+                    const auto* local = field(&mount, "inline");
+                    if ((local ? attribute(local, "id") : attribute(&mount, "slotId")) != slot)
+                        continue;
+                    if (!local)
+                        stage = data("stages", reference(field(&mount, "stage")));
+                    else {
+                        auto found = expanded.find(slot);
+                        if (found == expanded.end()) {
+                            const auto normalized = normalize_inline_stage_data(local->to_string());
+                            if (normalized.accepted)
+                                found =
+                                    expanded.emplace(slot, Json::parse(normalized.effective_json))
+                                        .first;
+                        }
+                        if (found != expanded.end())
+                            stage = &found->second;
+                    }
+                    break;
+                }
+            }
+            const auto* nodes = field(stage, "nodes");
+            const auto* instances = field(address, "compositionInstances");
+            if (instances && instances->is_array()) {
+                for (const auto& instance_path : instances->array_range()) {
+                    const auto* instance = find_path(nodes, &instance_path);
+                    const auto* composition =
+                        data("compositions", reference(field(instance, "composition")));
+                    nodes = field(composition, "nodes");
+                }
+            }
+            const auto* node = find_path(nodes, field(address, "terminal"));
+            const auto* region = find_id(field(node, "inputRegions"), region_id);
+            if (!region && attribute(node, "id") == region_id)
+                region = field(node, "inputRegion");
+            if (!address || !seen.emplace(slot, address->to_string(), region_id).second ||
+                !region || field(region, "target") || field(region, "signal"))
+                report(path, "spatial.invalid_region_binding",
+                       "Binding requires one unique neutral mounted Input Region.");
+            const auto* target = field(binding, "target");
+            const auto kind = attribute(target, "kind");
+            if (kind == "none")
+                report(path + "/target", "hotspot.authoring.target.none",
+                       "Hotspot has no target and will not be interactive.", "info");
+            else if (kind == "exit" && !has_id(field(&value, "exits"), attribute(target, "exitId")))
+                report(path + "/target/exitId", "spatial.invalid_region_target",
+                       "Room Exit target is missing.");
+            else if (kind == "owner-feature" &&
+                     !has_id(field(&value, "features"), attribute(target, "featureId")))
+                report(path + "/target/featureId", "spatial.invalid_region_target",
+                       "Room Feature target is missing.");
+            else if (kind == "subject")
+                subject(field(target, "subject"), path + "/target/subject");
+        }
+    }
+
+    void stage_visuals(const Json& stage, const std::string& base)
+    {
+        if (const auto* cast = field(&stage, "cast"); cast && cast->is_array()) {
+            unique(cast, base + "/cast", "cast");
+            for (std::size_t i = 0; i < cast->size(); ++i) {
+                const auto* entry = item(cast, i);
+                const auto path = base + "/cast/" + std::to_string(i);
+                missing_ref(field(entry, "character"), "characters", path + "/character",
+                            "character");
+                cast_selectors(entry, path);
+                condition(field(entry, "condition"), path + "/condition", true);
             }
         }
-        const auto* placements = field(&value, "placements");
-        if (placements && placements->is_array())
-            for (std::size_t i = 0; i < placements->size(); ++i) {
-                const auto* presentation = field(item(placements, i), "presentation");
-                const auto* layout = field(presentation, "layout");
-                if (layout && !layout->is_null())
-                    register_order(presentation, "world-overlay",
-                                   base + "/placements/" + std::to_string(i) +
-                                       "/presentation/layoutOrder",
-                                   "layoutOrder");
+        const auto check_visual = [&](const Json* node, const std::string& path) {
+            if (const auto* canvas_layout = field(node, "canvasLayout")) {
+                const auto id = reference(field(canvas_layout, "layout"));
+                if (!exists("layouts", id))
+                    report(path + "/canvasLayout/layout/$ref", "spatial.invalid_canvas_layout",
+                           "Missing Canvas Layout '" + id + "'.");
+                condition(field(canvas_layout, "condition"), path + "/canvasLayout/condition",
+                          true);
             }
+            const auto* visual = field(node, "visual");
+            const auto kind = attribute(visual, "kind");
+            if (kind == "image") {
+                const auto* image = field(visual, "image");
+                const auto id = reference(image);
+                const auto* asset = data("assets", id);
+                if (!asset || attribute(asset, "kind") != "image")
+                    report(path + "/visual/image/$ref", "spatial.invalid_visual_image",
+                           "Visual must reference a valid Image Asset '" + id + "'.");
+            } else if (kind == "animation") {
+                const auto id = reference(field(visual, "animation"));
+                const auto* animation = data("animations", id);
+                if (!animation)
+                    report(path + "/visual/animation/$ref", "spatial.invalid_visual_animation",
+                           "Missing or invalid Animation '" + id + "'.");
+                else {
+                    const auto motion = attribute(visual, "motionId");
+                    if (!motion.empty() && !has_id(field(animation, "motions"), motion))
+                        report(path + "/visual/motionId", "spatial.invalid_visual_motion",
+                               "Animation '" + id + "' has no motion '" + motion + "'.");
+                }
+            }
+            const auto* material = field(node, "materialApplication");
+            if (material && !material->is_null()) {
+                if (attribute(&stage, "space") == "canvas-2d")
+                    material_application(material, path + "/materialApplication", "Canvas Stage");
+                else
+                    missing_ref(field(material, "material"), "materials",
+                                path + "/materialApplication/material", "Material");
+            }
+        };
+        const auto visit = [&](const auto& self, const Json* nodes,
+                               const std::string& path) -> void {
+            if (!nodes || !nodes->is_array())
+                return;
+            for (std::size_t i = 0; i < nodes->size(); ++i) {
+                const auto* node = item(nodes, i);
+                const auto current = path + "/" + std::to_string(i);
+                check_visual(node, current);
+                self(self, field(node, "children"), current + "/children");
+            }
+        };
+        visit(visit, field(&stage, "nodes"), base + "/nodes");
+        if (const auto* background = field(&stage, "background"))
+            check_visual(background, base + "/background");
     }
 
     void room(const std::string& id, const Json& value, const std::string& base)
     {
-        for (const auto& entry : std::array<std::pair<const char*, const char*>, 12>{
-                 {{"presentationSpace.views", "Camera View"},
-                  {"anchors", "Anchor"},
-                  {"overlays", "overlay"},
-                  {"exits", "exit"},
-                  {"placements", "placement"},
-                  {"cast", "cast"},
-                  {"props", "prop"},
-                  {"interactables", "Interactable instance"},
-                  {"environments", "environment"},
-                  {"features", "Feature"},
-                  {"hotspots", "hotspot"},
-                  {"scriptHooks", "script hook"}}}) {
-            if (std::string_view(entry.first) == "presentationSpace.views")
-                unique(field(field(&value, "presentationSpace"), "views"),
-                       base + "/presentationSpace/views", entry.second);
-            else if (std::string_view(entry.first) != "scriptHooks")
+        region_bindings(value, base);
+        const auto* mounts = field(&value, "stages");
+        std::set<std::string> claimed_placements, occupants, anchors;
+        if (const auto* entries = field(&value, "interactables"); entries && entries->is_array())
+            for (const auto& entry : entries->array_range())
+                occupants.insert(attribute(&entry, "id"));
+        if (mounts && mounts->is_array())
+            for (std::size_t mi = 0; mi < mounts->size(); ++mi) {
+                const auto* mount = item(mounts, mi);
+                const auto* claims = field(mount, "slotClaims");
+                std::optional<Json> expanded;
+                const Json* stage = nullptr;
+                if (const auto* local = field(mount, "inline")) {
+                    stage_visuals(*local, base + "/stages/" + std::to_string(mi) + "/inline");
+                    const auto normalized = normalize_inline_stage_data(local->to_string());
+                    if (normalized.accepted) {
+                        expanded = Json::parse(normalized.effective_json);
+                        stage = &*expanded;
+                    }
+                } else
+                    stage = data("stages", reference(field(mount, "stage")));
+                const auto camera = attribute(mount, "camera");
+                if (stage && !camera.empty() && camera != "inherit") {
+                    const auto count_cameras = [&](const auto& self, const Json* nodes) -> size_t {
+                        size_t count = 0;
+                        if (nodes && nodes->is_array())
+                            for (const auto& node : nodes->array_range()) {
+                                if (attribute(&node, "id") == camera && field(&node, "camera"))
+                                    ++count;
+                                count += self(self, field(&node, "children"));
+                            }
+                        return count;
+                    };
+                    if (count_cameras(count_cameras, field(stage, "nodes")) != 1)
+                        report(base + "/stages/" + std::to_string(mi) + "/camera",
+                               "spatial.invalid_mount_camera",
+                               "Room mount Camera must identify a unique authored Camera in its "
+                               "Stage.");
+                }
+                if (attribute(stage, "space") == "canvas-2d") {
+                    const auto visit = [&](const auto& self, const Json* nodes) -> void {
+                        if (!nodes || !nodes->is_array())
+                            return;
+                        for (const auto& node : nodes->array_range()) {
+                            const auto* anchor = field(&node, "anchor");
+                            if (anchor && anchor->is_bool() && anchor->as<bool>()) {
+                                if (!field(&node, "bounds") || field(&node, "composition") ||
+                                    !anchors.insert(attribute(&node, "id")).second)
+                                    report(base + "/stages/" + std::to_string(mi),
+                                           "spatial.invalid_room_anchor",
+                                           "Stage Anchor requires unique Room-local identity and "
+                                           "Canvas bounds.");
+                            }
+                            if (!field(&node, "composition"))
+                                self(self, field(&node, "children"));
+                        }
+                    };
+                    visit(visit, field(stage, "nodes"));
+                }
+                if (!claims || !claims->is_array())
+                    continue;
+                std::set<std::string> claimed_nodes;
+                for (std::size_t ci = 0; ci < claims->size(); ++ci) {
+                    const auto* claim = item(claims, ci);
+                    const auto path = base + "/stages/" + std::to_string(mi) + "/slotClaims/" +
+                                      std::to_string(ci);
+                    const auto placement = attribute(claim, "placementId");
+                    const auto* address = field(claim, "node");
+                    if (!claimed_placements.insert(placement).second || !address ||
+                        !claimed_nodes.insert(address->to_string()).second)
+                        report(path, "spatial.duplicate_slot_claim", "Duplicate Room slot claim.");
+                    const Json* node = nullptr;
+                    const auto* nodes = field(stage, "nodes");
+                    if (address && address->is_array())
+                        for (const auto& segment : address->array_range()) {
+                            node = find_id(nodes, string(&segment));
+                            if (!node || field(node, "composition")) {
+                                node = nullptr;
+                                break;
+                            }
+                            nodes = field(node, "children");
+                        }
+                    if (!node || attribute(stage, "space") != "canvas-2d" || !field(node, "bounds"))
+                        report(path, "spatial.invalid_slot_geometry",
+                               "Slot claim requires a valid Stage node with Canvas bounds.");
+                    const auto* entries = field(claim, "occupants");
+                    if (entries && entries->is_array())
+                        for (std::size_t oi = 0; oi < entries->size(); ++oi) {
+                            const auto* occupant = item(entries, oi);
+                            const auto op = path + "/occupants/" + std::to_string(oi);
+                            if (!occupants.insert(attribute(occupant, "id")).second)
+                                report(op, "spatial.duplicate_slot_occupant",
+                                       "Duplicate Interactable occurrence ID.");
+                            missing_ref(field(occupant, "interactable"), "interactableInstances",
+                                        op + "/interactable", "Interactable Instance");
+                            condition(field(occupant, "condition"), op + "/condition", true);
+                        }
+                }
+            }
+        for (const auto& entry : std::array<std::pair<const char*, const char*>, 3>{
+                 {{"exits", "exit"}, {"features", "Feature"}, {"scriptHooks", "script hook"}}}) {
+            if (std::string_view(entry.first) != "scriptHooks")
                 unique(field(&value, entry.first), base + "/" + entry.first, entry.second);
         }
         const auto* exits = field(&value, "exits");
@@ -687,59 +937,6 @@ private:
                     report(path + "/transition/durationMs", "room.transition.duration",
                            "Animated transitions require a positive duration.");
             }
-        const auto* space = field(&value, "presentationSpace");
-        const auto* size = field(space, "size");
-        const auto* bounds = field(space, "bounds");
-        const double width = size->at("width").as<double>();
-        const double height = size->at("height").as<double>();
-        double x = 0, y = 0, w = width, h = height;
-        if (bounds && !bounds->is_null()) {
-            x = bounds->at("x").as<double>();
-            y = bounds->at("y").as<double>();
-            w = bounds->at("width").as<double>();
-            h = bounds->at("height").as<double>();
-            if (x < 0 || y < 0 || x + w > width || y + h > height)
-                report(base + "/presentationSpace/bounds", "room.bounds.outside",
-                       "Presentation bounds must stay inside World Presentation Space size.");
-        }
-        auto view = [&](const Json* entry, const std::string& path) {
-            const auto* center = field(entry, "center");
-            if (!center)
-                return;
-            const auto cx = center->at("x").as<double>();
-            const auto cy = center->at("y").as<double>();
-            if (cx < x || cy < y || cx > x + w || cy > y + h)
-                report(path + "/center", "room.camera.outside",
-                       "Camera View center must stay inside presentation bounds.");
-        };
-        view(field(space, "defaultView"), base + "/presentationSpace/defaultView");
-        const auto* views = field(space, "views");
-        if (views)
-            for (std::size_t i = 0; i < views->size(); ++i)
-                view(field(item(views, i), "view"),
-                     base + "/presentationSpace/views/" + std::to_string(i) + "/view");
-        const auto* placements = field(&value, "placements");
-        const auto fallback = field(&value, "fallbackInteractablePlacementId");
-        if (fallback && fallback->is_string() && !has_id(placements, string(fallback)))
-            report(base + "/fallbackInteractablePlacementId", "room.placement.missing",
-                   "Missing fallback Interactable placement '" + string(fallback) + "'.");
-        for (const auto& name : {"cast", "props", "interactables"}) {
-            const auto* list = field(&value, name);
-            if (!list)
-                continue;
-            for (std::size_t i = 0; i < list->size(); ++i) {
-                const auto* entry = item(list, i);
-                if (!has_id(placements, attribute(entry, "placementId")))
-                    report(base + "/" + name + "/" + std::to_string(i) + "/placementId",
-                           "room.placement.missing",
-                           "Missing placement '" + attribute(entry, "placementId") + "'.");
-            }
-        }
-        const auto* background = field(&value, "background");
-        missing_ref(field(background, "asset"), "assets", base + "/background/asset",
-                    "background asset");
-        material_application(field(background, "materialApplication"),
-                             base + "/background/materialApplication", "Room background");
         const auto* description = field(&value, "description");
         const auto* source = field(description, "source");
         if (!source || source->is_null() ||
@@ -747,95 +944,6 @@ private:
              attribute(source, "text").find_first_not_of(" \r\n\t") == std::string::npos))
             report(base + "/description", "room.description.empty", "Room description is empty.",
                    "warning");
-        const auto* overlays = field(&value, "overlays");
-        if (overlays && overlays->is_array())
-            for (std::size_t i = 0; i < overlays->size(); ++i) {
-                const auto* overlay = item(overlays, i);
-                const auto path = base + "/overlays/" + std::to_string(i);
-                missing_ref(field(overlay, "layout"), "layouts", path + "/layout", "layout");
-                condition(field(overlay, "condition"), path + "/condition", true);
-            }
-        if (placements && placements->is_array())
-            for (std::size_t i = 0; i < placements->size(); ++i)
-                missing_ref(field(field(item(placements, i), "presentation"), "layout"), "layouts",
-                            base + "/placements/" + std::to_string(i) + "/presentation/layout",
-                            "layout");
-        for (const auto& name : {"cast", "props", "interactables", "environments"}) {
-            const auto* entries = field(&value, name);
-            if (!entries || !entries->is_array())
-                continue;
-            for (std::size_t i = 0; i < entries->size(); ++i) {
-                const auto* entry = item(entries, i);
-                const auto path = base + "/" + name + "/" + std::to_string(i);
-                condition(field(entry, "condition"), path + "/condition", true);
-                if (std::string_view(name) == "cast") {
-                    missing_ref(field(entry, "character"), "characters", path + "/character",
-                                "character");
-                    cast_selectors(entry, path);
-                } else if (std::string_view(name) == "props") {
-                    const auto* asset = field(entry, "asset");
-                    const auto* material = field(entry, "materialApplication");
-                    if ((!asset || asset->is_null()) && (!material || material->is_null()))
-                        report(path, "room.prop.empty",
-                               "Room prop requires an asset and/or Material.");
-                    missing_ref(asset, "assets", path + "/asset", "asset");
-                    material_application(material, path + "/materialApplication", "Room prop");
-                } else if (std::string_view(name) == "interactables") {
-                    const auto instance_id = reference(field(entry, "interactable"));
-                    const auto* instance = record("interactableInstances", instance_id);
-                    if (!instance)
-                        report(path + "/interactable/$ref", "reference.missing",
-                               "Missing Interactable Instance '" + instance_id + "'.");
-                    else if (!exists("interactables", reference(field(instance, "definition"))))
-                        report(path + "/interactable/$ref", "room.interactable.definition-missing",
-                               "Interactable Instance '" + instance_id +
-                                   "' has no valid definition.");
-                } else if (std::string_view(name) == "environments") {
-                    const auto* visual = field(entry, "visual");
-                    if (attribute(visual, "kind") == "image") {
-                        const auto id = reference(field(visual, "image"));
-                        missing_ref(field(visual, "image"), "assets", path + "/visual/image",
-                                    "asset");
-                        if (const auto* asset = data("assets", id);
-                            asset && attribute(asset, "kind") != "image")
-                            report(path + "/visual/image/$ref", "room.visual.not-image",
-                                   "Visual Asset '" + id + "' must be an image.");
-                    } else if (attribute(visual, "kind") == "animation") {
-                        const auto animation_id = reference(field(visual, "animation"));
-                        missing_ref(field(visual, "animation"), "animations",
-                                    path + "/visual/animation", "Animation");
-                        const auto selected_motion = attribute(visual, "motionId");
-                        const auto* animation = data("animations", animation_id);
-                        if (animation && !selected_motion.empty() &&
-                            !has_id(field(animation, "motions"), selected_motion))
-                            report(path + "/visual/motionId", "room.environment.motion-missing",
-                                   "Animation '" + animation_id + "' has no motion '" +
-                                       selected_motion + "'.");
-                    }
-                    material_application(field(entry, "materialApplication"),
-                                         path + "/materialApplication", "Room environment");
-                }
-            }
-        }
-        presentation_orders(value, base);
-        const auto* hotspots = field(&value, "hotspots");
-        if (hotspots && !hotspots->empty())
-            source_image(reference(field(background, "asset")), base + "/background/asset");
-        if (hotspots)
-            for (std::size_t i = 0; i < hotspots->size(); ++i) {
-                const auto* entry = item(hotspots, i);
-                hotspot(*entry, base + "/hotspots/" + std::to_string(i), id, value);
-                const auto* cursor = field(entry, "cursor");
-                if (attribute(cursor, "kind") == "named") {
-                    const auto* settings = field(&project_, "settings");
-                    const auto* named = field(field(settings, "cursors"), "named");
-                    if (!has_id(named, attribute(cursor, "id")))
-                        report(base + "/hotspots/" + std::to_string(i) + "/cursor",
-                               "room.hotspot.cursor-missing",
-                               "Hotspot cursor references missing named cursor '" +
-                                   attribute(cursor, "id") + "'.");
-                }
-            }
         const auto* lifecycle = field(&value, "lifecycle");
         condition(field(lifecycle, "canEnter"), base + "/lifecycle/canEnter", true);
         condition(field(lifecycle, "canLeave"), base + "/lifecycle/canLeave", true);
@@ -1006,7 +1114,7 @@ ValidationResult validate_room_map_local(std::string_view family, std::string_vi
                                                        "map.location.room-duplicate",
                                                        "hotspot.authoring.target.none",
                                                        "hotspot.authoring.target.feature-missing",
-                                                       "hotspot.authoring.exit.foreign"};
+                                                       "spatial.invalid_region_target"};
         ValidationResult result;
         result.accepted = true;
         result.effective_json = record.to_string();

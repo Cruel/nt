@@ -1,0 +1,29 @@
+id: inherited
+label: inherited scene
+data:
+  displayName: inherited scene
+  stage:
+    kind: inherited
+  events:
+    - id: shift
+      label: Invocation-only transform on retained Stage
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: stage-motion
+      owner: invocation
+      target: {slotId: world, address: {compositionInstances: [], terminal: [kitchen-box]}}
+      mode: once
+      track: {kind: record, track: scene-shift}
+      persistence: commit
+      await: true
+      skippable: true
+      clock: gameplay
+      playbackRate: 1
+    - id: hold
+      label: Hold scene
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [shift]
+      type: wait
+      waitKind: duration
+      durationMs: 3000
+      skippable: true
+  terminal: {kind: return, outcome: null}

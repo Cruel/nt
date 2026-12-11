@@ -405,6 +405,7 @@ describe('authored stable-member editing', () => {
     vi.spyOn(window.noveltea, 'nativeProjectPatch').mockResolvedValueOnce({
       accepted: false,
       error: 'Native atomic rename rejected',
+      baseWorkingRevision: useCommandStore.getState().nativeWorkingRevision,
     } as Awaited<ReturnType<typeof window.noveltea.nativeProjectPatch>>);
     render(<VerbEditor tab={tab('verbs', 'inspect')} />);
     const field = screen.getByRole('textbox', { name: 'Subject slot ID' });

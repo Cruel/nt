@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -443,6 +444,125 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (!kind || !id || !condition_ok)
         return std::nullopt;
 #define SCENE_FIELDS(...) decoder.object(value, pointer, {"condition", "id", "kind", __VA_ARGS__})
+    if (*kind == "run-stage-activity") {
+        if (!SCENE_FIELDS("stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"))
+            return std::nullopt;
+        const auto* stage_value = decoder.member(value, "stage", pointer);
+        auto stage = stage_value
+                         ? decode_reference<StageId>(decoder, *stage_value,
+                                                     pointer_child(pointer, "stage"), "stage")
+                         : std::nullopt;
+        if (!stage)
+            return std::nullopt;
+        RunStageActivityInstruction result{*id, std::move(condition), *stage, {}, {}, {}, {}, {}};
+        if (const auto* bounds = json_access::member(value, "bounds")) {
+            const auto path = pointer_child(pointer, "bounds");
+            if (!decoder.object(*bounds, path, {"x", "y", "width", "height"}))
+                return std::nullopt;
+            const auto coordinate = [&](const char* name) -> std::optional<double> {
+                const auto* item = decoder.member(*bounds, name, path);
+                return item ? decoder.finite_number(*item, pointer_child(path, name))
+                            : std::nullopt;
+            };
+            auto x = coordinate("x"), y = coordinate("y"), width = coordinate("width"),
+                 height = coordinate("height");
+            if (!x || !y || !width || !height)
+                return std::nullopt;
+            result.bounds = NormalizedRect{*x, *y, *width, *height};
+        }
+        const auto* inputs = decoder.member(value, "inputs", pointer);
+        const auto* outcomes = decoder.member(value, "outcomes", pointer);
+        if (!inputs || !inputs->is_object() || !outcomes || !outcomes->is_object()) {
+            decoder.error(k_code_type, "Activity inputs and outcomes must be objects.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        for (const auto& [name, source] : inputs->items()) {
+            const auto path = pointer_child(pointer_child(pointer, "inputs"), name);
+            if (!source.is_object() || source.size() != 1) {
+                decoder.error(k_code_type, "Expected one Activity input source.", path);
+                return std::nullopt;
+            }
+            if (const auto* literal = json_access::member(source, "literal")) {
+                auto decoded =
+                    decode_composition_value(decoder, *literal, pointer_child(path, "literal"));
+                if (!decoded)
+                    return std::nullopt;
+                result.inputs.emplace(name, std::move(*decoded));
+            } else if (const auto* property = json_access::member(source, "globalProperty")) {
+                auto decoded = decode_reference<PropertyId>(
+                    decoder, *property, pointer_child(path, "globalProperty"), "property");
+                if (!decoded)
+                    return std::nullopt;
+                result.inputs.emplace(name, StageActivityGlobalInput{*decoded});
+            } else if (const auto* input = json_access::member(source, "sceneInput")) {
+                auto decoded = decoder.id<SceneInputId>(*input, pointer_child(path, "sceneInput"));
+                if (!decoded)
+                    return std::nullopt;
+                result.inputs.emplace(name, StageActivitySceneInput{*decoded});
+            } else {
+                decoder.error(k_code_variant, "Unknown Activity input source.", path);
+                return std::nullopt;
+            }
+        }
+        for (const auto& [name, branch] : outcomes->items()) {
+            const auto path = pointer_child(pointer_child(pointer, "outcomes"), name);
+            if (!decoder.object(branch, path, {"targetInstructionId", "payloadProperty"}))
+                return std::nullopt;
+            const auto* target = decoder.member(branch, "targetInstructionId", path);
+            auto decoded =
+                target
+                    ? decoder.id<SceneStepId>(*target, pointer_child(path, "targetInstructionId"))
+                    : std::nullopt;
+            if (!decoded)
+                return std::nullopt;
+            StageActivityOutcomeBranch output{*decoded, {}};
+            if (const auto* property = json_access::member(branch, "payloadProperty")) {
+                auto binding = decode_reference<PropertyId>(
+                    decoder, *property, pointer_child(path, "payloadProperty"), "property");
+                if (!binding)
+                    return std::nullopt;
+                output.payload_property = *binding;
+            }
+            result.outcomes.emplace(name, std::move(output));
+        }
+        for (const auto& [name, target] :
+             {std::pair{"onCancel", &result.on_cancel}, {"onFault", &result.on_fault}}) {
+            if (const auto* field = json_access::member(value, name)) {
+                auto decoded = decoder.id<SceneStepId>(*field, pointer_child(pointer, name));
+                if (!decoded)
+                    return std::nullopt;
+                *target = *decoded;
+            }
+        }
+        return result;
+    }
+    if (*kind == "mount-stage" || *kind == "unmount-stage") {
+        if (*kind == "mount-stage")
+            SCENE_FIELDS("owner", "slotId", "stage", "order", "bounds", "visible", "admitsInput",
+                         "duringModalActivity");
+        else
+            SCENE_FIELDS("owner", "slotId");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        if (!owner)
+            return std::nullopt;
+        if (*kind == "mount-stage") {
+            auto mount = decode_stage_mount_declaration(decoder, value, std::string(pointer));
+            if (!mount)
+                return std::nullopt;
+            return MountStageInstruction{*id, std::move(condition), *owner, std::move(*mount)};
+        }
+        const auto* slot_value = decoder.member(value, "slotId", pointer);
+        auto slot =
+            slot_value ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(pointer, "slotId"))
+                       : std::nullopt;
+        if (!slot)
+            return std::nullopt;
+        return UnmountStageInstruction{*id, std::move(condition), *owner, *slot};
+    }
     if (*kind == "set-background") {
         SCENE_FIELDS("asset", "color", "durationMs", "fit", "material", "materialParameters",
                      "materialTextures", "owner", "skippable", "transition", "waitForCompletion");
@@ -772,7 +892,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                     : std::nullopt;
     }
     if (*kind == "show-text") {
-        SCENE_FIELDS("autosaveSafePoint", "speaker", "text", "wait");
+        SCENE_FIELDS("autosaveSafePoint", "speaker", "text", "wait", "seenTracking", "seenKey");
         const auto* safe_value = decoder.member(value, "autosaveSafePoint", pointer);
         const auto* speaker_value = decoder.member(value, "speaker", pointer);
         const auto* text_value = decoder.member(value, "text", pointer);
@@ -799,11 +919,26 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         else if (wait_name)
             decoder.error(k_code_enum, "Unknown wait value '" + *wait_name + "'.",
                           pointer_child(pointer, "wait"));
-        return safe && speaker_ok && text && wait
-                   ? std::optional<SceneInstruction>(ShowTextInstruction{
-                         std::move(*id), std::move(condition), *safe, std::move(speaker),
-                         std::move(*text), std::move(*wait)})
-                   : std::nullopt;
+        if (safe && speaker_ok && text && wait) {
+            ShowTextInstruction result{std::move(*id),     std::move(condition), *safe,
+                                       std::move(speaker), std::move(*text),     std::move(*wait)};
+            if (decode_seen_fields(decoder, value, pointer, result))
+                return result;
+        }
+        return std::nullopt;
+    }
+    if (*kind == "audio-filter") {
+        if (!SCENE_FIELDS("owner", "action", "filterKind", "params", "target", "fadeMs"))
+            return std::nullopt;
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        auto filter = decode_audio_filter_mutation(decoder, value, pointer);
+        if (owner && filter)
+            return AudioFilterInstruction{std::move(*id), std::move(condition), *owner,
+                                          std::move(*filter)};
+        return std::nullopt;
     }
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
@@ -1178,6 +1313,78 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         return WaitAudioInstruction{std::move(*id), std::move(condition), std::move(*event),
                                     *skippable};
     }
+    if (*kind == "wait-composition-signal") {
+        SCENE_FIELDS("owner", "target", "signalId", "skippable");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* signal_value = decoder.member(value, "signalId", pointer);
+        const auto* skippable_value = decoder.member(value, "skippable", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        auto signal = signal_value
+                          ? decoder.string(*signal_value, pointer_child(pointer, "signalId"))
+                          : std::nullopt;
+        auto skippable =
+            skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
+                            : std::nullopt;
+        if (!owner || !signal || !skippable || !target_value)
+            return std::nullopt;
+        const auto p = pointer_child(pointer, "target");
+        const auto* target_kind = decoder.member(*target_value, "kind", p);
+        std::optional<CompositionSignalSelector> target;
+        if (target_kind && *target_kind == "composition") {
+            decoder.object(*target_value, p, {"kind", "composition"});
+            const auto* composition = decoder.member(*target_value, "composition", p);
+            if (composition)
+                if (auto parsed = decode_reference<CompositionId>(
+                        decoder, *composition, pointer_child(p, "composition"), "composition"))
+                    target = *parsed;
+        } else if (target_kind && *target_kind == "instance") {
+            decoder.object(*target_value, p, {"kind", "slotId", "address"});
+            const auto* slot_value = decoder.member(*target_value, "slotId", p);
+            const auto* address_value = decoder.member(*target_value, "address", p);
+            auto slot = slot_value
+                            ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(p, "slotId"))
+                            : std::nullopt;
+            const auto ap = pointer_child(p, "address");
+            if (slot && address_value &&
+                decoder.object(*address_value, ap, {"compositionInstances", "terminal"})) {
+                const auto* instances = decoder.member(*address_value, "compositionInstances", ap);
+                const auto* terminal = decoder.member(*address_value, "terminal", ap);
+                auto decode_path = [&](const auto& path,
+                                       const auto& pp) -> std::optional<StageNodePath> {
+                    if (!path.is_array() || path.empty() || path.size() > max_stage_node_depth) {
+                        decoder.error(k_code_type, "Expected a nonempty bounded Stage Node path.",
+                                      pp);
+                        return std::nullopt;
+                    }
+                    return decoder.array<StageNodeId>(path, pp,
+                                                      [&](const auto& entry, const auto& ep) {
+                                                          return decoder.id<StageNodeId>(entry, ep);
+                                                      });
+                };
+                if (instances && terminal && instances->is_array() &&
+                    instances->size() <= max_composition_depth) {
+                    auto paths = decoder.array<StageNodePath>(
+                        *instances, pointer_child(ap, "compositionInstances"), decode_path);
+                    auto tail = decode_path(*terminal, pointer_child(ap, "terminal"));
+                    if (paths && tail)
+                        target = CompositionSignalInstanceTarget{
+                            *slot, {std::move(*paths), std::move(*tail)}};
+                }
+            }
+        }
+        if (!target || signal->empty() || *owner == ScenePresentationOwner::RuntimeSession) {
+            decoder.error(k_code_variant,
+                          "Invalid Composition Signal wait target, owner, or signal.",
+                          std::string(pointer));
+            return std::nullopt;
+        }
+        return WaitCompositionSignalInstruction{
+            std::move(*id),     std::move(condition), *owner,
+            std::move(*target), std::move(*signal),   *skippable};
+    }
     if (*kind == "wait-layout-signal") {
         SCENE_FIELDS("owner", "signalId", "skippable", "slot");
         const auto* owner_value = decoder.member(value, "owner", pointer);
@@ -1277,9 +1484,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                       *options_value, pointer_child(pointer, "options"),
                       [&](const nlohmann::json& option,
                           const std::string& option_pointer) -> std::optional<SceneChoiceOption> {
-                          if (!decoder.object(
-                                  option, option_pointer,
-                                  {"condition", "effects", "id", "label", "targetInstructionId"}))
+                          if (!decoder.object(option, option_pointer,
+                                              {"condition", "effects", "id", "label",
+                                               "targetInstructionId", "seenTracking", "seenKey"}))
                               return std::nullopt;
                           const auto* option_id_value =
                               decoder.member(option, "id", option_pointer);
@@ -1311,10 +1518,13 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                                         *target_value,
                                         pointer_child(option_pointer, "targetInstructionId"))
                                   : std::nullopt;
-                          if (option_id && option_condition_ok && effects && label && target)
-                              return SceneChoiceOption{
+                          if (option_id && option_condition_ok && effects && label && target) {
+                              SceneChoiceOption result{
                                   std::move(*option_id), std::move(option_condition),
                                   std::move(*effects), std::move(*label), std::move(*target)};
+                              if (decode_seen_fields(decoder, option, option_pointer, result))
+                                  return result;
+                          }
                           return std::nullopt;
                       })
                 : std::nullopt;
@@ -1661,6 +1871,260 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                          std::move(*id), std::move(condition), *owner, *action,
                          std::move(*instance), std::move(material), *scope, *order, *clock,
                          std::move(material_parameters), std::move(material_textures)})
+                   : std::nullopt;
+    }
+    if (*kind == "set-composition-inputs") {
+        SCENE_FIELDS("owner", "target", "set", "clear", "resetAll");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* set_value = decoder.member(value, "set", pointer);
+        const auto* clear_value = decoder.member(value, "clear", pointer);
+        const auto* reset_value = decoder.member(value, "resetAll", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        const auto target_path = pointer_child(pointer, "target");
+        if (!target_value || !decoder.object(*target_value, target_path, {"slotId", "address"}))
+            return std::nullopt;
+        const auto* slot_value = decoder.member(*target_value, "slotId", target_path);
+        const auto* address_value = decoder.member(*target_value, "address", target_path);
+        auto slot = slot_value ? decoder.id<StageMountSlotId>(*slot_value,
+                                                              pointer_child(target_path, "slotId"))
+                               : std::nullopt;
+        const auto address_path = pointer_child(target_path, "address");
+        if (!address_value ||
+            !decoder.object(*address_value, address_path, {"compositionInstances", "terminal"}))
+            return std::nullopt;
+        const auto* instances =
+            decoder.member(*address_value, "compositionInstances", address_path);
+        const auto* terminal = decoder.member(*address_value, "terminal", address_path);
+        if (!instances || !instances->is_array() || !instances->empty() || !terminal ||
+            !terminal->is_array() || terminal->empty() || terminal->size() > max_stage_node_depth) {
+            decoder.error(k_code_type,
+                          "Composition input cues require a public Stage mount address.",
+                          address_path);
+            return std::nullopt;
+        }
+        auto path =
+            decoder.array<StageNodeId>(*terminal, pointer_child(address_path, "terminal"),
+                                       [&](const auto& entry, const auto& entry_path) {
+                                           return decoder.id<StageNodeId>(entry, entry_path);
+                                       });
+        auto clear =
+            clear_value
+                ? decoder.array<std::string>(*clear_value, pointer_child(pointer, "clear"),
+                                             [&](const auto& entry, const auto& entry_path) {
+                                                 return decoder.string(entry, entry_path);
+                                             })
+                : std::nullopt;
+        auto reset = reset_value ? decoder.boolean(*reset_value, pointer_child(pointer, "resetAll"))
+                                 : std::nullopt;
+        if (!set_value || !set_value->is_object()) {
+            decoder.error(k_code_type, "Expected a Composition input map.",
+                          pointer_child(pointer, "set"));
+            return std::nullopt;
+        }
+        CompositionInputs set;
+        for (const auto& [name, input] : set_value->items()) {
+            auto decoded = decode_composition_value(
+                decoder, input, pointer_child(pointer_child(pointer, "set"), name));
+            if (!decoded)
+                return std::nullopt;
+            set.emplace(name, std::move(*decoded));
+        }
+        if (!owner || !slot || !path || !clear || !reset)
+            return std::nullopt;
+        return SceneInstruction{SetCompositionInputsInstruction{std::move(*id),
+                                                                std::move(condition),
+                                                                *owner,
+                                                                {*slot, {{}, std::move(*path)}},
+                                                                std::move(set),
+                                                                std::move(*clear),
+                                                                *reset}};
+    }
+    if (*kind == "stage-motion") {
+        const auto* mode_value = decoder.member(value, "mode", pointer);
+        auto mode =
+            mode_value
+                ? decoder.enumeration<StageMotionMode>(
+                      *mode_value, pointer_child(pointer, "mode"),
+                      {{"ambient", StageMotionMode::Ambient}, {"once", StageMotionMode::Once}})
+                : std::nullopt;
+        if (!mode)
+            return std::nullopt;
+        if (*mode == StageMotionMode::Ambient) {
+            SCENE_FIELDS("action", "enabled", "mode", "owner", "playbackRate", "target", "track");
+        } else {
+            SCENE_FIELDS("await", "clock", "mode", "owner", "persistence", "playbackRate",
+                         "skippable", "target", "track");
+        }
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* track_value = decoder.member(value, "track", pointer);
+        const auto* rate_value = decoder.member(value, "playbackRate", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        const auto decode_node_path = [&](const nlohmann::json& item,
+                                          const std::string& path) -> std::optional<StageNodePath> {
+            if (!item.is_array() || item.empty() || item.size() > max_stage_node_depth) {
+                decoder.error(k_code_type, "Expected a nonempty bounded Stage Node path.", path);
+                return std::nullopt;
+            }
+            return decoder.array<StageNodeId>(
+                item, path, [&](const nlohmann::json& entry, const std::string& entry_path) {
+                    return decoder.id<StageNodeId>(entry, entry_path);
+                });
+        };
+        std::optional<StageMotionInstructionTarget> target;
+        if (target_value && target_value->is_object()) {
+            const auto target_pointer = pointer_child(pointer, "target");
+            if (decoder.object(*target_value, target_pointer, {"address", "slotId"})) {
+                const auto* slot_value = decoder.member(*target_value, "slotId", target_pointer);
+                const auto* address_value =
+                    decoder.member(*target_value, "address", target_pointer);
+                auto slot = slot_value ? decoder.id<StageMountSlotId>(
+                                             *slot_value, pointer_child(target_pointer, "slotId"))
+                                       : std::nullopt;
+                std::optional<StageNodeAddress> address;
+                if (address_value && address_value->is_object()) {
+                    const auto address_pointer = pointer_child(target_pointer, "address");
+                    if (decoder.object(*address_value, address_pointer,
+                                       {"compositionInstances", "terminal"})) {
+                        const auto* instances_value =
+                            decoder.member(*address_value, "compositionInstances", address_pointer);
+                        const auto* terminal_value =
+                            decoder.member(*address_value, "terminal", address_pointer);
+                        if (instances_value && (!instances_value->is_array() ||
+                                                instances_value->size() > max_composition_depth)) {
+                            decoder.error(k_code_type,
+                                          "Composition instance address exceeds its limit.",
+                                          pointer_child(address_pointer, "compositionInstances"));
+                        } else if (instances_value && terminal_value) {
+                            auto instances = decoder.array<StageNodePath>(
+                                *instances_value,
+                                pointer_child(address_pointer, "compositionInstances"),
+                                decode_node_path);
+                            auto terminal = decode_node_path(
+                                *terminal_value, pointer_child(address_pointer, "terminal"));
+                            if (instances && terminal)
+                                address =
+                                    StageNodeAddress{std::move(*instances), std::move(*terminal)};
+                        }
+                    }
+                } else if (address_value) {
+                    decoder.error(k_code_type, "Expected a Stage Node address object.",
+                                  pointer_child(target_pointer, "address"));
+                }
+                if (slot && address)
+                    target = StageMotionInstructionTarget{std::move(*slot), std::move(*address)};
+            }
+        } else if (target_value) {
+            decoder.error(k_code_type, "Expected a stage-motion target object.",
+                          pointer_child(pointer, "target"));
+        }
+        const auto decode_track_ref =
+            [&](const nlohmann::json& item,
+                const std::string& path) -> std::optional<MotionTrackRef> {
+            if (!item.is_object()) {
+                decoder.error(k_code_type, "Expected a Motion Track reference object.", path);
+                return std::nullopt;
+            }
+            if (!decoder.object(item, path, {"id", "kind"}))
+                return std::nullopt;
+            const auto* ref_kind_value = decoder.member(item, "kind", path);
+            const auto* ref_id_value = decoder.member(item, "id", path);
+            auto ref_kind = ref_kind_value ? decoder.enumeration<MotionTrackRefKind>(
+                                                 *ref_kind_value, pointer_child(path, "kind"),
+                                                 {{"record", MotionTrackRefKind::Record},
+                                                  {"inline", MotionTrackRefKind::Inline}})
+                                           : std::nullopt;
+            auto ref_id = ref_id_value
+                              ? decoder.id<MotionTrackId>(*ref_id_value, pointer_child(path, "id"))
+                              : std::nullopt;
+            if (!ref_kind || !ref_id)
+                return std::nullopt;
+            return MotionTrackRef{*ref_kind, std::move(*ref_id)};
+        };
+        auto playback_rate =
+            rate_value ? decoder.finite_number(*rate_value, pointer_child(pointer, "playbackRate"))
+                       : std::nullopt;
+        if (playback_rate && (*playback_rate <= 0.0 || *playback_rate > 64.0)) {
+            decoder.error(k_code_number, "stage-motion playbackRate must be in (0, 64].",
+                          pointer_child(pointer, "playbackRate"));
+            playback_rate.reset();
+        }
+        if (*mode == StageMotionMode::Ambient) {
+            const auto* action_value = decoder.member(value, "action", pointer);
+            const auto* enabled_value = decoder.member(value, "enabled", pointer);
+            auto action = action_value ? decoder.enumeration<StageMotionAmbientAction>(
+                                             *action_value, pointer_child(pointer, "action"),
+                                             {{"set", StageMotionAmbientAction::Set},
+                                              {"disable", StageMotionAmbientAction::Disable},
+                                              {"clear", StageMotionAmbientAction::Clear}})
+                                       : std::nullopt;
+            auto enabled = enabled_value
+                               ? decoder.boolean(*enabled_value, pointer_child(pointer, "enabled"))
+                               : std::nullopt;
+            std::optional<MotionTrackRef> track;
+            bool track_ok = track_value != nullptr;
+            if (track_value && !track_value->is_null()) {
+                track = decode_track_ref(*track_value, pointer_child(pointer, "track"));
+                track_ok = track.has_value();
+            }
+            if (action && track_ok) {
+                if (*action == StageMotionAmbientAction::Set && !track) {
+                    decoder.error(k_code_variant,
+                                  "Ambient stage-motion set requires a Motion Track.",
+                                  pointer_child(pointer, "track"));
+                    track_ok = false;
+                } else if (*action != StageMotionAmbientAction::Set && track) {
+                    decoder.error(k_code_variant,
+                                  "Ambient stage-motion disable/clear cannot specify a track.",
+                                  pointer_child(pointer, "track"));
+                    track_ok = false;
+                }
+            }
+            return owner && target && action && enabled && playback_rate && track_ok
+                       ? std::optional<SceneInstruction>(StageMotionInstruction{
+                             std::move(*id), std::move(condition), *owner, std::move(*target),
+                             StageMotionMode::Ambient, *action, std::move(track), *enabled,
+                             *playback_rate, StageMotionPersistence::Transient, ImmediateWait{},
+                             true, LayoutClockDomain::Gameplay})
+                       : std::nullopt;
+        }
+        const auto* persistence_value = decoder.member(value, "persistence", pointer);
+        const auto* await_value = decoder.member(value, "await", pointer);
+        const auto* skippable_value = decoder.member(value, "skippable", pointer);
+        const auto* clock_value = decoder.member(value, "clock", pointer);
+        auto track = track_value ? decode_track_ref(*track_value, pointer_child(pointer, "track"))
+                                 : std::nullopt;
+        auto persistence = persistence_value
+                               ? decoder.enumeration<StageMotionPersistence>(
+                                     *persistence_value, pointer_child(pointer, "persistence"),
+                                     {{"commit", StageMotionPersistence::Commit},
+                                      {"transient", StageMotionPersistence::Transient}})
+                               : std::nullopt;
+        auto await_flag = await_value
+                              ? decoder.boolean(*await_value, pointer_child(pointer, "await"))
+                              : std::nullopt;
+        auto skippable =
+            skippable_value ? decoder.boolean(*skippable_value, pointer_child(pointer, "skippable"))
+                            : std::nullopt;
+        auto clock = clock_value ? decoder.enumeration<LayoutClockDomain>(
+                                       *clock_value, pointer_child(pointer, "clock"),
+                                       {{"gameplay", LayoutClockDomain::Gameplay},
+                                        {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                                 : std::nullopt;
+        PresentationInstructionWait wait = ImmediateWait{};
+        if (await_flag && *await_flag)
+            wait = PresentationCompletionWait{};
+        return owner && target && track && persistence && await_flag && skippable && clock &&
+                       playback_rate
+                   ? std::optional<SceneInstruction>(StageMotionInstruction{
+                         std::move(*id), std::move(condition), *owner, std::move(*target),
+                         StageMotionMode::Once, StageMotionAmbientAction::Clear, std::move(track),
+                         true, *playback_rate, *persistence, std::move(wait), *skippable, *clock})
                    : std::nullopt;
     }
     if (*kind == "transition-group") {
@@ -2196,9 +2660,9 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
                       *events_value, pointer_child(program_pointer, "events"),
                       [&](const nlohmann::json& event,
                           const std::string& event_pointer) -> std::optional<DecodedEvent> {
-                          if (!decoder.object(
-                                  event, event_pointer,
-                                  {"completionDependencies", "id", "instruction", "timeline"}))
+                          if (!decoder.object(event, event_pointer,
+                                              {"completionDependencies", "id", "instruction",
+                                               "timeline", "blockRollback"}))
                               return std::nullopt;
                           const auto* id_value = decoder.member(event, "id", event_pointer);
                           const auto* timeline_value =
@@ -2269,10 +2733,19 @@ std::optional<SceneDefinition> decode_scene(Decoder& decoder, const nlohmann::js
                                             pointer_child(event_pointer, "instruction/id"));
                               return std::nullopt;
                           }
-                          return DecodedEvent{SceneEventMetadata{std::move(*event_id),
-                                                                 std::move(*timeline),
-                                                                 std::move(*dependencies)},
-                                              std::move(*instruction)};
+                          bool block_rollback = false;
+                          if (const auto field = event.find("blockRollback");
+                              field != event.end()) {
+                              const auto parsed = decoder.boolean(
+                                  *field, pointer_child(event_pointer, "blockRollback"));
+                              if (!parsed)
+                                  return std::nullopt;
+                              block_rollback = *parsed;
+                          }
+                          return DecodedEvent{
+                              SceneEventMetadata{std::move(*event_id), std::move(*timeline),
+                                                 std::move(*dependencies), block_rollback},
+                              std::move(*instruction)};
                       })
                 : std::nullopt;
         if (events) {

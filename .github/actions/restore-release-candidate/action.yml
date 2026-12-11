@@ -48,7 +48,7 @@ runs:
         if [[ "$CANDIDATE_KIND" == cli || "$CANDIDATE_KIND" == native-player ]]; then
           chmod +x "$CANDIDATE_ROOT/$CANDIDATE_EXECUTABLE"
           if [[ "$CANDIDATE_KIND" == cli ]]; then
-            chmod +x "$CANDIDATE_ROOT/noveltea-ui-test-runner"
+            chmod +x "$CANDIDATE_ROOT/noveltea-engine-worker"
             chmod +x "$CANDIDATE_ROOT/tools/ffmpeg/bin/ffmpeg"
           fi
         fi

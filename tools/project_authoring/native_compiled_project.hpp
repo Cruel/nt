@@ -1,12 +1,44 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <filesystem>
+#include <functional>
+#include <stdexcept>
+#include <string>
 
 namespace noveltea::cli {
+
+struct NativeMessageProjection;
+[[nodiscard]] nlohmann::json lower_compiled_localization(const nlohmann::json& project,
+                                                         const NativeMessageProjection& messages);
+
+class NativeCompileDiagnostic : public std::runtime_error {
+public:
+    NativeCompileDiagnostic(std::string path, std::string code, std::string message);
+    const std::string path;
+    const std::string code;
+};
+
+using ControllerSourceReader = std::function<std::string(const std::string&)>;
+
+// Physical Lua must be read against the same admitted source revision.
+[[nodiscard]] std::string read_pinned_controller_source(const std::filesystem::path& root,
+                                                        const std::string& relative,
+                                                        const std::string& revision);
+[[nodiscard]] ControllerSourceReader
+pinned_controller_source_reader(const std::filesystem::path& root, const nlohmann::json& revisions);
+
+void infer_stage_controller_resources(
+    nlohmann::json& spatial, const nlohmann::json& scripts,
+    const ControllerSourceReader& read_source = {},
+    const nlohmann::json& input_actions = nlohmann::json::object());
 
 // Compiles a single already-admitted native Project generation. This does not
 // read a warmed runtime artifact, mutate authoring data, or publish a cache.
 // Callers must pin and recheck source authority around the compilation.
-[[nodiscard]] nlohmann::json compile_native_compiled_project(const nlohmann::json& project);
+[[nodiscard]] nlohmann::json
+compile_native_compiled_project(const nlohmann::json& project,
+                                const nlohmann::json* source_revisions = nullptr,
+                                const ControllerSourceReader& read_source = {});
 
 } // namespace noveltea::cli

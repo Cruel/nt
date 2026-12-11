@@ -8,7 +8,7 @@ Issues and specs live in GitHub Issues for `Cruel/nt`, managed with `gh`. See `d
 
 ### Development policy
 
-Before implementation work, read `docs/agents/development.md` for testing, Feature Lab applicability, documentation, and completion-report rules alongside upstream skills.
+Before planning or implementation, read `docs/agents/development.md` for mandatory verification boundaries, testing, Feature Lab applicability, documentation and completion-report rules.
 
 ### Domain docs
 
@@ -110,7 +110,7 @@ Keep stable editor behavior documented in the editor docs hierarchy. Do not rein
 
 ## Build and Verification Commands
 
-Use the smallest relevant command set for the touched area, but keep Linux and Web healthy during engine work. `docs/build/BUILD_AND_VERIFY.md` and `docs/build/OVERVIEW.md` are the source of truth for build and verification details.
+Follow the verification boundaries in `docs/agents/development.md`: V1 focused implementation verification by default, V2 integrated specification certification, and V3 release qualification. Use the smallest sufficient command set for the touched area, but keep Linux and Web healthy during engine work. Full suites and broad qualification are not routine V1 requirements. `docs/build/BUILD_AND_VERIFY.md` and `docs/build/OVERVIEW.md` are the source of truth for build and verification details.
 
 All local CMake builds must respect the existing `CMAKE_BUILD_PARALLEL_LEVEL` environment variable.
 Do not override it with `cmake --build --parallel`, build-tool arguments such as `-j`, direct `ninja`
@@ -120,14 +120,14 @@ overlapping preset builds can still exhaust memory even when each individual bui
 Run Linux, Web, Android, sanitizer, and policy builds sequentially unless the user explicitly requests
 concurrent execution.
 
-Common engine verification:
+Common engine verification (select targets and tests for V1; broaden at the owning V2/V3 boundary):
 
 ```sh
 cmake --preset linux-debug
-cmake --build --preset linux-debug
-ctest --test-dir build/linux-debug --output-on-failure
+cmake --build --preset linux-debug --target "$affected_target"
+ctest --test-dir build/linux-debug --output-on-failure -R '<relevant-test-regex>'
 cmake --preset web-debug
-cmake --build --preset web-debug
+cmake --build --preset web-debug --target "$affected_target"
 cmake --build --preset web-debug --target cxx-policy
 ```
 
@@ -154,7 +154,14 @@ cd android
 ./gradlew :app:assembleDebug
 ```
 
-When changing code under `editor/`, verify the editor package directly before finishing the task:
+When changing code under `editor/`, verify the editor package directly before finishing the task. At V1, use relevant typechecking, focused tests and affected build/smoke checks:
+
+```sh
+pnpm -C editor run typecheck
+pnpm -C editor run test '<relevant-test-file>'
+```
+
+Run the full editor checks and test suite at the owning integration boundary or when a concrete risk requires it:
 
 ```sh
 pnpm -C editor run check

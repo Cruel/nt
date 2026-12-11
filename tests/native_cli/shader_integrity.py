@@ -14,19 +14,34 @@ from zipfile import ZipFile
 cli = Path(sys.argv[1]).resolve()
 fixture = Path(sys.argv[2]).resolve()
 writer = Path(sys.argv[3]).resolve()
-ffmpeg = Path(sys.argv[4]).resolve()
-if not ffmpeg.is_file():
-    print("SKIP: pinned FFmpeg media tool is unavailable")
-    sys.exit(77)
+ffmpeg = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 and sys.argv[4] else None
 
 
 with TemporaryDirectory(prefix="noveltea-shader-integrity-") as temporary:
     base = Path(temporary)
     project = base / "project"
-    shutil.copytree(fixture, project, ignore=shutil.ignore_patterns(".noveltea"))
     package = base / "game.ntpkg"
-    environment = {**os.environ, "NOVELTEA_FFMPEG": str(ffmpeg),
-                   "NOVELTEA_NO_DAEMON": "1"}
+    environment = {**os.environ, "NOVELTEA_NO_DAEMON": "1"}
+    if ffmpeg and ffmpeg.is_file():
+        environment["NOVELTEA_FFMPEG"] = str(ffmpeg)
+
+    # Build a minimal 1-Room + 1-Shader Material fixture instead of copying
+    # all of Feature Lab and transcoding unrelated video/audio media.
+    for cmd in (
+        ("project", "create", str(project), "--name", "Shader Integrity"),
+        ("--project", str(project), "entity", "create", "rooms", "entry"),
+    ):
+        setup = subprocess.run([str(cli), "--json", "--no-daemon", *cmd],
+                               env=environment, text=True, capture_output=True, timeout=60)
+        assert setup.returncode == 0, (cmd, setup.stdout, setup.stderr)
+    with (project / "project.yaml").open("a", encoding="utf-8") as manifest:
+        manifest.write("\nentrypoint:\n  kind: room\n  id: entry\n")
+    (project / "records/materials").mkdir(parents=True, exist_ok=True)
+    (project / "shaders").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(fixture / "records/materials/lab-invert.yaml",
+                 project / "records/materials/lab-invert.yaml")
+    shutil.copy2(fixture / "shaders/lab-invert.fs.sc",
+                 project / "shaders/lab-invert.fs.sc")
 
     def export(*options, exit_code=0):
         process = subprocess.run([
@@ -34,7 +49,7 @@ with TemporaryDirectory(prefix="noveltea-shader-integrity-") as temporary:
             "package", "export", "--output", str(package),
             "--allow-localization-warnings", *options,
         ], env=environment, text=True, capture_output=True, timeout=240)
-        assert process.returncode == exit_code, (
+        assert exit_code is None or process.returncode == exit_code, (
             process.stdout[-3000:], process.stderr[-2000:])
         assert not process.stderr, process.stderr
         return json.loads(process.stdout)
@@ -68,7 +83,12 @@ with TemporaryDirectory(prefix="noveltea-shader-integrity-") as temporary:
                 data = archive.read(path)
                 assert len(data) == size and "sha256:" + hashlib.sha256(data).hexdigest() == digest
 
-    cold = export()
+    cold = export(exit_code=None)
+    if (not cold["success"] and any(
+            d.get("code") == "CLI_NATIVE_RUNTIME_COMPILER_UNBOUND"
+            for d in cold.get("diagnostics", []))):
+        print("SKIP: native CLI runtime compiler identity is unbound")
+        sys.exit(77)
     assert cold["success"] and cold["runtimeCache"]["status"] == "miss", cold
     first = generation()
     compiled = artifact()

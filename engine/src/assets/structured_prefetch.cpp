@@ -3,6 +3,10 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -236,6 +240,7 @@ struct StructuredAssetDependencyIndex::Impl {
     AssetSourceGeneration source_generation;
     std::string renderer_variant;
     std::string active_locale;
+    std::optional<std::string> voice_locale;
     core::Diagnostics configuration_diagnostics;
     core::Diagnostics diagnostics;
     std::unordered_map<std::string, std::uint64_t> package_entry_sizes;
@@ -289,16 +294,34 @@ struct StructuredAssetDependencyIndex::Impl {
                         asset->second->height) {
                         const auto pixels =
                             saturating_multiply(*asset->second->width, *asset->second->height);
-                        estimate.cost.gpu_bytes = saturating_multiply(pixels, 4);
+                        estimate.cost.gpu_bytes =
+                            request.region_highlight ? pixels : saturating_multiply(pixels, 4);
                         if (request.retain_alpha_coverage)
-                            estimate.cost.prepared_cpu_bytes = pixels;
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                pixels, RasterCoverageIndex::estimate_bytes(
+                                            *asset->second->width, *asset->second->height, false));
+                        if (request.retain_region_mask_coverage)
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                estimate.cost.prepared_cpu_bytes,
+                                saturating_add(
+                                    saturating_add(saturating_multiply(pixels, 3u), 256u),
+                                    RasterCoverageIndex::estimate_bytes(
+                                        *asset->second->width, *asset->second->height, true)));
                         estimate.kind = PrefetchCostEstimateKind::Metadata;
                     } else {
                         // Unknown image dimensions must not force decode merely to price
                         // speculation. A 2048x2048 RGBA surface is deliberately conservative.
-                        estimate.cost.gpu_bytes = 16u * 1024u * 1024u;
+                        estimate.cost.gpu_bytes =
+                            (request.region_highlight ? 4u : 16u) * 1024u * 1024u;
                         if (request.retain_alpha_coverage)
-                            estimate.cost.prepared_cpu_bytes = 4u * 1024u * 1024u;
+                            estimate.cost.prepared_cpu_bytes =
+                                4u * 1024u * 1024u +
+                                RasterCoverageIndex::estimate_bytes(2048, 2048, false);
+                        if (request.retain_region_mask_coverage)
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                estimate.cost.prepared_cpu_bytes,
+                                12u * 1024u * 1024u + 256u +
+                                    RasterCoverageIndex::estimate_bytes(2048, 2048, true));
                     }
                 } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {
                     if (request.width != 0 && request.height != 0) {
@@ -342,7 +365,8 @@ struct StructuredAssetDependencyIndex::Impl {
 
     void append_asset(DescriptorAccumulator& output, const core::AssetId& id,
                       core::compiled::AssetKind expected, core::Diagnostics& collection_diagnostics,
-                      std::string_view context, bool retain_alpha_coverage = false) const
+                      std::string_view context, bool retain_alpha_coverage = false,
+                      bool retain_region_mask_coverage = false) const
     {
         const auto* asset = find_asset(id);
         if (asset == nullptr) {
@@ -356,9 +380,13 @@ struct StructuredAssetDependencyIndex::Impl {
                                "' to have the required typed kind");
             return;
         }
-        if (expected == core::compiled::AssetKind::Image)
-            output.add(texture_descriptor(*asset, source_generation, retain_alpha_coverage));
-        else if (expected == core::compiled::AssetKind::Font)
+        if (expected == core::compiled::AssetKind::Image) {
+            auto descriptor = texture_descriptor(*asset, source_generation, retain_alpha_coverage);
+            auto& request = std::get<TextureAssetRequest>(descriptor.request);
+            request.retain_region_mask_coverage = retain_region_mask_coverage;
+            descriptor.cache_key = make_texture_cache_key(request, source_generation);
+            output.add(descriptor);
+        } else if (expected == core::compiled::AssetKind::Font)
             output.add(font_descriptor(*asset, source_generation));
     }
 
@@ -366,7 +394,9 @@ struct StructuredAssetDependencyIndex::Impl {
                       core::compiled::AudioPurpose channel,
                       core::Diagnostics& collection_diagnostics, std::string_view context) const
     {
-        const auto* asset = find_asset(id);
+        const auto* resolved =
+            package->project().resolve_audio_asset(id, channel, active_locale, voice_locale);
+        const auto* asset = resolved ? package->resources().find_asset(resolved->id) : nullptr;
         if (asset == nullptr) {
             add_diagnostic(collection_diagnostics, "assets.prefetch_missing_audio",
                            std::string(context) + " references missing audio asset '" + id.text() +
@@ -455,6 +485,18 @@ struct StructuredAssetDependencyIndex::Impl {
         output.add(found->second.descriptors);
     }
 
+    void append_text_style_material(DescriptorAccumulator& output,
+                                    const core::compiled::ResolvedTypography* style,
+                                    core::Diagnostics& diagnostics) const
+    {
+        if (!style || !style->material)
+            return;
+        append_material(output, style->material->material, diagnostics, "Text Style");
+        for (const auto& texture : style->material->textures)
+            append_asset(output, texture.source, core::compiled::AssetKind::Image, diagnostics,
+                         "Text Style sampler override");
+    }
+
     void append_layout(DescriptorAccumulator& output, const core::LayoutId& id,
                        core::Diagnostics& collection_diagnostics, std::string_view context) const
     {
@@ -530,54 +572,28 @@ struct StructuredAssetDependencyIndex::Impl {
     }
 
     void append_interactable_hotspots(DescriptorAccumulator& output,
-                                      const core::InteractableInstanceId& instance,
+                                      const core::InteractableInstanceId& /*instance*/,
                                       const core::compiled::InteractableDefinition& interactable,
                                       core::Diagnostics& collection_diagnostics) const
     {
-        const auto* custom = std::get_if<core::compiled::CustomInteractableHotspots>(
-            &interactable.presentation.hotspots);
-        if (!custom || custom->hotspots.empty() || !interactable.presentation.visual)
-            return;
-        bool requires_mask = false;
-        HotspotMaskAssetRequest request{
-            .owner = core::compiled::InteractableHotspotOwnerRef{.interactable = instance},
-            .regions = {}};
-        for (const auto& hotspot : custom->hotspots) {
-            requires_mask |=
-                !std::holds_alternative<core::compiled::NoHotspotHighlight>(hotspot.highlight);
-            for (const auto& bounds :
-                 core::compiled::hotspot_motion_coverage_regions(hotspot.shape))
-                request.regions.push_back({.hotspot = hotspot.id, .bounds = bounds});
-            append_highlight_material(output, hotspot.highlight, collection_diagnostics,
-                                      "Interactable hotspot highlight");
-        }
-        if (!requires_mask)
-            return;
-        std::uint32_t width = 0;
-        std::uint32_t height = 0;
-        if (const auto* still =
-                std::get_if<core::compiled::ImageVisual>(&*interactable.presentation.visual)) {
-            if (const auto* image = find_asset(still->image)) {
-                width = image->width.value_or(0);
-                height = image->height.value_or(0);
+        if (!interactable.presentation.input_regions.empty() || interactable.presentation.mesh) {
+            if (const auto* graph = package->project().feature_contract()) {
+                const std::array<core::FeatureDependency, 1> roots{interactable.identity.id};
+                append_spatial_resources(output, graph->runtime_demand(roots),
+                                         collection_diagnostics);
             }
-        } else {
-            const auto selected =
-                std::get<core::compiled::AnimationVisual>(*interactable.presentation.visual);
-            if (const auto animation = animations.find(selected.animation);
-                animation != animations.end()) {
-                width = animation->second->canvas.width;
-                height = animation->second->canvas.height;
-            }
+            for (const auto& region : interactable.presentation.input_regions)
+                if (region.alpha_mask && region.mask_mode == core::InputMaskMode::Alpha)
+                    append_asset(output, *region.alpha_mask, core::compiled::AssetKind::Image,
+                                 collection_diagnostics, "Interactable Input Region alpha mask",
+                                 true);
+            if (interactable.presentation.mesh && interactable.presentation.mesh->texture &&
+                std::ranges::any_of(interactable.presentation.input_regions,
+                                    &core::compiled::InteractableInputRegion::sample_visual_alpha))
+                append_asset(output, *interactable.presentation.mesh->texture,
+                             core::compiled::AssetKind::Image, collection_diagnostics,
+                             "Interactable World visual-alpha texture", true);
         }
-        if (width == 0 || height == 0 || width > UINT16_MAX || height > UINT16_MAX) {
-            add_diagnostic(collection_diagnostics, "assets.hotspot_mask.invalid_dimensions",
-                           "Interactable hotspot mask source image has invalid dimensions");
-            return;
-        }
-        request.width = static_cast<std::uint16_t>(width);
-        request.height = static_cast<std::uint16_t>(height);
-        output.add(hotspot_mask_descriptor(std::move(request), source_generation));
     }
 
     void append_character(DescriptorAccumulator& output, const core::CharacterId& character_id,
@@ -718,6 +734,140 @@ struct StructuredAssetDependencyIndex::Impl {
         }
     }
 
+    void append_spatial_resources(DescriptorAccumulator& output,
+                                  core::Result<core::FeatureClosure, core::Diagnostics> closure,
+                                  core::Diagnostics& diagnostics) const
+    {
+        if (!closure) {
+            const auto& errors = closure.error();
+            diagnostics.insert(diagnostics.end(), errors.begin(), errors.end());
+            return;
+        }
+        for (const auto& resource : closure.value_if()->resources) {
+            std::visit(
+                [&](const auto& id) {
+                    using T = std::decay_t<decltype(id)>;
+                    if constexpr (std::is_same_v<T, core::AssetId>) {
+                        if (const auto* asset = find_asset(id)) {
+                            if (asset->kind == core::compiled::AssetKind::Audio)
+                                append_audio(output, id, core::compiled::AudioPurpose::SoundEffect,
+                                             diagnostics, "Stage dependency");
+                            else
+                                append_asset(output, id, asset->kind, diagnostics,
+                                             "Stage dependency");
+                        }
+                    } else if constexpr (std::is_same_v<T, core::AnimationId>) {
+                        if (const auto* animation = package->project().find_animation(id))
+                            for (const auto& motion : animation->motions)
+                                append_visual(output,
+                                              core::compiled::AnimationVisual{id, motion.id},
+                                              diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::LayoutId>) {
+                        append_layout(output, id, diagnostics, "Stage dependency");
+                    } else if constexpr (std::is_same_v<T, core::MaterialId>) {
+                        append_material(output, id, diagnostics, "Stage dependency");
+                    }
+                },
+                resource);
+        }
+        for (const auto& id : closure.value_if()->explicit_region_masks)
+            append_asset(output, id, core::compiled::AssetKind::Image, diagnostics,
+                         "Stage explicit region mask", false, true);
+        for (const auto& mask : closure.value_if()->region_highlight_masks) {
+            const auto* asset = find_asset(mask.asset);
+            if (!asset || asset->kind != core::compiled::AssetKind::Image) {
+                add_diagnostic(diagnostics, "assets.region_highlight_asset_missing",
+                               "Region highlight requires an Image Asset: " + mask.asset.text());
+                continue;
+            }
+            if (mask.selection.mode == core::InputMaskMode::Alpha)
+                append_asset(output, mask.asset, core::compiled::AssetKind::Image, diagnostics,
+                             "Stage alpha region mask", true);
+            auto descriptor = texture_descriptor(*asset, source_generation, false);
+            auto& request = std::get<TextureAssetRequest>(descriptor.request);
+            request.sampler = MaterialTextureSampler::ClampNearest;
+            request.region_highlight = mask.selection;
+            descriptor.cache_key = make_texture_cache_key(request, source_generation);
+            output.add(std::move(descriptor));
+        }
+    }
+
+    // The mounted graph carries typed Stage Text Style roots, but an inline
+    // or localized message may also select per-span Materials. Resolve the
+    // actual occurrence before publication, including hidden/reveal-zero
+    // nodes (the renderer admits their complete glyph layout).
+    void append_stage_text_materials(DescriptorAccumulator& output,
+                                     const core::StageSnapshot& snapshot,
+                                     core::Diagnostics& diagnostics) const
+    {
+        const auto& project = package->project();
+        const auto locale =
+            active_locale.empty() ? project.localization().default_locale : active_locale;
+        std::optional<decltype(project_font_config(project, locale))> config;
+        std::set<core::MaterialId> ids;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments) {
+                    const auto* text = std::get_if<core::StageText>(&attachment);
+                    if (!text)
+                        continue;
+                    if (!config)
+                        config.emplace(project_font_config(project, locale));
+                    const auto default_style = config->locale_styles.find(locale);
+                    const auto* base = text->style ? config->named_style(text->style->text())
+                                       : default_style != config->locale_styles.end()
+                                           ? &default_style->second
+                                           : nullptr;
+                    append_text_style_material(output, base, diagnostics);
+                    if (text->content.markup == core::TextMarkup::Plain)
+                        continue;
+                    std::string value;
+                    if (const auto* literal = std::get_if<core::InlineText>(&text->content.source))
+                        value = literal->value;
+                    else if (const auto* message =
+                                 std::get_if<core::MessageRef>(&text->content.source)) {
+                        const auto realized =
+                            core::MessageRealizer(project.localization())
+                                .realize({message->id, locale, {}, text->content.markup});
+                        if (!realized) {
+                            add_diagnostic(diagnostics, "assets.stage_text_message_unavailable",
+                                           "Cannot realize mounted Stage Text Message");
+                            continue;
+                        }
+                        value = realized->text;
+                    } else {
+                        add_diagnostic(diagnostics, "assets.stage_text_source_invalid",
+                                       "Stage Text cannot execute Lua");
+                        continue;
+                    }
+                    auto document = core::parse_rich_text(value, {.static_text = true});
+                    if (!document.diagnostics.empty()) {
+                        diagnostics.insert(diagnostics.end(), document.diagnostics.begin(),
+                                           document.diagnostics.end());
+                        continue;
+                    }
+                    if (const auto& materials = package->shader_materials()) {
+                        for (const auto& diagnostic :
+                             resolve_active_text_material_occurrences(*materials, document))
+                            if (diagnostic.severity == MaterialDiagnosticSeverity::Error)
+                                add_diagnostic(diagnostics, "assets.stage_text_material_invalid",
+                                               diagnostic.message);
+                    }
+                    for (const auto& run : document.runs) {
+                        if (!run.style.material_id.empty()) {
+                            const auto id = core::MaterialId::create(run.style.material_id);
+                            if (id)
+                                ids.insert(*id.value_if());
+                        } else if (!run.style.style_id.empty()) {
+                            append_text_style_material(
+                                output, config->named_style(run.style.style_id), diagnostics);
+                        }
+                    }
+                }
+        for (const auto& id : ids)
+            append_material(output, id, diagnostics, "mounted Stage Text span");
+    }
+
     void append_room(DescriptorAccumulator& output, const core::RoomId& id,
                      core::Diagnostics& collection_diagnostics) const
     {
@@ -728,6 +878,24 @@ struct StructuredAssetDependencyIndex::Impl {
             return;
         }
         const auto& room = *found->second;
+        const auto& project = package->project();
+        if (const auto* graph = project.feature_contract(); graph && project.spatial()) {
+            const auto& mounts = project.spatial()->room_mounts;
+            if (const auto slots = mounts.find(id); slots != mounts.end()) {
+                std::vector<core::StageId> predicted;
+                for (const auto& mount : slots->second) {
+                    predicted.push_back(mount.stage);
+                    const auto stage = project.spatial()->stages.find(mount.stage);
+                    if (stage != project.spatial()->stages.end())
+                        for (const auto& cast : stage->second.cast)
+                            append_character(output, cast.character, cast.profile_id, cast.pose_id,
+                                             cast.expression_id, cast.appearance_id,
+                                             collection_diagnostics, "Stage cast");
+                }
+                append_spatial_resources(output, graph->speculative_prefetch(predicted),
+                                         collection_diagnostics);
+            }
+        }
         append_background(output, room.background, collection_diagnostics, "Room background");
         append_room_hotspots(output, room, collection_diagnostics);
         for (const auto& placement : room.placements) {
@@ -768,9 +936,9 @@ struct StructuredAssetDependencyIndex::Impl {
             for (const auto& placed : initial->second) {
                 const auto* interactable = placed.definition;
                 if (interactable->presentation.visual) {
-                    const bool retain_alpha_coverage =
-                        std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                            interactable->presentation.hotspots);
+                    const bool retain_alpha_coverage = std::ranges::any_of(
+                        interactable->presentation.input_regions,
+                        [](const auto& region) { return region.sample_visual_alpha; });
                     append_visual(output, *interactable->presentation.visual,
                                   collection_diagnostics, "Room initial interactable",
                                   retain_alpha_coverage);
@@ -804,13 +972,16 @@ StructuredAssetDependencyIndex::StructuredAssetDependencyIndex(
 
 StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
     const core::LoadedCompiledPackage& package, std::string_view active_renderer_variant,
-    AssetSourceGeneration source_generation, std::string_view active_locale)
+    AssetSourceGeneration source_generation, std::string_view active_locale,
+    std::optional<std::string_view> voice_locale)
 {
     auto impl = std::make_shared<Impl>();
     impl->package = &package;
     impl->source_generation = source_generation;
     impl->renderer_variant = active_renderer_variant;
     impl->active_locale = active_locale;
+    if (voice_locale)
+        impl->voice_locale = std::string(*voice_locale);
 
     if (!source_generation.valid()) {
         add_diagnostic(impl->diagnostics, "assets.prefetch_invalid_source_generation",
@@ -975,6 +1146,23 @@ MandatoryAssetDependencyCollector::MandatoryAssetDependencyCollector(
 {
 }
 
+MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spatial_residency(
+    const core::StageSnapshot* candidate, const core::StageSnapshot* predecessor) const
+{
+    MandatoryAssetDependencyClosure result;
+    const auto& impl = *m_index.m_impl;
+    std::map<CacheIdentity, SeenDescriptorState> seen;
+    DescriptorAccumulator output(&seen);
+    if (const auto* graph = impl.package->project().feature_contract())
+        impl.append_spatial_resources(output, graph->mounted_residency(candidate, predecessor),
+                                      result.diagnostics);
+    for (const auto* snapshot : {candidate, predecessor})
+        if (snapshot)
+            impl.append_stage_text_materials(output, *snapshot, result.diagnostics);
+    result.requests = output.take();
+    return result;
+}
+
 MandatoryAssetDependencyClosure
 MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext& context) const
 {
@@ -984,67 +1172,239 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
     core::Diagnostics current_diagnostics;
 
     DescriptorAccumulator current(&seen);
+    if (context.transition_material) {
+        const auto& impl = *m_index.m_impl;
+        if (const auto* graph = impl.package->project().feature_contract()) {
+            const std::array roots{core::FeatureDependency{*context.transition_material}};
+            impl.append_spatial_resources(current, graph->runtime_demand(roots),
+                                          current_diagnostics);
+        } else {
+            impl.append_material(current, *context.transition_material, current_diagnostics,
+                                 "Room transition Material");
+        }
+    }
+    // Project-level typography may be used by ActiveText even when there is
+    // no authored Stage. Its declared faces and default Materials belong to
+    // the mandatory publication, not just export's resource closure.
+    const auto& typography_project = m_index.m_impl->package->project();
+    if (const auto* graph = typography_project.feature_contract()) {
+        auto roots = core::compiled_typography_roots(typography_project.typography());
+        for (const auto& locale : typography_project.localization().locales)
+            roots.insert(roots.end(), locale.font_stack.begin(), locale.font_stack.end());
+        m_index.m_impl->append_spatial_resources(current, graph->runtime_demand(roots),
+                                                 current_diagnostics);
+        // Acquire the configured family itself as well as its face Assets.
+        // A Font Family ID need not equal any of its Asset IDs.
+        for (const auto& [id, family] : typography_project.typography().font_families) {
+            (void)family;
+            FontAssetRequest request{.alias = id.text(),
+                                     .source_path = std::nullopt,
+                                     .style = TextFontRegular,
+                                     .language = "und",
+                                     .size = 0.0f};
+            current.add(
+                {.request = request,
+                 .cache_key = make_font_cache_key(request, m_index.m_impl->source_generation)});
+        }
+    }
     if (const auto* snapshot = context.current_presentation) {
-        if (snapshot->background) {
-            core::compiled::BackgroundPresentation background{
-                .asset = snapshot->background->asset,
-                .color = snapshot->background->color,
-                .fit = snapshot->background->fit,
-                .material = snapshot->background->material,
-                .material_parameters = snapshot->background->material_parameters,
-                .material_textures = {},
-            };
-            m_index.m_impl->append_background(current, background, current_diagnostics,
-                                              "current presentation background");
-        }
-        for (const auto& actor : snapshot->actors) {
-            if (!actor.enabled || !actor.visible)
-                continue;
-            for (const auto& layer : actor.layers) {
-                if (!layer.visible)
-                    continue;
-                if (layer.visual)
-                    m_index.m_impl->append_visual(current, *layer.visual, current_diagnostics,
-                                                  "current actor layer");
-                if (layer.material)
-                    m_index.m_impl->append_material(current, *layer.material, current_diagnostics,
-                                                    "current actor layer");
+        const auto& text = snapshot->text_and_choice;
+        const auto* body = text.active_text_body ? &*text.active_text_body
+                                                 : (text.text ? &text.text->text : nullptr);
+        if (body && !body->empty()) {
+            const auto& impl = *m_index.m_impl;
+            const auto locale = impl.active_locale.empty()
+                                    ? typography_project.localization().default_locale
+                                    : impl.active_locale;
+            const auto config = project_font_config(typography_project, locale);
+            auto document = core::parse_rich_text(
+                !text.active_text_body && text.text && text.text->markup == core::TextMarkup::Plain
+                    ? core::escape_rich_text_literal(*body)
+                    : *body);
+            for (const auto& diagnostic : document.diagnostics)
+                add_diagnostic(current_diagnostics, diagnostic.code, diagnostic.message);
+            const auto& materials = impl.package->shader_materials();
+            std::set<std::string> fonts{config.default_alias, std::string(kSystemFontAlias)};
+            std::set<std::string> material_ids;
+            if (const auto base = config.locale_styles.find(locale);
+                base != config.locale_styles.end())
+                impl.append_text_style_material(current, &base->second, current_diagnostics);
+            if (materials) {
+                for (const auto& diagnostic :
+                     resolve_active_text_material_occurrences(*materials, document))
+                    if (diagnostic.severity == MaterialDiagnosticSeverity::Error)
+                        add_diagnostic(current_diagnostics, "assets.active_text_material_invalid",
+                                       diagnostic.message);
             }
-            // Clip resources must be pinned before automatic behavior or a Gesture can select them.
-            for (const auto& clip : actor.animation_clips)
-                for (const auto& frame : clip.frames)
-                    for (const auto& layer : frame.layers) {
-                        if (layer.visual.value)
-                            m_index.m_impl->append_visual(current, *layer.visual.value,
-                                                          current_diagnostics,
-                                                          "current actor choreography");
-                        if (layer.material.value)
-                            m_index.m_impl->append_material(current, *layer.material.value,
-                                                            current_diagnostics,
-                                                            "current actor choreography");
-                        for (const auto& texture : layer.material_textures)
-                            m_index.m_impl->append_asset(
-                                current, texture.source, core::compiled::AssetKind::Image,
-                                current_diagnostics, "current actor choreography texture");
-                    }
+            for (const auto& run : document.runs) {
+                if (!run.style.font_alias.empty())
+                    fonts.insert(run.style.font_alias);
+                else if (const auto* style = config.named_style(run.style.style_id))
+                    fonts.insert(style->font_family.text());
+                if (!run.style.material_id.empty())
+                    material_ids.insert(run.style.material_id);
+                else if (const auto* style = config.named_style(run.style.style_id))
+                    impl.append_text_style_material(current, style, current_diagnostics);
+            }
+            for (const auto& alias : fonts) {
+                if (alias != kSystemFontAlias && alias != kSystemFontDisplayName &&
+                    alias != "runtime-ui" &&
+                    std::ranges::none_of(config.families, [&](const auto& family) {
+                        return family.alias == alias;
+                    })) {
+                    add_diagnostic(current_diagnostics, "assets.active_text_font_unknown",
+                                   "ActiveText references unknown font family '" + alias + "'");
+                    continue;
+                }
+                const auto canonical_alias =
+                    alias == kSystemFontDisplayName || alias == "runtime-ui"
+                        ? std::string(kSystemFontAlias)
+                        : alias;
+                FontAssetRequest request{.alias = canonical_alias,
+                                         .source_path = std::nullopt,
+                                         .style = TextFontRegular};
+                current.add({.request = request,
+                             .cache_key = make_font_cache_key(request, impl.source_generation)});
+            }
+            for (const auto& id : material_ids) {
+                auto parsed = core::MaterialId::create(id);
+                if (!parsed) {
+                    add_diagnostic(current_diagnostics, "assets.active_text_material_invalid",
+                                   "ActiveText references invalid Material ID '" + id + "'");
+                    continue;
+                }
+                impl.append_material(current, *parsed.value_if(), current_diagnostics,
+                                     "ActiveText");
+            }
         }
-        for (const auto& interactable : snapshot->interactables) {
-            if (!interactable.enabled || !interactable.visible)
-                continue;
-            const auto definition = m_index.m_impl->interactables.find(interactable.interactable);
-            const bool retain_alpha_coverage =
-                definition != m_index.m_impl->interactables.end() &&
-                std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                    definition->second->presentation.hotspots);
-            if (interactable.visual)
-                m_index.m_impl->append_visual(current, *interactable.visual, current_diagnostics,
-                                              "current interactable", retain_alpha_coverage);
-            if (interactable.material)
-                m_index.m_impl->append_material(current, *interactable.material,
-                                                current_diagnostics, "current interactable");
-            if (definition != m_index.m_impl->interactables.end()) {
-                m_index.m_impl->append_interactable_hotspots(
-                    current, interactable.interactable, *definition->second, current_diagnostics);
+        if (snapshot->stages) {
+            const auto& project = m_index.m_impl->package->project();
+            const auto* graph = project.feature_contract();
+            if (graph)
+                m_index.m_impl->append_spatial_resources(
+                    current, graph->mounted_readiness(*snapshot->stages), current_diagnostics);
+            m_index.m_impl->append_stage_text_materials(current, *snapshot->stages,
+                                                        current_diagnostics);
+            std::set<core::FeatureDependency> demand;
+            // The graph supplies resource closure. Occurrence attachments supply
+            // realization details such as alpha coverage and owner visibility.
+            const auto append_application = [&](const core::compiled::MaterialApplication& material,
+                                                bool authored) {
+                if (graph && authored) {
+                    demand.insert(material.material);
+                    for (const auto& texture : material.textures)
+                        demand.insert(texture.source);
+                    return;
+                }
+                m_index.m_impl->append_material(current, material.material, current_diagnostics,
+                                                "mounted Stage Material");
+                for (const auto& texture : material.textures)
+                    m_index.m_impl->append_asset(
+                        current, texture.source, core::compiled::AssetKind::Image,
+                        current_diagnostics, "mounted Stage Material texture");
+            };
+            for (const auto& stage : snapshot->stages->stages) {
+                const bool authored =
+                    project.spatial() && project.spatial()->stages.contains(stage.stage);
+                // A mounted but hidden Room/Scene need not realize a second set
+                // of resources. A Render Surface output is a producer, not a
+                // hidden viewport.
+                const bool realizes = std::ranges::any_of(stage.outputs, [](const auto& output) {
+                    const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                    return !viewport || viewport->visible;
+                });
+                if (!realizes)
+                    continue;
+                std::map<core::StageOccurrenceId, bool> visible;
+                for (const auto& node : stage.nodes) {
+                    const auto parent = node.parent ? visible.find(*node.parent) : visible.end();
+                    const bool shown =
+                        node.visible &&
+                        (!node.parent || (parent != visible.end() && parent->second));
+                    visible.emplace(node.occurrence, shown);
+                    if (!shown)
+                        continue;
+                    if (node.flatten_material)
+                        append_application(*node.flatten_material, authored);
+                    const bool sample_alpha =
+                        std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                            const auto* region = std::get_if<core::InputRegion>(&attachment);
+                            return region && region->admits_input && region->sample_visual_alpha;
+                        });
+                    for (const auto& attachment : node.attachments) {
+                        if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                            if (visual->source)
+                                m_index.m_impl->append_visual(current, *visual->source,
+                                                              current_diagnostics,
+                                                              "mounted Stage Visual", sample_alpha);
+                            if (visual->material)
+                                append_application(*visual->material, authored);
+                            // Stage lowering carries every Character choreography sample
+                            // as a Sprite track. Pin replacement resources before any
+                            // automatic or finite track can become active.
+                            for (const auto& track : visual->tracks)
+                                for (const auto& frame : track.frames) {
+                                    if (frame.source)
+                                        m_index.m_impl->append_visual(
+                                            current, *frame.source, current_diagnostics,
+                                            "mounted Stage Sprite track", sample_alpha);
+                                    if (frame.material)
+                                        append_application(*frame.material, authored);
+                                }
+                        } else if (const auto* region =
+                                       std::get_if<core::InputRegion>(&attachment)) {
+                            if (region->admits_input && region->alpha_mask &&
+                                !region->sample_visual_alpha)
+                                m_index.m_impl->append_asset(
+                                    current, *region->alpha_mask, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "mounted Stage Input Region mask",
+                                    !region->uses_explicit_mask_coverage(),
+                                    region->uses_explicit_mask_coverage());
+                        } else if (const auto* layout =
+                                       std::get_if<core::LayoutSurface>(&attachment)) {
+                            m_index.m_impl->append_layout(current, layout->layout,
+                                                          current_diagnostics,
+                                                          "mounted Stage LayoutSurface");
+                            if (layout->material)
+                                append_application(*layout->material, authored);
+                        } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
+                            if (mesh->texture)
+                                m_index.m_impl->append_asset(
+                                    current, *mesh->texture, core::compiled::AssetKind::Image,
+                                    current_diagnostics, "mounted Stage Mesh texture",
+                                    sample_alpha);
+                            if (mesh->material)
+                                append_application(*mesh->material, authored);
+                        }
+                    }
+                }
+            }
+            if (!demand.empty()) {
+                const std::vector<core::FeatureDependency> roots(demand.begin(), demand.end());
+                m_index.m_impl->append_spatial_resources(current, graph->runtime_demand(roots),
+                                                         current_diagnostics);
+            }
+        }
+        if (snapshot->stages) {
+            for (const auto& stage : snapshot->stages->stages) {
+                if (!core::stage_has_visible_viewport(stage))
+                    continue;
+                for (const auto& node : stage.nodes) {
+                    const auto binding = snapshot->stages->semantic_bindings.find(node.key);
+                    if (binding == snapshot->stages->semantic_bindings.end())
+                        continue;
+                    const auto* interactable =
+                        std::get_if<core::StageInteractableBinding>(&binding->second);
+                    if (!interactable || !interactable->enabled ||
+                        !core::stage_node_visible(stage, node))
+                        continue;
+                    const auto definition =
+                        m_index.m_impl->interactables.find(interactable->interactable);
+                    if (definition != m_index.m_impl->interactables.end())
+                        m_index.m_impl->append_interactable_hotspots(
+                            current, interactable->interactable, *definition->second,
+                            current_diagnostics);
+                }
             }
         }
         if (snapshot->current_room) {
@@ -1052,29 +1412,6 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 room != m_index.m_impl->rooms.end()) {
                 m_index.m_impl->append_room_hotspots(current, *room->second, current_diagnostics);
             }
-        }
-        for (const auto& prop : snapshot->props) {
-            if (!prop.visible)
-                continue;
-            if (prop.asset)
-                m_index.m_impl->append_asset(current, *prop.asset, core::compiled::AssetKind::Image,
-                                             current_diagnostics, "current prop");
-            if (prop.material)
-                m_index.m_impl->append_material(current, *prop.material, current_diagnostics,
-                                                "current prop");
-        }
-        for (const auto& environment : snapshot->environments) {
-            if (!environment.visible)
-                continue;
-            if (environment.visual)
-                m_index.m_impl->append_visual(current, *environment.visual, current_diagnostics,
-                                              "current environment");
-            else if (environment.asset)
-                m_index.m_impl->append_asset(current, *environment.asset,
-                                             core::compiled::AssetKind::Image, current_diagnostics,
-                                             "current environment");
-            m_index.m_impl->append_material(current, environment.material, current_diagnostics,
-                                            "current environment");
         }
         for (const auto& layout : snapshot->layouts)
             m_index.m_impl->append_layout(current, layout.layout, current_diagnostics,

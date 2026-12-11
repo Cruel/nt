@@ -1,0 +1,3 @@
+id: room-clicked
+label: room-clicked
+data: {type: boolean, value: false}

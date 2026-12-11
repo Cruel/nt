@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -51,6 +52,8 @@ using presentation::RuntimeLayoutBuiltinDocument;
 namespace {
 
 std::string css_pixels(float value) { return std::to_string(value) + "px"; }
+
+constexpr char kVnFallbackDocumentId[] = "runtime_vn_fallback_controls";
 
 struct RoomLayoutGeometryStyleSnapshot {
     std::optional<Rml::Property> left;
@@ -590,6 +593,7 @@ mount_persistable_value(const sol::object& object, const core::LayoutStateShape&
                                                           : finish(std::nullopt);
 }
 using ui::rmlui::kRuntimeCommandBuilderDocumentId;
+using ui::rmlui::kRuntimeDialogueDocumentId;
 using ui::rmlui::kRuntimeGameDocumentId;
 using ui::rmlui::kRuntimeLoadMenuDocumentId;
 using ui::rmlui::kRuntimeModalDocumentId;
@@ -647,17 +651,19 @@ Rml::Element* find_first_tag(Rml::ElementDocument& doc, const char* tag)
     return elements.empty() ? nullptr : elements.front();
 }
 
-void realize_message_elements(Rml::ElementDocument& document,
+bool realize_message_elements(Rml::ElementDocument& document,
                               const core::compiled::Localization& localization,
                               std::string_view locale)
 {
     const core::MessageRealizer realizer(localization);
     Rml::ElementList elements;
     document.GetElementsByTagName(elements, "nt-tr");
+    bool success = true;
     for (auto* element : elements) {
         if (auto* translation = rmlui_dynamic_cast<ui::rmlui::NtTrElement*>(element))
-            (void)translation->realize(realizer, locale);
+            success = translation->realize(realizer, locale) && success;
     }
+    return success;
 }
 
 Rml::Element* find_ancestor_tag(Rml::Element* element, const char* tag)
@@ -695,6 +701,8 @@ std::string_view builtin_document_id(core::compiled::SystemLayoutRole role) noex
         return kRuntimeSceneTextDocumentId;
     case core::compiled::SystemLayoutRole::SceneChoice:
         return kRuntimeSceneChoiceDocumentId;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return kRuntimeDialogueDocumentId;
     case core::compiled::SystemLayoutRole::Licenses:
         return ui::rmlui::kRuntimeLicensesDocumentId;
     case core::compiled::SystemLayoutRole::DebugOverlay:
@@ -779,6 +787,8 @@ struct RuntimeUI::State {
                                       bool recapture_authored_style = false);
     void refresh_room_layout_geometries();
     void refresh_active_text_layout();
+    void refresh_gameplay_ui_suppression();
+    void refresh_vn_fallback_controls(host::VnPlaybackContext context);
     void refresh_cursor_eligibility();
     void publish_cursor_image(host::CursorRequestSource source,
                               host::CursorAuthority::OwnerToken owner,
@@ -807,6 +817,7 @@ struct RuntimeUI::State {
     system_document_id(core::compiled::SystemLayoutRole role) const;
     [[nodiscard]] Rml::ElementDocument*
     system_document(core::compiled::SystemLayoutRole role) const;
+    [[nodiscard]] Rml::ElementDocument* active_text_document() const;
     [[nodiscard]] std::optional<std::string> mount_document(ContextKey key) const;
     template<class Dispatch>
     bool with_active_layout_mount_document(const std::string& id, Dispatch&& dispatch)
@@ -834,6 +845,8 @@ struct RuntimeUI::State {
     std::unordered_map<std::string, host::CursorPresentation> named_cursors;
     std::unordered_map<std::string, CursorImageAssetMetadata> cursor_image_assets;
     std::unordered_map<std::string, CursorImageAssetMetadata> gameplay_cursor_image_assets;
+    std::optional<core::StageControllerCursorSelection> stage_controller_cursor;
+    std::set<core::AssetId> prepared_controller_cursor_images;
     struct PendingCursorImage {
         host::CursorPresentation presentation;
         assets::AssetRequestHandle<assets::TextureAsset> request;
@@ -862,16 +875,40 @@ struct RuntimeUI::State {
     std::unique_ptr<RuntimeInputListener> runtime_input_listener;
     std::function<void()> game_started_handler;
     std::optional<core::RuntimeShellViewState> runtime_shell_view;
+    std::optional<RuntimeUiProfileValues> profile_values;
     std::unordered_map<core::compiled::SystemLayoutRole, std::string> system_layout_documents;
     std::unordered_map<std::string, RuntimeUiLayoutMountContext> layout_mount_contexts;
+    using CursorOwnerToken = host::CursorAuthority::OwnerToken;
+    std::unordered_map<std::string, std::unordered_map<std::uint64_t, CursorOwnerToken>>
+        layout_cursor_owners;
+    CursorOwnerToken next_layout_cursor_owner = 0;
+
+    CursorOwnerToken layout_cursor_owner(const std::string& document, std::uint64_t occurrence)
+    {
+        auto& owners = layout_cursor_owners[document];
+        const auto found = owners.find(occurrence);
+        if (found != owners.end())
+            return found->second;
+        const auto token = ++next_layout_cursor_owner;
+        owners.emplace(occurrence, token);
+        return token;
+    }
+
     std::unordered_map<std::string, RoomLayoutGeometryStyleSnapshot> room_layout_geometry_styles;
     std::unordered_map<std::string, std::unordered_set<host::CursorAuthority::OwnerToken>>
         layout_cursor_retirements;
     std::vector<std::string> layout_order;
     std::optional<std::string> active_layout_mount_document;
+    std::optional<std::string> hovered_layout_surface;
+    std::optional<std::uint64_t> layout_surface_capture;
+    bool layout_surface_secondary = false;
     bool layout_invocation_active = false;
     std::function<bool()> layout_gameplay_admission;
     bool system_layout_documents_authoritative = false;
+    bool gameplay_ui_hidden = false;
+    bool pending_vn_hide = false;
+    host::VnPlaybackController vn_playback;
+    std::optional<host::VnLineOccurrence> presented_vn_line;
     std::string title_project;
     std::string title_subtitle;
     std::string title_start_label;
@@ -917,7 +954,9 @@ void RuntimeUI::State::refresh_message_elements(Rml::ElementDocument& document)
 {
     if (!message_localization)
         return;
-    realize_message_elements(document, *message_localization, message_locale);
+    if (!realize_message_elements(document, *message_localization, message_locale) && scripts &&
+        scripts->static_initialization_active())
+        scripts->record_static_initialization_failure("Cannot realize a localized Layout Message.");
 }
 
 void RuntimeUI::State::refresh_message_elements()
@@ -943,8 +982,8 @@ void RuntimeUI::State::refresh_data_model_shell()
             thumbnail_urls.emplace_back();
             continue;
         }
-        const std::string suffix =
-            slot.slot.is_autosave() ? "autosave" : std::to_string(slot.slot.number());
+        const std::string suffix = slot.slot.is_manual() ? std::to_string(slot.slot.number())
+                                                         : std::string(slot.slot.kind_name());
         const std::string filename =
             "slot-" + suffix + "-thumbnail-" +
             std::to_string(runtime_shell_thumbnail_fingerprint(slot.thumbnail->bytes)) + ".png";
@@ -994,6 +1033,20 @@ Rml::ElementDocument* RuntimeUI::State::system_document(core::compiled::SystemLa
     return id && document_registry ? document_registry->document(*id) : nullptr;
 }
 
+Rml::ElementDocument* RuntimeUI::State::active_text_document() const
+{
+    const auto* view = action_gateway ? action_gateway->view() : nullptr;
+    if (!view)
+        return nullptr;
+    if (view->scene)
+        return view->scene->text ? system_document(core::compiled::SystemLayoutRole::SceneText)
+                                 : nullptr;
+    if (view->dialogue)
+        return view->dialogue->line ? system_document(core::compiled::SystemLayoutRole::Dialogue)
+                                    : nullptr;
+    return system_document(core::compiled::SystemLayoutRole::GameHud);
+}
+
 std::optional<std::string> RuntimeUI::State::mount_document(ContextKey key) const
 {
     if (!host || !document_registry)
@@ -1024,7 +1077,7 @@ void RuntimeUI::State::refresh_cursor_eligibility()
         auto* document = document_registry ? document_registry->document(*it) : nullptr;
         if (context == layout_mount_contexts.end() || !document || !document->IsVisible())
             continue;
-        layout_owners.push_back(context->second.occurrence.number());
+        layout_owners.push_back(layout_cursor_owner(*it, context->second.occurrence.number()));
     }
     cursor_authority->set_eligible_order(host::CursorRequestSource::LayoutLua,
                                          std::move(layout_owners));
@@ -1481,6 +1534,36 @@ void RuntimeUI::State::install_shell_lua_api()
     shell.set_function("cancel", [this]() {
         return dispatch_shell_command(core::RuntimeShellCommand{core::CancelShellCommand{}});
     });
+    shell.set_function("create_profile", [this](std::string id, std::string label,
+                                                sol::optional<std::string> copy_settings_from) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        std::optional<core::PlayerProfileId> copy;
+        if (copy_settings_from && !copy_settings_from->empty()) {
+            auto source = core::PlayerProfileId::create(*copy_settings_from);
+            if (!source)
+                return false;
+            copy = std::move(source).value();
+        }
+        return parsed &&
+               dispatch_shell_command(core::RuntimeShellCommand{core::CreateProfileShellCommand{
+                   std::move(parsed).value(), std::move(label), copy}});
+    });
+    shell.set_function("switch_profile", [this](std::string id) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed && dispatch_shell_command(core::RuntimeShellCommand{
+                             core::SwitchProfileShellCommand{std::move(parsed).value()}});
+    });
+    shell.set_function("rename_profile", [this](std::string id, std::string label) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed &&
+               dispatch_shell_command(core::RuntimeShellCommand{
+                   core::RenameProfileShellCommand{std::move(parsed).value(), std::move(label)}});
+    });
+    shell.set_function("delete_profile", [this](std::string id) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed && dispatch_shell_command(core::RuntimeShellCommand{
+                             core::DeleteProfileShellCommand{std::move(parsed).value()}});
+    });
     shell.set_function("state", [this, lua]() mutable {
         sol::table state = lua.create_table();
         if (!runtime_shell_view)
@@ -1490,6 +1573,19 @@ void RuntimeUI::State::install_shell_lua_api()
         state["ui_scale"] = runtime_shell_view->settings.ui_scale();
         state["text_scale"] = runtime_shell_view->settings.text_scale();
         state["status"] = runtime_shell_view->status;
+        state["profiles_allow_multiple"] = runtime_shell_view->profiles_allow_multiple;
+        sol::table profiles = lua.create_table();
+        if (runtime_shell_view->profiles_allow_multiple) {
+            std::size_t profile_index = 1;
+            for (const auto& profile : runtime_shell_view->profiles) {
+                sol::table item = lua.create_table();
+                item["id"] = profile.id.text();
+                item["label"] = profile.label;
+                item["active"] = profile.active;
+                profiles[profile_index++] = std::move(item);
+            }
+        }
+        state["profiles"] = std::move(profiles);
         sol::table accessibility = lua.create_table();
         const auto add_policy = [&](const char* name,
                                     const core::compiled::AccessibilityScalePolicy& policy) {
@@ -1519,6 +1615,7 @@ void RuntimeUI::State::install_shell_lua_api()
         for (const auto& slot : runtime_shell_view->slots) {
             sol::table item = lua.create_table();
             item["autosave"] = slot.slot.is_autosave();
+            item["kind"] = std::string(slot.slot.kind_name());
             item["number"] = slot.slot.number();
             item["occupied"] = slot.occupied;
             item["thumbnail_available"] = slot.thumbnail.has_value();
@@ -1628,7 +1725,7 @@ void RuntimeUI::State::refresh_active_text_layout()
 {
     if (!active_text_presenter)
         return;
-    auto* doc = system_document(core::compiled::SystemLayoutRole::GameHud);
+    auto* doc = active_text_document();
     const auto* view = action_gateway ? action_gateway->view() : nullptr;
     if (!view) {
         active_text_presenter->refresh_layout(nullptr, std::nullopt);
@@ -1644,6 +1741,49 @@ void RuntimeUI::State::refresh_active_text_layout()
                                                             : std::nullopt);
 }
 
+void RuntimeUI::State::refresh_gameplay_ui_suppression()
+{
+    if (!document_registry)
+        return;
+    using Role = core::compiled::SystemLayoutRole;
+    for (const auto role : {Role::GameHud, Role::Dialogue, Role::SceneText, Role::SceneChoice}) {
+        if (const auto id = system_document_id(role))
+            document_registry->set_suppressed(*id, gameplay_ui_hidden);
+    }
+    document_registry->set_suppressed(kVnFallbackDocumentId, gameplay_ui_hidden);
+}
+
+void RuntimeUI::State::refresh_vn_fallback_controls(host::VnPlaybackContext context)
+{
+    if (!document_registry)
+        return;
+    const bool vn =
+        context == host::VnPlaybackContext::Text || context == host::VnPlaybackContext::Choice;
+    auto* foreground = active_text_document();
+    if (!foreground && action_gateway && action_gateway->view() &&
+        action_gateway->view()->dialogue && !action_gateway->view()->scene)
+        foreground = system_document(core::compiled::SystemLayoutRole::Dialogue);
+    auto* strip = foreground ? foreground->GetElementById("nt-vn-controls") : nullptr;
+    const bool provided = foreground && foreground->IsVisible() && strip && strip->IsVisible();
+    const bool wanted = vn && !gameplay_ui_hidden && !provided;
+    auto* fallback = document_registry->document(kVnFallbackDocumentId);
+    if (!wanted) {
+        if (fallback && fallback->IsVisible())
+            (void)document_registry->hide(kVnFallbackDocumentId);
+        return;
+    }
+    if (!fallback) {
+        // Separate, host-owned GameUi context above authored gameplay contexts.
+        // MenuOverlay and Modal still take precedence in rendering and input.
+        auto key = ui::rmlui::RmlUiDocumentRegistry::default_context_key();
+        key.compatibility_group = std::numeric_limits<std::uint32_t>::max() - 1;
+        (void)document_registry->load_path(kVnFallbackDocumentId,
+                                           "system:/ui/runtime/vn-controls.rml", true, key);
+    } else if (!fallback->IsVisible()) {
+        (void)document_registry->show(kVnFallbackDocumentId);
+    }
+}
+
 void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
 {
     Rml::Element* target = event.GetTargetElement();
@@ -1651,13 +1791,16 @@ void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
         return;
 
     if (owner.action_gateway && owner.action_gateway->has_input_sink() &&
-        owner.active_text_presenter && find_ancestor_tag(target, "nt-active-text")) {
+        owner.active_text_presenter && find_ancestor_tag(target, "nt-active-text") &&
+        target->GetOwnerDocument() == owner.active_text_document()) {
         const auto* gameplay_view = owner.action_gateway->view();
         // RmlUi event coordinates are already in this document's context-logical space. ActiveText
         // hit testing deliberately remains in that same space.
         const float x = static_cast<float>(event.GetParameter<int>("mouse_x", 0));
         const float y = static_cast<float>(event.GetParameter<int>("mouse_y", 0));
         auto activation = owner.active_text_presenter->activate(gameplay_view, x, y);
+        if (activation.consumed)
+            owner.vn_playback.manual_continue();
         if (activation.local_state_changed) {
             owner.refresh_game_hud_map();
             owner.refresh_active_text_layout();
@@ -1763,6 +1906,40 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
         m_state->action_gateway =
             std::make_unique<ui::rmlui::RuntimeUiActionGateway>(m_state->typed_diagnostics);
     m_state->action_gateway->set_lua_state(m_state->lua_state);
+    m_state->action_gateway->bind_vn_control_handler([state = m_state](std::string_view action) {
+        const auto* view = state->action_gateway->view();
+        if (!view || (!view->scene && !view->dialogue) || state->gameplay_ui_hidden ||
+            (state->runtime_shell_view &&
+             state->runtime_shell_view->screen != core::RuntimeShellScreen::None))
+            return false;
+        if (action == "auto_advance")
+            state->vn_playback.toggle_auto();
+        else if (action == "skip_toggle")
+            state->vn_playback.toggle_skip();
+        else if (action == "hide_ui")
+            state->pending_vn_hide = true;
+        else
+            return false;
+        return true;
+    });
+    m_state->action_gateway->bind_continue_handler([state = m_state]() -> std::optional<bool> {
+        state->vn_playback.manual_continue();
+        if (!state->active_text_presenter || !state->host)
+            return std::nullopt;
+        auto* doc = state->active_text_document();
+        const auto* view = state->action_gateway->view();
+        const bool vn_text = view && (view->scene || view->dialogue);
+        if (!vn_text && (!doc || !active_text_surface(*doc, *state->host)))
+            return std::nullopt;
+        auto activation = state->active_text_presenter->activate_continue(view);
+        if (!activation.consumed)
+            return std::nullopt;
+        if (activation.local_state_changed) {
+            state->refresh_game_hud_map();
+            state->refresh_active_text_layout();
+        }
+        return !activation.input || state->dispatch_layout_typed_input(*activation.input);
+    });
     m_state->refresh_action_gateway_shell_slots();
     if (!m_state->data_model) {
         auto* state = m_state;
@@ -1792,6 +1969,8 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
             m_state->data_model->clear_gameplay();
         }
         m_state->refresh_data_model_shell();
+        m_state->data_model->set_profile(m_state->profile_values);
+        m_state->data_model->set_gameplay_ui_hidden(m_state->gameplay_ui_hidden);
     }
     m_state->host->set_context_initializer(
         [model = m_state->data_model.get()](Rml::Context& context) {
@@ -2081,6 +2260,9 @@ void RuntimeUI::configure_project_cursors(const core::CompiledProject& project)
         return;
 
     m_state->cursor_settings = project.settings().cursors;
+    m_state->stage_controller_cursor.reset();
+    m_state->prepared_controller_cursor_images.clear();
+    m_state->cursor_authority->clear_source(host::CursorRequestSource::StageController);
     m_state->named_cursors.clear();
     m_state->cursor_image_assets.clear();
     m_state->gameplay_cursor_image_assets.clear();
@@ -2120,6 +2302,57 @@ void RuntimeUI::configure_project_cursors(const core::CompiledProject& project)
                                             "'; native fallback will be used."});
         }
         m_state->named_cursors.insert_or_assign(cursor.id, std::move(presentation));
+    }
+
+    // Decode admitted cursor-image sources at package binding, not on pointer motion.
+    // Dynamic hotspot variants reuse the decoded source in the native cursor cache.
+    if (const auto* spatial = project.spatial()) {
+        std::set<core::AssetId> images;
+        bool has_controllers = false;
+        const auto collect = [&](const auto& self,
+                                 const std::vector<core::StageNode>& nodes) -> void {
+            for (const auto& node : nodes) {
+                for (const auto& attachment : node.attachments)
+                    if (const auto* controller =
+                            std::get_if<core::StageControllerAttachment>(&attachment)) {
+                        has_controllers = true;
+                        images.insert(controller->dependencies.assets.begin(),
+                                      controller->dependencies.assets.end());
+                        images.insert(controller->inferred_dependencies.assets.begin(),
+                                      controller->inferred_dependencies.assets.end());
+                    }
+                for (const auto& [_, value] : node.inputs)
+                    if (const auto* asset = std::get_if<core::AssetId>(&value))
+                        images.insert(*asset);
+                self(self, node.children);
+            }
+        };
+        for (const auto& [_, stage] : spatial->stages)
+            collect(collect, stage.nodes);
+        for (const auto& [_, composition] : spatial->compositions) {
+            collect(collect, composition.nodes);
+            for (const auto& [name, input] : composition.contract.inputs)
+                if (const auto* asset = std::get_if<core::AssetId>(&input.default_value))
+                    images.insert(*asset);
+        }
+        if (has_controllers)
+            for (const auto& asset : images) {
+                const auto found = m_state->gameplay_cursor_image_assets.find(asset.text());
+                if (found == m_state->gameplay_cursor_image_assets.end() || !found->second.image ||
+                    !found->second.width || !found->second.height)
+                    continue;
+                const auto& metadata = found->second;
+                host::CustomCursorPresentation image{.id = "asset:" + asset.text(),
+                                                     .logical_path = metadata.logical_path,
+                                                     .width = 0,
+                                                     .height = 0,
+                                                     .hotspot_x = metadata.width / 2,
+                                                     .hotspot_y = metadata.height / 2,
+                                                     .sampling = metadata.sampling,
+                                                     .fit_to_portable_bound = true};
+                if (!m_state->cursor_realizer || m_state->cursor_realizer->prepare(image))
+                    m_state->prepared_controller_cursor_images.insert(asset);
+            }
     }
 
     constexpr host::CursorAuthority::OwnerToken project_default_owner = 1;
@@ -2204,6 +2437,64 @@ void RuntimeUI::clear_world_hotspot_cursor() noexcept
     m_state->cursor_authority->resolve();
 }
 
+bool RuntimeUI::controller_cursor_image_ready(const core::AssetId& asset) const noexcept
+{
+    return m_state && m_state->prepared_controller_cursor_images.contains(asset);
+}
+
+void RuntimeUI::set_stage_controller_cursor(
+    std::optional<core::StageControllerCursorSelection> selection)
+{
+    if (!m_state || !m_state->cursor_authority || m_state->stage_controller_cursor == selection)
+        return;
+    m_state->stage_controller_cursor = selection;
+    constexpr auto source = host::CursorRequestSource::StageController;
+    auto& authority = *m_state->cursor_authority;
+    authority.clear_source(source);
+    std::optional<host::CursorPresentation> presentation;
+    if (selection) {
+        if (const auto* name = std::get_if<std::string>(&selection->cursor)) {
+            if (*name == "none")
+                presentation = host::CursorPresentation{.shape = host::CursorShape::Hidden,
+                                                        .custom = std::nullopt};
+            else if (m_state->cursor_settings && (*name == "default" || *name == "pointer")) {
+                const auto& settings = *m_state->cursor_settings;
+                presentation = resolve_cursor_target(
+                    settings, m_state->named_cursors,
+                    *name == "default" ? settings.default_cursor : settings.pointer_cursor,
+                    *name == "default" ? host::CursorShape::Default : host::CursorShape::Pointer);
+            } else if (const auto shape = cursor_shape(*name))
+                presentation = host::CursorPresentation{.shape = *shape, .custom = std::nullopt};
+            else if (const auto found = m_state->named_cursors.find(*name);
+                     found != m_state->named_cursors.end())
+                presentation = found->second;
+        } else if (const auto& image =
+                       std::get<core::StageControllerCursorImage>(selection->cursor);
+                   m_state->prepared_controller_cursor_images.contains(image.asset)) {
+            if (const auto found = m_state->gameplay_cursor_image_assets.find(image.asset.text());
+                found != m_state->gameplay_cursor_image_assets.end()) {
+                const auto& metadata = found->second;
+                presentation = host::CursorPresentation{
+                    .shape = host::CursorShape::Default,
+                    .custom = host::CustomCursorPresentation{.id = "asset:" + image.asset.text(),
+                                                             .logical_path = metadata.logical_path,
+                                                             .width = 0,
+                                                             .height = 0,
+                                                             .hotspot_x = image.hotspot_x,
+                                                             .hotspot_y = image.hotspot_y,
+                                                             .sampling = metadata.sampling,
+                                                             .fit_to_portable_bound = true}};
+            }
+        }
+        if (presentation) {
+            authority.publish(source, selection->occurrence, std::move(*presentation),
+                              "stage-controller:" + std::to_string(selection->occurrence));
+            authority.set_eligible_order(source, {selection->occurrence});
+        }
+    }
+    authority.resolve();
+}
+
 core::Result<void, core::Diagnostics> RuntimeUI::set_gameplay_cursor(std::string name)
 {
     if (!m_state || !m_state->cursor_authority)
@@ -2276,11 +2567,13 @@ core::Result<void, core::Diagnostics> RuntimeUI::set_gameplay_cursor(std::string
                 {{.code = "runtime.cursor.layout_context_unavailable",
                   .message = "Layout cursor command has no live Mount occurrence"}});
         }
-        const auto owner = context->second.occurrence.number();
+        const auto owner = m_state->layout_cursor_owner(*m_state->active_layout_mount_document,
+                                                        context->second.occurrence.number());
         m_state->pending_layout_cursors.erase(owner);
-        m_state->cursor_authority->publish(
-            host::CursorRequestSource::LayoutLua, owner, std::move(*presentation),
-            *m_state->active_layout_mount_document + "#" + std::to_string(owner));
+        m_state->cursor_authority->publish(host::CursorRequestSource::LayoutLua, owner,
+                                           std::move(*presentation),
+                                           *m_state->active_layout_mount_document + "#" +
+                                               std::to_string(context->second.occurrence.number()));
         m_state->refresh_cursor_eligibility();
         return core::Result<void, core::Diagnostics>::success();
     }
@@ -2347,8 +2640,10 @@ RuntimeUI::set_gameplay_cursor_image(core::AssetId asset, std::optional<std::uin
                   .message = "Layout cursor command has no live Mount occurrence"}});
         }
         source = host::CursorRequestSource::LayoutLua;
-        owner = context->second.occurrence.number();
-        owner_label = *m_state->active_layout_mount_document + "#" + std::to_string(owner);
+        owner = m_state->layout_cursor_owner(*m_state->active_layout_mount_document,
+                                             context->second.occurrence.number());
+        owner_label = *m_state->active_layout_mount_document + "#" +
+                      std::to_string(context->second.occurrence.number());
     }
 
     const auto clear_pending = [&]() {
@@ -2425,7 +2720,8 @@ void RuntimeUI::clear_gameplay_cursor() noexcept
             m_state->layout_mount_contexts.find(*m_state->active_layout_mount_document);
         if (context == m_state->layout_mount_contexts.end())
             return;
-        const auto owner = context->second.occurrence.number();
+        const auto owner = m_state->layout_cursor_owner(*m_state->active_layout_mount_document,
+                                                        context->second.occurrence.number());
         m_state->pending_layout_cursors.erase(owner);
         m_state->cursor_authority->clear(host::CursorRequestSource::LayoutLua, owner);
         m_state->refresh_cursor_eligibility();
@@ -2441,10 +2737,14 @@ void RuntimeUI::clear_project_cursors() noexcept
     if (!m_state)
         return;
     m_state->pending_gameplay_cursor.reset();
+    m_state->stage_controller_cursor.reset();
+    m_state->prepared_controller_cursor_images.clear();
     m_state->pending_layout_cursors.clear();
+    m_state->layout_cursor_owners.clear();
     m_state->layout_cursor_retirements.clear();
     if (m_state->cursor_authority) {
         m_state->cursor_authority->clear_source(host::CursorRequestSource::GameplayLua);
+        m_state->cursor_authority->clear_source(host::CursorRequestSource::StageController);
         m_state->cursor_authority->clear_source(host::CursorRequestSource::LayoutLua);
     }
     m_state->cursor_settings.reset();
@@ -2553,8 +2853,183 @@ void RuntimeUI::clear_focused_preview_cursors() noexcept
 
 void RuntimeUI::cancel_mouse_input()
 {
+    cancel_layout_surface_pointer();
     if (m_state && m_state->host)
         m_state->host->cancel_mouse_input();
+}
+
+RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointerEvent& event,
+                                                               std::optional<std::string> document,
+                                                               std::optional<Vec2> uv)
+{
+    RuntimeUiEventResult result;
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return result;
+    auto& state = *m_state;
+    // A captured panel is a single-pointer interaction. Another finger must
+    // not move its hover, synthesize a release, or replace its owner.
+    if (state.layout_surface_capture &&
+        (event.kind != WorldPointerEventKind::Cancel || event.pointer_id != 0) &&
+        *state.layout_surface_capture != event.pointer_id) {
+        result.consumed = true;
+        return result;
+    }
+    if (!event.admitted || event.kind == WorldPointerEventKind::Cancel || !uv)
+        document.reset();
+    if (!document && !state.hovered_layout_surface && !state.layout_surface_capture)
+        return result;
+    if (document) {
+        auto* context = state.document_registry->document_context(*document);
+        if (!context ||
+            !ui::rmlui::is_layout_surface_context(
+                state.document_registry->context_key_or_default(*document)) ||
+            !state.document_registry->has_visible_document(context))
+            document.reset();
+    }
+    const bool had_capture = state.layout_surface_capture.has_value();
+    if (state.action_gateway)
+        state.action_gateway->begin_event_capture();
+    std::vector<std::string> routed_documents;
+    const auto dispatch = [&](const std::string& id, const std::function<bool()>& callback) {
+        const auto key = state.document_registry->context_key_or_default(id);
+        state.host->set_context_clock(key);
+        return state.with_active_layout_mount_document(id, [&] {
+            return state.action_gateway &&
+                   state.action_gateway->dispatch_layout_event(key.owner, [&] {
+#if NOVELTEA_ENABLE_DEVTOOLS
+                       routed_documents.push_back(id);
+#endif
+                       return callback();
+                   });
+        });
+    };
+    if (state.hovered_layout_surface != document) {
+        if (state.hovered_layout_surface) {
+            const auto& previous = *state.hovered_layout_surface;
+            if (auto* context = state.document_registry->document_context(previous)) {
+                (void)dispatch(previous, [&] {
+                    context->ProcessMouseLeave();
+                    if (auto* element = state.document_registry->document(previous))
+                        element->DispatchEvent("pointer_leave", Rml::Dictionary{});
+                    if (state.layout_surface_capture)
+                        context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
+                    return true;
+                });
+            }
+        }
+        state.layout_surface_capture.reset();
+        state.hovered_layout_surface = document;
+    }
+    if (document && uv) {
+        auto* context = state.document_registry->document_context(*document);
+        const auto size = context->GetDimensions();
+        const int x = std::clamp(static_cast<int>(uv->x * size.x), 0, std::max(0, size.x - 1));
+        const int y = std::clamp(static_cast<int>(uv->y * size.y), 0, std::max(0, size.y - 1));
+        const bool down = event.kind == WorldPointerEventKind::MouseDown ||
+                          event.kind == WorldPointerEventKind::TouchDown;
+        const bool up = event.kind == WorldPointerEventKind::MouseUp ||
+                        event.kind == WorldPointerEventKind::TouchUp;
+        (void)dispatch(*document, [&] {
+            context->ProcessMouseMove(x, y, 0);
+            if (event.kind == WorldPointerEventKind::MouseWheel) {
+                context->ProcessMouseWheel(
+                    Rml::Vector2f{-event.wheel_delta.x, -event.wheel_delta.y}, 0);
+            } else if (down && !state.layout_surface_capture &&
+                       (event.primary || event.secondary)) {
+                state.layout_surface_capture = event.pointer_id;
+                state.layout_surface_secondary = event.secondary;
+                context->ProcessMouseButtonDown(event.secondary ? 1 : 0, 0);
+            } else if (up && state.layout_surface_capture == event.pointer_id &&
+                       (state.layout_surface_secondary ? event.secondary : event.primary)) {
+                context->ProcessMouseButtonUp(state.layout_surface_secondary ? 1 : 0, 0);
+                state.layout_surface_capture.reset();
+            }
+            return true;
+        });
+    }
+    if (state.action_gateway)
+        result = state.action_gateway->finish_event_capture();
+    result.consumed = document.has_value() || had_capture;
+    result.routed_layout_surface_documents = std::move(routed_documents);
+    if (state.cursor_authority) {
+        constexpr auto source = host::CursorRequestSource::LayoutSurface;
+        if (document) {
+            state.cursor_authority->publish(source, 1, host::CursorShape::Hidden, *document);
+            state.cursor_authority->set_eligible_order(source, {1});
+        } else {
+            state.cursor_authority->clear_source(source);
+        }
+        state.cursor_authority->resolve();
+    }
+    return result;
+}
+
+void RuntimeUI::cancel_layout_surface_pointer()
+{
+    (void)process_layout_surface_pointer({.kind = WorldPointerEventKind::Cancel}, std::nullopt,
+                                         std::nullopt);
+}
+
+bool RuntimeUI::activate_continue_action()
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_continue();
+}
+
+bool RuntimeUI::activate_rollback_action(bool forward)
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_rollback(forward);
+}
+
+bool RuntimeUI::activate_quicksave_action()
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_quicksave();
+}
+
+bool RuntimeUI::activate_quickload_action()
+{
+    return m_state && m_state->action_gateway && m_state->action_gateway->action_quickload();
+}
+
+bool RuntimeUI::gameplay_ui_hidden() const noexcept
+{
+    return m_state && m_state->gameplay_ui_hidden;
+}
+
+void RuntimeUI::toggle_auto_advance()
+{
+    if (m_state)
+        m_state->vn_playback.toggle_auto();
+}
+
+void RuntimeUI::toggle_skip()
+{
+    if (m_state)
+        m_state->vn_playback.toggle_skip();
+}
+
+void RuntimeUI::hold_skip(bool held)
+{
+    if (m_state)
+        m_state->vn_playback.hold_skip(held);
+}
+
+void RuntimeUI::set_gameplay_ui_hidden(bool hidden)
+{
+    if (!m_state || m_state->gameplay_ui_hidden == hidden)
+        return;
+    m_state->gameplay_ui_hidden = hidden;
+    if (hidden)
+        cancel_mouse_input();
+    m_state->refresh_gameplay_ui_suppression();
+    if (m_state->data_model)
+        m_state->data_model->set_gameplay_ui_hidden(hidden);
+    m_state->refresh_cursor_eligibility();
+    m_state->refresh_active_text_layout();
+}
+
+bool RuntimeUI::last_event_active_text_pointer_target() const noexcept
+{
+    return m_state && m_state->host && m_state->host->last_event_active_text_pointer_target();
 }
 
 RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
@@ -2587,9 +3062,14 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
         });
     if (m_state->action_gateway)
         result = m_state->action_gateway->finish_event_capture();
+    if (std::exchange(m_state->pending_vn_hide, false)) {
+        set_gameplay_ui_hidden(true);
+        m_last_event_consumed = true;
+    }
     result.consumed = m_last_event_consumed;
     result.wants_pointer = wants_pointer_input();
     result.wants_keyboard = wants_keyboard_input();
+    result.scrollable_pointer_target = m_state->host->last_event_scrollable_pointer_target();
     return result;
 }
 
@@ -2603,8 +3083,19 @@ void RuntimeUI::resize(const PresentationMetrics& presentation)
     m_state->refresh_room_layout_geometries();
 }
 
-void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks)
+void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer)
 {
+    if (!m_state || !m_state->host)
+        return;
+    begin_frame(clocks, refresh_screen_pointer, m_state->host->user_settings().preferences());
+}
+
+void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer,
+                            const core::RuntimePlayerPreferences& preferences,
+                            const host::VnPlaybackFrame& playback)
+{
+    if (m_state && std::exchange(m_state->pending_vn_hide, false))
+        set_gameplay_ui_hidden(true);
     if (m_state && m_state->cursor_authority) {
         if (m_state->pending_gameplay_cursor && m_state->pending_gameplay_cursor->request.state() !=
                                                     assets::AssetRequestState::Pending) {
@@ -2654,13 +3145,54 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks)
         m_state->host->begin_frame(clocks);
         const float delta_time = std::chrono::duration<float>(clocks.gameplay_delta).count();
         if (m_state->active_text_presenter) {
+            auto& controller = m_state->vn_playback;
+            auto frame = playback;
+            frame.paused = frame.paused || clocks.gameplay_paused || m_state->gameplay_ui_hidden;
+            controller.observe(frame, preferences);
+            // Repeated visits to an identical Scene step or Dialogue segment
+            // must start fresh. A locale-only update retains the semantic cursor.
+            if (frame.line && (!m_state->presented_vn_line ||
+                               frame.line->generation != m_state->presented_vn_line->generation ||
+                               frame.line->wait != m_state->presented_vn_line->wait))
+                m_state->active_text_presenter->reset_playback();
+            if (frame.line)
+                m_state->presented_vn_line = frame.line;
+            m_state->active_text_presenter->set_reveal_speed(preferences.text_reveal_speed);
+            const auto* view = m_state->action_gateway ? m_state->action_gateway->view() : nullptr;
             auto reveal_input = m_state->active_text_presenter->advance(
-                m_state->action_gateway ? m_state->action_gateway->view() : nullptr, delta_time);
-            if (reveal_input && m_state->action_gateway)
+                view, delta_time, controller.skip_active(), frame.seen);
+            if (reveal_input && m_state->action_gateway) {
+                (void)controller.should_continue(frame, preferences, false, {});
                 (void)m_state->action_gateway->dispatch_input(*reveal_input);
+            } else if (view && view->can_continue &&
+                       controller.should_continue(frame, preferences,
+                                                  m_state->active_text_presenter->page_ready(),
+                                                  clocks.gameplay_delta)) {
+                auto activation = m_state->active_text_presenter->activate_continue(view);
+                if (activation.input) {
+                    if (controller.skip_active()) {
+                        if (auto* reveal =
+                                std::get_if<core::AdvanceDialogueRevealInput>(&*activation.input))
+                            reveal->skipping = true;
+                        else if (std::holds_alternative<core::ContinueInput>(*activation.input))
+                            activation.input = core::RuntimeInputMessage{core::FastForwardInput{}};
+                    }
+                    (void)m_state->action_gateway->dispatch_input(*activation.input);
+                }
+            } else if (!view || !view->can_continue) {
+                (void)controller.should_continue(frame, preferences, false, {});
+            }
+            if (m_state->data_model)
+                m_state->data_model->set_vn_playback_state(controller.auto_active(),
+                                                           controller.skip_active(), frame.seen);
         }
         m_state->refresh_game_hud_map();
         m_state->host->update_contexts();
+        m_state->refresh_vn_fallback_controls(m_state->runtime_shell_view &&
+                                                      m_state->runtime_shell_view->screen !=
+                                                          core::RuntimeShellScreen::None
+                                                  ? host::VnPlaybackContext::Inactive
+                                                  : playback.context);
         // Message realization can replace an nt-tr child tree. Let newly loaded documents
         // complete their initial RmlUi update first so the realized text participates in layout
         // and rendering.
@@ -2669,24 +3201,25 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks)
             m_state->message_refresh_pending = false;
             m_state->host->update_contexts();
         }
-        m_state->host->refresh_pointer_cursor(
-            [this](Rml::Context* context) {
-                return m_state->document_registry &&
-                       m_state->document_registry->has_visible_document(context);
-            },
-            [this](const State::ContextKey& key, core::MountedLayoutOwner owner,
-                   const std::function<bool()>& dispatch) {
-                const auto previous = m_state->active_layout_mount_document;
-                const bool previous_invocation = m_state->layout_invocation_active;
-                m_state->active_layout_mount_document = m_state->mount_document(key);
-                m_state->layout_invocation_active = true;
-                const bool handled =
-                    m_state->action_gateway &&
-                    m_state->action_gateway->dispatch_layout_event(owner, dispatch);
-                m_state->active_layout_mount_document = previous;
-                m_state->layout_invocation_active = previous_invocation;
-                return handled;
-            });
+        if (refresh_screen_pointer)
+            m_state->host->refresh_pointer_cursor(
+                [this](Rml::Context* context) {
+                    return m_state->document_registry &&
+                           m_state->document_registry->has_visible_document(context);
+                },
+                [this](const State::ContextKey& key, core::MountedLayoutOwner owner,
+                       const std::function<bool()>& dispatch) {
+                    const auto previous = m_state->active_layout_mount_document;
+                    const bool previous_invocation = m_state->layout_invocation_active;
+                    m_state->active_layout_mount_document = m_state->mount_document(key);
+                    m_state->layout_invocation_active = true;
+                    const bool handled =
+                        m_state->action_gateway &&
+                        m_state->action_gateway->dispatch_layout_event(owner, dispatch);
+                    m_state->active_layout_mount_document = previous;
+                    m_state->layout_invocation_active = previous_invocation;
+                    return handled;
+                });
         m_state->refresh_active_text_layout();
     }
 }
@@ -2714,6 +3247,54 @@ void RuntimeUI::render_world_overlay_source()
 {
     if (m_state && m_state->host)
         m_state->host->render_world_overlay_source();
+}
+
+std::optional<std::uint16_t>
+RuntimeUI::layout_surface_slot(const std::string& document) const noexcept
+{
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return std::nullopt;
+    return m_state->host->layout_surface_slot(
+        m_state->document_registry->document_context(document));
+}
+
+core::Result<void, core::Diagnostics> RuntimeUI::render_layout_surface(const std::string& document,
+                                                                       RenderSurfaceExtent extent,
+                                                                       std::uint16_t framebuffer,
+                                                                       bool preflight)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return Result::failure({{.code = "stage.layout_producer_unavailable",
+                                 .message = "Layout surface document host unavailable"}});
+    auto* context = m_state->document_registry->document_context(document);
+    auto* element = m_state->document_registry->document(document);
+    if (!context || !element)
+        return Result::failure({{.code = "stage.layout_producer_missing",
+                                 .message = "Layout surface document is missing: " + document}});
+    // Prepare a hidden candidate without Show/Hide (which dispatch authored lifecycle events).
+    const bool temporary_visibility = preflight && !element->IsVisible();
+    const auto previous_visibility =
+        temporary_visibility ? local_property(*element, Rml::PropertyId::Visibility) : std::nullopt;
+    if (temporary_visibility) {
+        m_state->host->set_context_clock(
+            m_state->document_registry->context_key_or_default(document));
+        element->SetProperty(Rml::PropertyId::Visibility,
+                             Rml::Property(Rml::Style::Visibility::Visible));
+        element->UpdateDocument();
+    }
+    auto rendered = (!preflight || context->Update())
+                        ? m_state->host->submit_layout_surface(context, extent, framebuffer)
+                        : Result::failure({{.code = "stage.layout_producer_failed",
+                                            .message = "LayoutSurface context update failed"}});
+    if (temporary_visibility) {
+        if (previous_visibility)
+            element->SetProperty(Rml::PropertyId::Visibility, *previous_visibility);
+        else
+            element->RemoveProperty(Rml::PropertyId::Visibility);
+        element->UpdateDocument();
+    }
+    return rendered;
 }
 
 void RuntimeUI::render_world_overlay_target()
@@ -2813,7 +3394,7 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
                                         std::uint32_t composition_group,
                                         core::MountedLayoutOwner owner,
                                         core::LayoutScalePolicy scale_policy,
-                                        std::uint32_t compatibility_group)
+                                        std::uint32_t compatibility_group, const std::string& id)
 {
     if (!m_state || !m_state->document_registry)
         return false;
@@ -2822,11 +3403,13 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
     std::string runtime_document_path;
     if (builtin_document == RuntimeLayoutBuiltinDocument::GameHud && m_state->template_resolver)
         runtime_document_path = m_state->template_resolver->resolve_runtime_document();
-    const std::string document_id{
-        ui::rmlui::RmlUiDocumentRegistry::builtin_document_id(builtin_document)};
+    const std::string document_id =
+        id.empty()
+            ? std::string{ui::rmlui::RmlUiDocumentRegistry::builtin_document_id(builtin_document)}
+            : id;
     const bool loaded = m_state->with_active_layout_mount_document(document_id, [&]() {
         return m_state->document_registry->load_builtin(builtin_document, runtime_document_path,
-                                                        show, key);
+                                                        show, key, document_id);
     });
     if (loaded) {
         if (std::find(m_state->layout_order.begin(), m_state->layout_order.end(), document_id) ==
@@ -2840,6 +3423,18 @@ bool RuntimeUI::load_builtin_for_layout(RuntimeLayoutBuiltinDocument builtin_doc
             m_state->refresh_text_log_map();
     }
     return loaded;
+}
+
+bool RuntimeUI::can_publish_layouts(const std::vector<std::string>& ordered,
+                                    const std::vector<std::string>& retired) const
+{
+    if (!m_state || !m_state->document_registry)
+        return false;
+    const auto ready = [&](const std::string& id) {
+        return m_state->document_registry->document(id) &&
+               m_state->document_registry->document_context(id);
+    };
+    return std::ranges::all_of(ordered, ready) && std::ranges::all_of(retired, ready);
 }
 
 void RuntimeUI::set_system_layout_documents(
@@ -2858,8 +3453,10 @@ void RuntimeUI::set_system_layout_documents(
     if (m_state->document_registry) {
         for (const auto& [role, document_id] : m_state->system_layout_documents) {
             const auto found = next.find(role);
-            if (found == next.end() || found->second != document_id)
+            if (found == next.end() || found->second != document_id) {
                 (void)m_state->document_registry->set_runtime_input(document_id, false);
+                m_state->document_registry->set_suppressed(document_id, false);
+            }
         }
     }
 
@@ -2869,6 +3466,7 @@ void RuntimeUI::set_system_layout_documents(
         for (const auto& [_, document_id] : m_state->system_layout_documents)
             (void)m_state->document_registry->set_runtime_input(document_id, true);
     }
+    m_state->refresh_gameplay_ui_suppression();
     m_state->refresh_game_hud_map();
     m_state->refresh_text_log_map();
     m_state->refresh_active_text_layout();
@@ -2884,9 +3482,14 @@ bool RuntimeUI::apply_layout_order(const std::vector<std::string>& ordered_docum
         for (auto& [document_id, owners] : m_state->layout_cursor_retirements) {
             if (const auto current = m_state->layout_mount_contexts.find(document_id);
                 current != m_state->layout_mount_contexts.end()) {
-                owners.erase(current->second.occurrence.number());
+                owners.erase(
+                    m_state->layout_cursor_owner(document_id, current->second.occurrence.number()));
             }
             for (const auto owner : owners) {
+                if (const auto tokens = m_state->layout_cursor_owners.find(document_id);
+                    tokens != m_state->layout_cursor_owners.end())
+                    std::erase_if(tokens->second,
+                                  [&](const auto& entry) { return entry.second == owner; });
                 m_state->pending_layout_cursors.erase(owner);
                 m_state->cursor_authority->clear(host::CursorRequestSource::LayoutLua, owner);
             }
@@ -2976,26 +3579,30 @@ bool RuntimeUI::unload_document(const std::string& id)
 {
     if (!m_state || !m_state->document_registry)
         return false;
+    if (m_state->hovered_layout_surface == id)
+        cancel_layout_surface_pointer();
     auto* document_context = m_state->document_registry->document_context(id);
     const bool unloaded = m_state->with_active_layout_mount_document(
         id, [&]() { return m_state->document_registry->unload(id); });
     if (unloaded) {
-        if (m_state->host && document_context)
+        if (m_state->host && document_context &&
+            std::ranges::none_of(m_state->layout_mount_contexts, [&](const auto& entry) {
+                return entry.first != id && m_state->document_registry->document_context(
+                                                entry.first) == document_context;
+            }))
             m_state->host->set_context_presentation_order(document_context, std::nullopt);
         const auto clear_owner = [state = m_state](host::CursorAuthority::OwnerToken owner) {
             state->pending_layout_cursors.erase(owner);
             if (state->cursor_authority)
                 state->cursor_authority->clear(host::CursorRequestSource::LayoutLua, owner);
         };
-        const auto context = m_state->layout_mount_contexts.find(id);
-        if (context != m_state->layout_mount_contexts.end())
-            clear_owner(context->second.occurrence.number());
-        if (const auto retired = m_state->layout_cursor_retirements.find(id);
-            retired != m_state->layout_cursor_retirements.end()) {
-            for (const auto owner : retired->second)
+        if (const auto owners = m_state->layout_cursor_owners.find(id);
+            owners != m_state->layout_cursor_owners.end()) {
+            for (const auto& [_, owner] : owners->second)
                 clear_owner(owner);
-            m_state->layout_cursor_retirements.erase(retired);
+            m_state->layout_cursor_owners.erase(owners);
         }
+        m_state->layout_cursor_retirements.erase(id);
         m_state->layout_mount_contexts.erase(id);
         m_state->room_layout_geometry_styles.erase(id);
         m_state->layout_cursor_image_dependencies.erase(id);
@@ -3048,19 +3655,21 @@ bool RuntimeUI::with_layout_invocation(const std::string& id, const std::functio
 }
 
 void RuntimeUI::set_layout_mount_context(const std::string& id,
-                                         std::optional<RuntimeUiLayoutMountContext> context)
+                                         std::optional<RuntimeUiLayoutMountContext> context,
+                                         bool staged)
 {
     if (!m_state)
         return;
     const auto previous = m_state->layout_mount_contexts.find(id);
     if (previous != m_state->layout_mount_contexts.end() &&
         (!context || previous->second.occurrence != context->occurrence)) {
-        m_state->layout_cursor_retirements[id].insert(previous->second.occurrence.number());
+        m_state->layout_cursor_retirements[id].insert(
+            m_state->layout_cursor_owner(id, previous->second.occurrence.number()));
     }
     if (context) {
         if (const auto retired = m_state->layout_cursor_retirements.find(id);
             retired != m_state->layout_cursor_retirements.end()) {
-            retired->second.erase(context->occurrence.number());
+            retired->second.erase(m_state->layout_cursor_owner(id, context->occurrence.number()));
             if (retired->second.empty())
                 m_state->layout_cursor_retirements.erase(retired);
         }
@@ -3069,12 +3678,14 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
                 std::holds_alternative<core::RoomOverlayLayoutMountKey>(context->key) ||
                 std::holds_alternative<core::RoomPlacementLayoutMountKey>(context->key);
             auto* document_context = m_state->document_registry->document_context(id);
-            m_state->host->set_context_material_parameters(
-                document_context, context->occurrence, context->material_parameters,
-                context->material_textures, context->material_camera_zoom);
-            m_state->host->set_context_presentation_order(
-                document_context,
-                ordered_world_mount ? std::optional{context->local_order} : std::nullopt);
+            if (!staged) {
+                m_state->host->set_context_material_parameters(
+                    document_context, context->occurrence, context->material_parameters,
+                    context->material_textures, context->material_camera_zoom);
+                m_state->host->set_context_presentation_order(
+                    document_context,
+                    ordered_world_mount ? std::optional{context->local_order} : std::nullopt);
+            }
             if (auto* document = m_state->document_registry->document(id)) {
                 if (context->room_geometry) {
                     if (!m_state->room_layout_geometry_styles.contains(id))
@@ -3091,7 +3702,7 @@ void RuntimeUI::set_layout_mount_context(const std::string& id,
         }
         m_state->layout_mount_contexts.insert_or_assign(id, std::move(*context));
     } else {
-        if (m_state->host && m_state->document_registry) {
+        if (!staged && m_state->host && m_state->document_registry) {
             auto* document_context = m_state->document_registry->document_context(id);
             m_state->host->set_context_material_parameters(document_context, std::nullopt, {}, {},
                                                            1.0);
@@ -3132,6 +3743,36 @@ RuntimeUI::layout_mount_context(const std::string& id) const
     return found == m_state->layout_mount_contexts.end()
                ? std::nullopt
                : std::optional<RuntimeUiLayoutMountContext>{found->second};
+}
+
+std::optional<core::RoomOverlayId> RuntimeUI::pick_room_overlay(const core::RoomId& room,
+                                                                Vec2 reference_point) const
+{
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return std::nullopt;
+    const PresentationTransform transform{m_state->host->presentation()};
+    for (auto it = m_state->layout_order.rbegin(); it != m_state->layout_order.rend(); ++it) {
+        const auto mount = m_state->layout_mount_contexts.find(*it);
+        if (mount == m_state->layout_mount_contexts.end())
+            continue;
+        const auto* key = std::get_if<core::RoomOverlayLayoutMountKey>(&mount->second.key);
+        if (!key || key->room != room)
+            continue;
+        auto* document = m_state->document_registry->document(*it);
+        auto* context = m_state->document_registry->document_context(*it);
+        if (!document || !document->IsVisible() || !context)
+            continue;
+        const auto* metrics = m_state->host->context_metrics(context);
+        if (!metrics)
+            continue;
+        const auto point = transform.reference_to_context_logical(reference_point, *metrics);
+        auto* hit = context->GetElementAtPoint({point.x, point.y});
+        // A document root is a viewport-sized container, not Overlay geometry.
+        if (hit && hit != document && hit->GetOwnerDocument() == document &&
+            hit->GetTagName() != "body")
+            return key->overlay;
+    }
+    return std::nullopt;
 }
 
 bool ui::rmlui::RuntimeUiFacadeAccess::load_title_document(RuntimeUI& runtime_ui)
@@ -3223,7 +3864,7 @@ bool RuntimeUI::reset_backend()
 
 ActiveTextLayout RuntimeUI::active_text_render_snapshot() const
 {
-    if (!m_state || !m_state->active_text_presenter ||
+    if (!m_state || m_state->gameplay_ui_hidden || !m_state->active_text_presenter ||
         !m_state->active_text_presenter->direct_render_enabled()) {
         return {};
     }
@@ -3232,7 +3873,7 @@ ActiveTextLayout RuntimeUI::active_text_render_snapshot() const
 
 bool RuntimeUI::active_text_direct_render_enabled() const
 {
-    return m_state && m_state->active_text_presenter &&
+    return m_state && !m_state->gameplay_ui_hidden && m_state->active_text_presenter &&
            m_state->active_text_presenter->direct_render_enabled();
 }
 
@@ -3285,6 +3926,19 @@ bool RuntimeUI::apply_gameplay_ui_values(const RuntimeUiGameplayValues& values)
     return true;
 }
 
+bool RuntimeUI::replace_gameplay_ui_values(const RuntimeUiGameplayValues& values)
+{
+    if (values.revision == 0)
+        return false;
+    // Revision domains are session-local. Once the candidate is validated,
+    // resetting playback and committing the new projection cannot fail.
+    // Rollback uses this replacement path; preserve the player's toggles,
+    // but discard the old occurrence's disposable presentation state.
+    clear_gameplay_ui_projection();
+    commit_gameplay_ui_values(values);
+    return true;
+}
+
 core::Result<RuntimeUiGameplayValues, core::Diagnostics>
 RuntimeUI::prepare_gameplay_ui_values(RuntimeUiGameplayValues values)
 {
@@ -3325,14 +3979,43 @@ void RuntimeUI::commit_gameplay_ui_values(RuntimeUiGameplayValues values) noexce
 
 void RuntimeUI::clear_gameplay_ui_values()
 {
+    if (m_state)
+        m_state->vn_playback.cancel();
+    clear_gameplay_ui_projection();
+}
+
+void RuntimeUI::clear_gameplay_ui_projection()
+{
     if (!m_state)
         return;
+    set_gameplay_ui_hidden(false);
+    m_state->pending_vn_hide = false;
+    m_state->refresh_vn_fallback_controls(host::VnPlaybackContext::Inactive);
+    m_state->presented_vn_line.reset();
+    if (m_state->active_text_presenter)
+        m_state->active_text_presenter->reset_playback();
     if (m_state->action_gateway)
         m_state->action_gateway->clear_gameplay_values();
     if (m_state->data_model)
         m_state->data_model->clear_gameplay();
     m_state->refresh_game_hud_map();
     m_state->refresh_active_text_layout();
+}
+
+void RuntimeUI::apply_profile_values(std::optional<RuntimeUiProfileValues> values)
+{
+    if (!m_state)
+        m_state = new State;
+    if (m_state->profile_values == values)
+        return;
+    m_state->profile_values = std::move(values);
+    if (m_state->data_model)
+        m_state->data_model->set_profile(m_state->profile_values);
+}
+
+std::optional<std::uint64_t> RuntimeUI::layout_error_serial() const noexcept
+{
+    return m_state && m_state->host ? m_state->host->layout_error_serial() : std::nullopt;
 }
 
 core::Result<void, core::Diagnostics>
@@ -3385,6 +4068,12 @@ void RuntimeUI::apply_runtime_shell_view(core::RuntimeShellViewState view)
 {
     if (!m_state)
         return;
+    if (view.screen != core::RuntimeShellScreen::None) {
+        m_state->vn_playback.cancel();
+        set_gameplay_ui_hidden(false);
+        m_state->pending_vn_hide = false;
+        m_state->refresh_vn_fallback_controls(host::VnPlaybackContext::Inactive);
+    }
     m_state->runtime_shell_view = std::move(view);
     m_state->refresh_action_gateway_shell_slots();
     m_state->refresh_data_model_shell();
@@ -3518,6 +4207,70 @@ void RuntimeUI::bind_rmlui_error_sink(std::function<void(std::string)> sink)
 {
     if (m_state && m_state->host)
         m_state->host->set_error_sink(std::move(sink));
+}
+
+void RuntimeUI::enable_static_initialization(script::ScriptRuntime& scripts)
+{
+    if (!m_state || !m_state->action_gateway)
+        return;
+    auto failure = [&scripts](std::string message) {
+        scripts.record_static_initialization_failure(std::move(message));
+    };
+    m_state->action_gateway->bind_static_initialization_failure(failure);
+    m_state->install_shell_lua_api();
+    if (m_state->host)
+        // RmlUi's Lua LoadFile reports missing or invalid script files as
+        // warnings, not errors. Treat those as failed static admission.
+        m_state->host->set_error_sink(std::move(failure), true);
+
+    // The Lua plugin exposes context lifecycle and simulated input directly,
+    // outside NovelTea capability bindings. Restrict its class method tables
+    // before the focused environment is cloned; leave local DOM/data models.
+    lua_State* state = m_state->lua_state;
+    if (!state)
+        return;
+    const auto denied = [](lua_State* lua) -> int {
+        auto* runtime =
+            static_cast<script::ScriptRuntime*>(lua_touserdata(lua, lua_upvalueindex(1)));
+        runtime->record_static_initialization_failure(
+            "Static Layout initialization: RmlUi lifecycle or input authority denied");
+        return luaL_error(lua, "RmlUi lifecycle or input authority denied");
+    };
+    const auto replace = [&](const char* method) {
+        lua_pushlightuserdata(state, &scripts);
+        lua_pushcclosure(state, denied, 1);
+        lua_setfield(state, -2, method);
+    };
+    const auto restrict_methods = [&](const char* type,
+                                      std::initializer_list<const char*> methods) {
+        lua_getglobal(state, type);
+        if (lua_istable(state, -1))
+            for (const auto* method : methods)
+                replace(method);
+        lua_pop(state, 1);
+    };
+    restrict_methods("LuaRmlUi", {"CreateContext", "LoadFontFace", "RegisterTag"});
+    restrict_methods("Context",
+                     {"CreateDocument", "LoadDocument", "Render", "Update", "UnloadDocument",
+                      "UnloadAllDocuments", "ProcessMouseMove", "ProcessMouseButtonDown",
+                      "ProcessMouseButtonUp", "ProcessMouseWheel", "ProcessMouseLeave",
+                      "ProcessKeyDown", "ProcessKeyUp", "ProcessTextInput"});
+    for (const auto* type : {"Element", "Document", "ElementText", "ElementForm", "ElementTabSet",
+                             "ElementFormControl", "ElementFormControlInput",
+                             "ElementFormControlSelect", "ElementFormControlTextArea"})
+        restrict_methods(type, {"Click", "DispatchEvent", "Focus", "Blur"});
+    restrict_methods("Document", {"Show", "Hide", "Close", "PullToFront", "PushToBack"});
+    restrict_methods("ElementForm", {"Submit"});
+    lua_getglobal(state, "Context");
+    if (lua_istable(state, -1)) {
+        lua_getfield(state, -1, "__setters");
+        if (lua_istable(state, -1)) {
+            replace("dimensions");
+            replace("dp_ratio");
+        }
+        lua_pop(state, 1);
+    }
+    lua_pop(state, 1);
 }
 
 #if NOVELTEA_ENABLE_DEVTOOLS

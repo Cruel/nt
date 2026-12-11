@@ -34,6 +34,9 @@ const representativeResources: Record<string, WorkbenchResource> = {
   'archetype-detail': recordResource('archetypes', 'room-base'),
   'character-detail': recordResource('characters', 'hero'),
   'room-detail': recordResource('rooms', 'foyer'),
+  'stage-detail': recordResource('stages', 'hall'),
+  'composition-detail': recordResource('compositions', 'group'),
+  'motion-track-detail': recordResource('motion-tracks', 'move'),
   'interactable-detail': recordResource('interactables', 'door'),
   'dialogue-detail': recordResource('dialogues', 'intro'),
   'scene-detail': recordResource('scenes', 'opening'),
@@ -61,6 +64,7 @@ const representativeResources: Record<string, WorkbenchResource> = {
   },
   'project-settings': { kind: 'project', stableId: 'project:settings' },
   localization: { kind: 'project', stableId: 'project:localization' },
+  typography: { kind: 'project', stableId: 'project:typography' },
   'platform-export': { kind: 'project', stableId: 'project:platform-export' },
   'project-chapters': { kind: 'project', stableId: 'project:chapters' },
   'project-tags': { kind: 'project', stableId: 'project:tags' },
@@ -122,6 +126,20 @@ describe('save-unit registry', () => {
     ).toMatchObject({
       status: 'savable',
       descriptor: { id: 'project:localization', ownedPaths: ['/localization'] },
+    });
+  });
+
+  it('keeps Typography out of the autosaved Project Settings unit', () => {
+    expect(PROJECT_SETTINGS_OWNED_PATHS).not.toContain('/typography');
+    expect(
+      resolveSaveUnitForResource(representativeResources.typography, 'typography', project),
+    ).toMatchObject({
+      status: 'savable',
+      descriptor: {
+        id: 'project:typography',
+        ownedPaths: ['/typography'],
+        persistencePolicy: 'manual-save',
+      },
     });
   });
 

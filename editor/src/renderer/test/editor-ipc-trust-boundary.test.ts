@@ -21,6 +21,7 @@ import {
   openExternalArgumentsSchema,
   openProjectArgumentsSchema,
   previewSessionArgumentsSchema,
+  builtinPreviewSessionArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   readProjectTextSourcesArgumentsSchema,
   saveProjectContentArgumentsSchema,
@@ -348,6 +349,7 @@ describe('guarded editor IPC registrar', () => {
     const ipcMain = new FakeIpcMain();
     const harness = trustedHarness();
     const previewService = vi.fn((projectSessionId: string) => projectSessionId);
+    const builtinService = vi.fn((scene: 'viewport-demo') => scene);
     const shaderService = vi.fn(
       (projectSessionId: string, _shaderProject: unknown, _options: unknown) => projectSessionId,
     );
@@ -362,6 +364,11 @@ describe('guarded editor IPC registrar', () => {
       previewService,
     );
     registrar.handle(
+      'builtin-session',
+      (arguments_) => builtinPreviewSessionArgumentsSchema.parse(arguments_),
+      builtinService,
+    );
+    registrar.handle(
       'compile-shaders',
       (arguments_) => compileShadersArgumentsSchema.parse(arguments_),
       shaderService,
@@ -372,6 +379,19 @@ describe('guarded editor IPC registrar', () => {
     await expect(ipcMain.invoke('preview-session', harness.event, sessionId)).resolves.toBe(
       sessionId,
     );
+    await expect(ipcMain.invoke('builtin-session', harness.event, 'viewport-demo')).resolves.toBe(
+      'viewport-demo',
+    );
+    for (const args of [
+      [],
+      [null],
+      ['project'],
+      ['viewport-demo', sessionId],
+      [{ scene: 'viewport-demo', path: '/tmp' }],
+    ]) {
+      await expect(ipcMain.invoke('builtin-session', harness.event, ...args)).rejects.toBeDefined();
+    }
+    expect(builtinService).toHaveBeenCalledTimes(1);
     await expect(
       ipcMain.invoke('compile-shaders', harness.event, sessionId, shaderProject, {
         forceRebuild: true,

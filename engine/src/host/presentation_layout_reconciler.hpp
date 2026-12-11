@@ -3,9 +3,11 @@
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -13,8 +15,10 @@
 
 namespace noveltea {
 
-class WorldPresentationBackend;
-class WorldTransitionBackend;
+class StagePresentationBackend;
+struct RealizedStageFrame;
+struct StageSurfacePass;
+class PresentationTransitionBackend;
 
 namespace core {
 class CompiledProject;
@@ -40,9 +44,16 @@ public:
     void clear_session() noexcept;
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    reconcile(const core::RuntimePresentationSnapshot& snapshot);
-    void apply_transition_state(const WorldTransitionBackend& transitions,
-                                WorldPresentationBackend& world);
+    reconcile(const core::RuntimePresentationSnapshot& snapshot,
+              const presentation::LayoutPublicationAdmission& admit = {},
+              const RealizedStageFrame* stage = nullptr,
+              const std::function<core::Result<void, core::Diagnostics>(
+                  const StageSurfacePass&, const std::string&)>& admit_surface = {});
+    [[nodiscard]] std::optional<std::string>
+    surface_document(core::PresentationSnapshotRevision revision,
+                     core::StageOccurrenceId node) const;
+    void apply_transition_state(const PresentationTransitionBackend& transitions,
+                                StagePresentationBackend& world);
 
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision>
     current_revision() const noexcept
@@ -73,10 +84,11 @@ private:
         core::PresentationSnapshotRevision revision =
             core::PresentationSnapshotRevision::from_number(0);
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
+        std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
     };
 
-    void release_retained(const WorldTransitionBackend& transitions,
-                          WorldPresentationBackend& world);
+    void release_retained(const PresentationTransitionBackend& transitions,
+                          StagePresentationBackend& world);
 
     presentation::RuntimeLayoutManager& m_layouts;
     LayoutRealizer& m_realizer;

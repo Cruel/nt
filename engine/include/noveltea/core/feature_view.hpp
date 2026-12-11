@@ -4,6 +4,7 @@
 
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/flow.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/session_operation_id.hpp"
 
 #include <optional>
@@ -35,6 +36,7 @@ struct SceneView {
     std::vector<ActorView> actors;
     std::optional<PresentedTextState> text;
     std::optional<SceneChoiceState> choice;
+    std::vector<std::optional<SeenContentId>> choice_seen_identities = {};
     std::vector<SceneLayoutView> layouts;
     std::vector<DesiredAudioInstance> desired_audio;
 };
@@ -46,6 +48,7 @@ struct DialogueView {
     double reveal_progress = 0.0;
     std::optional<PresentedTextState> line;
     std::optional<DialogueChoiceState> choice;
+    std::vector<std::optional<SeenContentId>> choice_seen_identities = {};
     struct StageSlot {
         DialogueStageSlotId slot;
         std::optional<compiled::DialogueStageSlotState> presentation;
@@ -59,6 +62,15 @@ struct DialogueView {
     };
     std::vector<StageSlot> stage_slots;
     std::vector<MediaSlot> media_slots;
+    std::size_t reveal_page = 0;
+    struct WindowEntry {
+        DialogueWindowEntry entry;
+        std::string text;
+        bool is_current = false;
+    };
+    std::vector<WindowEntry> window_entries = {};
+    std::optional<WindowEntry> previous_line = std::nullopt;
+    std::string presentation_mode = "adv";
 };
 
 struct RoomPlacementView {
@@ -157,6 +169,9 @@ struct InventoryView {
 
 struct TextLogView {
     std::vector<TextLogEntry> entries;
+    std::vector<std::uint64_t> jumpable_occurrences = {};
+    bool can_rollback = false;
+    bool can_rollforward = false;
 };
 
 struct MapLocationView {

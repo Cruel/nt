@@ -15,6 +15,7 @@ import {
   Settings,
   SlidersHorizontal,
   Tags,
+  Type,
   User,
   Workflow,
   Wrench,
@@ -107,6 +108,20 @@ export function createEditorRegistry(
   return {
     resolve: (editorType) => byType.get(editorType) ?? null,
     list: () => [...byType.values()],
+  };
+}
+
+export function buildMotionTrackDetailTab(entityId: string, title = entityId): WorkbenchTab {
+  return {
+    id: `tab:motion-track-detail:motion-tracks:${entityId}`,
+    title,
+    editorType: 'motion-track-detail',
+    resource: {
+      kind: 'record',
+      stableId: `record:motion-tracks:${entityId}`,
+      collection: 'motion-tracks',
+      entityId,
+    },
   };
 }
 
@@ -460,6 +475,15 @@ export function buildTraitsEditorTab(): WorkbenchTab {
   };
 }
 
+export function buildTypographyTab(): WorkbenchTab {
+  return {
+    id: 'tab:typography',
+    title: 'Typography',
+    editorType: 'typography',
+    resource: { kind: 'project', stableId: 'project:typography' },
+  };
+}
+
 export function buildDefaultRecordTab(node: AssetNode): WorkbenchTab | null {
   if (node.collection === 'variables') return buildVariablesEditorTab(node.entityId);
   if (node.collection === 'assets' && !node.entityId) return buildAssetsEditorTab();
@@ -490,6 +514,32 @@ export function buildDefaultRecordTab(node: AssetNode): WorkbenchTab | null {
     return buildCharacterDetailTabForRecord(node.entityId, title);
   if (node.collection === 'rooms' && node.entityId)
     return buildRoomDetailTabForRecord(node.entityId, title);
+  if (node.collection === 'motion-tracks' && node.entityId)
+    return buildMotionTrackDetailTab(node.entityId, title);
+  if (node.collection === 'stages' && node.entityId)
+    return {
+      id: `tab:stage-detail:stages:${node.entityId}`,
+      title: title ?? node.entityId,
+      editorType: 'stage-detail',
+      resource: {
+        kind: 'record',
+        stableId: `record:stages:${node.entityId}`,
+        collection: 'stages',
+        entityId: node.entityId,
+      },
+    };
+  if (node.collection === 'compositions' && node.entityId)
+    return {
+      id: `tab:composition-detail:compositions:${node.entityId}`,
+      title: title ?? node.entityId,
+      editorType: 'composition-detail',
+      resource: {
+        kind: 'record',
+        stableId: `record:compositions:${node.entityId}`,
+        collection: 'compositions',
+        entityId: node.entityId,
+      },
+    };
   if (node.collection === 'interactables' && node.entityId)
     return buildInteractableDetailTabForRecord(node.entityId, title);
   if (node.collection === 'dialogues' && node.entityId)
@@ -648,6 +698,7 @@ export function editorIconForType(editorType: string): ComponentType<{ className
   if (editorType === 'test-detail' || editorType === 'test-suite') return ListChecks;
   if (editorType === 'variables') return SlidersHorizontal;
   if (editorType === 'traits') return Puzzle;
+  if (editorType === 'typography') return Type;
   if (editorType === 'components') return Puzzle;
   if (editorType === 'settings') return Settings;
   if (editorType === 'comfyui-workflows') return Workflow;

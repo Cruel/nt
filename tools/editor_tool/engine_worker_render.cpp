@@ -1,0 +1,588 @@
+#include "engine_worker_render.hpp"
+#include "native_cli_paths.hpp"
+
+#include <noveltea/core/editor_runtime_protocol.hpp>
+#include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/engine.hpp>
+#include <noveltea/engine_tooling.hpp>
+#include <noveltea/platform.hpp>
+#include <noveltea/runtime_preview_controller.hpp>
+#include <noveltea/render/render_host_types.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <set>
+#include <span>
+#include <thread>
+
+namespace noveltea::cli {
+namespace {
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+using core::editor::FocusedEditorDocumentLimits;
+constexpr auto limits = FocusedEditorDocumentLimits{};
+
+bool exact_keys(const Json& object, std::initializer_list<std::string_view> keys)
+{
+    if (!object.is_object() || object.size() != keys.size())
+        return false;
+    return std::ranges::all_of(keys, [&](auto key) { return object.contains(std::string(key)); });
+}
+
+const Json* field(const Json& object, const char* key)
+{
+    if (!object.is_object())
+        return nullptr;
+    const auto it = object.find(key);
+    return it == object.end() ? nullptr : &*it;
+}
+
+std::optional<std::string> string_field(const Json& object, const char* key)
+{
+    const auto* value = field(object, key);
+    if (!value || !value->is_string())
+        return std::nullopt;
+    auto text = value->get<std::string>();
+    if (text.empty() || text.size() > limits.max_string_bytes ||
+        text.find('\0') != std::string::npos)
+        return std::nullopt;
+    return text;
+}
+
+std::optional<std::uint64_t> uint_field(const Json& object, const char* key)
+{
+    const auto* value = field(object, key);
+    if (!value || !value->is_number_unsigned())
+        return std::nullopt;
+    return value->get<std::uint64_t>();
+}
+
+bool valid_digest(std::string_view hash)
+{
+    return hash.size() == 71 && hash.starts_with("sha256:") &&
+           std::ranges::all_of(hash.substr(7), [](char c) {
+               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+           });
+}
+
+std::string digest(std::string_view bytes)
+{
+    return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+}
+
+Json diagnostics_json(const core::Diagnostics& diagnostics)
+{
+    Json result = Json::array();
+    for (const auto& diagnostic : diagnostics)
+        result.push_back(
+            {{"severity", diagnostic.severity == core::ErrorSeverity::Info      ? "info"
+                          : diagnostic.severity == core::ErrorSeverity::Warning ? "warning"
+                                                                                : "error"},
+             {"code", diagnostic.code},
+             {"message", diagnostic.message},
+             {"path",
+              diagnostic.json_pointer.empty() ? diagnostic.source_path : diagnostic.json_pointer}});
+    return result;
+}
+
+Json renderer_json(const ToolingRendererIdentity& identity)
+{
+    return {{"backend", identity.backend},
+            {"acceleration", identity.device.acceleration},
+            {"vendor", identity.device.vendor},
+            {"device", identity.device.device},
+            {"version", identity.device.version}};
+}
+
+bool safe_regular_file(const fs::path& path)
+{
+    std::error_code error;
+    return fs::is_regular_file(fs::symlink_status(path, error)) && !error &&
+           !native_path_is_link(path);
+}
+
+bool safe_directory(const fs::path& path)
+{
+    std::error_code error;
+    return fs::is_directory(fs::symlink_status(path, error)) && !error &&
+           !native_path_is_link(path);
+}
+
+#if defined(_WIN32)
+fs::path module_path(HMODULE module)
+{
+    std::wstring path(32768, L'\0');
+    const auto count = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+    if (!count || count >= path.size())
+        return {};
+    path.resize(count);
+    return fs::path(path);
+}
+
+// The CLI never loads graphics. This disposable worker selects exactly one
+// driver before bgfx initialization; no PATH or current-directory probing.
+struct WindowsRenderDriver {
+    HMODULE module = nullptr;
+    fs::path expected;
+    bool software = false;
+
+    ~WindowsRenderDriver()
+    {
+        if (module)
+            FreeLibrary(module);
+    }
+
+    bool selected() const
+    {
+        const auto loaded = GetModuleHandleW(L"opengl32.dll");
+        std::error_code error;
+        return loaded && fs::equivalent(module_path(loaded), expected, error) && !error;
+    }
+
+    bool initialize(std::string_view backend)
+    {
+        const auto* opt_in = std::getenv("NOVELTEA_RENDER_WINDOWS_SOFTWARE");
+        software = opt_in && std::string_view(opt_in) == "1";
+        const auto executable = module_path(nullptr);
+        if (executable.empty())
+            return false;
+        const auto local = executable.parent_path() / L"opengl32.dll";
+        const auto gallium = executable.parent_path() / L"libgallium_wgl.dll";
+        DWORD flags = LOAD_LIBRARY_SEARCH_SYSTEM32;
+        if (software) {
+            if (backend == "hardware" || !safe_regular_file(local) || !safe_regular_file(gallium))
+                return false;
+            if (!SetEnvironmentVariableW(L"GALLIUM_DRIVER", L"llvmpipe") ||
+                !SetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", L"1"))
+                return false;
+            expected = local;
+            flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+        } else {
+            // A local DLL without explicit admission must never be selected.
+            if (backend == "software" ||
+                GetFileAttributesW(local.c_str()) != INVALID_FILE_ATTRIBUTES ||
+                GetFileAttributesW(gallium.c_str()) != INVALID_FILE_ATTRIBUTES)
+                return false;
+            std::wstring system(32768, L'\0');
+            const auto count = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
+            if (!count || count >= system.size())
+                return false;
+            system.resize(count);
+            expected = fs::path(system) / L"opengl32.dll";
+        }
+        module = LoadLibraryExW(expected.c_str(), nullptr, flags);
+        return module && selected();
+    }
+
+    bool accepts(const RendererDeviceDiagnostics& identity) const
+    {
+        if (!selected() || identity.vendor.empty() || identity.device.empty() ||
+            identity.version.empty())
+            return false;
+        if (!software)
+            return identity.acceleration == "hardware";
+        const auto gallium = GetModuleHandleW(L"libgallium_wgl.dll");
+        std::error_code error;
+        return gallium &&
+               fs::equivalent(module_path(gallium), expected.parent_path() / L"libgallium_wgl.dll",
+                              error) &&
+               !error && identity.acceleration == "software" &&
+               identity.device.find("llvmpipe") != std::string::npos;
+    }
+};
+#endif
+
+std::optional<std::string> read_resource(const fs::path& root, std::string_view logical,
+                                         std::uint64_t expected_bytes)
+{
+    if (!logical.starts_with("project:/") || expected_bytes > limits.max_resource_bytes)
+        return std::nullopt;
+    const auto relative = logical.substr(9);
+    if (relative.empty() || relative.find_first_of("\\:") != relative.npos ||
+        relative.find('\0') != relative.npos || native_path_from_utf8(relative).is_absolute())
+        return std::nullopt;
+    auto path = root;
+    for (const auto& part : native_path_from_utf8(relative)) {
+        if (part.empty() || part == "." || part == ".." || !safe_directory(path))
+            return std::nullopt;
+        path /= part;
+    }
+    std::error_code error;
+    if (!safe_regular_file(path) || fs::file_size(path, error) != expected_bytes || error)
+        return std::nullopt;
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes(static_cast<std::size_t>(expected_bytes), '\0');
+    if (!input || !input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad())
+        return std::nullopt;
+    return bytes;
+}
+
+bool write_private_file(const fs::path& path, std::string_view bytes)
+{
+    std::error_code error;
+    if (fs::exists(fs::symlink_status(path, error)))
+        return false;
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    output.close();
+    return bool(output);
+}
+
+// Configured from the same build-time manifest used by shader staging.
+bool system_shaders_available(const fs::path& system)
+{
+#if defined(__APPLE__)
+    constexpr auto variant = "metal";
+#else
+    constexpr auto variant = "glsl-330";
+#endif
+    constexpr std::string_view programs[] = {
+#include "engine_worker_shader_programs.inc"
+    };
+    for (const auto program : programs)
+        for (const auto stage : {".vs.bin", ".fs.bin"}) {
+            const auto path = system / "shaders/bgfx" / variant / (std::string(program) + stage);
+            std::error_code error;
+            if (!safe_regular_file(path) || fs::file_size(path, error) == 0 || error)
+                return false;
+        }
+    return true;
+}
+} // namespace
+
+int run_engine_worker_render(const Json& request, const fs::path& request_path,
+                             const fs::path& response_path,
+                             const std::optional<fs::path>& system_root)
+{
+    const auto schema = string_field(request, "schema");
+    const auto version = uint_field(request, "version");
+    const auto operation = string_field(request, "operation");
+    const auto id = string_field(request, "requestId");
+    const auto backend = string_field(request, "backend");
+    const auto timeout = uint_field(request, "timeoutMs");
+    if (schema != "noveltea.engine-render-request" || version != 1 || !operation || !id ||
+        !backend || (*backend != "auto" && *backend != "hardware" && *backend != "software") ||
+        !timeout || *timeout == 0 || *timeout > 600'000)
+        return 2;
+    const bool frame = *operation == "render-frame";
+    if ((frame &&
+         !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
+                               "timeoutMs", "sourceRevision", "subject", "id", "locale", "timeMs",
+                               "width", "height", "document", "resourceRoot"})) ||
+        (!frame && (*operation != "render-status" ||
+                    !exact_keys(request, {"schema", "version", "operation", "requestId", "backend",
+                                          "timeoutMs"}))))
+        return 2;
+    std::error_code error;
+    const auto private_root = fs::canonical(request_path.parent_path(), error);
+    if (error || !safe_regular_file(request_path) || !safe_directory(request_path.parent_path()) ||
+        response_path.parent_path() != request_path.parent_path() ||
+        response_path == request_path || fs::exists(fs::symlink_status(response_path, error)))
+        return 2;
+    Json response{{"schema", "noveltea.engine-render-response"},
+                  {"version", 1},
+                  {"requestId", *id},
+                  {"ok", false},
+                  {"exitCode", 6},
+                  {"diagnostics", Json::array()},
+                  {"renderer", nullptr}};
+    const auto finish = [&](int code, core::Diagnostics diagnostics = {}) {
+        response["ok"] = code == 0;
+        response["exitCode"] = code;
+        response["diagnostics"] = diagnostics_json(diagnostics);
+        return write_private_file(response_path, response.dump()) ? (code == 0 ? 0 : 1) : 2;
+    };
+    const auto fail = [&](int code, std::string diagnostic_code, std::string message) {
+        return finish(code, {{std::move(diagnostic_code), std::move(message)}});
+    };
+#if (!defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)) || defined(__ANDROID__) ||    \
+    defined(__EMSCRIPTEN__)
+    return fail(6, "render.unsupported_platform",
+                "Windowless rendering is supported on Linux, Windows and macOS only.");
+#else
+#if defined(__APPLE__)
+    if (*backend == "software")
+        return fail(6, "render.backend_unavailable", "Metal has no admitted software renderer.");
+    constexpr std::string_view expected_renderer = "metal";
+#else
+    constexpr std::string_view expected_renderer = "opengl";
+#endif
+    const auto deadline = Clock::now() + std::chrono::milliseconds(*timeout);
+    const auto expired = [&] { return Clock::now() >= deadline; };
+    std::optional<core::editor::FocusedEditorDocumentRequest> document;
+    std::optional<core::editor::TypedEditorStagePreviewDocument> localized_stage;
+    std::optional<std::string> source_revision;
+    std::optional<std::uint64_t> time_ms;
+    auto width = std::uint32_t{64}, height = std::uint32_t{36};
+    const auto project_root = private_root / "resources";
+    if (frame) {
+        source_revision = string_field(request, "sourceRevision");
+        const auto subject = string_field(request, "subject");
+        const auto record = string_field(request, "id");
+        const auto locale = string_field(request, "locale");
+        const auto root = string_field(request, "resourceRoot");
+        const auto w = uint_field(request, "width"), h = uint_field(request, "height");
+        time_ms = uint_field(request, "timeMs");
+        const auto* document_wire = field(request, "document");
+        if (!source_revision || !valid_digest(*source_revision) ||
+            (subject != "stage" && subject != "animation" && subject != "composition" &&
+             subject != "text-style" && subject != "layout" && subject != "room") ||
+            !record || !locale || !root || native_path_from_utf8(*root) != project_root ||
+            !safe_directory(project_root) || !w || !h || *w > kScreenshotCaptureMaxDimension ||
+            *h > kScreenshotCaptureMaxDimension ||
+            !screenshot_rgba8_byte_size(static_cast<std::uint32_t>(*w),
+                                        static_cast<std::uint32_t>(*h)) ||
+            !time_ms || *time_ms > 86'400'000 || !document_wire || !document_wire->is_object())
+            return 2;
+        width = static_cast<std::uint32_t>(*w);
+        height = static_cast<std::uint32_t>(*h);
+        auto decoded =
+            core::editor::decode_focused_editor_document_request_text(document_wire->dump());
+        if (!decoded)
+            return finish(4, std::move(decoded).error());
+        document = std::move(decoded).value();
+        if (document->request_id != *id || document->record_id != *record ||
+            document->project_instance_id != *source_revision ||
+            document->kind != (subject == "layout"
+                                   ? core::editor::FocusedEditorDocumentKind::Layout
+                                   : core::editor::FocusedEditorDocumentKind::Stage) ||
+            (subject != "layout" && document->room_adapter != (subject == "room")) ||
+            document->composition_adapter != (subject == "composition") ||
+            document->text_style_adapter != (subject == "text-style") ||
+            !valid_digest(document->revision) || !valid_digest(document->resource_revision))
+            return 2;
+        const auto* manifest_wire = field(*document_wire, "resources");
+        const auto* data_wire = field(*document_wire, "data");
+        if (!manifest_wire || !data_wire ||
+            digest(manifest_wire->dump()) != document->resource_revision ||
+            digest(Json{{"sourceRevision", *source_revision},
+                        {"resourceRevision", document->resource_revision},
+                        {"data", *data_wire}}
+                       .dump()) != document->revision)
+            return 2;
+        if (subject == "layout") {
+            auto decoded_layout = core::editor::decode_editor_preview_document_text(
+                "layout-preview", document->data_json);
+            if (!decoded_layout)
+                return finish(4, decoded_layout.error());
+            const auto& layout =
+                std::get<core::editor::TypedEditorLayoutPreviewDocument>(decoded_layout.value());
+            if (layout.layout_id != *record || layout.sample_time_ms != time_ms ||
+                layout.environment.native_resolution.width != width ||
+                layout.environment.native_resolution.height != height || !layout.localization ||
+                layout.localization->default_locale != *locale)
+                return 2;
+            localized_stage.emplace();
+            localized_stage->localization = layout.localization;
+            localized_stage->typography = layout.typography;
+        } else if (subject == "room") {
+            auto room = core::editor::decode_editor_room_preview_document_text(document->data_json);
+            if (!room)
+                return finish(4, room.error());
+            const auto& data = room.value();
+            if (!data.static_project || !data.spatial || data.room_id != *record ||
+                data.spatial->sample_time_ms != time_ms ||
+                data.spatial->environment.native_resolution.width != width ||
+                data.spatial->environment.native_resolution.height != height ||
+                !data.spatial->localization ||
+                data.spatial->localization->default_locale != *locale)
+                return 2;
+            localized_stage = *data.spatial;
+        } else {
+            const auto stage = core::editor::decode_editor_stage_preview_document_text(
+                document->data_json, {}, document->composition_adapter);
+            if (!stage)
+                return finish(4, stage.error());
+            const auto& data = stage.value();
+            if (data.sample_time_ms != time_ms ||
+                data.environment.native_resolution.width != width ||
+                data.environment.native_resolution.height != height)
+                return 2;
+            if (subject == "composition") {
+                if (!data.composition_context ||
+                    data.composition_context->composition.text() != *record ||
+                    !data.mounts.empty() || !data.definitions->stages.empty())
+                    return 2;
+            } else if (data.mounts.size() != 1 || data.mounts.front().stage.text() != *record ||
+                       !data.definitions->stages.contains(data.mounts.front().stage) ||
+                       (subject != "stage" && data.definitions->stages.size() != 1))
+                return 2;
+            if (!data.localization || data.localization->default_locale != *locale)
+                return 2;
+            if (subject == "animation" &&
+                (data.animations.size() != 1 || data.animations.front().id.text() != *record))
+                return 2;
+            localized_stage = data;
+        }
+        std::set<std::string> expected_paths;
+        std::uint64_t total = 0;
+        for (const auto& resource : document->resources) {
+            if (expired())
+                return fail(6, "render.timeout",
+                            "Worker deadline expired during resource verification.");
+            if (!valid_digest(resource.content_hash) ||
+                resource.byte_size > limits.max_total_resource_bytes - total ||
+                !expected_paths.insert(resource.logical_path).second)
+                return 2;
+            total += resource.byte_size;
+            const auto bytes =
+                read_resource(project_root, resource.logical_path, resource.byte_size);
+            if (!bytes || digest(*bytes) != resource.content_hash)
+                return fail(4, "render.resource_integrity",
+                            "Missing or mismatched pinned resource: " + resource.logical_path);
+        }
+        // Unknown files are not an admissible alternate dependency source.
+        for (fs::recursive_directory_iterator it(project_root, error), end; it != end && !error;
+             it.increment(error)) {
+            if (expired())
+                return fail(6, "render.timeout",
+                            "Worker deadline expired during resource verification.");
+            if (safe_directory(it->path()))
+                continue;
+            const auto relative = it->path().lexically_relative(project_root).generic_u8string();
+            if (!safe_regular_file(it->path()) ||
+                !expected_paths.contains("project:/" +
+                                         std::string(relative.begin(), relative.end())))
+                return fail(4, "render.resource_unadmitted",
+                            "Private resource directory contains an unadmitted file.");
+        }
+        if (error)
+            return fail(4, "render.resource_unadmitted",
+                        "Cannot inspect private resource directory.");
+        document->static_only = true;
+    } else if (!fs::create_directory(project_root, error) || error) {
+        return fail(6, "render.private_root", "Cannot create empty status probe resource root.");
+    }
+    if (!system_root || !system_shaders_available(*system_root))
+        return fail(6, "render.system_assets_unavailable",
+                    "Worker system shader closure is unavailable.");
+        // Only this private render process changes its graphics environment.
+#if defined(_WIN32)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    WindowsRenderDriver driver;
+    if (!driver.initialize(*backend))
+        return fail(6, "render.backend_unavailable",
+                    "No admitted Windows OpenGL driver for the requested acceleration.");
+#elif defined(__linux__)
+    if (setenv("EGL_PLATFORM", "surfaceless", 1) != 0 ||
+        (*backend == "software" && setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) != 0))
+        return fail(6, "render.environment_failed", "Cannot configure windowless EGL.");
+#endif
+    if (expired())
+        return fail(6, "render.timeout", "Worker deadline expired before graphics initialization.");
+    Engine engine;
+    if (!EngineTooling::initialize(
+            engine,
+            {.width = static_cast<int>(width),
+             .height = static_cast<int>(height),
+             .vsync = false,
+             .windowless = true},
+            {.system_asset_root = *system_root,
+             .project_asset_root = project_root,
+             .cache_asset_root = private_root / "cache",
+             .load_title_screen = false,
+             .enable_audio = false},
+            {.static_focused_preview = true, .static_sample_time_ms = time_ms.value_or(0)}))
+        return fail(6, "render.graphics_init_failed", "Windowless Engine initialization failed.");
+    const auto renderer = EngineTooling::renderer_identity(engine);
+    if (renderer.device.vendor.empty() || renderer.device.device.empty() ||
+        renderer.device.version.empty()
+#if defined(_WIN32)
+        || !driver.accepts(renderer.device)
+#endif
+    ) {
+        engine.shutdown();
+        return fail(6, "render.backend_unavailable",
+                    "Could not prove actual rendering device identity.");
+    }
+    response["renderer"] = renderer_json(renderer);
+    if (renderer.backend != expected_renderer ||
+        (*backend != "auto" && renderer.device.acceleration != *backend)) {
+        engine.shutdown();
+        return fail(6, "render.backend_unavailable",
+                    "Renderer does not satisfy the requested acceleration.");
+    }
+    core::Diagnostics diagnostics;
+    const auto tick = [&] {
+        if (expired() || !engine.tick())
+            return false;
+        std::this_thread::yield();
+        return true;
+    };
+    if (document) {
+        if (!localized_stage || !EngineTooling::configure_static_stage_localization(
+                                    engine, *localized_stage, document->resources))
+            return fail(4, "render.localization_admission",
+                        "Could not admit static Stage localization and fonts.");
+        auto& preview = EngineTooling::preview(engine);
+        const auto revision = document->revision;
+        const auto sequence = document->apply_sequence;
+        if (!preview.begin_tracked_focused_apply(std::move(*document)))
+            return fail(70, "render.apply_invariant", "Could not establish native apply tracking.");
+        for (;;) {
+            auto completion = preview.poll_focused_apply(*id, sequence);
+            if (!completion)
+                return fail(70, "render.apply_invariant", "Native apply result is unavailable.");
+            if (completion->state == core::editor::FocusedApplyState::Applied) {
+                if (completion->committed_revision != revision)
+                    return fail(70, "render.apply_invariant",
+                                "Committed focused revision mismatch.");
+                diagnostics = std::move(completion->diagnostics);
+                if (string_field(request, "subject") == "layout") {
+                    core::Diagnostic note{"render.layout_initialization_only",
+                                          "Layout rendered with restricted initialization only; "
+                                          "input and frame events are disabled."};
+                    note.severity = core::ErrorSeverity::Warning;
+                    diagnostics.push_back(std::move(note));
+                }
+                break;
+            }
+            if (completion->state != core::editor::FocusedApplyState::Pending)
+                return finish(4, std::move(completion->diagnostics));
+            if (!tick())
+                return fail(6, "render.timeout",
+                            "Worker did not reach focused document admission.");
+        }
+    }
+    const auto capture_id = EngineTooling::request_memory_capture(
+        engine,
+        {.sizing_mode = ToolingScreenshotSizingMode::Exact, .width = width, .height = height});
+    if (!capture_id)
+        return fail(6, "render.capture_failed", "Renderer rejected the memory capture request.");
+    for (;;) {
+        if (!tick()) {
+            EngineTooling::cancel_memory_capture(engine, *capture_id);
+            return fail(6, "render.timeout", "Worker did not complete PNG readback.");
+        }
+        auto capture = EngineTooling::poll_memory_capture(engine, *capture_id);
+        if (!EngineTooling::static_initialization_failure(engine).empty())
+            return fail(4, "render.static_layout_initialization",
+                        std::string(EngineTooling::static_initialization_failure(engine)));
+        if (capture.state == ToolingCaptureState::Pending)
+            continue;
+        if (capture.state != ToolingCaptureState::Completed)
+            return finish(6, std::move(capture.diagnostics));
+        if (capture.width != width || capture.height != height || capture.png_bytes.empty())
+            return fail(70, "render.capture_invariant", "Memory capture identity mismatch.");
+        if (frame) {
+            if (!write_private_file(private_root / "frame.png", capture.png_bytes))
+                return fail(6, "render.private_write", "Cannot write private frame PNG.");
+            response["sourceRevision"] = *source_revision;
+            response["width"] = width;
+            response["height"] = height;
+            response["timeMs"] = *time_ms;
+            response["pngSha256"] = digest(capture.png_bytes);
+        }
+        break;
+    }
+    engine.shutdown();
+    return finish(0, std::move(diagnostics));
+#endif
+}
+} // namespace noveltea::cli

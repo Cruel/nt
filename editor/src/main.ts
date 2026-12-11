@@ -55,6 +55,7 @@ import {
   nativeProjectPatchArgumentsSchema,
   nativeProjectPrepareExportArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
+  nativeProjectPrepareFocusedWorkingArgumentsSchema,
   nativeProjectReconcileArgumentsSchema,
   nativeProjectWorkingSourceImportArgumentsSchema,
   nativeProjectRunSuiteArgumentsSchema,
@@ -63,7 +64,7 @@ import {
   nativeProjectStageTextArgumentsSchema,
   nativeProjectSaveUnitArgumentsSchema,
   nativeProjectUseDiskUnitArgumentsSchema,
-  nativeProjectValidateArgumentsSchema,
+  nativeProjectSemanticGraphArgumentsSchema,
   nativeProjectFullValidateArgumentsSchema,
   noArgumentsSchema,
   openExternalArgumentsSchema,
@@ -78,6 +79,7 @@ import {
   prepareOpaqueVideoArgumentsSchema,
   previewExportedPackageArgumentsSchema,
   previewSessionArgumentsSchema,
+  builtinPreviewSessionArgumentsSchema,
   probeVideoTimelineArgumentsSchema,
   projectAssetIdentityArgumentsSchema,
   projectAssetPathsArgumentsSchema,
@@ -173,6 +175,7 @@ import { createNativeEditorProject } from './main/services/native-editor-project
 import { NativeEditorProjectHandoff } from './main/services/native-editor-project-handoff';
 import { NativeEditorSessionController } from './main/services/native-editor-session-controller';
 import { createNativeWorkingSourceExitGuard } from './main/services/native-working-source-exit-guard';
+import { createNativeEditorQuitDrain } from './main/services/native-editor-quit-drain';
 import { saveNativeProjectCopyAs } from './main/services/native-project-copy-service';
 import {
   exportPackage,
@@ -204,6 +207,7 @@ import {
   createProjectOriginalAssetProtocolHandler,
   PROJECT_ORIGINAL_ASSET_SCHEME,
   resolveProjectOriginalAssetUrl,
+  readProjectMaskRaster,
 } from './main/services/project-original-asset-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
 import {
@@ -250,7 +254,10 @@ import { editorI18nResources } from './renderer/i18n/resources';
 import { resolveEditorShortcutCommand } from './shared/editor-shortcuts';
 import type { CreateProjectRequest } from './shared/editor-tooling';
 import { IPC_CHANNELS } from './shared/ipc-channels';
-import { setNovelTeaNativeOperationObserver } from './shared/noveltea-cli-subprocess';
+import {
+  resolveNovelTeaCliPath,
+  setNovelTeaNativeOperationObserver,
+} from './shared/noveltea-cli-subprocess';
 import { NOVELTEA_VERSION } from './shared/product-version';
 import {
   normalizeDesktopProjectImportArgument,
@@ -407,6 +414,8 @@ const nativeEditorObservers = new WeakMap<
 // Synthetic latency is confined to an explicitly opted-in packaged benchmark.
 let fieldBenchmarkAcknowledgmentDelayMs = 0;
 let fieldBenchmarkNativePatchCalls = 0;
+let fieldBenchmarkGraphCalls = 0;
+let fieldBenchmarkRejectNextPatch = false;
 function createNativeEditorController(): NativeEditorSessionController {
   const addonPath =
     process.env.NOVELTEA_AUTHORING_NODE_ADDON?.trim() ||
@@ -419,6 +428,8 @@ function createNativeEditorController(): NativeEditorSessionController {
     activeProjectSessions,
     bridge,
     new NativeAuthoringWorkingProject(bridge),
+    undefined,
+    { reconcileThroughRenderer: true },
   );
   nativeEditorObservers.set(
     controller,
@@ -452,10 +463,15 @@ const nativeTestCatalogArgumentsSchema = {
     return [null];
   },
 };
+let nativeEditorShutdownDrain: Promise<void> = Promise.resolve();
 async function closeNativeEditorHandoff(): Promise<void> {
   const controller = nativeEditorHandoff?.current();
   if (controller) nativeEditorObservers.get(controller)?.close();
-  await nativeEditorHandoff?.close();
+  const closing = nativeEditorHandoff?.close();
+  enginePreviewServer.setProjectFilePath(null);
+  const drain = Promise.all([nativeEditorShutdownDrain, closing]).then(() => undefined);
+  nativeEditorShutdownDrain = drain.catch(() => undefined);
+  await drain;
 }
 const workingSourceExit = createNativeWorkingSourceExitGuard(
   async () => {
@@ -494,6 +510,7 @@ const terminalService = new TerminalService({
   resolveFallbackCwd: resolveConfiguredTerminalFallbackCwd,
   resolveDefaultProjectDirectory: resolveEffectiveDefaultProjectDirectory,
   resolveShell: resolveDefaultTerminalShell,
+  resolveCliExecutable: resolveNovelTeaCliPath,
   emit: (event) => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(IPC_CHANNELS.TERMINAL_EVENT, event);
@@ -639,7 +656,11 @@ function rememberPreviewProjectRoot<
   Result extends { projectFilePath?: string; success?: boolean; ok?: boolean } | null | undefined,
 >(result: Result): Result {
   if (result && result.success !== false && result.ok !== false && result.projectFilePath) {
-    enginePreviewServer.setProjectFilePath(result.projectFilePath);
+    const root = activeProjectSessions.currentProjectRoot();
+    enginePreviewServer.setProjectFilePath(
+      root ? path.join(root, 'project.yaml') : null,
+      activeProjectSessions.currentSessionId(),
+    );
   }
   return result;
 }
@@ -806,6 +827,12 @@ function setWindowZoom(window: BrowserWindow, zoomFactor: number) {
 function installWindowShortcuts(window: BrowserWindow) {
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.alt) return;
+    const focusedFrame = window.webContents.focusedFrame;
+    const childFrame = focusedFrame && focusedFrame !== window.webContents.mainFrame;
+    const mode = childFrame ? enginePreviewServer.shortcutFrameMode(focusedFrame.url) : 'unrelated';
+    // Play and interactive Preview own their keyboard, including keys that
+    // would otherwise be interpreted as app zoom or editor commands.
+    if (mode === 'interactive') return;
 
     const key = input.key.toLowerCase();
     const code = input.code;
@@ -821,7 +848,11 @@ function installWindowShortcuts(window: BrowserWindow) {
       return;
     }
 
-    if (!(input.control || input.meta)) return;
+    if (!(input.control || input.meta)) {
+      // The Edit input owner must see unmodified keys before choosing between
+      // camera Fly and tool shortcuts. The child widget routes those itself.
+      return;
+    }
     const zoomFactor = window.webContents.getZoomFactor();
 
     if (key === '+' || key === '=' || code === 'NumpadAdd') {
@@ -845,9 +876,8 @@ function installWindowShortcuts(window: BrowserWindow) {
     // The renderer document cannot observe key events after focus enters a
     // preview iframe. Intercept only child-frame shortcuts here so normal
     // renderer focus keeps its DOM-aware handling (notably text editing).
-    const focusedFrame = window.webContents.focusedFrame;
-    if (!focusedFrame || focusedFrame === window.webContents.mainFrame) return;
-    const editorCommand = resolveEditorShortcutCommand(input);
+    if (!childFrame) return;
+    const editorCommand = resolveEditorShortcutCommand(input, mode === 'stage-edit');
     if (editorCommand) {
       event.preventDefault();
       if (!input.isAutoRepeat) {
@@ -971,6 +1001,44 @@ function createWindow(): BrowserWindow {
     }
   });
   installWindowShortcuts(mainWindow);
+  if (!app.isPackaged && process.env.NOVELTEA_STAGE_DRAG_TRACE === '1') {
+    // Compare physical input before page dispatch with the widget trace. Keep
+    // only counts for a held mouse sequence; do not log general mouse motion.
+    let mouseSequence: { button: string; startedAt: number; moves: number } | null = null;
+    mainWindow.webContents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown' && mouse.button) {
+        mouseSequence = { button: mouse.button, startedAt: Date.now(), moves: 0 };
+      } else if (mouseSequence && mouse.type === 'mouseMove') {
+        mouseSequence.moves++;
+      } else if (
+        mouseSequence &&
+        mouse.type === 'mouseUp' &&
+        mouse.button === mouseSequence.button
+      ) {
+        console.info(
+          '[electron-mouse-trace] ' +
+            JSON.stringify({
+              button: mouseSequence.button,
+              elapsedMs: Date.now() - mouseSequence.startedAt,
+              moves: mouseSequence.moves,
+            }),
+        );
+        mouseSequence = null;
+      }
+    });
+    mainWindow.on('blur', () => {
+      mouseSequence = null;
+    });
+    mainWindow.webContents.on('console-message', (details) => {
+      if (
+        details.message.startsWith('[stage-drag-trace] ') &&
+        details.frame &&
+        enginePreviewServer.shortcutFrameMode(details.frame.url) !== 'unrelated'
+      ) {
+        console.info(details.message);
+      }
+    });
+  }
 
   if (isDev) {
     void mainWindow.loadURL(DEV_SERVER_URL!);
@@ -1370,7 +1438,10 @@ void app.whenReady().then(async () => {
     (arguments_) => previewSessionArgumentsSchema.parse(arguments_),
     (projectSessionId) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return enginePreviewServer.getSession();
     },
   );
@@ -1380,9 +1451,18 @@ void app.whenReady().then(async () => {
     (arguments_) => previewSessionArgumentsSchema.parse(arguments_),
     (projectSessionId) => {
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return enginePreviewServer.reload();
     },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.GET_BUILTIN_PREVIEW_SESSION,
+    (arguments_) => builtinPreviewSessionArgumentsSchema.parse(arguments_),
+    (scene) => enginePreviewServer.getBuiltinSession(scene),
   );
 
   guardedIpc.handle(
@@ -1507,13 +1587,20 @@ void app.whenReady().then(async () => {
       // never expose a path to a parallel Project writer.
       if (!nativeEditorAdmission)
         throw new Error('Native Project mutation is not enabled for this editor.');
+      const benchmarking = process.argv.includes(FIELD_BENCHMARK_FLAG);
+      const reject = benchmarking && fieldBenchmarkRejectNextPatch;
+      fieldBenchmarkRejectNextPatch = false;
       const patch = nativeEditorAdmission.applyRevisionedPatches(
         projectSessionId,
         expectedRevision,
-        patches,
+        // Exercise a real atomic native rejection at the current revision.
+        // Never inject a rejection after an accepted mutation.
+        reject
+          ? [{ op: 'replace', path: '/stages/benchmark-missing-owner/label', value: 'Rejected' }]
+          : patches,
         layoutCopySources,
       );
-      if (!process.argv.includes(FIELD_BENCHMARK_FLAG)) return patch;
+      if (!benchmarking) return patch;
       fieldBenchmarkNativePatchCalls++;
       const delayMs = fieldBenchmarkAcknowledgmentDelayMs;
       return (async () => {
@@ -1622,20 +1709,74 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
     (arguments_) => nativeProjectFullValidateArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision, fullStages) => {
+    async (
+      projectSessionId,
+      expectedRevision,
+      fullStages,
+      projectionRevision?: number,
+      knownDiagnosticsId?: string,
+    ) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project validation is not enabled for this editor.');
-      return nativeEditorAdmission.validate(projectSessionId, expectedRevision, fullStages);
+      const result = await nativeEditorAdmission.validate(
+        projectSessionId,
+        expectedRevision,
+        fullStages,
+        projectionRevision,
+        (result) => {
+          if (
+            result.validationStatus === 'pending' &&
+            activeProjectSessions.isCurrent(projectSessionId) &&
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            !mainWindow.webContents.isDestroyed()
+          )
+            mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, result);
+        },
+      );
+      if (
+        result.validationStatus === 'complete' &&
+        knownDiagnosticsId &&
+        result.diagnosticsId === knownDiagnosticsId
+      )
+        return { ...result, diagnostics: [], diagnosticsUnchanged: true as const };
+      return result;
     },
   );
 
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
-    (arguments_) => nativeProjectValidateArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision) => {
+    (arguments_) => nativeProjectSemanticGraphArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, knownGraphGeneration) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project graph queries are not enabled for this editor.');
-      return nativeEditorAdmission.semanticGraph(projectSessionId, expectedRevision);
+      if (process.argv.includes(FIELD_BENCHMARK_FLAG)) fieldBenchmarkGraphCalls++;
+      return nativeEditorAdmission.semanticGraph(
+        projectSessionId,
+        expectedRevision,
+        knownGraphGeneration,
+      );
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_PREPARE_FOCUSED_WORKING,
+    (arguments_) => nativeProjectPrepareFocusedWorkingArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, request, shaderVariant) => {
+      if (!nativeEditorAdmission)
+        throw new Error('Native focused preparation is not enabled for this editor.');
+      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
+      return nativeEditorAdmission.prepareFocusedWorking(
+        projectSessionId,
+        expectedRevision,
+        request,
+        shaderVariant,
+        enginePreviewServer,
+      );
     },
   );
 
@@ -1653,7 +1794,10 @@ void app.whenReady().then(async () => {
       );
       if (result.status !== 'prepared') return result;
       const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
-      enginePreviewServer.setProjectFilePath(path.join(projectRoot, 'project.yaml'));
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
       return {
         ...result,
         previewAssets: await enginePreviewServer.registerRuntimeAssets({
@@ -1857,6 +2001,7 @@ void app.whenReady().then(async () => {
           project: admission.project,
           diagnostics: admission.diagnostics,
           runtimeAssetReferences: admission.runtimeAssetReferences,
+          sourceRevisions: admission.sourceRevisions,
         },
       );
     },
@@ -2224,6 +2369,23 @@ void app.whenReady().then(async () => {
         if (!controller?.isAdmitted(projectSessionId))
           throw new Error('Native Project observer requires the current admitted session.');
         nativeEditorObservers.get(controller)!.start(projectSessionId);
+        const owners = controller.pendingValidationSourceOwners(projectSessionId);
+        if (
+          owners.length &&
+          mainWindow &&
+          !mainWindow.isDestroyed() &&
+          !mainWindow.webContents.isDestroyed()
+        )
+          mainWindow.webContents.send(IPC_CHANNELS.PROJECT_WORKSPACE_WATCH_EVENT, {
+            projectSessionId,
+            changedPaths: [],
+            authoringChangedPaths: [],
+            assetChangedPaths: [],
+            sourceChangedPaths: owners
+              .filter((owner) => owner.startsWith('source:'))
+              .map((owner) => owner.slice(7)),
+            nativeReconciliationOwners: owners,
+          });
         return { ok: true, success: true, diagnostics: [] };
       } catch (error) {
         const message =
@@ -2266,6 +2428,15 @@ void app.whenReady().then(async () => {
     async (projectSessionId, assetId) => {
       await refreshNativeCandidateCapabilities(projectSessionId);
       return resolveProjectOriginalAssetUrl(activeProjectSessions, projectSessionId, assetId);
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.READ_PROJECT_MASK_RASTER,
+    (arguments_) => projectAssetIdentityArgumentsSchema.parse(arguments_),
+    async (projectSessionId, assetId) => {
+      await refreshNativeCandidateCapabilities(projectSessionId);
+      return readProjectMaskRaster(activeProjectSessions, projectSessionId, assetId);
     },
   );
 
@@ -2528,8 +2699,15 @@ void app.whenReady().then(async () => {
         fieldBenchmarkAcknowledgmentDelayMs = milliseconds;
       },
       patchCalls: () => fieldBenchmarkNativePatchCalls,
+      graphCalls: () => fieldBenchmarkGraphCalls,
+      rejectNextPatch: () => {
+        fieldBenchmarkRejectNextPatch = true;
+      },
     }).then((result) => {
       process.stdout.write(`${FIELD_BENCHMARK_PREFIX}${JSON.stringify(result)}\n`);
+      // The parent deliberately kills the isolated process after this durable
+      // acknowledgment witness; no graceful close or Save may intervene.
+      if (result.success && process.env.NOVELTEA_FIELD_BENCHMARK_CRASH_PHASE === 'prepare') return;
       app.exit(result.success ? 0 : 1);
     });
   } else if (process.argv.includes(PACKAGE_SMOKE_FLAG)) {
@@ -2546,16 +2724,26 @@ void app.whenReady().then(async () => {
   });
 });
 
+const drainNativeEditorQuit = createNativeEditorQuitDrain(
+  async () => {
+    const results = await Promise.allSettled([
+      projectCandidateRepairs.revokeAll(),
+      closeNativeEditorHandoff(),
+    ]);
+    for (const result of results)
+      if (result.status === 'rejected')
+        console.error('Failed to drain native Project shutdown:', result.reason);
+  },
+  () => app.quit(),
+  (error) => console.error('Failed to drain native Project shutdown:', error),
+);
 app.on('before-quit', (event) => {
   if (!workingSourceExit.ready) {
     event.preventDefault();
     workingSourceExit.request(() => app.quit());
     return;
   }
-  void projectCandidateRepairs.revokeAll().catch(() => undefined);
-  void closeNativeEditorHandoff().catch((error) => {
-    console.error('Failed to drain native Project shutdown:', error);
-  });
+  if (!drainNativeEditorQuit(event)) return;
   activeProjectSessions.dispose();
   void enginePreviewServer.stop();
 });

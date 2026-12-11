@@ -61,7 +61,7 @@ cannot be Reviewed.
 
 The cue stream has distinct typed classes for ActiveText presentation tokens and semantic Dialogue
 cues. Semantic cues cover speaker Expression changes, Stage mutations, Media mutations, Character
-Gestures, Voice, Sound Effects, and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
+Gestures, Voice, Sound Effects, Audio Filters, and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
 Sound Effect cues carry semantic audio policy rather than mixer-channel state; Gesture and Camera
 cues carry explicit wait/skippable policy. Structured editor controls and markup source are two views
 over this same cue array; neither owns a parallel presentation blob.
@@ -73,6 +73,15 @@ the runtime text source and emits semantic cues separately as typed compiled rec
 semantic authoring tags never reach the runtime rich-text parser and cannot become a gameplay-command
 language. Malformed semantic markup is retained as an explicit invalid authoring cue so source edits
 round-trip losslessly and validation can report the exact problem.
+
+An `audio-filter` semantic cue has the same action, target, filter kind, parameters and fade
+as the [Scene Audio Filter Event](SCENE.md#audio-filter), but no declaring-owner selector.
+It is owned by the active Dialogue invocation and is applied at its authored reveal position
+before any later semantic cue. Removing or ending the Dialogue exposes the next active owner's
+filter (or dry audio). Filter changes never wait for ramp completion; their publication must
+be admitted before reveal can cross subsequent cues. Skip applies the desired state without
+an authored fade. The editor's structured Audio Filter controls and semantic markup share
+the same cue record.
 
 Stage mutations address one Stage Slot and use `update`, `show`, `hide`, or `clear`. `update` is
 sparse: omitted Character/Profile/Pose/Expression/Appearance/position/offset/scale fields preserve
@@ -229,6 +238,24 @@ world geometry; the runtime RmlUi model publishes the slot data to the Dialogue 
 
 Dialogue choices continue to use the specialized Dialogue choice contract and the existing Dialogue
 Layout path (`gameplay.dialogue.choices`). They do not route through the Scene Choice System Layout role.
+
+Dialogue presentation uses the Dialogue System Layout role. A Dialogue may reference its own
+`layout`, which takes precedence over the Project's role override and the built-in layout.
+`presentationMode` defaults to `adv`, and `windowPolicy` defaults to `replace`. Both inherit
+through Dialogue, Block and Line; `meta` is shallow-merged in that order. The optional Project
+`dialogueLineMetaShape` validates the merged object. `append` retains entries for cumulative
+layouts, and the built-in `nvl` mode displays those entries. `clearWindow` on a Line or a
+`clear-window` segment clears the retained window without clearing Text Log. Dialogue-level
+`includeChoicesInWindow` defaults to false; `maxWindowEntries` defaults to 100 (range 1–100000). The Dialogue editor exposes the Layout override, window fields, choice
+inclusion and entry limit at Dialogue scope, and inherited presentation mode, window policy
+and JSON object metadata in the Block and Line inspectors. Native validation checks the
+merged metadata against the Project State Shape.
+
+Retained entries belong to the Dialogue frame. The Save V1 frame stores its window and next
+sequence; a replaced line used for a crossfade is transient. Localized entries store their
+captured message occurrence and arguments and are realized in the active locale without invoking
+Lua again. Other text, including evaluated Lua strings, remains frozen. A preserving child Scene
+can display the retained window but owns its own Continue and ActiveText input.
 
 The mutable cursor retains stable block, segment, edge, effect, next-cue, and revealed-code-point
 positions across input and Lua suspension. Save data stores only this logical cue cursor; audio

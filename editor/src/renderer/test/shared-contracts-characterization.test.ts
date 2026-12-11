@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { compileCondition } from '../../shared/authoring-condition-lowering';
+import { compileGameplayCommand } from '../../shared/authoring-compiler-dialogue-interaction-lowering';
+import { validateCondition } from '../../shared/project-schema/authoring-condition-validation';
+import {
+  compiledConditionSchema,
+  compiledGameplayCommandSchema,
+} from '../../shared/project-schema/compiled-project';
 import {
   FOCUSED_EDITOR_DOCUMENT_LIMITS,
   FOCUSED_PREVIEW_RESOURCE_LIMITS,
@@ -24,20 +31,93 @@ import {
   luaExplicitDependenciesSchema,
   validateLuaExplicitFallbackOwner,
 } from '../../shared/project-schema/authoring-lua-analysis';
-import { conditionSchema, textSourceSchema } from '../../shared/project-schema/authoring-flow';
+import {
+  conditionSchema,
+  gameplayCommandSchema,
+  textSourceSchema,
+} from '../../shared/project-schema/authoring-flow';
 import { defaultRoomData, roomDataSchema } from '../../shared/project-schema/authoring-rooms';
 import {
   focusedRoomLayoutDefinitionSchema,
   roomPreviewDocumentSchema,
 } from '../../shared/project-schema/room-preview';
 import { defaultLayoutData, layoutDataSchema } from '../../shared/project-schema/authoring-layouts';
-import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import {
+  authoringProjectSchema,
+  createAuthoringProject,
+} from '../../shared/project-schema/authoring-project';
 import { defaultScriptModuleData } from '../../shared/project-schema/authoring-script-modules';
 import { shaderVariantValues } from '../../shared/shader-variants';
 
 const hash = `sha256:${'a'.repeat(64)}`;
 
 describe('shared contracts characterization', () => {
+  it('admits and lowers typed player profile declarations with required defaults', () => {
+    const project = createAuthoringProject({ id: 'profile-test', name: 'Profiles' });
+    project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
+    project.entrypoint = { kind: 'room', id: 'room' };
+    const authored = authoringProjectSchema.parse({
+      ...project,
+      profiles: {},
+      unlocks: { ending: { kind: 'ending' } },
+      profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
+    });
+    const lowered = lowerSharedAuthoringProject(authored);
+    expect(lowered.diagnostics).toEqual([]);
+    expect(lowered.draft?.profiles).toEqual({ allowMultiple: true });
+    expect(lowered.draft?.unlocks).toEqual({ ending: { kind: 'ending' } });
+    expect(lowered.draft?.profileProperties).toEqual({
+      count: { type: 'integer', nullable: false, hasDefault: true, defaultValue: 0 },
+    });
+    for (const shape of [
+      { type: 'integer', nullable: false },
+      { type: 'integer', nullable: false, defaultValue: 'invalid' },
+    ]) {
+      expect(
+        authoringProjectSchema.safeParse({ ...authored, profileProperties: { count: shape } })
+          .success,
+      ).toBe(false);
+    }
+  });
+  it('lowers profile conditions and commands without interpreting persistent values as references', () => {
+    const project = authoringProjectSchema.parse({
+      ...createAuthoringProject({ id: 'profile-test', name: 'Profiles' }),
+      unlocks: { ending: { kind: 'ending' } },
+      profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
+    });
+    for (const value of [
+      { kind: 'profile-unlocked', unlockId: 'ending' },
+      { kind: 'profile-property', propertyId: 'count', operator: 'greater', value: 1 },
+    ]) {
+      const condition = conditionSchema.parse(value);
+      expect(validateCondition(project, condition, '/condition')).toEqual([]);
+      expect(compiledConditionSchema.parse(compileCondition(condition))).toEqual(condition);
+    }
+    for (const value of [
+      { kind: 'profile-unlocked', unlockId: 'unknown' },
+      { kind: 'profile-property', propertyId: 'count', operator: 'equal', value: 'wrong' },
+    ]) {
+      expect(validateCondition(project, conditionSchema.parse(value), '/condition')).not.toEqual(
+        [],
+      );
+    }
+    for (const value of [
+      { id: 'unlock', kind: 'unlock-profile-entry', unlockId: 'ending' },
+      { id: 'set', kind: 'set-profile-property', propertyId: 'count', value: 2 },
+      { id: 'clear', kind: 'clear-profile-property', propertyId: 'count' },
+      {
+        id: 'structured',
+        kind: 'set-profile-property',
+        propertyId: 'data',
+        value: { nested: [1, { id: 'literal' }] },
+      },
+    ]) {
+      const command = gameplayCommandSchema.parse(value);
+      expect(
+        compiledGameplayCommandSchema.parse(compileGameplayCommand(project, command, '/command')),
+      ).toEqual(command);
+    }
+  });
   it('keeps focused limits and shader variants closed and in native parity', () => {
     expect(shaderVariantValues).toEqual(['glsl-330', 'essl-300', 'metal']);
     expect(FOCUSED_PREVIEW_RESOURCE_LIMITS).toEqual({
@@ -342,30 +422,13 @@ describe('shared contracts characterization', () => {
         named: [],
       },
       world: {
-        presentationSpace: {
-          size: { width: 1920, height: 1080 },
-          bounds: null,
-          edgePolicy: 'contain',
-          view: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-        },
-        anchors: [],
-        background: {
-          assetId: null,
-          materialId: null,
-          materialParameters: [],
-          materialTextures: [],
-          fit: 'cover',
-          color: null,
-        },
         placements: [],
-        persistentCharacters: [],
         cast: [],
         interactables: [],
-        props: [],
-        environments: [],
         overlays: [],
-        hotspots: [],
+        inputRegions: [],
       },
+      spatial: { stages: [], mounts: [], roomStageMounts: { room: [] } },
       layouts: [
         {
           instanceId: 'game-hud',
@@ -399,15 +462,33 @@ describe('shared contracts characterization', () => {
     expect(() =>
       roomPreviewDocumentSchema.parse({
         ...base,
-        world: { ...base.world, background: { ...base.world.background, unknown: true } },
+        world: { ...base.world, background: { color: '#ffffff' } },
       }),
     ).toThrow();
+    const { spatial: _spatial, ...missingStack } = base;
+    expect(() => roomPreviewDocumentSchema.parse(missingStack)).toThrow();
     expect(() =>
       roomPreviewDocumentSchema.parse({
         ...base,
-        world: { ...base.world, background: undefined },
+        spatial: { ...base.spatial, roomStageMounts: {} },
       }),
     ).toThrow();
+    for (const field of [
+      'background',
+      'presentationSpace',
+      'anchors',
+      'persistentCharacters',
+      'props',
+      'environments',
+      'hotspots',
+    ]) {
+      expect(() =>
+        roomPreviewDocumentSchema.parse({
+          ...base,
+          world: { ...base.world, [field]: [] },
+        }),
+      ).toThrow();
+    }
     const interactable = {
       occurrenceId: 'key-entry',
       interactableId: 'key-instance',
@@ -483,8 +564,6 @@ describe('shared contracts characterization', () => {
         },
       }),
     ).toThrow();
-    const protocol = fs.readFileSync(path.resolve('src/shared/preview-protocol.ts'), 'utf8');
-    expect(protocol).not.toContain('schemaVersion: 2');
   });
 
   it('rejects obsolete Asset-backed dedicated Lua in focused Layout preview contracts', () => {
@@ -520,7 +599,7 @@ describe('shared contracts characterization', () => {
     room.description.source = { kind: 'lua-expression', source: 'label()' };
     room.scriptHooks = [
       {
-        hook: 'compose',
+        hook: 'resolve',
         handler: {
           module: { $ref: { collection: 'scripts', id: 'compose' } },
           export: 'compose',

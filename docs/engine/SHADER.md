@@ -6,7 +6,7 @@ NovelTea does not expose Shader as an authored Project record. Materials are the
 
 Built-in Material Presets provide the default rendering contract for ordinary Materials. A preset defines the Material role, engine shader stages, interface/binding metadata, default render state, and preview harness. Presets are engine-owned stable contracts and are not Project records.
 
-The canonical engine-owned registry is `engine/material-contracts/material-contract-registry.json`. It defines the five current roles and six current preset contracts, including reserved renderer interface slots, standard-semantic availability, sampler stages and policies, pipeline state, deterministic preview fixtures, and the inputs used to derive each contract fingerprint. `scripts/generate-material-contract-registry.mjs` deterministically produces checked-in TypeScript and C++ projections; normal native builds consume the C++ projection directly and do not require Node. CI runs the generator in drift-check mode.
+The canonical engine-owned registry is `engine/material-contracts/material-contract-registry.json`. It defines six roles and twenty preset contracts, including reserved renderer interface slots, standard-semantic availability, sampler stages and policies, pipeline state, deterministic preview fixtures, and the inputs used to derive each contract fingerprint. `scripts/generate-material-contract-registry.mjs` deterministically produces checked-in TypeScript and C++ projections; normal native builds consume the C++ projection directly and do not require Node. CI runs the generator in drift-check mode.
 
 Each preset keeps its stable `noveltea.material-preset:<preset>:1` identity and also has a derived `sha256:` contract fingerprint. The identity names the V1 contract while the fingerprint changes when its canonical resolved ABI inputs change. Source-program compilation carries both values so cache/program identity cannot silently reuse a program compiled against a different resolved contract.
 
@@ -119,15 +119,31 @@ At certification boundaries the builder can additionally request the built-in pr
 
 ## Material roles and standard bindings
 
-Current Material roles include ordinary 2D rendering, ActiveText, RmlUi decoration, postprocess rendering, and hotspot overlay roles. A Material's role comes from its root preset; it is not an independently editable enum.
+Current Material contracts include ordinary 2D rendering, ActiveText, RmlUi decoration, postprocess rendering, hotspot overlays, and the Transition Material shader ABI. A Material's role comes from its root preset; it is not an independently editable enum.
 
 Standard engine bindings remain typed runtime-owned inputs. Examples include time, paint dimensions, raster/UI scale values, viewport dimensions, pointer state, and role-specific hotspot/RmlUi inputs. A reflected input can be author-settable or engine-bound, but not both.
 
 Postprocess scope is occurrence state rather than Material state: each Postprocess Effect selects the closed `world` or `full-game-viewport` scope independently. The postprocess role owns `s_texColor` at stage 0 as `engine.postprocess_source`, and the renderer supplies the current premultiplied composition surface with the contract's fixed clamp/linear sampling and replacement pipeline state. Hotspot and RmlUi presets retain their role-specific sampler/uniform ownership rules.
 
+The `transition` role uses the same replacement pipeline state and premultiplied output. Its renderer supplies two completed composition surfaces through `s_source` (stage 0) and `s_target` (stage 1), both clamp/linear. These slots cannot have authored texture sources. `u_progress` is a renderer-bound logical float in `[0, 1]` carried in the `x` component of the physical `vec4`; time and resolution use the role's standard semantics. Custom textures use stages 2 and above. The `transition-rule-mask` preset requires an author-provided `s_rule` at stage 2; the other built-in presets are `transition-dissolve`, `transition-wipe`, and `transition-iris`. Select `material` as the Room navigation policy kind and reference the authored Transition Material to activate this composition. Its author-owned texture dependencies are included in mandatory readiness and packaging.
+
 ## ActiveText
 
 ActiveText has no direct shader-pair authoring path. Shader behavior is selected only through an `active-text` Material, including the built-in/default text Material. The role owns the renderer-provided `s_textAtlas` sampler at stage 0, and direct `[shader ...]` rich-text markup is rejected rather than compiled or rewritten into derived runtime programs.
+
+The text-specific varying definition is `engine:/text.varying.def.sc`. Vertex attributes are
+`a_position` (vec3), `a_texcoord0` (atlas UV), `a_color0` (straight fill color and opacity),
+`a_texcoord1` (cluster index, normalized cluster index, line index, reveal progress), and
+`a_texcoord2` (glyph-local UV, baseline Y, SDF range). A zero SDF range indicates grayscale coverage.
+Sample the R8 atlas's red channel, not alpha. Include `active_text_style.sc` for the shared
+coverage and style implementation; its renderer-owned uniforms are `u_textStyleOutline`,
+`u_textStyleShadow`, `u_textStyleGlow`, and `u_textStyleParams`. The latter packs outline
+size, glow radius, glow intensity, and shadow-pass selector (zero for fill, one plus softness for
+shadow). Shadows translate geometry without changing atlas UVs. Output remains premultiplied.
+
+The registry also provides `typewriter-fade`, `fade-across`, `wave`, `shake`, `tremble`,
+`nod`, `pop`, `glow-pulse`, `glitch`, and `dissolve` presets. ActiveText supplies
+occurrence-local presentation time to their time semantic.
 
 The source-program compiler seam remains available internally for custom-source Materials; it no longer creates a parallel ActiveText runtime program identity.
 

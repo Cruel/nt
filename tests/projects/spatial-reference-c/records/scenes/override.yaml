@@ -1,0 +1,94 @@
+id: override
+label: Scene-only override
+data:
+  displayName: Scene-only override
+  stage: {
+      kind: staged-room,
+      room: hall
+    }
+  events:
+    - id: override
+      label: Override image
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: []
+      type: set-composition-inputs
+      owner: invocation
+      target:
+        slotId: foreground
+        address: {
+            compositionInstances: [],
+            terminal: [
+              left
+            ]
+          }
+      set:
+        image: {
+            $ref: {
+              collection: assets,
+              id: blue
+            }
+          }
+      clear: []
+      resetAll: false
+    - id: move
+      label: Move instance
+      enabled: true
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        override
+        ]
+      type: stage-motion
+      owner: invocation
+      target:
+        slotId: foreground
+        address: {
+            compositionInstances: [],
+            terminal: [
+              left
+            ]
+          }
+      mode: once
+      track:
+        kind: record
+        track: {
+            $ref: {
+              collection: motion-tracks,
+              id: scene-move
+            }
+          }
+      persistence: commit
+      await: true
+      skippable: true
+      clock: gameplay
+      playbackRate: 1
+    - id: hold
+      label: Hold staged Room
+      timeline: {
+          trackId: main,
+          startMs: 0,
+          durationMs: 0
+        }
+      completionDependencies: [
+        move
+        ]
+      type: show-text
+      text:
+        source: {
+            kind: inline,
+            text: Fixture C scene override.
+          }
+        markup: plain
+      speaker: null
+      wait: input
+  terminal: {
+      kind: complete-game
+    }

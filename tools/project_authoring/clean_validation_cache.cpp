@@ -79,6 +79,17 @@ void trace_clean_cache_read(const char* checkpoint) noexcept
         std::fprintf(stderr, "[native-clean-cache] %s\n", checkpoint);
 }
 
+std::chrono::steady_clock::duration cache_quiet_window() noexcept
+{
+    if (const char* override_ms = std::getenv("NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS")) {
+        char* end = nullptr;
+        const auto parsed = std::strtoull(override_ms, &end, 10);
+        if (end != override_ms && *end == '\0' && parsed >= 50 && parsed <= 5000)
+            return std::chrono::milliseconds(parsed);
+    }
+    return std::chrono::seconds(5);
+}
+
 std::string cache_project_root(const fs::path& root)
 {
     const auto canonical = fs::canonical(root);
@@ -213,7 +224,7 @@ Json diagnostics_json(const std::vector<Diagnostic>& diagnostics)
 
 std::string source_path_for_owner(std::string_view owner)
 {
-    if (owner == "traits" || owner == "editor")
+    if (owner == "traits" || owner == "editor" || owner == "typography")
         return std::string(owner) + ".yaml";
     if (owner.starts_with("i18n/"))
         return std::string(owner);
@@ -230,6 +241,8 @@ struct CachedValidation {
     Json stages;
     std::map<std::string, std::string> saved_revisions;
     std::map<std::string, std::string> changed_revisions;
+    std::string file_revision;
+    std::string stage_revision;
 };
 
 std::optional<CachedValidation>
@@ -241,10 +254,21 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
         if (!safe_cache_path(root))
             return std::nullopt;
         const auto path = root / kRelative;
-        if (!fs::is_regular_file(path) || fs::file_size(path) > 32 * 1024 * 1024)
+        if (!fs::is_regular_file(path))
             return std::nullopt;
+        const auto size = fs::file_size(path);
+        if (size > 32 * 1024 * 1024)
+            return std::nullopt;
+        // The optional ledger is already bounded. Parse a contiguous buffer
+        // rather than dispatching the JSON reader through a stream per token.
         std::ifstream input(path, std::ios::binary);
-        const auto value = Json::parse(input);
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+            input.peek() != std::char_traits<char>::eof())
+            return std::nullopt;
+        const auto file_revision = noveltea::core::xxh3_128_revision(bytes);
+        auto value = Json::parse(bytes);
+        bytes.clear();
         if (!value.is_object() || value.size() != 12 || value.at("contract") != kContract ||
             value.at("semanticKey") != kSemanticKey ||
             value.at("semanticFingerprint") != kSemanticFingerprint ||
@@ -302,11 +326,15 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
         // an authentication mechanism for hostile same-user cache writers.
         if (!value.at("payloadRevision").is_string())
             return std::nullopt;
-        auto payload = value;
-        payload.erase("payloadRevision");
-        payload.erase("stageRevision");
-        payload.erase("stages");
-        if (value.at("payloadRevision") != noveltea::core::xxh3_128_revision(payload.to_string()))
+        // Detach the independently certified stage ledger before hashing
+        // the semantic payload. Do not duplicate either large JSON tree.
+        auto payload_revision = std::move(value.at("payloadRevision"));
+        auto stage_revision = std::move(value.at("stageRevision"));
+        auto stored_stages = std::move(value.at("stages"));
+        value.erase("payloadRevision");
+        value.erase("stageRevision");
+        value.erase("stages");
+        if (payload_revision != noveltea::core::xxh3_128_revision(value.to_string()))
             return std::nullopt;
         trace_clean_cache_read("reader-payload-proved");
         const auto& result = value.at("result");
@@ -345,7 +373,7 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
         }
         if (snapshot.valid == errors)
             return std::nullopt;
-        const auto& resident = value.at("resident");
+        auto& resident = value.at("resident");
         const auto valid_diagnostics = [](const Json& diagnostics) {
             if (!diagnostics.is_array() || diagnostics.size() > 10000)
                 return false;
@@ -412,7 +440,8 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
             for (const auto& entry : spatial.at("owners").object_range()) {
                 const auto owner = std::string(entry.key());
                 if (!(owner.starts_with("rooms/") || owner.starts_with("maps/") ||
-                      owner.starts_with("interactables/")) ||
+                      owner.starts_with("interactables/") || owner.starts_with("stages/") ||
+                      owner.starts_with("compositions/")) ||
                     !resident.at("contributions").contains(owner) || !entry.value().is_object() ||
                     entry.value().size() != 2 || !entry.value().at("accepted").is_bool() ||
                     !valid_diagnostics(entry.value().at("diagnostics")))
@@ -429,15 +458,17 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
                 return std::nullopt;
         }
         Json stages = Json::null();
-        const auto& stored_stages = value.at("stages");
-        if (value.at("stageRevision").is_string() &&
-            (stored_stages.is_null() || stored_stages.is_object()) &&
-            value.at("stageRevision") ==
-                noveltea::core::xxh3_128_revision(stored_stages.to_string()))
-            stages = stored_stages;
+        std::string stage_digest;
+        if (stage_revision.is_string() && (stored_stages.is_null() || stored_stages.is_object()) &&
+            stage_revision == noveltea::core::xxh3_128_revision(stored_stages.to_string())) {
+            stage_digest = stage_revision.as<std::string>();
+            stages = std::move(stored_stages);
+        }
         trace_clean_cache_read("reader-accepted");
-        return CachedValidation{std::move(snapshot), resident, stages, std::move(saved_revisions),
-                                std::move(changed_revisions)};
+        return CachedValidation{
+            std::move(snapshot),        std::move(resident),          std::move(stages),
+            std::move(saved_revisions), std::move(changed_revisions), file_revision,
+            std::move(stage_digest)};
     } catch (...) {
         trace_clean_cache_read("reader-exception");
         return std::nullopt; // Optional acceleration; malformed or old formats always miss.
@@ -528,6 +559,59 @@ bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::
     return false;
 }
 } // namespace
+
+std::optional<std::string> read_saved_validation_stage_ledger(const fs::path& root)
+{
+    try {
+        if (!safe_cache_path(root))
+            return std::nullopt;
+        const auto path = root / kRelative;
+        if (!fs::is_regular_file(path) || fs::file_size(path) > 32 * 1024 * 1024)
+            return std::nullopt;
+        const auto bytes = read_exact_file(path);
+        if (!bytes || bytes->size() > 32 * 1024 * 1024)
+            return std::nullopt;
+        const auto value = Json::parse(*bytes);
+        if (!value.is_object() || value.size() != 12 || value.at("contract") != kContract ||
+            value.at("semanticKey") != kSemanticKey ||
+            value.at("semanticFingerprint") != kSemanticFingerprint ||
+            value.at("sourceRevisionAlgorithm") != kSourceRevisionAlgorithm ||
+            value.at("assetProofAlgorithm") != kAssetProofAlgorithm ||
+            !value.at("projectRoot").is_string())
+            return std::nullopt;
+#ifdef _WIN32
+        if (!fs::equivalent(fs::path(value.at("projectRoot").as<std::string>()), root))
+            return std::nullopt;
+#else
+        if (value.at("projectRoot") != cache_project_root(root))
+            return std::nullopt;
+#endif
+        const auto& stages = value.at("stages");
+        if (!stages.is_object())
+            return std::nullopt;
+        auto serialized = stages.to_string();
+        if (value.at("stageRevision") != noveltea::core::xxh3_128_revision(serialized))
+            return std::nullopt;
+        return serialized;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+std::optional<std::map<std::string, std::string>>
+ProjectSession::working_validation_exact_revisions()
+{
+    const auto* observed = verified_source_revisions_view();
+    if (!observed)
+        return std::nullopt;
+#if defined(__APPLE__)
+    constexpr bool inode_proof_supported = false;
+#else
+    constexpr bool inode_proof_supported = true;
+#endif
+    return exact_proof(root_, observed, "working-validation", &exact_asset_proofs_,
+                       inode_proof_supported && source_watcher_proof_available());
+}
 
 // This file is deliberately never removed: unlinking a locked inode lets a
 // second process lock its replacement while the first still owns the old one.
@@ -626,12 +710,14 @@ bool ProjectSession::owns_clean_cache_lease() const noexcept { return cache_leas
 
 bool ProjectSession::acquire_cache_lease_if_due()
 {
+    if (!clean_cache_write_allowed_)
+        return false;
     if (cache_lease_)
         return true;
     const auto now = std::chrono::steady_clock::now();
     if (now < cache_next_lease_attempt_)
         return false;
-    cache_next_lease_attempt_ = now + std::chrono::seconds(5);
+    cache_next_lease_attempt_ = now + cache_quiet_window();
     auto candidate = std::make_unique<CacheLease>();
     if (!candidate->acquire(root_))
         return false;
@@ -650,7 +736,7 @@ void ProjectSession::initialize_cache_lease()
 void ProjectSession::note_disk_cache_change()
 {
     cache_maintenance_pending_ = true;
-    cache_quiet_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    cache_quiet_until_ = std::chrono::steady_clock::now() + cache_quiet_window();
     cache_next_maintenance_attempt_ = {};
     cache_stage_revisions_.reset();
     cache_stage_json_.clear();
@@ -662,7 +748,8 @@ void ProjectSession::enable_resident_cache_maintenance()
     resident_cache_maintenance_ = true;
     cache_maintenance_pending_ = true;
     const auto now = std::chrono::steady_clock::now();
-    // An owner taking over a quiet Project need not wait a second five-second
+    const auto quiet_window = cache_quiet_window();
+    // An owner taking over a quiet Project need not wait a second quiet
     // window. Any untrusted clock or more recent source conservatively delays.
     cache_quiet_until_ = now;
     if (!owns_clean_cache_lease())
@@ -674,8 +761,8 @@ void ProjectSession::enable_resident_cache_maintenance()
                 (void)revision;
                 const auto modified = fs::last_write_time(root_ / path);
                 const auto age = file_now - modified;
-                if (age < std::chrono::seconds(5)) {
-                    const auto remaining = std::chrono::seconds(5) - age;
+                if (age < quiet_window) {
+                    const auto remaining = quiet_window - age;
                     cache_quiet_until_ = std::max(
                         cache_quiet_until_,
                         now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -683,7 +770,7 @@ void ProjectSession::enable_resident_cache_maintenance()
                 }
             }
         } catch (...) {
-            cache_quiet_until_ = now + std::chrono::seconds(5);
+            cache_quiet_until_ = now + quiet_window;
         }
     }
 }
@@ -705,6 +792,63 @@ bool ProjectSession::maintain_clean_cache(bool shutdown, bool already_observed)
     if (!shutdown && (std::chrono::steady_clock::now() < cache_quiet_until_ ||
                       std::chrono::steady_clock::now() < cache_next_maintenance_attempt_))
         return false;
+    // A one-shot CLI importing an unchanged complete ledger must not
+    // assemble and write that same ledger again on exit. Prove that the
+    // exact imported generation, newly certified stages and cache bytes
+    // still agree. Any uncertainty, changed dependency or damaged cache
+    // falls through to normal elected-writer maintenance.
+    if (shutdown && pending_clean_hydration_ && validation_snapshot_ &&
+        validation_snapshot_->valid && !pending_clean_cache_file_revision_.empty() &&
+        !pending_clean_cache_stage_revision_.empty() && cache_stage_revisions_ &&
+        cache_stage_builder_) {
+        try {
+            const auto observed = observe_sources();
+            if (observed.authoritative && !observed.full_rescan && observed.delta.added.empty() &&
+                observed.delta.changed.empty() && observed.delta.removed.empty() &&
+                pending_clean_hydration_ && cache_stage_revisions_ &&
+                !validation_pending_uncertain_ && validation_pending_source_revisions_.empty() &&
+                validation_snapshot_->working_revision == working_revision_ &&
+                !source_->has_working_source_changes() && deleted_records_.empty() &&
+                shader_overlays_.empty() && text_source_overlays_.empty() &&
+                std::none_of(
+                    records_.begin(), records_.end(),
+                    [](const auto& entry) { return entry.second->has_working_source_changes(); }) &&
+                transactions_settled(root_)) {
+#if defined(__APPLE__)
+                constexpr bool inode_proof_supported = false;
+#else
+                constexpr bool inode_proof_supported = true;
+#endif
+                const auto exact = exact_proof(root_, source_authority_->verified_revisions_view(),
+                                               "shutdown-cache-reuse", &exact_asset_proofs_,
+                                               inode_proof_supported &&
+                                                   source_authority_->watcher_proof_available());
+                if (exact == cache_stage_revisions_) {
+                    auto stage_json = cache_stage_builder_();
+                    const auto digest =
+                        noveltea::core::xxh3_128_revision(Json::parse(stage_json).to_string());
+                    if (digest == pending_clean_cache_stage_revision_ && safe_cache_path(root_) &&
+                        fs::is_regular_file(root_ / kRelative) &&
+                        fs::file_size(root_ / kRelative) <= 32 * 1024 * 1024) {
+                        const auto bytes = read_exact_file(root_ / kRelative);
+                        if (bytes &&
+                            noveltea::core::xxh3_128_revision(*bytes) ==
+                                pending_clean_cache_file_revision_ &&
+                            transactions_settled(root_) && source_authority_->fence(false)) {
+                            cache_maintenance_pending_ = false;
+                            return false;
+                        }
+                    }
+                    // Avoid repeating stage construction on the normal
+                    // shutdown publication path when the comparison misses.
+                    cache_stage_json_ = std::move(stage_json);
+                    cache_stage_builder_ = {};
+                }
+            }
+        } catch (...) {
+            // This is only an optimization of optional cache maintenance.
+        }
+    }
     // Serialize through the same resident validator, not a second disk reader.
     cache_maintenance_active_ = true;
     cache_maintenance_shutdown_ = shutdown;
@@ -717,15 +861,13 @@ bool ProjectSession::maintain_clean_cache(bool shutdown, bool already_observed)
     } catch (...) {
         cache_maintenance_active_ = false;
         cache_maintenance_shutdown_ = false;
-        cache_next_maintenance_attempt_ =
-            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        cache_next_maintenance_attempt_ = std::chrono::steady_clock::now() + cache_quiet_window();
         return false; // Cached results are optional; retry on a later idle tick.
     }
     cache_maintenance_active_ = false;
     cache_maintenance_shutdown_ = false;
     if (cache_maintenance_pending_)
-        cache_next_maintenance_attempt_ =
-            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        cache_next_maintenance_attempt_ = std::chrono::steady_clock::now() + cache_quiet_window();
     return !shutdown && !cache_maintenance_pending_;
 }
 
@@ -908,6 +1050,8 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                     owner = "editor";
                 else if (path == "traits.yaml")
                     owner = "traits";
+                else if (path == "typography.yaml")
+                    owner = "typography";
                 else if (path.starts_with("i18n/"))
                     owner = path;
                 else if (path.starts_with("records/")) {
@@ -946,6 +1090,7 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                     return false;
                 record->is_editor_ = owner == "editor";
                 record->is_traits_ = owner == "traits";
+                record->is_typography_ = owner == "typography";
                 record->is_localization_ = owner.starts_with("i18n/");
                 record->is_map_ = owner.starts_with("maps/");
                 record->record_family_ = owner.substr(0, slash);
@@ -1125,18 +1270,20 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                                     // Invalid optional stage evidence never revokes semantics.
                                 }
                             }
+                            pending_clean_cache_file_revision_ = cached->file_revision;
+                            pending_clean_cache_stage_revision_ = cached->stage_revision;
+                            pending_clean_resident_json_ = cached->resident.to_string();
                             pending_clean_hydration_ =
-                                [hydrate_resident, payload = cached->resident,
+                                [hydrate_resident, payload = std::move(cached->resident),
                                  revisions = *revisions, snapshot = cached->snapshot]() {
                                     return hydrate_resident(payload, revisions, {}, snapshot);
                                 };
-                            pending_clean_resident_json_ = cached->resident.to_string();
                             validation_snapshot_ = cached->snapshot;
                             ++validation_generation_;
                             validation_work_ = {};
                             if (defer_valid_publication && cached->snapshot.valid)
                                 return {std::move(cached->snapshot), true,
-                                        std::move(revisions),        cached->resident.to_string(),
+                                        std::move(revisions),        pending_clean_resident_json_,
                                         cached->stages.to_string(),  validation_generation_};
                             return {std::move(cached->snapshot), true};
                         }

@@ -53,22 +53,30 @@ inline constexpr std::array<MaterialContractStandardSemantic, 7> role_engine_2d_
     {.semantic = "engine.pointer_valid", .logical_type = "bool"},
 }};
 
-inline constexpr std::array<MaterialContractInterfaceSlot, 3> role_active_text_attributes{{
-    {.name = "a_position", .physical_type = "vec2", .semantic = "POSITION"},
+inline constexpr std::array<MaterialContractInterfaceSlot, 5> role_active_text_attributes{{
+    {.name = "a_position", .physical_type = "vec3", .semantic = "POSITION"},
     {.name = "a_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
     {.name = "a_color0", .physical_type = "vec4", .semantic = "COLOR0"},
+    {.name = "a_texcoord1", .physical_type = "vec4", .semantic = "TEXCOORD1"},
+    {.name = "a_texcoord2", .physical_type = "vec4", .semantic = "TEXCOORD2"},
 }};
 
-inline constexpr std::array<MaterialContractInterfaceSlot, 2> role_active_text_varyings{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 4> role_active_text_varyings{{
     {.name = "v_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
     {.name = "v_color0", .physical_type = "vec4", .semantic = "COLOR0"},
+    {.name = "v_texcoord1", .physical_type = "vec4", .semantic = "TEXCOORD1"},
+    {.name = "v_texcoord2", .physical_type = "vec4", .semantic = "TEXCOORD2"},
 }};
 
 inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_active_text_predefined_uniforms{{
     {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
 }};
 
-inline constexpr std::array<MaterialContractInterfaceSlot, 0> role_active_text_renderer_uniforms{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 4> role_active_text_renderer_uniforms{{
+    {.name = "u_textStyleOutline", .physical_type = "vec4", .semantic = "engine.text_style_outline"},
+    {.name = "u_textStyleShadow", .physical_type = "vec4", .semantic = "engine.text_style_shadow"},
+    {.name = "u_textStyleGlow", .physical_type = "vec4", .semantic = "engine.text_style_glow"},
+    {.name = "u_textStyleParams", .physical_type = "vec4", .semantic = "engine.text_style_params"},
 }};
 
 inline constexpr std::array<MaterialContractSamplerSlot, 1> role_active_text_samplers{{
@@ -80,7 +88,7 @@ inline constexpr std::array<MaterialContractSamplerSlot, 1> role_active_text_sam
         .source_ownership = "renderer",
         .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
         .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
-        .observation = "alpha-coverage",
+        .observation = "r8-hybrid-coverage-sdf",
     },
 }};
 
@@ -230,7 +238,63 @@ inline constexpr std::array<MaterialContractStandardSemantic, 12> role_hotspot_o
     {.semantic = "engine.hotspot_mask_dimensions", .logical_type = "vec2"},
 }};
 
-inline constexpr std::array<MaterialRoleContract, 5> roles{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 2> role_transition_attributes{{
+    {.name = "a_position", .physical_type = "vec2", .semantic = "POSITION"},
+    {.name = "a_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_transition_varyings{{
+    {.name = "v_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_transition_predefined_uniforms{{
+    {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 0> role_transition_renderer_uniforms{{
+}};
+
+inline constexpr std::array<MaterialContractSamplerSlot, 3> role_transition_samplers{{
+    {
+        .name = "s_source",
+        .semantic = "engine.transition_source",
+        .physical_type = "texture2d",
+        .stage = 0,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .observation = "premultiplied-rgba",
+    },
+    {
+        .name = "s_target",
+        .semantic = "engine.transition_target",
+        .physical_type = "texture2d",
+        .stage = 1,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .observation = "premultiplied-rgba",
+    },
+    {
+        .name = "s_rule",
+        .semantic = "material.transition_rule",
+        .physical_type = "texture2d",
+        .stage = 2,
+        .source_ownership = "author",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .observation = "red-normalized-coverage",
+    },
+}};
+
+inline constexpr std::array<MaterialContractStandardSemantic, 4> role_transition_standard_semantics{{
+    {.semantic = "engine.transition_progress", .logical_type = "float"},
+    {.semantic = "engine.time", .logical_type = "float"},
+    {.semantic = "engine.paint_dimensions", .logical_type = "vec2"},
+    {.semantic = "engine.viewport_pixel_dimensions", .logical_type = "vec2"},
+}};
+
+inline constexpr std::array<MaterialRoleContract, 6> roles{{
     {
         .id = "engine-2d",
         .attributes = role_engine_2d_attributes,
@@ -296,6 +360,19 @@ inline constexpr std::array<MaterialRoleContract, 5> roles{{
             .output_alpha = "premultiplied",
         },
     },
+    {
+        .id = "transition",
+        .attributes = role_transition_attributes,
+        .varyings = role_transition_varyings,
+        .predefined_uniforms = role_transition_predefined_uniforms,
+        .renderer_uniforms = role_transition_renderer_uniforms,
+        .samplers = role_transition_samplers,
+        .standard_semantics = role_transition_standard_semantics,
+        .pipeline_state = {
+            .blend = "replace",
+            .output_alpha = "premultiplied",
+        },
+    },
 }};
 
 inline constexpr std::array<MaterialContractCapability, 1> preset_engine_2d_sampler_capabilities{{
@@ -303,6 +380,46 @@ inline constexpr std::array<MaterialContractCapability, 1> preset_engine_2d_samp
 }};
 
 inline constexpr std::array<MaterialContractCapability, 1> preset_active_text_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_typewriter_fade_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_fade_across_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_wave_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_shake_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_tremble_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_nod_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_pop_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_glow_pulse_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_glitch_sampler_capabilities{{
+    {.slot = "s_textAtlas", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_dissolve_sampler_capabilities{{
     {.slot = "s_textAtlas", .state = "required"},
 }};
 
@@ -324,7 +441,31 @@ inline constexpr std::array<MaterialContractCapability, 2> preset_hotspot_overla
     {.slot = "s_hotspotMask", .state = "required"},
 }};
 
-inline constexpr std::array<MaterialPresetContract, 6> presets{{
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_dissolve_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "disabled"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_rule_mask_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_wipe_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "disabled"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_iris_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "disabled"},
+}};
+
+inline constexpr std::array<MaterialPresetContract, 20> presets{{
     {
         .id = "engine-2d",
         .label = "Engine 2D",
@@ -348,12 +489,192 @@ inline constexpr std::array<MaterialPresetContract, 6> presets{{
         .label = "ActiveText",
         .role = "active-text",
         .contract_identity = "noveltea.material-preset:active-text:1",
-        .contract_fingerprint = "sha256:dca98d91d8339c97658f5aa9852bb5213f4601bb5fd4be532c93d7caba606554",
+        .contract_fingerprint = "sha256:c61e5abd9d23fd5989c5dc08a3255c1b9323e3f74c534f1c89dc6b304b3b63a1",
         .vertex_source = "engine:/vs_text.sc",
         .fragment_source = "engine:/fs_text.sc",
-        .varying_definition = "engine:/varying.def.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
         .program_name = "text",
         .sampler_capabilities = preset_active_text_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "typewriter-fade",
+        .label = "Typewriter Fade",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:typewriter-fade:1",
+        .contract_fingerprint = "sha256:7a0a8f78b1fba8f5649b0da878dddcfd1e3d810c3d133a93470775de79fc9786",
+        .vertex_source = "engine:/vs_text.sc",
+        .fragment_source = "engine:/fs_text_typewriter_fade.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_typewriter_fade",
+        .sampler_capabilities = preset_typewriter_fade_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "fade-across",
+        .label = "Fade Across",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:fade-across:1",
+        .contract_fingerprint = "sha256:2fc1c7e09e7b9f5933fd29a7c6468d4d55e70c542316b2aee59d2d18c2de85b2",
+        .vertex_source = "engine:/vs_text.sc",
+        .fragment_source = "engine:/fs_text_fade_across.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_fade_across",
+        .sampler_capabilities = preset_fade_across_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "wave",
+        .label = "Wave",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:wave:1",
+        .contract_fingerprint = "sha256:b985a1f5bb035e902e80d4dbfa516ebc53d79b164aa4d48da721a58293598a6a",
+        .vertex_source = "engine:/vs_text_wave.sc",
+        .fragment_source = "engine:/fs_text.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_wave",
+        .sampler_capabilities = preset_wave_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "shake",
+        .label = "Shake",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:shake:1",
+        .contract_fingerprint = "sha256:29d0ec772d6b7622744843661a3fd575c25ebd1518fdbee7e94ec294b97c54d3",
+        .vertex_source = "engine:/vs_text_shake.sc",
+        .fragment_source = "engine:/fs_text.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_shake",
+        .sampler_capabilities = preset_shake_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "tremble",
+        .label = "Tremble",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:tremble:1",
+        .contract_fingerprint = "sha256:4d715a5ebe1e2051ed2c212966eb6bf8cde705f4b2fe38c3e4ed447bd6e9b6f3",
+        .vertex_source = "engine:/vs_text_tremble.sc",
+        .fragment_source = "engine:/fs_text.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_tremble",
+        .sampler_capabilities = preset_tremble_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "nod",
+        .label = "Nod",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:nod:1",
+        .contract_fingerprint = "sha256:ca65caedee6257852d491a4913332324fc19d08734a6a72833f1ec70c0eb0240",
+        .vertex_source = "engine:/vs_text_nod.sc",
+        .fragment_source = "engine:/fs_text.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_nod",
+        .sampler_capabilities = preset_nod_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "pop",
+        .label = "Pop",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:pop:1",
+        .contract_fingerprint = "sha256:9d4717586b7a7b5cbbe2ea92524f276c3630e317b479be869afa8bd3c294cef3",
+        .vertex_source = "engine:/vs_text_pop.sc",
+        .fragment_source = "engine:/fs_text.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_pop",
+        .sampler_capabilities = preset_pop_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "glow-pulse",
+        .label = "Glow Pulse",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:glow-pulse:1",
+        .contract_fingerprint = "sha256:85d654bbcc35d76356eb70059623e2e7ebeeb059f3d685467284e1800f86715c",
+        .vertex_source = "engine:/vs_text.sc",
+        .fragment_source = "engine:/fs_text_glow_pulse.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_glow_pulse",
+        .sampler_capabilities = preset_glow_pulse_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "glitch",
+        .label = "Glitch",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:glitch:1",
+        .contract_fingerprint = "sha256:8be5db7bd475fff40a67c91d8aea82e021af08cd8cf6df0d3b3bb96757ead6cc",
+        .vertex_source = "engine:/vs_text_glitch.sc",
+        .fragment_source = "engine:/fs_text.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_glitch",
+        .sampler_capabilities = preset_glitch_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "active-text-glyph-atlas",
+            .geometry = "glyphs",
+            .background = "dark",
+        },
+    },
+    {
+        .id = "dissolve",
+        .label = "Dissolve",
+        .role = "active-text",
+        .contract_identity = "noveltea.material-preset:dissolve:1",
+        .contract_fingerprint = "sha256:0d3f8d43b9faa1032dda0d38e6c25bcd2824e95d312834ddf2fbd51a88852818",
+        .vertex_source = "engine:/vs_text.sc",
+        .fragment_source = "engine:/fs_text_dissolve.sc",
+        .varying_definition = "engine:/text.varying.def.sc",
+        .program_name = "active_text_dissolve",
+        .sampler_capabilities = preset_dissolve_sampler_capabilities,
         .default_parameters_json = "{}",
         .preview = {
             .fixture = "active-text-glyph-atlas",
@@ -430,6 +751,78 @@ inline constexpr std::array<MaterialPresetContract, 6> presets{{
         .preview = {
             .fixture = "hotspot-image-mask",
             .geometry = "sprite",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-dissolve",
+        .label = "Transition Dissolve",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-dissolve:1",
+        .contract_fingerprint = "sha256:6c82a2140fb59c94873c8cea8cae8eff5456924ab0e115a85c4db0fbea507657",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_dissolve.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_dissolve",
+        .sampler_capabilities = preset_transition_dissolve_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-rule-mask",
+        .label = "Transition Rule Mask",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-rule-mask:1",
+        .contract_fingerprint = "sha256:9f6ccb492b65e20ee1b4c2f6984107dc646a83e2592eec239eea7d4ac8793887",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_rule_mask.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_rule_mask",
+        .sampler_capabilities = preset_transition_rule_mask_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-wipe",
+        .label = "Transition Wipe",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-wipe:1",
+        .contract_fingerprint = "sha256:28a35dbc894fafd0154d87d3de3de452e873ed0d1b3e0a93ee9dabe824c1ec8b",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_wipe.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_wipe",
+        .sampler_capabilities = preset_transition_wipe_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-iris",
+        .label = "Transition Iris",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-iris:1",
+        .contract_fingerprint = "sha256:6928a859c7238b476279106fcafa8f289ffbb29661da9eabe81a89ea9af370d1",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_iris.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_iris",
+        .sampler_capabilities = preset_transition_iris_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
             .background = "checker",
         },
     },

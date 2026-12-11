@@ -1,0 +1,8 @@
+id: lab-fade
+label: lab-fade
+data:
+  base:
+    kind: preset
+    preset: typewriter-fade
+  parameters: {}
+  textures: {}

@@ -1,0 +1,4 @@
+id: background
+label: Retained Room controller
+data:
+  source: {kind: project-file, path: scripts/background.lua}

@@ -21,12 +21,13 @@ struct FlowBudgetYieldOutcome {
     std::size_t executed_units;
 };
 struct FlowPresentationBoundaryOutcome {};
+struct FlowActivityPreEntryOutcome {};
 struct FlowFaultOutcome {
     Diagnostics diagnostics;
 };
 using FlowRunOutcome =
     std::variant<FlowBlockedOutcome, FlowModeChangedOutcome, FlowBudgetYieldOutcome,
-                 FlowPresentationBoundaryOutcome, FlowFaultOutcome>;
+                 FlowPresentationBoundaryOutcome, FlowFaultOutcome, FlowActivityPreEntryOutcome>;
 
 struct DetachedFlowStepResult {
     Diagnostics diagnostics;
@@ -115,9 +116,11 @@ public:
                             RoomRejectionStage rejection_stage);
     [[nodiscard]] Result<void, Diagnostics> complete_room_rejection();
     [[nodiscard]] Result<void, Diagnostics> complete_room_transition();
+    void abort_unpublished_navigation() noexcept;
 
     [[nodiscard]] Result<FlowBlocker, Diagnostics> block_top(FlowBlockerKind kind);
     [[nodiscard]] Result<FlowBlocker, Diagnostics> block_duration(DurationWait duration);
+    [[nodiscard]] Result<FlowBlocker, Diagnostics> block_stage_activity(CompositionInputs inputs);
     [[nodiscard]] Result<bool, Diagnostics>
     advance_duration_blocker(const FlowFrameId& owner, const DurationFlowBlockerHandle& handle,
                              std::chrono::milliseconds elapsed);
@@ -151,7 +154,7 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     advance_dialogue_reveal(const DialogueId& dialogue,
                             const DialogueFramePosition& expected_position, std::size_t next_cue,
-                            double reveal_progress);
+                            double reveal_progress, std::optional<std::size_t> page = std::nullopt);
     [[nodiscard]] Result<AudioFlowBlockerHandle, Diagnostics> allocate_audio_completion_handle();
     [[nodiscard]] Result<PresentationFlowBlockerHandle, Diagnostics>
     allocate_presentation_completion_handle();

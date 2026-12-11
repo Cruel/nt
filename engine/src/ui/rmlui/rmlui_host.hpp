@@ -6,6 +6,7 @@
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 #include "noveltea/surface.hpp"
+#include "noveltea/render/render_surface.hpp"
 #include "noveltea/ui_render_configuration.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -146,6 +147,14 @@ public:
     [[nodiscard]] bool process_event(const SDL_Event& event,
                                      const VisibleDocumentPredicate& has_visible_document,
                                      const LayoutEventDispatch& dispatch_layout_event);
+    [[nodiscard]] bool last_event_scrollable_pointer_target() const noexcept
+    {
+        return m_last_event_scrollable_pointer_target;
+    }
+    [[nodiscard]] bool last_event_active_text_pointer_target() const noexcept
+    {
+        return m_last_event_active_text_pointer_target;
+    }
     void resize(const PresentationMetrics& presentation);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconfigure_environment(const PresentationMetrics& presentation,
@@ -157,6 +166,10 @@ public:
     void commit_environment(PreparedEnvironment prepared) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconfigure_user_settings(const core::RuntimeUserSettings& settings);
+    [[nodiscard]] const core::RuntimeUserSettings& user_settings() const noexcept
+    {
+        return m_user_settings;
+    }
 
     void begin_frame(const core::RuntimeClockUpdate& clocks);
     void update_contexts();
@@ -165,6 +178,13 @@ public:
     void set_world_overlay_framebuffers(std::uint16_t source, std::uint16_t target,
                                         bool transition_active);
     void render_world_overlay_source();
+    [[nodiscard]] bool render_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
+                                             std::uint16_t framebuffer);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    submit_layout_surface(Rml::Context* context, RenderSurfaceExtent extent,
+                          std::uint16_t framebuffer);
+    [[nodiscard]] std::optional<std::uint16_t>
+    layout_surface_slot(Rml::Context* context) const noexcept;
     void render_world_overlay_target();
     [[nodiscard]] bool render_world_overlay_source(std::span<const std::int32_t> external_orders,
                                                    const WorldOverlayExternalDraw& draw_external);
@@ -186,7 +206,8 @@ public:
     void set_raster_snapping(bool geometry_enabled, bool text_enabled);
     void set_context_render_observer(ContextRenderObserver observer);
     void set_context_initializer(ContextInitializer initializer);
-    void set_error_sink(std::function<void(std::string)> sink);
+    void set_error_sink(std::function<void(std::string)> sink, bool include_warnings = false);
+    [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept;
     void set_cursor_owner_resolver(CursorOwnerResolver resolver);
     void set_cursor_presentation_resolver(CursorPresentationResolver resolver);
 #if NOVELTEA_ENABLE_DEVTOOLS
@@ -211,6 +232,8 @@ private:
         core::PresentationPlane plane = core::PresentationPlane::GameUi;
         bool world_transition_source = false;
         bool host_surface = false;
+        bool layout_surface = false;
+        std::uint32_t layout_surface_slot = 0;
         std::unique_ptr<Rml::RenderInterface> owned;
         BgfxRenderInterface* bgfx = nullptr;
         bool view_range_started = false;
@@ -280,6 +303,8 @@ private:
     std::optional<Vec2> m_reference_pointer;
     std::uint64_t m_next_cursor_source_id = 1;
     bool m_pointer_inside = false;
+    bool m_last_event_scrollable_pointer_target = false;
+    bool m_last_event_active_text_pointer_target = false;
     bool m_headless_render = false;
     bool m_perf_logging = false;
     bool m_benchmark_timing = false;

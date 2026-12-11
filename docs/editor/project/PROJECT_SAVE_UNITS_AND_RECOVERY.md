@@ -56,6 +56,7 @@ capturing clean owners or unrelated Assets.
 | Collection editor | `collection:<collection>` | The concrete collection root plus `/editor/recordMetadata/<collection>` | `manual-save` |
 | Explorer structural operation | `structure:<collection>` | Canonical command-derived paths for create, rename, duplicate, or delete | `auto-commit` attribution only |
 | Project Settings | `project:settings` | `/project`, `/settings`, `/bootstrapModule`, `/entrypoint`, `/export/assetMemoryPolicies` | `manual-save` |
+| Typography | `project:typography` | `/typography` (physical owner `typography.yaml`) | `manual-save` |
 | Project-scoped editor/tool | Named `project:*` unit | The exact paths listed below | Listed per surface |
 | Source file | `source-file:<project-relative-path>` | The main-owned physical source file; no JSON pointer ownership | `manual-save` |
 | Workflow/panel mutation | Named `workflow:*` unit | Canonical command-derived paths listed below | Listed per surface |
@@ -74,6 +75,10 @@ The Project Settings owned-path set is exactly:
 Neither the empty JSON pointer nor `/` is a Project Settings path. Project Settings writes these
 paths immediately through focused undoable commands; nonrepresentable numeric text is retained as
 field-level pending input in recovery metadata.
+
+Typography owns Font Families, Text Styles, their project defaults and the fallback stack.
+Project Settings links to that workspace rather than duplicating its writers. Its native
+save unit is separate from the Project Settings autosave scope.
 
 ## Unified Project editing API (#602, incremental rollout)
 
@@ -938,6 +943,9 @@ The #522 manual acceptance cases remain separate and open.
 - Closing a non-final duplicate view does not prompt for shared save-unit dirtiness alone. A
   tab-local dirty draft still requires resolution before that visual view can close. Closing the
   final dirty view uses the shared Save / Don't Save / Cancel dialog for the logical save unit.
+  Identical tab-close requests share one pending speculative-gesture flush.
+  Deferred close requests resume only within their originating Project instance;
+  a failed flush does not close the requested views.
 
 In native editor sessions, metadata-only persistence uses
 `main/services/project-editor-metadata-service.ts` directly. It validates only the editor-state
@@ -962,6 +970,14 @@ Quarantine uses exclusive same-directory hard-link publication before unlinking 
 entry; linked/unsafe recovery files or directories and failed archive operations remain explicit
 non-destructive errors rather than being ignored. Reopening a replacement healthy checkpoint does
 not create another archive or repeat a warning.
+
+Ordinary native Patch acknowledgments update the resident owner table and dirty
+owner index incrementally. Checkpoint capture reuses detached immutable evidence
+for untouched owners, retains exact native tombstone revisions, and captures its
+working-source publication snapshot at the same revision before persistence.
+The atomic checkpoint write and fsync still complete before the editor receives
+an accepted mutation acknowledgment; the smaller transport is not a weaker
+durability contract.
 
 Native Project Copy As copies the saved source bytes and preserves an independently acknowledged,
 unsaved native recovery checkpoint in `.noveltea/editor/native-dirty-state.json`. The checkpoint is

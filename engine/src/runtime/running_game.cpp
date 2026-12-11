@@ -113,9 +113,11 @@ void certify_interaction_program(core::Diagnostics& diagnostics, ScriptCertifica
 RuntimeSessionCandidate::RuntimeSessionCandidate(ScriptInvocationPort* scripts,
                                                  std::unique_ptr<RuntimeSession> session,
                                                  RuntimeDispatchResult initial_result,
-                                                 core::PersistableValue startup_context) noexcept
+                                                 core::PersistableValue startup_context,
+                                                 core::TypedSaveSlotStore* saves) noexcept
     : m_scripts(scripts), m_session(std::move(session)),
-      m_initial_result(std::move(initial_result)), m_startup_context(std::move(startup_context))
+      m_initial_result(std::move(initial_result)), m_startup_context(std::move(startup_context)),
+      m_saves(saves)
 {
 }
 
@@ -343,7 +345,8 @@ core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort& script_certifier,
                     ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
                     PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
-                    std::string runtime_locale, core::PersistableValue startup_context)
+                    std::string runtime_locale, core::PersistableValue startup_context,
+                    RuntimeProfileContext profile, RuntimeBudgetConfiguration runtime_budget)
 {
     auto lua_diagnostics = certify_compiled_project_lua(package.project(), script_certifier);
     if (!lua_diagnostics.empty())
@@ -382,9 +385,11 @@ RunningGame::create(core::LoadedCompiledPackage package, ScriptCertificationPort
     runtime->m_saves = &saves;
     runtime->m_runtime_locale = runtime_locale;
     runtime->m_startup_context = std::move(startup_context);
-    auto session = RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
-                                          presentation, saves, std::move(runtime_locale), {},
-                                          runtime->motion_duration_lookup());
+    runtime->m_runtime_budget = runtime_budget;
+    auto session =
+        RuntimeSession::create(runtime->m_package.project(), scripts, presentation_model,
+                               presentation, saves, std::move(runtime_locale), runtime_budget,
+                               runtime->motion_duration_lookup(), std::move(profile));
     if (!session)
         return core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -406,12 +411,15 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
 
     auto session =
         RuntimeSession::create(m_package.project(), scripts, *m_presentation_model, presentation,
-                               *m_saves, m_runtime_locale, {}, motion_duration_lookup());
+                               *m_saves, m_runtime_locale, m_runtime_budget,
+                               motion_duration_lookup(), m_session->replacement_profile_context());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
-    auto initial =
-        (*session.value_if())->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    // Returning to Title must leave the entrypoint unexecuted, just as a
+    // Profile switch does. Start will execute it once when the player accepts.
+    auto initial = reset.show_title ? (*session.value_if())->publish_initial_state()
+                                    : (*session.value_if())->dispatch(core::StartRuntimeInput{});
     if (!initial.diagnostics.empty() || initial.disposition == RuntimeInputDisposition::Failed ||
         !initial.publication) {
         auto diagnostics = std::move(initial.diagnostics);
@@ -422,28 +430,6 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
         }
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(diagnostics));
-    }
-
-    if (reset.show_title) {
-        auto stopped =
-            (*session.value_if())->dispatch(core::RuntimeInputMessage{core::StopRuntimeInput{}});
-        if (!stopped.diagnostics.empty() ||
-            stopped.disposition == RuntimeInputDisposition::Failed) {
-            auto diagnostics = std::move(stopped.diagnostics);
-            if (diagnostics.empty()) {
-                diagnostics.push_back(
-                    {.code = "runtime.reset_candidate_stop_failed",
-                     .message = "Reset candidate could not enter title-screen lifecycle"});
-            }
-            return core::Result<std::unique_ptr<RuntimeSessionCandidate>,
-                                core::Diagnostics>::failure(std::move(diagnostics));
-        }
-        initial.events.insert(initial.events.end(), std::make_move_iterator(stopped.events.begin()),
-                              std::make_move_iterator(stopped.events.end()));
-        if (stopped.presentation_predecessor)
-            initial.presentation_predecessor = std::move(stopped.presentation_predecessor);
-        if (stopped.publication)
-            initial.publication = std::move(stopped.publication);
     }
 
     return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
@@ -463,7 +449,8 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
 
     auto session =
         RuntimeSession::restore(m_package.project(), scripts, *m_presentation_model, presentation,
-                                *m_saves, slot, m_runtime_locale, {}, motion_duration_lookup());
+                                *m_saves, slot, m_runtime_locale, m_runtime_budget,
+                                motion_duration_lookup(), m_session->replacement_profile_context());
     if (!session)
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
@@ -484,6 +471,56 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
     return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
         std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
             &scripts, std::move(*session.value_if()), std::move(initial), m_startup_context)));
+}
+
+core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+RunningGame::prepare_rollback_candidate(const core::RuntimeInputMessage& input,
+                                        ScriptInvocationPort& scripts,
+                                        PresentationRuntimePort& presentation)
+{
+    const auto* target = m_session->rollback_target(input);
+    if (!target || !m_saves)
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            {{.code = "rollback.target_unavailable",
+              .message = "Rollback target is unavailable at the current runtime boundary."}});
+    auto session =
+        m_session->prepare_rollback_candidate(target->id, scripts, presentation, *m_saves);
+    if (!session)
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            std::move(session).error());
+    auto initial = (*session.value_if())->publish_initial_state();
+    if (initial.disposition == RuntimeInputDisposition::Failed || !initial.publication) {
+        auto diagnostics = std::move(initial.diagnostics);
+        if (diagnostics.empty())
+            diagnostics.push_back(
+                {.code = "rollback.candidate_publication_failed",
+                 .message = "Rollback candidate did not publish restored state."});
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            std::move(diagnostics));
+    }
+    return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
+        std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
+            &scripts, std::move(*session.value_if()), std::move(initial), m_startup_context)));
+}
+
+core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+RunningGame::prepare_profile_title_candidate(ScriptInvocationPort& scripts,
+                                             PresentationRuntimePort& presentation,
+                                             core::TypedSaveSlotStore& saves,
+                                             RuntimeProfileContext profile)
+{
+    // Do not execute the entrypoint under Title. The newly selected profile
+    // must not earn unlocks, seen credit or autosaves until Start.
+    auto session = RuntimeSession::create(m_package.project(), scripts, *m_presentation_model,
+                                          presentation, saves, m_runtime_locale, m_runtime_budget,
+                                          motion_duration_lookup(), std::move(profile));
+    if (!session)
+        return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
+            std::move(session).error());
+    return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(
+        std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
+            &scripts, std::move(*session.value_if()), {},
+            core::PersistableValue{core::PersistableValue::Object{}}, &saves)));
 }
 
 core::Result<void, core::Diagnostics>
@@ -520,11 +557,13 @@ RunningGame::commit_candidate(std::unique_ptr<RuntimeSessionCandidate> candidate
 {
     if (!candidate)
         return nullptr;
-    auto previous = std::unique_ptr<RuntimeSessionCandidate>(
-        new RuntimeSessionCandidate(m_scripts, std::move(m_session), {}, m_startup_context));
+    auto previous = std::unique_ptr<RuntimeSessionCandidate>(new RuntimeSessionCandidate(
+        m_scripts, std::move(m_session), {}, m_startup_context, m_saves));
     m_scripts = candidate->m_scripts;
     m_session = std::move(candidate->m_session);
     m_startup_context = std::move(candidate->m_startup_context);
+    if (candidate->m_saves)
+        m_saves = candidate->m_saves;
     return previous;
 }
 

@@ -1,0 +1,61 @@
+id: signal-hall
+label: Scene signal priority
+data:
+  displayName: Scene signal priority
+  description: {
+      source: {
+        kind: inline,
+        text: Scene waits take priority over exploration exits.
+      },
+      markup: plain
+    }
+  stages:
+    - {
+        slotId: world,
+        stage: world
+      }
+    - slotId: foreground
+      stage: foreground
+      signalBindings:
+        - instance: {
+              compositionInstances: [],
+              terminal: [
+                left
+              ]
+            }
+          signalId: selected
+          target: {
+              kind: exit,
+              id: left
+            }
+        - instance: {
+              compositionInstances: [],
+              terminal: [
+                right
+              ]
+            }
+          signalId: selected
+          target: {
+              kind: exit,
+              id: right
+            }
+  exits:
+    - {
+        id: left,
+        label: Left instance selected,
+        direction: west,
+        target: left-hit
+      }
+    - {
+        id: right,
+        label: Right instance selected,
+        direction: east,
+        target: right-hit
+      }
+  lifecycle:
+    afterEnter:
+      - {
+          id: begin,
+          kind: call-scene,
+          scene: signals
+        }

@@ -1,0 +1,3 @@
+id: branch
+label: Activity branch
+data: {type: string, value: none}

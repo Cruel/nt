@@ -39,5 +39,7 @@ private:
 
 struct CapabilityGenerationTag;
 using CapabilityGeneration = RuntimeMonotonicId<CapabilityGenerationTag>;
+struct RuntimePublicationRevisionTag;
+using RuntimePublicationRevision = RuntimeMonotonicId<RuntimePublicationRevisionTag>;
 
 } // namespace noveltea::runtime

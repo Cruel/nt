@@ -40,6 +40,7 @@ set(required_source_fragments
 set(found_dependency_commands 0)
 set(found_first_party_commands 0)
 set(found_rmlui_commands 0)
+set(found_twink_components "")
 if(platform_name STREQUAL "windows")
     set(required_compiler_flags
         "/GR-"
@@ -83,10 +84,18 @@ foreach(index RANGE 0 ${last_command})
     # host-tool certifications (including Android Gradle/APK fixtures) are
     # isolated from players and use the host exception/RTTI model. Narrative
     # sources are exempt only when compiled into their host-only CLI target.
+    # Focused preparation's JSON/source-staging witness is also host compiler
+    # tooling; the separate engine/windowless witness remains under runtime policy.
+    # The graphics-free render transport witness exercises the host CLI's
+    # exception-based process/IPC error contract, not the shipped engine.
     noveltea_is_host_narrative_source("${source}" host_narrative_source)
     if(source MATCHES "/tools/(editor_tool|project_authoring)/" OR
        (host_narrative_source AND output MATCHES "CMakeFiles[/\\]noveltea_narrative\\.dir[/\\]") OR
-       output MATCHES "CMakeFiles[/\\]noveltea-cli-(windows-pe|platform-publication|macos-export|android-export)-certify\\.dir[/\\]")
+       output MATCHES "CMakeFiles[/\\]noveltea-cli-(windows-pe|platform-publication|macos-export|android-export)-certify\\.dir[/\\]" OR
+       (source MATCHES "/tests/tooling/focused_preview_preparation_tests\\.cpp$" AND
+        output MATCHES "CMakeFiles[/\\]noveltea-focused-preparation-certify\\.dir[/\\]") OR
+       (source MATCHES "/tests/tooling/native_cli_render_transport_tests\\.cpp$" AND
+        output MATCHES "CMakeFiles[/\\]noveltea-cli-render-transport-certify\\.dir[/\\]"))
         set(is_first_party FALSE)
     endif()
     if(is_first_party)
@@ -111,6 +120,15 @@ foreach(index RANGE 0 ${last_command})
     endif()
 
     set(is_required FALSE)
+    # Match the actual component object target, also when FetchContent uses a
+    # developer-provided source override outside the conventional _deps path.
+    if(output MATCHES "CMakeFiles[/\\\\](twink_math|twink_evaluation|twink)\\.dir[/\\\\]")
+        list(APPEND found_twink_components "${CMAKE_MATCH_1}")
+        set(is_required TRUE)
+        if(NOT command MATCHES "${required_policy_include}[^ ]*compiler_policy\\.hpp")
+            message(FATAL_ERROR "Twink compile command lacks forced compiler_policy.hpp: ${source}")
+        endif()
+    endif()
     foreach(fragment IN LISTS required_source_fragments)
         string(FIND "${source}" "${fragment}" fragment_position)
         if(NOT fragment_position EQUAL -1)
@@ -161,6 +179,11 @@ if(found_rmlui_commands EQUAL 0)
         "No fetched RmlUi C++ compile commands were found; all production platforms must build "
         "the pinned patched source instead of consuming an unverified binary package")
 endif()
+foreach(component IN ITEMS twink_math twink_evaluation twink)
+    if(NOT component IN_LIST found_twink_components)
+        message(FATAL_ERROR "No compile commands for Twink component ${component}")
+    endif()
+endforeach()
 
 if(platform_name STREQUAL "linux")
     set(link_file "${BUILD_DIR}/apps/player/CMakeFiles/noveltea-player.dir/link.txt")

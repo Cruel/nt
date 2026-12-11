@@ -1,4 +1,5 @@
 import type { ToolDiagnostic } from '../editor-tooling';
+import { lowerCompositionValue } from '../authoring-compiler-shared-lowering';
 import {
   isCanonicalTestSaveSlotId,
   type TestData,
@@ -83,6 +84,22 @@ function buildTypedExpectation(expectation: TestExpectationData): Record<string,
       value: expectation.uiElement.value,
     };
   if (expectation.type === 'event') return { ...base, ...expectation.event };
+  if (expectation.type === 'spatial-clickable') return { ...base, ...expectation.spatialClickable };
+  if (expectation.type === 'expect-rollback-available')
+    return { ...base, ...expectation.rollbackAvailable };
+  if (expectation.type === 'expect-profile-unlocked')
+    return {
+      ...base,
+      unlockId: expectation.profileUnlocked.id,
+      unlocked: expectation.profileUnlocked.unlocked,
+    };
+  if (expectation.type === 'expect-profile-property')
+    return {
+      ...base,
+      propertyId: expectation.profileProperty.id,
+      value: expectation.profileProperty.value,
+    };
+  if (expectation.type === 'expect-seen') return { ...base, ...expectation.seenContent };
   return { ...base, ...expectation.diagnostic };
 }
 
@@ -91,10 +108,34 @@ function buildTypedInput(step: TestStepData): Record<string, unknown> | null {
     return { type: 'advance-time', microseconds: Math.round(step.tick.deltaSeconds * 1_000_000) };
   if (step.input === 'continue') return { type: 'continue' };
   if (step.input === 'fast-forward') return { type: 'fast-forward' };
+  if (step.input === 'rollback' || step.input === 'rollforward')
+    return { type: step.input, ...step[step.input] };
+  if (step.input === 'quick-save' || step.input === 'quick-load') return { type: step.input };
+  if (step.input === 'set-profile-state') return { type: step.input, ...step.setProfileState };
+  if (step.input === 'set-voice-locale' && step.setVoiceLocale)
+    return { type: step.input, ...step.setVoiceLocale };
   if (step.input === 'dialogue-choice')
     return { type: 'dialogue-choice', edge: step.dialogueChoice.edgeId };
   if (step.input === 'scene-choice')
     return { type: 'scene-choice', option: step.sceneChoice.optionId };
+  if (step.input === 'stage-activity-outcome' && step.stageActivityOutcome) {
+    const { outcome, payload, expectInputs } = step.stageActivityOutcome;
+    return {
+      type: 'stage-activity-outcome',
+      outcome,
+      ...(payload === undefined ? {} : { payload }),
+      ...(expectInputs === undefined
+        ? {}
+        : {
+            expectInputs: Object.fromEntries(
+              Object.entries(expectInputs).map(([name, value]) => [
+                name,
+                lowerCompositionValue(value),
+              ]),
+            ),
+          }),
+    };
+  }
   if (step.input === 'navigate') return { type: 'navigate', exit: step.navigate.exitId };
   if (step.input === 'select-subjects')
     return { type: 'select-subjects', subjects: step.selectSubjects.subjects.map(typedSubject) };
@@ -149,6 +190,7 @@ export function buildRuntimePlaybackSpecFromTestData(
     index: number;
     input: Record<string, unknown>;
     expectations: Record<string, unknown>[];
+    verifyClickable?: boolean;
   }> = [];
   data.steps
     .filter((step) => step.enabled)
@@ -181,6 +223,7 @@ export function buildRuntimePlaybackSpecFromTestData(
         index,
         input,
         expectations: step.expectations.map(buildTypedExpectation),
+        ...(step.verifyClickable ? { verifyClickable: true } : {}),
       });
     });
   const spec: Record<string, unknown> = {

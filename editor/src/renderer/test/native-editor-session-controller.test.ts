@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import {
   cp as copyDirectory,
   readFile,
@@ -20,6 +21,9 @@ import type {
   NativeAuthoringWorkingValidation,
 } from '../../main/services/native-authoring-worker-contract';
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
+import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
+import { WorkingValidationError } from '../../main/services/working-validation-error';
+import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
 import { projectFromNativeCompletePreparation } from '../../main/services/native-authoring-runtime-preparation';
 import { openNativeEditorProject } from '../../main/services/native-editor-project-open';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
@@ -102,9 +106,32 @@ function fixture(projectRoot = '/trusted/project') {
   const validateWorking = vi.fn(
     async (): Promise<NativeAuthoringWorkingValidation> => ({
       valid: true,
+      semanticValid: true,
+      entrypointConfigured: true,
       workingRevision: 0,
       diagnostics: [],
     }),
+  );
+  const workingValidationProjection = vi.fn(
+    async (): Promise<WorkingValidationProjection> => ({
+      workingRevision: 0,
+      projectionId: 'test-projection',
+      semanticValid: true,
+      entrypointConfigured: true,
+      sourceWatchEpoch: 1,
+      domains: {
+        completeProject: { digest: 'project', data: {} },
+        sourceRevisions: { digest: 'sources', data: {} },
+        overlays: { digest: 'overlays', data: {} },
+        deletions: { digest: 'deletions', data: [] },
+      },
+    }),
+  );
+  const locateWorkingDiagnostics = vi.fn(
+    async (
+      _projection: WorkingValidationProjection,
+      diagnostics: NativeAuthoringWorkingValidation['diagnostics'],
+    ) => diagnostics,
   );
   const applyRevisionedPatches = vi.fn(async () => ({
     accepted: true,
@@ -161,8 +188,12 @@ function fixture(projectRoot = '/trusted/project') {
     open,
     prepareCompleteWorking,
     validateWorking,
+    workingValidationProjection,
+    locateWorkingDiagnostics,
     applyRevisionedPatches,
     snapshot,
+    workingRevision: () => snapshot()?.workingRevision,
+    recoverySnapshot: snapshot,
     saveUnits,
     saveOwners,
     stageTextSource,
@@ -195,6 +226,8 @@ function fixture(projectRoot = '/trusted/project') {
     preparation,
     prepareCompleteWorking,
     validateWorking,
+    workingValidationProjection,
+    locateWorkingDiagnostics,
     applyRevisionedPatches,
     saveUnits,
     saveOwners,
@@ -567,6 +600,8 @@ describe('native admission at the editor main Project lifecycle', () => {
       'editor',
       'traits',
       'rooms/hall',
+      'stages/hall',
+      'compositions/hall',
       'i18n/en',
       'i18n/project.yaml',
       'i18n/messages.yaml',
@@ -592,7 +627,7 @@ describe('native admission at the editor main Project lifecycle', () => {
       accepted: true,
       affectedRecords: ['rooms/hall'],
     });
-    expect(test.reconcile).toHaveBeenCalledWith('rooms/hall');
+    expect(test.reconcile).toHaveBeenCalledWith('rooms/hall', 0);
     test.setActive('other');
     await expect(test.controller.reconcile('one', 0, 'rooms/hall')).rejects.toThrow('not admitted');
     test.controller.dispose();
@@ -608,6 +643,8 @@ describe('native admission at the editor main Project lifecycle', () => {
     await expect(test.controller.validate('one', 9)).rejects.toThrow('Stale');
     test.validateWorking.mockResolvedValueOnce({
       valid: false,
+      semanticValid: false,
+      entrypointConfigured: true,
       workingRevision: 0,
       diagnostics: [
         {
@@ -634,6 +671,198 @@ describe('native admission at the editor main Project lifecycle', () => {
       ],
     });
     test.controller.dispose();
+  });
+  it('preserves authoring Info findings and removes the legacy compiler Hotspot alias', async () => {
+    const test = fixture();
+    const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
+    const stage1 = [
+      {
+        code: 'authoring.interaction.selector-conditional',
+        severity: 'info' as const,
+        path: '/interactions/example',
+        message: 'Conditional selector',
+      },
+      {
+        code: 'hotspot.authoring.target.none',
+        severity: 'info' as const,
+        path: '/rooms/start/data/hotspots/0/target',
+        message: 'Hotspot has no target and will not be interactive.',
+      },
+    ];
+    try {
+      await test.controller.admit('one', test.saved);
+      test.validateWorking.mockResolvedValueOnce({
+        valid: true,
+        semanticValid: true,
+        entrypointConfigured: true,
+        workingRevision: 0,
+        diagnostics: stage1,
+      });
+      const projection = await test.workingValidationProjection();
+      validate.mockImplementationOnce(async (capture) => {
+        if (typeof capture === 'function') await capture();
+        return {
+          status: 'complete',
+          projection,
+          ack: {
+            protocolVersion: 1,
+            requestId: '1',
+            status: 'ok',
+            acknowledgedProjectionId: projection.projectionId,
+            diagnostics: [{ ...stage1[1]!, code: 'AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE' }],
+          },
+        };
+      });
+      const publish = vi.fn();
+      const result = await test.controller.validate('one', 0, true, 17, publish);
+      const codes = stage1.map((diagnostic) => diagnostic.code);
+      expect(result.validationStatus).toBe('complete');
+      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(codes);
+      expect(test.locateWorkingDiagnostics).toHaveBeenCalledWith(projection, stage1);
+      expect(publish.mock.calls[0]?.[0].validationStatus).toBe('pending');
+      expect(
+        publish.mock.calls[0]?.[0].diagnostics.map(
+          (diagnostic: { code: string }) => diagnostic.code,
+        ),
+      ).toEqual(codes);
+    } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
+  });
+  it('reuses a complete admission only after native source proof, then readmits on revocation', async () => {
+    const test = fixture();
+    const findings = [
+      {
+        code: 'localization.font_coverage',
+        severity: 'error' as const,
+        path: '/dialogues/line',
+        message: 'Missing glyph',
+      },
+    ];
+    const validate = vi
+      .spyOn(NativeWorkingValidationWorker.prototype, 'validate')
+      .mockImplementation(async (capture) => {
+        const projection = typeof capture === 'function' ? await capture() : capture;
+        if (!projection) return { status: 'superseded' };
+        return {
+          status: 'complete',
+          projection,
+          ack: {
+            protocolVersion: 1,
+            requestId: '1',
+            status: 'ok',
+            acknowledgedProjectionId: projection.projectionId,
+            diagnostics: findings,
+          },
+        };
+      });
+    try {
+      await test.controller.admit('one', test.saved);
+      const first = await test.controller.validate('one', 0, true);
+      expect(first.validationStatus).toBe('complete');
+      expect(test.validateWorking).toHaveBeenCalledTimes(1);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(1);
+      const warm = await test.controller.validate('one', 0, true);
+      expect(warm.diagnostics).toBe(first.diagnostics);
+      expect(warm.diagnosticsId).toBe(first.diagnosticsId);
+      expect(test.validateWorking).toHaveBeenCalledTimes(1);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(1);
+      expect(test.locateWorkingDiagnostics).toHaveBeenCalledTimes(3);
+      test.locateWorkingDiagnostics.mockRejectedValueOnce(new Error('Admission revoked'));
+      const readmitted = await test.controller.validate('one', 0, true);
+      expect(readmitted.diagnostics).toEqual(first.diagnostics);
+      expect(readmitted.diagnosticsId).not.toBe(first.diagnosticsId);
+      expect(test.validateWorking).toHaveBeenCalledTimes(2);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(2);
+    } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
+  });
+
+  it('publishes failed downstream validation as a terminal error and fences the superseded renderer projection', async () => {
+    const test = fixture();
+    const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
+    try {
+      await test.controller.admit('one', test.saved);
+      const publish = vi.fn();
+      validate.mockRejectedValueOnce(new Error('Working validation worker timed out.'));
+      const failed = await test.controller.validate('one', 0, true, 17, publish);
+      expect(failed).toMatchObject({
+        ok: false,
+        success: false,
+        semanticValid: true,
+        validationStatus: 'failed',
+        projectSessionId: 'one',
+        workingRevision: 0,
+        projectionRevision: 17,
+        diagnostics: [
+          expect.objectContaining({ code: 'editor.native-validation.failed', severity: 'error' }),
+        ],
+      });
+      expect(publish.mock.lastCall?.[0]).toEqual(failed);
+      expect(test.locateWorkingDiagnostics).not.toHaveBeenCalled();
+      validate.mockRejectedValueOnce(
+        new WorkingValidationError(
+          'editor.native-validation.payload-too-large',
+          'Working validation request exceeds the protocol size limit.',
+        ),
+      );
+      const oversized = await test.controller.validate('one', 0, true, 17, publish);
+      expect(oversized).toMatchObject({
+        validationStatus: 'failed',
+        diagnostics: [
+          expect.objectContaining({
+            code: 'editor.native-validation.payload-too-large',
+            severity: 'error',
+          }),
+        ],
+      });
+      expect(publish.mock.lastCall?.[0]).toEqual(oversized);
+      expect(test.locateWorkingDiagnostics).not.toHaveBeenCalled();
+
+      const projection = await test.workingValidationProjection();
+      let finish!: (value: Awaited<ReturnType<NativeWorkingValidationWorker['validate']>>) => void;
+      validate.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const olderEvents = vi.fn();
+      const older = test.controller.validate('one', 0, true, 18, olderEvents);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      const complete = {
+        status: 'complete' as const,
+        projection,
+        ack: {
+          protocolVersion: 1 as const,
+          requestId: '1',
+          status: 'ok' as const,
+          acknowledgedProjectionId: projection.projectionId,
+          diagnostics: [],
+        },
+      };
+      validate.mockResolvedValueOnce(complete);
+      const latestEvents = vi.fn();
+      const latest = await test.controller.validate('one', 0, true, 19, latestEvents);
+      expect(latest).toMatchObject({
+        validationStatus: 'complete',
+        projectionRevision: 19,
+        success: true,
+      });
+      finish(complete);
+      expect(await older).toMatchObject({ validationStatus: 'superseded', projectionRevision: 18 });
+      expect(olderEvents.mock.calls.every(([event]) => event.validationStatus === 'pending')).toBe(
+        true,
+      );
+      expect(latestEvents.mock.lastCall?.[0]).toEqual(latest);
+      expect(test.locateWorkingDiagnostics).toHaveBeenCalledTimes(1);
+    } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
   });
   it('guards source Save schema and resolves revisioned Stage/Save through the admitted owner', async () => {
     const id = 'b107a86e-0e36-472d-8db1-1ab0de300e04';
@@ -1032,6 +1261,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         controller,
       );
       expect(opened.success, opened.error).toBe(true);
+      expect(opened.nativeDirtyOwnerPaths).toEqual({});
       const physical = path.join(root, 'project.yaml');
       const original = await readFile(physical, 'utf8');
       const patched = await controller.applyRevisionedPatches(
@@ -1040,6 +1270,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         [{ op: 'replace', path: '/project/name', value: 'Acknowledged but not saved' }],
       );
       expect(patched.accepted, patched.error).toBe(true);
+      expect(patched.dirtyOwnerUpdates.project?.dirty).toBe(true);
       expect(await controller.flushWorkingSources(opened.projectSessionId!)).toMatchObject({
         'project.yaml': 'file',
       });
@@ -1048,11 +1279,12 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect(await readFile(physical, 'utf8')).toBe(original);
       const saved = await controller.saveUnit(
         opened.projectSessionId!,
-        patched.snapshot.workingRevision,
+        patched.workingRevision,
         'project:settings',
         {},
       );
       expect(saved.accepted, saved.error).toBe(true);
+      expect(saved.dirtyOwnerPaths).toEqual({});
       expect(await controller.flushWorkingSources(opened.projectSessionId!)).not.toHaveProperty(
         'project.yaml',
       );
@@ -1156,7 +1388,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         expect(patched.accepted, patched.error).toBe(true);
         const savedUnit = await controller.saveUnit(
           opened.projectSessionId!,
-          patched.snapshot.workingRevision,
+          patched.workingRevision,
           'project:settings',
           {},
         );
@@ -1341,7 +1573,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect(revised.accepted, revised.error).toBe(true);
       const savedAfterFallback = await controller.saveUnit(
         fallback.projectSessionId!,
-        revised.snapshot.workingRevision,
+        revised.workingRevision,
         'project:settings',
         {},
       );
@@ -1397,17 +1629,19 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       const original = await readFile(shaderPath, 'utf8');
       const staged = await controller.stageText(
         id,
-        edited.snapshot.workingRevision,
+        edited.workingRevision,
         'shaders/lab-invert.fs.sc',
         bridge.sourceRevision(Buffer.from(original)),
         'THIS IS NOT VALID SHADER CODE\n',
       );
       expect(staged.accepted, staged.error).toBe(true);
-      expect((await controller.validate(id, staged.snapshot.workingRevision)).success).toBe(true);
+      const automatic = await controller.validate(id, staged.snapshot.workingRevision);
+      expect(automatic.success).toBe(false);
       const invalid = await controller.validate(id, staged.snapshot.workingRevision, true);
       expect(invalid.success).toBe(false);
+      expect(automatic.diagnostics).toEqual(invalid.diagnostics);
       expect(
-        invalid.diagnostics.some((diagnostic) => diagnostic.code.startsWith('native.shader.')),
+        invalid.diagnostics.some((diagnostic) => diagnostic.code?.startsWith('native.shader.')),
       ).toBe(true);
       expect(invalid.diagnostics).toEqual(
         expect.arrayContaining([
@@ -1431,7 +1665,206 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       );
       expect(savedText.accepted, savedText.error).toBe(true);
       expect(await readFile(shaderPath, 'utf8')).toBe('THIS IS NOT VALID SHADER CODE\n');
+      await expect(readdir(path.join(root, '.noveltea/build'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await expect(
+        readFile(path.join(root, '.noveltea/cache/authoring/native-clean-current.json')),
+      ).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
+      await controller.disposeAndWait();
+      sessions.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('retries physical validation drift through native reconciliation without discarding dirty fields', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-validation-drift-'));
+    await cp(path.resolve(process.cwd(), '../tests/projects/feature-lab'), root, {
+      recursive: true,
+    });
+    const sessions = new ActiveProjectSessionService();
+    const bridge = new NativeAuthoringSessionBridge(sessions, {
+      addonPath: nativeAddon!,
+      workerScript: path.resolve(
+        process.cwd(),
+        'dist-electron/authoring-worker/native-authoring-worker.cjs',
+      ),
+      pollIntervalMs: 0,
+    });
+    const working = new NativeAuthoringWorkingProject(bridge);
+    const controller = new NativeEditorSessionController(sessions, bridge, working);
+    try {
+      const { id } = await admitNativeSession(sessions, controller, root);
+      const manifest = path.join(root, 'project.yaml');
+      const original = await readFile(manifest, 'utf8');
+      const local = await controller.applyRevisionedPatches(id, 0, [
+        { op: 'replace', path: '/project/name', value: 'Local name' },
+      ]);
+      expect(local.accepted).toBe(true);
+      const disjoint = original.replace(/^  version: .+$/m, '  version: 0.2.0');
+      let pending = 0;
+      const result = await controller.validate(
+        id,
+        local.workingRevision,
+        true,
+        local.workingRevision,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId && ++pending === 1)
+            writeFileSync(manifest, disjoint);
+        },
+      );
+      expect(result.validationStatus, JSON.stringify(result.diagnostics)).toBe('complete');
+      expect(pending).toBe(2);
+      expect(result.workingRevision).toBeGreaterThan(local.workingRevision);
+      expect(working.snapshot()?.source).toMatchObject({
+        project: { name: 'Local name', version: '0.2.0' },
+      });
+      expect(working.dirtyCheckpoint().conflicts).toEqual({});
+      expect(await readFile(manifest, 'utf8')).toBe(disjoint);
+
+      const overlap = disjoint.replace(/^  name: .+$/m, '  name: External name');
+      pending = 0;
+      const conflicted = await controller.validate(
+        id,
+        result.workingRevision,
+        true,
+        result.workingRevision,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId && ++pending === 1)
+            writeFileSync(manifest, overlap);
+        },
+      );
+      expect(conflicted.validationStatus, JSON.stringify(conflicted.diagnostics)).toBe('complete');
+      expect(pending).toBe(2);
+      expect(working.snapshot()?.source).toMatchObject({ project: { name: 'Local name' } });
+      expect(working.snapshot()?.baseline).toMatchObject({ project: { name: 'External name' } });
+      expect(working.dirtyCheckpoint().conflicts.project).toContain('/project/name');
+      expect(await readFile(manifest, 'utf8')).toBe(overlap);
+
+      // A fresh physical write on both attempts cannot publish either mixed
+      // generation, even though the retained working overlay masks the write.
+      pending = 0;
+      const repeated = await controller.validate(
+        id,
+        conflicted.workingRevision,
+        true,
+        conflicted.workingRevision,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId)
+            writeFileSync(
+              manifest,
+              overlap.replace(/^  version: .+$/m, `  version: 0.3.${++pending}`),
+            );
+        },
+      );
+      expect(pending).toBe(2);
+      expect(repeated.validationStatus).toBe('failed');
+      expect(repeated.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'editor.native-validation.source-conflict' }),
+        ]),
+      );
+    } finally {
+      await controller.disposeAndWait();
+      sessions.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('reconciles dirty shader drift on the renderer command lane and preserves the conflict', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-validation-text-drift-'));
+    await cp(path.resolve(process.cwd(), '../tests/projects/feature-lab'), root, {
+      recursive: true,
+    });
+    const sessions = new ActiveProjectSessionService();
+    const bridge = new NativeAuthoringSessionBridge(sessions, {
+      addonPath: nativeAddon!,
+      workerScript: path.resolve(
+        process.cwd(),
+        'dist-electron/authoring-worker/native-authoring-worker.cjs',
+      ),
+      pollIntervalMs: 0,
+    });
+    const working = new NativeAuthoringWorkingProject(bridge);
+    const controller = new NativeEditorSessionController(sessions, bridge, working, undefined, {
+      reconcileThroughRenderer: true,
+    });
+    const source = 'shaders/lab-invert.fs.sc';
+    let reconciliation: Promise<unknown> | undefined;
+    const unsubscribe = bridge.subscribe((delta) => {
+      if (delta.changedSourcePaths.includes(source)) {
+        reconciliation = controller.reconcile(
+          delta.sessionId,
+          controller.currentRevision(delta.sessionId),
+          `source:${source}`,
+        );
+      }
+    });
+    try {
+      const { id } = await admitNativeSession(sessions, controller, root);
+      const physical = path.join(root, source);
+      const original = await readFile(physical, 'utf8');
+      const oldRevision = bridge.sourceRevision(Buffer.from(original));
+      const local = 'THIS IS NOT VALID SHADER CODE\n';
+      const staged = await controller.stageText(id, 0, source, oldRevision, local);
+      expect(staged.accepted).toBe(true);
+      const external = original + '\n// external shader edit\n';
+      const diskRevision = bridge.sourceRevision(Buffer.from(external));
+      let wrote = false;
+      const stale = await controller.validate(
+        id,
+        staged.snapshot.workingRevision,
+        true,
+        40,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId && !wrote) {
+            wrote = true;
+            writeFileSync(physical, external);
+          }
+        },
+      );
+      expect(wrote).toBe(true);
+      expect(stale.validationStatus, JSON.stringify(stale.diagnostics)).toBe('superseded');
+      expect(await reconciliation).toMatchObject({ accepted: true });
+      const currentRevision = controller.currentRevision(id);
+      expect(currentRevision).toBeGreaterThan(staged.snapshot.workingRevision);
+      const current = await controller.validate(id, currentRevision, false, 41);
+      expect(current).toMatchObject({
+        validationStatus: 'complete',
+        projectSessionId: id,
+        workingRevision: currentRevision,
+        projectionRevision: 41,
+        success: false,
+      });
+      expect(current.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: expect.stringMatching(/^native\.shader\./u),
+            sourcePath: source,
+          }),
+        ]),
+      );
+      expect(working.dirtyCheckpoint().textSources[source]).toMatchObject({
+        text: local,
+        diskRevision,
+        conflictBaseRevision: oldRevision,
+      });
+      const blocked = await controller.saveText(id, currentRevision, source, diskRevision, local);
+      expect(blocked.accepted).toBe(false);
+      expect(await readFile(physical, 'utf8')).toBe(external);
+      const kept = await controller.saveText(
+        id,
+        controller.currentRevision(id),
+        source,
+        diskRevision,
+        local,
+        true,
+      );
+      expect(kept.accepted, kept.error).toBe(true);
+      expect(await readFile(physical, 'utf8')).toBe(local);
+    } finally {
+      unsubscribe();
       await controller.disposeAndWait();
       sessions.dispose();
       await rm(root, { recursive: true, force: true });
@@ -1507,14 +1940,11 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         },
       ]);
       expect(patched.accepted, patched.error).toBe(true);
-      expect(patched.snapshot.recordSnapshots?.['rooms/director-completion-demo']).toMatchObject({
+      expect(patched.affectedSnapshots['rooms/director-completion-demo']).toMatchObject({
         dirty: true,
         valid: false,
       });
-      const graphWhileInvalid = await controller.semanticGraph(
-        id,
-        patched.snapshot.workingRevision,
-      );
+      const graphWhileInvalid = await controller.semanticGraph(id, patched.workingRevision);
       expect(graphWhileInvalid.incompleteOwners).toEqual([
         'rooms/director-completion-demo',
         'rooms/properties-and-traits',
@@ -1684,15 +2114,13 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         },
       ]);
       expect(dirty.accepted, dirty.error).toBe(true);
-      const graph = await controller.semanticGraph(id, dirty.snapshot.workingRevision);
+      const graph = await controller.semanticGraph(id, dirty.workingRevision);
       expect(graph.incompleteOwners).toEqual(['rooms/properties-and-traits']);
-      const unrelated = await controller.applyRevisionedPatches(
-        id,
-        dirty.snapshot.workingRevision,
-        [{ op: 'remove', path: '/rooms/director-completion-demo' }],
-      );
+      const unrelated = await controller.applyRevisionedPatches(id, dirty.workingRevision, [
+        { op: 'remove', path: '/rooms/director-completion-demo' },
+      ]);
       expect(unrelated.accepted, unrelated.error).toBe(true);
-      const savedUnrelated = await controller.saveUnit(id, unrelated.snapshot.workingRevision, [], {
+      const savedUnrelated = await controller.saveUnit(id, unrelated.workingRevision, [], {
         comments: 'remove',
         structuralPathsByOwner: { 'rooms/director-completion-demo': ['/'] },
       });
@@ -1708,12 +2136,10 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         [{ op: 'remove', path: '/rooms/properties-and-traits' }],
       );
       expect(removedInvalid.accepted, removedInvalid.error).toBe(true);
-      const savedInvalid = await controller.saveUnit(
-        id,
-        removedInvalid.snapshot.workingRevision,
-        [],
-        { comments: 'remove', structuralPathsByOwner: { 'rooms/properties-and-traits': ['/'] } },
-      );
+      const savedInvalid = await controller.saveUnit(id, removedInvalid.workingRevision, [], {
+        comments: 'remove',
+        structuralPathsByOwner: { 'rooms/properties-and-traits': ['/'] },
+      });
       expect(savedInvalid.accepted, savedInvalid.error).toBe(true);
       await expect(
         readFile(path.join(root, 'records/rooms/properties-and-traits.yaml')),
@@ -1734,7 +2160,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         ],
       );
       expect(restored.accepted, restored.error).toBe(true);
-      const savedRestored = await controller.saveUnit(id, restored.snapshot.workingRevision, [], {
+      const savedRestored = await controller.saveUnit(id, restored.workingRevision, [], {
         structuralPathsByOwner: { 'rooms/properties-and-traits': ['/'] },
       });
       expect(savedRestored.accepted, savedRestored.error).toBe(true);
@@ -1774,19 +2200,26 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       const patched = await controller.applyRevisionedPatches(id, 0, [
         {
           op: 'replace',
-          path: '/rooms/active-text/data/background/asset',
+          path: '/rooms/active-text/data/stages/0/inline/nodes/2/visual/image',
           value: 'missing-review-asset',
         },
       ]);
       expect(patched.accepted, patched.error).toBe(true);
       expect((await controller.currentWorkingProject(id)).rooms['active-text']?.data).toBeDefined();
-      const invalid = await controller.validate(id, patched.snapshot.workingRevision);
+      const invalid = await controller.validate(id, patched.workingRevision);
       expect(invalid.success).toBe(false);
-      const strict = await controller.prepareRuntime(
-        id,
-        patched.snapshot.workingRevision,
-        'glsl-330',
+      expect(invalid.validationStatus).toBe('skipped-stage1');
+      const diagnostic = invalid.diagnostics.find(
+        (entry) =>
+          entry.severity === 'error' &&
+          entry.path.startsWith('/rooms/active-text/data/stages/0/inline/nodes/2/visual/image'),
       );
+      expect(diagnostic).toMatchObject({
+        sourcePath: 'records/rooms/active-text.yaml',
+        line: expect.any(Number),
+        column: expect.any(Number),
+      });
+      const strict = await controller.prepareRuntime(id, patched.workingRevision, 'glsl-330');
       expect(strict.status).toBe('blocked');
       if (strict.status !== 'blocked') throw new Error('Invalid runtime unexpectedly prepared.');
       expect(
@@ -1799,6 +2232,9 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       controller = makeController();
       const { admitted } = await admitNativeSession(sessions, controller, root);
       expect(admitted.revision).toBeGreaterThan(0);
+      expect(admitted.dirtyOwnerPaths).toEqual({
+        'rooms/active-text': ['/rooms/active-text/data/stages'],
+      });
       expect(controller.recoveredContentProject()?.rooms['active-text']?.data).toBeDefined();
       expect(
         await readFile(path.join(root, 'records/rooms/active-text.yaml'), 'utf8'),
@@ -1819,8 +2255,8 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
     await writeFile(
       roomPath,
       (await readFile(roomPath, 'utf8')).replace(
-        'asset: pilot-room-backdrop',
-        'asset: missing-review-asset',
+        'image: pilot-room-backdrop',
+        'image: missing-review-asset',
       ),
     );
     const sessions = new ActiveProjectSessionService();
@@ -2173,8 +2609,10 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         { op: 'replace', path: '/project/name', value: 'Unsaved Native Name' },
       ]);
       expect(edited.accepted, edited.error).toBe(true);
-      expect(edited.snapshot.workingRevision).toBe(1);
-      expect(edited.snapshot.source).toMatchObject({ project: { name: 'Unsaved Native Name' } });
+      expect(edited.workingRevision).toBe(1);
+      expect(edited.affectedSnapshots.project?.source).toMatchObject({
+        project: { name: 'Unsaved Native Name' },
+      });
       const beforeCommand = createInitialCommandBusState(
         toJsonValue({
           ...admitted.savedProject,

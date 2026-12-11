@@ -3,6 +3,14 @@ import {
   SemanticNumberInput,
   useSceneEditorFields,
 } from '../scene-dialogue-fields';
+import { SeenTrackingFields } from '../SeenTrackingFields';
+import { AudioFilterFields } from '../AudioFilterFields';
+import {
+  SceneActivityFields,
+  SceneStageMountFields,
+  configureActivityStep,
+} from './SceneStageFields';
+import { activityStages } from '../stages/stage-activity-contract';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import {
   GameplayCommandListEditor,
@@ -21,17 +29,20 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
 import { useOptionalMaterialPreviewProjectResources } from '@/material-preview/material-preview-provider';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { useProjectStore } from '@/project/project-store';
+import { projectEdits } from '@/commands/project-editing';
+import { nativeFieldJsonPatches } from '@/commands/native-field-json-patches';
+import { buildJsonPointer } from '@/project/json-pointer';
+import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
+import { recordSaveUnitId } from '@/project/save-unit-registry';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { useEffect, useState } from 'react';
 import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
-import { parseRoomData } from '../../../shared/project-schema/authoring-rooms';
+import { roomStageAnchorIds } from '../../../shared/project-schema/authoring-rooms';
 import { isValidEntityId } from '../../../shared/project-schema/authoring-common';
 import {
   defaultSceneData,
@@ -72,6 +83,9 @@ function title(value: string) {
 }
 
 const sceneGameplayCommandKinds: readonly GameplayCommandKind[] = [
+  'unlock-profile-entry',
+  'set-profile-property',
+  'clear-profile-property',
   'set-global-property',
   'unset-global-property',
   'set-property',
@@ -94,6 +108,9 @@ const sceneGameplayCommandKinds: readonly GameplayCommandKind[] = [
 ];
 
 const sceneChoiceGameplayCommandKinds: readonly GameplayCommandKind[] = [
+  'unlock-profile-entry',
+  'set-profile-property',
+  'clear-profile-property',
   'set-global-property',
   'unset-global-property',
   'set-property',
@@ -153,9 +170,12 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-background'
       | 'actor-cue'
       | 'audio-cue'
+      | 'audio-filter'
       | 'set-layout'
       | 'material-parameter'
       | 'postprocess-effect'
+      | 'stage-motion'
+      | 'set-composition-inputs'
       | 'transition-group';
   }
 > {
@@ -163,9 +183,12 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-background' ||
     step.type === 'actor-cue' ||
     step.type === 'audio-cue' ||
+    step.type === 'audio-filter' ||
     step.type === 'set-layout' ||
     step.type === 'material-parameter' ||
     step.type === 'postprocess-effect' ||
+    step.type === 'stage-motion' ||
+    step.type === 'set-composition-inputs' ||
     step.type === 'transition-group'
   );
 }
@@ -317,11 +340,10 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     acknowledged,
   );
   const [selectedId, setSelectedId] = useState<string | null>(data.events[0]?.id ?? null);
+  const [stageEditError, setStageEditError] = useState<string | null>(null);
   const [scrubMs, setScrubMs] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
   const selected = data.events.find((step) => step.id === selectedId) ?? data.events[0] ?? null;
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/scenes/${sceneId}`);
-  const diagnostics = nativeDiagnostics;
   useEffect(() => {
     let active = true;
     if (!project || !materialPreviewResources) {
@@ -380,11 +402,10 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     ...new Set(data.events.flatMap((step) => (step.type === 'actor-cue' ? [step.slotId] : []))),
   ];
   const roomAnchorOptions = Object.entries(project.rooms).flatMap(([roomId, room]) => {
-    const roomData = parseRoomData(room.data);
-    return (roomData?.anchors ?? []).map((anchor) => ({
+    return roomStageAnchorIds(project, roomId).map((anchorId) => ({
       roomId,
       roomLabel: room.label || roomId,
-      anchorId: anchor.id,
+      anchorId,
     }));
   });
   const replaceStep = (next: SceneStepData) =>
@@ -392,8 +413,61 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       { ...data, events: data.events.map((step) => (step.id === next.id ? next : step)) },
       'Update scene step',
     );
-  const stepForProject = (type: SceneStepType, label?: string): SceneStepData | null => {
+  // A completed raw Stage field must capture its exact admission token
+  // before the native queue awaits prior mutations. Do not buffer this edit
+  // in a general Scene field session.
+  const replaceStageStep = async (next: SceneStepData) => {
+    const baseline = data.events.find((event) => event.id === next.id);
+    const projectId = useProjectStore.getState().projectInstanceId;
+    const owner = recordSaveUnitId('scenes', sceneId);
+    try {
+      const result = await projectEdits.execute(() => {
+        const latest = useProjectStore.getState();
+        const events = latest.admittedProject?.scenes[sceneId]?.data.events;
+        const index = events?.findIndex((event) => event.id === next.id) ?? -1;
+        if (
+          latest.projectInstanceId !== projectId ||
+          index < 0 ||
+          !baseline ||
+          !jsonValuesEqual(toJsonValue(events![index]), toJsonValue(baseline))
+        )
+          throw new Error('Scene Event changed before the Stage edit was applied.');
+        return {
+          type: 'project.applyPatch',
+          label: 'Update Scene Stage Event',
+          payload: nativeFieldJsonPatches(
+            toJsonValue(baseline),
+            toJsonValue(JSON.parse(JSON.stringify(next))),
+            buildJsonPointer(['scenes', sceneId, 'data', 'events', String(index)]),
+          ),
+          originSaveUnitId: owner,
+          persistencePolicy: 'manual-save' as const,
+        };
+      });
+      setStageEditError(
+        result.ok ? null : (result.diagnostics[0]?.message ?? 'Stage edit rejected.'),
+      );
+      return result.ok;
+    } catch (error) {
+      setStageEditError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  };
+  const stepForProject = (
+    type: SceneStepType,
+    label?: string,
+    id?: string,
+  ): SceneStepData | null => {
     const step = defaultSceneStep(type, label) as SceneStepData;
+    if (id) step.id = id;
+    if (step.type === 'mount-stage') {
+      const id = Object.keys(project.stages)[0];
+      return id ? { ...step, stage: { $ref: { collection: 'stages', id } } } : null;
+    }
+    if (step.type === 'run-stage-activity') {
+      const id = Object.keys(activityStages(project))[0];
+      return id ? configureActivityStep(step, id, project, data) : null;
+    }
     if (step.type === 'actor-cue') {
       const id = Object.keys(project.characters)[0];
       return id ? { ...step, character: sceneCharacterRef(id) } : null;
@@ -476,13 +550,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
   };
   const changeType = (type: SceneStepType) => {
     if (!selected) return;
-    const created = stepForProject(type, selected.label);
+    const created = stepForProject(type, selected.label, selected.id);
     if (!created) return;
     const next = { ...created, id: selected.id } as SceneStepData;
     replaceStep(next);
   };
   const addStep = (type: SceneStepType) => {
-    const created = stepForProject(type, title(type));
+    const created = stepForProject(type, title(type), uniqueId(data.events, type));
     if (!created) return;
     const step = { ...created, id: uniqueId(data.events, type) } as SceneStepData;
     commit({ ...data, events: [...data.events, step] }, 'Add scene event');
@@ -532,6 +606,21 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             ...branch,
             targetStepId: branch.targetStepId === previousId ? nextId : branch.targetStepId,
           })),
+        };
+      if (renamed.type === 'run-stage-activity')
+        return {
+          ...renamed,
+          outcomes: Object.fromEntries(
+            Object.entries(renamed.outcomes).map(([name, branch]) => [
+              name,
+              {
+                ...branch,
+                targetStepId: branch.targetStepId === previousId ? nextId : branch.targetStepId,
+              },
+            ]),
+          ),
+          ...(renamed.onCancel === previousId ? { onCancel: nextId } : {}),
+          ...(renamed.onFault === previousId ? { onFault: nextId } : {}),
         };
       if (renamed.type === 'choice')
         return {
@@ -606,7 +695,6 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     revision,
     data: buildScenePreviewDocumentData(project, sceneId, selected?.id),
   };
-  const diagnosticItems = diagnostics.map((item) => ({ ...item, target: null }));
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(240px,0.7fr)_minmax(360px,1.3fr)_minmax(320px,1fr)]">
@@ -619,7 +707,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               {sceneStepTypeValues.map((type) => (
-                <DropdownMenuItem key={type} onClick={() => addStep(type as SceneStepType)}>
+                <DropdownMenuItem
+                  key={type}
+                  disabled={
+                    type === 'run-stage-activity'
+                      ? !Object.keys(activityStages(project)).length
+                      : type === 'mount-stage' && !Object.keys(project.stages).length
+                  }
+                  onClick={() => addStep(type as SceneStepType)}
+                >
                   Add {title(type)}
                 </DropdownMenuItem>
               ))}
@@ -1182,7 +1278,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 onValueChange={(value) => changeType(value as SceneStepType)}
               >
                 {sceneStepTypeValues.map((type) => (
-                  <SelectItem key={type} value={type}>
+                  <SelectItem
+                    key={type}
+                    value={type}
+                    disabled={
+                      type === 'run-stage-activity'
+                        ? !Object.keys(activityStages(project)).length
+                        : type === 'mount-stage' && !Object.keys(project.stages).length
+                    }
+                  >
                     {title(type)}
                   </SelectItem>
                 ))}
@@ -1207,6 +1311,23 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 }
               />
             </Label>
+            {selected.type !== 'comment' && (
+              <label className="flex items-center gap-2">
+                <Switch
+                  checked={selected.blockRollback ?? false}
+                  onCheckedChange={(checked) =>
+                    replaceStep({ ...selected, blockRollback: checked })
+                  }
+                />
+                Block rollback
+              </label>
+            )}
+            {selected.type === 'show-text' && (
+              <SeenTrackingFields
+                value={selected}
+                onChange={(patch) => replaceStep({ ...selected, ...patch })}
+              />
+            )}
             <div className="grid grid-cols-3 gap-3">
               <Label>
                 Timeline track
@@ -1310,16 +1431,52 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 Presentation ownership
                 <Select
                   value={selected.owner}
-                  onValueChange={(owner) =>
-                    replaceStep({ ...selected, owner: owner as typeof selected.owner })
-                  }
+                  onValueChange={(owner) => {
+                    if (selected.type === 'set-composition-inputs') {
+                      if (owner === 'invocation' || owner === 'active-room')
+                        replaceStep({ ...selected, owner });
+                    } else {
+                      replaceStep({ ...selected, owner: owner as typeof selected.owner });
+                    }
+                  }}
                 >
                   <SelectItem value="invocation">Scene Invocation</SelectItem>
                   <SelectItem value="active-room">Active Room</SelectItem>
-                  <SelectItem value="runtime-session">Runtime Session</SelectItem>
+                  {selected.type !== 'set-composition-inputs' && (
+                    <SelectItem value="runtime-session">Runtime Session</SelectItem>
+                  )}
                 </Select>
               </Label>
             )}
+            {selected.type === 'run-stage-activity' && (
+              <SceneActivityFields
+                scope={{
+                  saveUnitId: recordSaveUnitId('scenes', sceneId),
+                  pathParts: ['scenes', sceneId, 'data', 'events', '@' + selected.id],
+                }}
+                step={selected}
+                scene={data}
+                project={project}
+                onChange={replaceStageStep}
+              />
+            )}
+            {(selected.type === 'mount-stage' || selected.type === 'unmount-stage') && (
+              <SceneStageMountFields
+                scope={{
+                  saveUnitId: recordSaveUnitId('scenes', sceneId),
+                  pathParts: ['scenes', sceneId, 'data', 'events', '@' + selected.id],
+                }}
+                step={selected}
+                project={project}
+                onChange={replaceStageStep}
+              />
+            )}
+            {stageEditError &&
+              ['run-stage-activity', 'mount-stage', 'unmount-stage'].includes(selected.type) && (
+                <p role="alert" className="text-xs text-destructive">
+                  {stageEditError}
+                </p>
+              )}
             {selected.type === 'set-background' && (
               <>
                 <Label>
@@ -1821,6 +1978,17 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   </Select>
                 </Label>
               </>
+            )}
+            {selected.type === 'audio-filter' && (
+              <AudioFilterFields
+                value={selected}
+                collection="scenes"
+                recordId={sceneId}
+                pathParts={['events', '@' + selected.id]}
+                rooms={project.rooms}
+                onChange={(fields) => replaceStep({ ...selected, ...fields })}
+                onCommit={(fields) => replaceStageStep({ ...selected, ...fields })}
+              />
             )}
             {selected.type === 'audio-cue' && (
               <>
@@ -2550,6 +2718,17 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                                   },
                                 }
                               : item,
+                          ),
+                        })
+                      }
+                    />
+                    <SeenTrackingFields
+                      value={option}
+                      onChange={(patch) =>
+                        replaceStep({
+                          ...selected,
+                          options: selected.options.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, ...patch } : item,
                           ),
                         })
                       }
@@ -3622,9 +3801,6 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             )}
           </div>
         )}
-        <div className="mt-6">
-          <DiagnosticList items={diagnosticItems} emptyMessage="No scene diagnostics." />
-        </div>
       </section>
 
       <DerivedPreviewPane

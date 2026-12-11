@@ -3,6 +3,7 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/typed_save_slot_id.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
@@ -13,10 +14,12 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace noveltea::core {
@@ -33,6 +36,7 @@ enum class RuntimePresentationOwnerScope : std::uint8_t {
     Session,
     CurrentRoom,
     Room,
+    Dialogue,
 };
 
 class RuntimeCursorCommandProvider {
@@ -56,6 +60,11 @@ public:
     {
     }
     RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
+                               core::StageMountSlotId stage_slot) noexcept
+        : m_draft(&draft), m_stage_slot(std::move(stage_slot))
+    {
+    }
+    RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
                                std::unordered_set<std::string> character_ids,
                                std::unordered_set<std::string> interactable_ids) noexcept
         : m_draft(&draft), m_character_ids(std::move(character_ids)),
@@ -75,6 +84,11 @@ public:
     set_character_visible(const core::CharacterId& character, bool visible);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_interactable_visible(const core::InteractableInstanceId& interactable, bool visible);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_visible(const core::StageMountSlotId& slot, std::string_view path, bool visible);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_position(const core::StageMountSlotId& slot, std::string_view path,
+                            Vec3 position);
 
 private:
     core::RoomPresentationDraft* m_draft = nullptr;
@@ -82,6 +96,7 @@ private:
     std::unordered_set<std::string> m_interactable_ids;
     bool m_restricted = false;
     bool m_active = true;
+    std::optional<core::StageMountSlotId> m_stage_slot;
 };
 
 enum class RuntimeCapabilityProfile : std::uint8_t {
@@ -91,7 +106,10 @@ enum class RuntimeCapabilityProfile : std::uint8_t {
     RoomComposition,
     GameplayLayoutEvent,
     ShellLayoutEvent,
-    Tooling
+    Tooling,
+    StaticLayoutInitialization,
+    StageControllerAmbient,
+    StageControllerActivity
 };
 
 enum class RuntimeCapabilityGroup : std::uint8_t {
@@ -110,10 +128,68 @@ enum class RuntimeCapabilityGroup : std::uint8_t {
     TextLog,
     Tooling,
     Cursor,
+    Profile,
     Count
 };
 
 class RuntimeCapabilityIssuer;
+
+// The owner-thread Layout callback can borrow profile write authority only
+// while this lease is open. Copies of the capability cannot outlive it.
+using LayoutProfileMutation =
+    std::variant<core::UnlockProfileEntryCommand, core::SetProfilePropertyCommand,
+                 core::ClearProfilePropertyCommand>;
+class LayoutProfileWriteScope final {
+public:
+    [[nodiscard]] bool active() const noexcept { return m_active; }
+    LayoutProfileWriteScope(const LayoutProfileWriteScope&) = delete;
+    LayoutProfileWriteScope& operator=(const LayoutProfileWriteScope&) = delete;
+
+private:
+    friend class RuntimeSession;
+    friend class RuntimeCapabilitySet;
+    friend class RuntimeCapabilityIssuer;
+    explicit LayoutProfileWriteScope(RuntimeCommandGateway& gateway) noexcept : m_gateway(&gateway)
+    {
+    }
+    [[nodiscard]] std::vector<LayoutProfileMutation> close() noexcept
+    {
+        m_active = false;
+        m_gateway = nullptr;
+        return std::exchange(m_mutations, {});
+    }
+
+    bool m_active = true;
+    RuntimeCommandGateway* m_gateway;
+    std::vector<LayoutProfileMutation> m_mutations;
+};
+
+// Copyable capability sets retain the callback-local buffer, but closing it
+// revokes all copies. Only a clean callback may take the accumulated commands.
+class ControllerCommandBatch final {
+public:
+    explicit ControllerCommandBatch(core::ControllerCommandBatchInput input)
+        : m_input(std::move(input))
+    {
+    }
+
+    [[nodiscard]] bool active() const noexcept { return m_input.has_value(); }
+    [[nodiscard]] core::StageOccurrenceId owner() const noexcept { return m_input->occurrence; }
+    [[nodiscard]] std::span<const core::ControllerCommand> commands() const noexcept
+    {
+        return m_input ? std::span<const core::ControllerCommand>(m_input->commands)
+                       : std::span<const core::ControllerCommand>{};
+    }
+    [[nodiscard]] core::Result<void, core::Diagnostics> append(core::ControllerCommand command);
+    [[nodiscard]] std::optional<core::ControllerCommandBatchInput> finish() noexcept
+    {
+        return std::exchange(m_input, std::nullopt);
+    }
+    void discard() noexcept { m_input.reset(); }
+
+private:
+    std::optional<core::ControllerCommandBatchInput> m_input;
+};
 
 class RuntimeQueryCapabilities {
 public:
@@ -174,7 +250,12 @@ public:
     }
     [[nodiscard]] bool can_command(RuntimeCapabilityGroup group) const noexcept
     {
-        return m_commands.has(group);
+        return m_commands.has(group) &&
+               (group != RuntimeCapabilityGroup::Profile ||
+                m_profile != RuntimeCapabilityProfile::GameplayLayoutEvent ||
+                (m_layout_profile_scope && m_layout_profile_scope->active())) &&
+               (m_profile != RuntimeCapabilityProfile::StageControllerAmbient ||
+                (m_controller_batch && m_controller_batch->active()));
     }
     [[nodiscard]] CapabilityGeneration generation() const noexcept
     {
@@ -196,6 +277,18 @@ public:
 
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    profile_unlocked(const core::UnlockId& id) const;
+    [[nodiscard]] core::Result<core::PersistableValue, core::Diagnostics>
+    profile_property(const core::ProfilePropertyId& id) const;
+    [[nodiscard]] core::Result<core::LayoutStateShape, core::Diagnostics>
+    profile_property_shape(const core::ProfilePropertyId& id) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    unlock_profile_entry(const core::UnlockId& id) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_profile_property(const core::ProfilePropertyId& id, core::PersistableValue value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    clear_profile_property(const core::ProfilePropertyId& id) const;
     [[nodiscard]] core::Result<core::RuntimeValue, core::Diagnostics>
     global_property(const core::PropertyId& id) const;
     [[nodiscard]] core::Result<core::PropertyLookupResult, core::Diagnostics>
@@ -262,9 +355,16 @@ public:
     interactable_quantity(const core::InteractableInstanceId& interactable) const;
     [[nodiscard]] core::Result<core::CharacterWorldLocation, core::Diagnostics>
     character_location(const core::CharacterId& character) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> request_interactable_location(
+        core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
+        bool require_drop = false, std::optional<core::DropSelection> drop = std::nullopt) const;
+    [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    request_interactable_location(core::InteractableInstanceId interactable,
-                                  core::compiled::InteractableLocation target) const;
+    move_interactable_offscreen(const core::InteractableInstanceId& interactable,
+                                const core::RoomId& room, const core::StageMountSlotId& mount,
+                                const core::StageNodePath& node,
+                                RuntimePublicationRevision revision) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_character_location(core::CharacterId character,
                                core::CharacterWorldLocation target) const;
@@ -295,6 +395,12 @@ public:
                                                                    core::LayoutId layout) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     clear_layout(core::compiled::LayoutSlot slot) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_mounted_stage(core::DesiredMountedStage value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_mounted_stage(core::StageMountKey key) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+    mounted_stage(const core::StageMountKey& key) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_mounted_layout(core::DesiredMountedLayout value,
                           std::optional<LayoutFadeRequest> entrance = std::nullopt) const;
@@ -362,10 +468,11 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_material_parameter(core::DesiredMaterialParameter value) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    remove_material_parameter(core::MaterialOccurrence occurrence, core::PresentationOwner owner,
-                              core::MaterialId material, std::string parameter) const;
+    remove_material_parameter(core::MaterialParameterTarget occurrence,
+                              core::PresentationOwner owner, core::MaterialId material,
+                              std::string parameter) const;
     [[nodiscard]] core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-    material_parameter(const core::MaterialOccurrence& occurrence,
+    material_parameter(const core::MaterialParameterTarget& occurrence,
                        const core::PresentationOwner& owner, const core::MaterialId& material,
                        std::string_view parameter) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -402,6 +509,15 @@ public:
     [[nodiscard]] core::Result<std::optional<core::DesiredAudioInstance>, core::Diagnostics>
     desired_audio(const core::DesiredAudioInstanceId& instance,
                   const core::PresentationOwner& owner) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_desired_audio_filter(core::DesiredAudioFilter value, std::uint32_t fade_ms) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_desired_audio_filter(core::PresentationOwner owner, core::AudioFilterTarget target,
+                                std::optional<core::AudioFilterKind> kind,
+                                std::uint32_t fade_ms) const;
+    [[nodiscard]] core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+    audio_filter_state(const core::PresentationOwner& owner, const core::AudioFilterTarget& target,
+                       std::optional<core::AudioFilterKind> kind, bool effective) const;
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     append_text_log(core::TextLogEntry entry) const;
@@ -424,9 +540,21 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> save(core::TypedSaveSlotId slot) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> load(core::TypedSaveSlotId slot) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> autosave() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> block_rollback() const;
 
 private:
     friend class RuntimeCapabilityIssuer;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_property(core::ControllerPropertyCommand command) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_state(RuntimeCapabilityGroup group,
+                            core::ControllerStateCommand command) const;
+    [[nodiscard]] core::Result<core::ControllerWorldResult, core::Diagnostics>
+    buffer_controller_world(RuntimeCapabilityGroup group,
+                            core::ControllerWorldOperation operation) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_transition(RuntimeCapabilityGroup group,
+                                 core::ControllerTransition transition) const;
     [[nodiscard]] core::Result<const RuntimeQueryProvider*, core::Diagnostics>
     require_provider(RuntimeCapabilityGroup group, std::string_view operation) const;
     [[nodiscard]] core::Result<const RuntimeCommandGateway*, core::Diagnostics>
@@ -469,6 +597,8 @@ private:
     RuntimeQueryCapabilities m_queries;
     RuntimeCommandCapabilities m_commands;
     RoomCompositionDraftAccess* m_room_composition_draft = nullptr;
+    std::shared_ptr<ControllerCommandBatch> m_controller_batch;
+    std::shared_ptr<LayoutProfileWriteScope> m_layout_profile_scope;
 };
 
 struct RuntimeCapabilityProfileDescriptor {
@@ -496,12 +626,12 @@ describe(RuntimeCapabilityProfile profile) noexcept
         capability_bit(G::Room) | capability_bit(G::Character) | capability_bit(G::Interactable) |
         capability_bit(G::Presentation) | capability_bit(G::Audio) | capability_bit(G::Map) |
         capability_bit(G::Save) | capability_bit(G::Game) | capability_bit(G::Random) |
-        capability_bit(G::TextLog) | capability_bit(G::Cursor);
+        capability_bit(G::TextLog) | capability_bit(G::Cursor) | capability_bit(G::Profile);
     const auto gameplay_commands = all_gameplay_queries & ~capability_bit(G::Definitions);
     const auto expression_queries = capability_bit(G::Definitions) | capability_bit(G::Properties) |
                                     capability_bit(G::Room) | capability_bit(G::Character) |
                                     capability_bit(G::Interactable) | capability_bit(G::Game) |
-                                    capability_bit(G::TextLog);
+                                    capability_bit(G::TextLog) | capability_bit(G::Profile);
 
     switch (profile) {
     case RuntimeCapabilityProfile::GameplayScript:
@@ -509,18 +639,31 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::OnGameReady:
         return {profile, all_gameplay_queries, 0, false, false};
     case RuntimeCapabilityProfile::SynchronousExpression:
+    case RuntimeCapabilityProfile::StaticLayoutInitialization:
+    case RuntimeCapabilityProfile::StageControllerActivity:
         return {profile, expression_queries, 0, false, false};
+    case RuntimeCapabilityProfile::StageControllerAmbient:
+        return {profile,
+                expression_queries | capability_bit(G::Presentation) | capability_bit(G::Audio),
+                capability_bit(G::Properties) | capability_bit(G::Interactable) |
+                    capability_bit(G::Character) | capability_bit(G::Presentation) |
+                    capability_bit(G::Audio) | capability_bit(G::Room) | capability_bit(G::Flow),
+                false, false};
     case RuntimeCapabilityProfile::RoomComposition:
         return {profile, expression_queries, 0, false, true};
     case RuntimeCapabilityProfile::GameplayLayoutEvent:
-        return {profile, all_gameplay_queries, gameplay_commands, false, false};
+        // Layout events receive write authority only through a callback admission boundary.
+        return {profile, all_gameplay_queries, gameplay_commands & ~capability_bit(G::Profile),
+                false, false};
     case RuntimeCapabilityProfile::ShellLayoutEvent:
-        return {profile, capability_bit(G::Save) | capability_bit(G::Game),
+        return {profile,
+                capability_bit(G::Save) | capability_bit(G::Game) | capability_bit(G::Profile),
                 capability_bit(G::Save) | capability_bit(G::Game) | capability_bit(G::Cursor),
                 false, false};
     case RuntimeCapabilityProfile::Tooling:
         return {profile, all_gameplay_queries | capability_bit(G::Tooling),
-                gameplay_commands | capability_bit(G::Tooling), false, false};
+                (gameplay_commands & ~capability_bit(G::Profile)) | capability_bit(G::Tooling),
+                false, false};
     }
     return {profile, 0, 0, false, false};
 }
@@ -535,6 +678,9 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::GameplayLayoutEvent:
     case RuntimeCapabilityProfile::ShellLayoutEvent:
     case RuntimeCapabilityProfile::Tooling:
+    case RuntimeCapabilityProfile::StaticLayoutInitialization:
+    case RuntimeCapabilityProfile::StageControllerAmbient:
+    case RuntimeCapabilityProfile::StageControllerActivity:
         return true;
     }
     return false;
@@ -559,7 +705,7 @@ public:
     [[nodiscard]] std::optional<RuntimeCapabilitySet>
     issue(RuntimeCapabilityProfile profile) const noexcept
     {
-        if (!is_valid(profile)) {
+        if (!is_valid(profile) || profile == RuntimeCapabilityProfile::StageControllerAmbient) {
             return std::nullopt;
         }
         const auto descriptor = describe(profile);
@@ -567,6 +713,29 @@ public:
             return std::nullopt;
         }
         return make(profile, descriptor, nullptr);
+    }
+
+    [[nodiscard]] RuntimeCapabilitySet
+    issue_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope) const noexcept
+    {
+        const auto profile = RuntimeCapabilityProfile::GameplayLayoutEvent;
+        auto descriptor = describe(profile);
+        if (scope && scope->active() && scope->m_gateway == m_commands)
+            descriptor.command_groups |= capability_bit(RuntimeCapabilityGroup::Profile);
+        else
+            scope.reset();
+        auto capabilities = make(profile, descriptor, nullptr);
+        capabilities.m_layout_profile_scope = std::move(scope);
+        return capabilities;
+    }
+
+    [[nodiscard]] RuntimeCapabilitySet
+    issue_controller_ambient(std::shared_ptr<ControllerCommandBatch> batch) const noexcept
+    {
+        const auto profile = RuntimeCapabilityProfile::StageControllerAmbient;
+        auto capabilities = make(profile, describe(profile), nullptr);
+        capabilities.m_controller_batch = std::move(batch);
+        return capabilities;
     }
 
     [[nodiscard]] RuntimeCapabilitySet

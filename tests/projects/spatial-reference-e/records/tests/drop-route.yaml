@@ -1,0 +1,75 @@
+id: drop-route
+label: Semantic Drop route
+data:
+  displayName: Semantic Drop route
+  steps:
+    - id: start
+      label: Parcel begins in Inventory
+      input: tick
+      expectations:
+        - id: inventory
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: inventory, inventoryOwnerKind: project, inventoryId: player}
+    - id: enter
+      label: Enter mansion
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: kitchen, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: dining
+      label: Blend to Dining
+      input: navigate
+      navigate: {exitId: dining}
+      expectations:
+        - {id: dining, type: current-room, operator: eq, currentRoom: {roomId: dining}}
+    - id: before-drop
+      label: Checkpoint before committing Drop
+      input: save
+      saveSlot: {slotId: slot-1}
+    - id: drop
+      label: Inspect table to commit the UV-masked Drop
+      input: run-interaction
+      runInteraction:
+        verb: inspect
+        bindings:
+          - slotId: target
+            subject: {kind: feature, feature: {ownerKind: room, room: dining, featureId: table}}
+      expectations:
+        - id: placed
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: room, roomId: dining}
+    - id: return
+      label: Return to Kitchen without moving the parcel
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: kitchen, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+        - id: still-dining
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: room, roomId: dining}
+    - id: rollback
+      label: Restore pre-Drop Inventory and Room
+      input: load
+      saveSlot: {slotId: slot-1}
+      expectations:
+        - {id: dining, type: current-room, operator: eq, currentRoom: {roomId: dining}}
+        - id: inventory
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: inventory, inventoryOwnerKind: project, inventoryId: player}
+    - id: repeat
+      label: Replay same semantic Drop
+      input: run-interaction
+      runInteraction:
+        verb: inspect
+        bindings:
+          - slotId: target
+            subject: {kind: feature, feature: {ownerKind: room, room: dining, featureId: table}}
+      expectations:
+        - id: placed
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: room, roomId: dining}

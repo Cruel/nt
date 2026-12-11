@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host/runtime_ui_host.hpp"
+#include "host/vn_playback_controller.hpp"
 #include "ui/rmlui/active_text_presenter.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
 #include "noveltea/devtools_snapshot.hpp"
@@ -13,11 +14,13 @@
 #include <vector>
 
 #include "noveltea/active_text_layout.hpp"
+#include "noveltea/world_presentation.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/surface.hpp"
 
 union SDL_Event;
@@ -68,6 +71,9 @@ public:
     void set_world_hotspot_cursor(const std::optional<core::compiled::CursorTarget>& cursor,
                                   std::string owner_label);
     void clear_world_hotspot_cursor() noexcept;
+    void set_stage_controller_cursor(std::optional<core::StageControllerCursorSelection> selection);
+    [[nodiscard]] bool
+    controller_cursor_image_ready(const core::AssetId& asset) const noexcept override;
     void clear_project_cursors() noexcept;
     void configure_focused_preview_cursors(
         const core::editor::TypedEditorPreviewCursorSettings& cursors);
@@ -81,14 +87,36 @@ public:
                               std::optional<std::uint32_t> hotspot_y) override;
     void clear_gameplay_cursor() noexcept override;
     [[nodiscard]] RuntimeUiEventResult process_event(const SDL_Event& event);
+    [[nodiscard]] bool activate_continue_action();
+    [[nodiscard]] bool activate_rollback_action(bool forward);
+    [[nodiscard]] bool activate_quicksave_action();
+    [[nodiscard]] bool activate_quickload_action();
+    void set_gameplay_ui_hidden(bool hidden);
+    [[nodiscard]] bool gameplay_ui_hidden() const noexcept;
+    void toggle_auto_advance();
+    void toggle_skip();
+    void hold_skip(bool held);
+    [[nodiscard]] bool last_event_active_text_pointer_target() const noexcept;
+    [[nodiscard]] RuntimeUiEventResult
+    process_layout_surface_pointer(const WorldPointerEvent& event,
+                                   std::optional<std::string> document, std::optional<Vec2> uv);
+    void cancel_layout_surface_pointer();
     void cancel_mouse_input();
     void resize(const PresentationMetrics& presentation);
-    void begin_frame(const core::RuntimeClockUpdate& clocks);
+    void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer = true);
+    void begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh_screen_pointer,
+                     const core::RuntimePlayerPreferences& preferences,
+                     const host::VnPlaybackFrame& playback = {});
     void set_final_output_framebuffer(std::uint16_t framebuffer);
     void set_postprocess_framebuffers(std::uint16_t world, std::uint16_t full_game);
     void set_world_overlay_framebuffers(std::uint16_t source, std::uint16_t target,
                                         bool transition_active);
     void render_world_overlay_source();
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    render_layout_surface(const std::string& document, RenderSurfaceExtent extent,
+                          std::uint16_t framebuffer, bool preflight = false);
+    [[nodiscard]] std::optional<std::uint16_t>
+    layout_surface_slot(const std::string& document) const noexcept;
     void render_world_overlay_target();
     using WorldOverlayExternalDraw = ui::rmlui::RmlUiHost::WorldOverlayExternalDraw;
     [[nodiscard]] bool render_world_overlay_source(std::span<const std::int32_t> external_orders,
@@ -103,13 +131,16 @@ public:
     bool hide_document(const std::string& id);
     bool set_document_opacity(const std::string& id, float opacity);
     void set_layout_mount_context(const std::string& id,
-                                  std::optional<RuntimeUiLayoutMountContext> context);
+                                  std::optional<RuntimeUiLayoutMountContext> context,
+                                  bool staged = false);
     [[nodiscard]] bool with_layout_invocation(const std::string& id,
                                               const std::function<bool()>& dispatch);
     void set_layout_cursor_image_dependencies(const std::string& id,
                                               std::vector<std::string> logical_paths);
     [[nodiscard]] std::optional<RuntimeUiLayoutMountContext>
     layout_mount_context(const std::string& id) const;
+    [[nodiscard]] std::optional<core::RoomOverlayId> pick_room_overlay(const core::RoomId& room,
+                                                                       Vec2 reference_point) const;
     bool load_document_for_layout(
         const std::string& id, const std::string& path, bool show,
         const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
@@ -120,11 +151,15 @@ public:
         const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
         core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
         core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0);
-    bool load_builtin_for_layout(
-        presentation::RuntimeLayoutBuiltinDocument builtin_document, bool show,
-        const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,
-        core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
-        core::LayoutScalePolicy scale_policy = {}, std::uint32_t compatibility_group = 0);
+    bool
+    load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument builtin_document, bool show,
+                            const core::MountedLayoutPolicy& policy,
+                            std::uint32_t composition_group = 0,
+                            core::MountedLayoutOwner owner = core::MountedLayoutOwner::Gameplay,
+                            core::LayoutScalePolicy scale_policy = {},
+                            std::uint32_t compatibility_group = 0, const std::string& id = {});
+    [[nodiscard]] bool can_publish_layouts(const std::vector<std::string>& ordered,
+                                           const std::vector<std::string>& retired) const;
     void set_system_layout_documents(
         const std::vector<presentation::RuntimeSystemLayoutDocumentBinding>& bindings);
     bool apply_layout_order(const std::vector<std::string>& ordered_document_ids);
@@ -142,10 +177,13 @@ public:
     void bind_input_sink(RuntimeUiInputSink* sink) noexcept override;
     void set_startup_context(core::PersistableValue context) noexcept override;
     [[nodiscard]] bool apply_gameplay_ui_values(const RuntimeUiGameplayValues& values) override;
+    [[nodiscard]] bool replace_gameplay_ui_values(const RuntimeUiGameplayValues& values) override;
     [[nodiscard]] core::Result<RuntimeUiGameplayValues, core::Diagnostics>
     prepare_gameplay_ui_values(RuntimeUiGameplayValues values);
     void commit_gameplay_ui_values(RuntimeUiGameplayValues values) noexcept;
     void clear_gameplay_ui_values() override;
+    void apply_profile_values(std::optional<RuntimeUiProfileValues> values) override;
+    [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconfigure_environment(const PresentationMetrics& presentation,
                             const core::RuntimeUserSettings& settings);
@@ -171,6 +209,7 @@ public:
 
     void enable_render_perf_logging(bool enabled = true);
     void bind_rmlui_error_sink(std::function<void(std::string)> sink);
+    void enable_static_initialization(script::ScriptRuntime& scripts);
 
     const char* backend_name() const;
     const char* status_text() const;
@@ -194,6 +233,7 @@ private:
     friend class ui::rmlui::RuntimeUiPlaybackDriver;
     struct State;
     void cleanup_state();
+    void clear_gameplay_ui_projection();
     State* m_state = nullptr;
 
     bool m_initialized = false;

@@ -78,6 +78,34 @@ TEST_CASE("font coverage sharing preserves per-message and per-locale results")
     CHECK(all.at("diagnostics") == expected);
 }
 
+TEST_CASE("font coverage groups identical cluster findings without losing occurrences")
+{
+    auto request = coverage_request();
+    auto& messages = request["locales"][0]["messages"];
+    messages[0]["text"] = "珍珍珍";
+    messages.push_back(messages[0]);
+    messages[1]["text"] = "珍珍";
+    messages.push_back(messages[0]);
+    messages[2]["sourcePath"] = "/other";
+    messages[2]["text"] = "珍";
+    messages.push_back(messages[0]);
+    messages[3]["textStyle"] = "caption";
+    const auto result = nlohmann::json::parse(
+        noveltea::tooling::validate_font_coverage(request.dump()).response_json);
+    REQUIRE(result.at("ok") == true);
+    const auto& findings = result.at("diagnostics");
+    REQUIRE(findings.size() == 3);
+    CHECK(findings[0]["occurrenceCount"] == 5);
+    CHECK(findings[0]["message"].get<std::string>().find("(5 occurrences)") != std::string::npos);
+    CHECK(findings[1]["path"] == "/other");
+    CHECK(findings[1]["occurrenceCount"] == 1);
+    CHECK(findings[2]["textStyle"] == "caption");
+    CHECK(findings[2]["occurrenceCount"] == 3);
+    const auto retained = nlohmann::json::parse(
+        noveltea::tooling::validate_font_coverage(request.dump()).response_json);
+    CHECK(retained.at("diagnostics") == findings);
+}
+
 TEST_CASE("font coverage retains exact per-locale text, including deterministic missing glyphs")
 {
     auto request = coverage_request();
@@ -110,6 +138,56 @@ TEST_CASE("font coverage retains exact per-locale text, including deterministic 
     for (const auto& issue : french_result["diagnostics"])
         expected.push_back(issue);
     REQUIRE(changed["diagnostics"] == expected);
+}
+
+TEST_CASE("font coverage separates shared Message uses by resolved face and style")
+{
+    auto request = coverage_request();
+    auto& messages = request["locales"][0]["messages"];
+    const std::string japanese = "日本語";
+    const std::string japanese_face = "project:/tests/projects/feature-lab/assets/fonts/ipag.ttf";
+    const std::string latin_face =
+        "project:/tests/projects/feature-lab/assets/fonts/DejaVuSans.ttf";
+    messages = {{{"messageId", "shared"},
+                 {"sourcePath", "/japanese"},
+                 {"text", japanese},
+                 {"fonts", {japanese_face}},
+                 {"styleSignature", "japanese-regular"}},
+                {{"messageId", "shared"},
+                 {"sourcePath", "/latin"},
+                 {"text", japanese},
+                 {"fonts", {latin_face}},
+                 {"styleSignature", "latin-regular"}},
+                {{"messageId", "shared"},
+                 {"sourcePath", "/bold"},
+                 {"text", japanese},
+                 {"fonts", {japanese_face}},
+                 {"styleSignature", "latin-real-bold"}}};
+    const auto run = [&] {
+        return nlohmann::json::parse(
+            noveltea::tooling::validate_font_coverage(request.dump()).response_json);
+    };
+    auto result = run();
+    REQUIRE(result.at("ok") == true);
+    REQUIRE_FALSE(result.at("diagnostics").empty());
+    for (const auto& diagnostic : result.at("diagnostics"))
+        CHECK(diagnostic.at("path") == "/latin");
+    CHECK(run().at("work").at("executedLocales") == 0);
+    const auto ledger = noveltea::tooling::font_coverage_ledger();
+    REQUIRE(noveltea::tooling::restore_font_coverage_ledger("[]"));
+    REQUIRE(noveltea::tooling::restore_font_coverage_ledger(ledger));
+    // A changed face under the same Message ID must not reuse the earlier
+    // successful bold result, even when text and locale remain identical.
+    messages[2]["fonts"] = {latin_face};
+    result = run();
+    REQUIRE(result.at("ok") == true);
+    CHECK(result.at("work").at("executedLocales") == 1);
+    CHECK(result.at("work").at("executedShapes") == 1);
+    CHECK(result.at("work").at("reusedShapes") == 2);
+    bool bold_failed = false;
+    for (const auto& diagnostic : result.at("diagnostics"))
+        bold_failed |= diagnostic.at("path") == "/bold";
+    CHECK(bold_failed);
 }
 
 TEST_CASE("font coverage invalidates same-size restored-mtime font changes")

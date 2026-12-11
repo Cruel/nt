@@ -2,20 +2,31 @@ import path from 'node:path';
 import { readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Worker, type WorkerOptions } from 'node:worker_threads';
+import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
+import { WorkingValidationError } from './working-validation-error';
 import {
   nativeAuthoringEventSchema,
+  assertPatchAck,
+  assertNativeSemanticGraphReply,
+  type NativeSemanticGraph,
+  type NativeSemanticGraphReply,
+  type PatchAck,
   type NativeAuthoringCleanValidation,
   type NativeAuthoringWorkingValidation,
   type NativeAuthoringCommand,
   type NativeAuthoringEvent,
   type NativeAuthoringPreparation,
+  type NativeFocusedWorkingPreparation,
+  type nativeWorkingDiagnosticLocationsSchema,
 } from './native-authoring-worker-contract';
+import type { z } from 'zod';
 import type { ActiveProjectSessionService } from './active-project-session-service';
 
 type Event = NativeAuthoringEvent;
 type Snapshot = Extract<Event, { type: 'snapshot' }>;
 type Delta = Extract<Event, { type: 'delta' }>;
 type Response = Extract<Event, { type: 'response' }>;
+type Located = z.infer<typeof nativeWorkingDiagnosticLocationsSchema>;
 type Command = NativeAuthoringCommand extends infer T
   ? T extends NativeAuthoringCommand
     ? Omit<T, 'requestId'>
@@ -36,11 +47,14 @@ interface OpenSession {
   generation: number;
   ready: boolean;
   sequence: number;
-  lastResponse: number;
   requestId: number;
   pending: Map<
     number,
-    { resolve: (value: Response['result']) => void; reject: (error: Error) => void }
+    {
+      resolve: (value: Response['result']) => void;
+      reject: (error: Error) => void;
+      command: Command;
+    }
   >;
   startResolve: (event: Snapshot) => void;
   startReject: (error: Error) => void;
@@ -76,11 +90,6 @@ export class NativeAuthoringSessionBridge {
     >,
     private readonly options: NativeAuthoringSessionOptions,
   ) {}
-
-  /** Host-owned matching native worker for disposable read-only validation copies. */
-  validationWorkerOptions(): Pick<NativeAuthoringSessionOptions, 'addonPath' | 'workerScript'> {
-    return { addonPath: this.options.addonPath, workerScript: this.options.workerScript };
-  }
 
   /** The same pinned native algorithm used by SourceAuthority, without a
    * second JavaScript digest implementation or an extra filesystem read. */
@@ -189,7 +198,6 @@ export class NativeAuthoringSessionBridge {
         ready: false,
         sequence: 0,
         requestId: 0,
-        lastResponse: 0,
         pending: new Map(),
         startResolve: resolve,
         startReject: reject,
@@ -211,8 +219,16 @@ export class NativeAuthoringSessionBridge {
     command: Extract<Command, { operation: 'prepareCompleteWorking' }>,
   ): Promise<NativeAuthoringPreparation>;
   request(
+    command: Extract<Command, { operation: 'prepareFocusedWorking' }>,
+  ): Promise<NativeFocusedWorkingPreparation>;
+  request(
+    command: Extract<Command, { operation: 'semanticGraph' }> & {
+      knownGraphGeneration?: undefined;
+    },
+  ): Promise<NativeSemanticGraph>;
+  request(
     command: Extract<Command, { operation: 'semanticGraph' }>,
-  ): Promise<import('./native-authoring-worker-contract').NativeSemanticGraph>;
+  ): Promise<NativeSemanticGraphReply>;
   request(
     command: Extract<Command, { operation: 'validateClean' }>,
   ): Promise<NativeAuthoringCleanValidation>;
@@ -220,21 +236,36 @@ export class NativeAuthoringSessionBridge {
     command: Extract<Command, { operation: 'validateWorking' }>,
   ): Promise<NativeAuthoringWorkingValidation>;
   request(
+    command: Extract<Command, { operation: 'workingValidationProjection' }>,
+  ): Promise<WorkingValidationProjection>;
+  request(command: Extract<Command, { operation: 'locateWorkingDiagnostics' }>): Promise<Located>;
+  request(command: Extract<Command, { operation: 'patch' }>): Promise<PatchAck>;
+  request(
     command: Exclude<
       Command,
       {
         operation:
           | 'prepareWorking'
           | 'prepareCompleteWorking'
+          | 'prepareFocusedWorking'
           | 'validateClean'
           | 'validateWorking'
-          | 'semanticGraph';
+          | 'workingValidationProjection'
+          | 'locateWorkingDiagnostics'
+          | 'semanticGraph'
+          | 'patch';
       }
     >,
   ): Promise<
     Exclude<
       Response['result'],
-      NativeAuthoringPreparation | NativeAuthoringCleanValidation | NativeAuthoringWorkingValidation
+      | NativeAuthoringPreparation
+      | NativeFocusedWorkingPreparation
+      | NativeAuthoringCleanValidation
+      | NativeAuthoringWorkingValidation
+      | WorkingValidationProjection
+      | Located
+      | PatchAck
     >
   >;
   async request(command: Command): Promise<Response['result']> {
@@ -243,7 +274,7 @@ export class NativeAuthoringSessionBridge {
       throw new Error('Native Project session is unavailable or stale.');
     const requestId = ++state.requestId;
     return new Promise<Response['result']>((resolve, reject) => {
-      state.pending.set(requestId, { resolve, reject });
+      state.pending.set(requestId, { resolve, reject, command });
       try {
         state.worker.postMessage({ ...command, requestId });
       } catch (error) {
@@ -305,27 +336,101 @@ export class NativeAuthoringSessionBridge {
       }
     } else {
       const pending = state.pending.get(event.requestId);
-      if (!state.ready || event.requestId !== state.lastResponse + 1 || !pending) {
+      // Only detached semantic validation may be bypassed by later
+      // replies. All other commands retain their original ordered contract.
+      const blocked = [...state.pending].some(
+        ([id, request]) => id < event.requestId && request.command.operation !== 'validateWorking',
+      );
+      if (!state.ready || !pending || blocked) {
         this.fail(state, new Error('Out-of-order native Project response.'));
+        return;
+      }
+      if (event.type === 'requestFailure') {
+        if (
+          !['validateWorking', 'workingValidationProjection', 'locateWorkingDiagnostics'].includes(
+            pending.command.operation,
+          )
+        ) {
+          this.fail(state, new Error('Unexpected native validation request failure.'));
+          return;
+        }
+        state.pending.delete(event.requestId);
+        pending.reject(new WorkingValidationError(event.code, event.error));
         return;
       }
       // The graph DTO is independently scoped inside the response envelope;
       // a stale/cross-Project payload must not be admitted merely because
       // the worker transport's outer event header is current.
       const result = event.result;
-      if (
-        typeof result === 'object' &&
-        result !== null &&
-        'nodes' in result &&
-        'edges' in result &&
-        'occurrences' in result &&
-        'projectSessionId' in result &&
-        (result.projectSessionId !== state.sessionId || result.generation !== state.generation)
-      ) {
-        this.fail(state, new Error('Native Project semantic graph identity mismatch.'));
-        return;
+      const projectionReply = result !== null && 'projectionId' in result && 'domains' in result;
+      if (pending.command.operation === 'workingValidationProjection' || projectionReply) {
+        if (
+          pending.command.operation !== 'workingValidationProjection' ||
+          !projectionReply ||
+          result.workingRevision !== pending.command.expectedRevision
+        ) {
+          this.fail(state, new Error('Native working validation projection identity mismatch.'));
+          return;
+        }
       }
-      state.lastResponse = event.requestId;
+      const locatedReply = result !== null && 'projectionId' in result && 'diagnostics' in result;
+      if (pending.command.operation === 'locateWorkingDiagnostics' || locatedReply) {
+        if (
+          pending.command.operation !== 'locateWorkingDiagnostics' ||
+          !locatedReply ||
+          result.workingRevision !== pending.command.expectedRevision ||
+          result.projectionId !== pending.command.projectionId
+        ) {
+          this.fail(state, new Error('Unexpected native working diagnostic locations response.'));
+          return;
+        }
+      }
+      const patchAck = result !== null && 'baseWorkingRevision' in result;
+      if (pending.command.operation === 'patch' || patchAck) {
+        try {
+          if (pending.command.operation !== 'patch' || !patchAck)
+            throw new Error('Native worker returned an unexpected PatchAck response.');
+          assertPatchAck(
+            result,
+            pending.command.expectedRevision,
+            pending.command.knownDiagnosticsGeneration,
+          );
+        } catch (error) {
+          this.fail(state, error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+      }
+      const graphReply = result !== null && 'graphGeneration' in result && 'mode' in result;
+      const focusedReply = result !== null && 'localizedAssets' in result;
+      if (pending.command.operation === 'prepareFocusedWorking' || focusedReply) {
+        if (
+          pending.command.operation !== 'prepareFocusedWorking' ||
+          !focusedReply ||
+          (result.accepted && result.workingRevision !== pending.command.expectedRevision)
+        ) {
+          this.fail(state, new Error('Native focused working preparation identity mismatch.'));
+          return;
+        }
+      }
+      if (pending.command.operation === 'semanticGraph' || graphReply) {
+        try {
+          if (
+            pending.command.operation !== 'semanticGraph' ||
+            !graphReply ||
+            result.projectSessionId !== state.sessionId ||
+            result.generation !== state.generation
+          )
+            throw new Error('Native Project semantic graph identity mismatch.');
+          assertNativeSemanticGraphReply(
+            result,
+            pending.command.expectedRevision,
+            pending.command.knownGraphGeneration,
+          );
+        } catch (error) {
+          this.fail(state, error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+      }
       state.pending.delete(event.requestId);
       pending.resolve(event.result);
     }

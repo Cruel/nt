@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
+import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -14,6 +15,7 @@ export const scriptModuleSourceSchema = z.discriminatedUnion('kind', [
 export const scriptModuleDataSchema = strict({
   kind: z.literal('script-module'),
   source: scriptModuleSourceSchema,
+  additionalDependencies: luaExplicitDependenciesSchema.optional(),
 });
 export type ScriptModuleData = z.infer<typeof scriptModuleDataSchema>;
 export interface ScriptModuleSchemaDiagnostic {

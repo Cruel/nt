@@ -1,10 +1,13 @@
 #pragma once
 
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 #include "noveltea/runtime/runtime_ports.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 #include "noveltea/runtime/runtime_checkpoint_service.hpp"
 
 #include <cstddef>
@@ -12,8 +15,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace noveltea::runtime {
@@ -31,16 +36,73 @@ public:
            PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
            core::TypedSaveSlotStore& saves, std::string runtime_locale = {},
            RuntimeBudgetConfiguration runtime_budget = {},
-           MotionDurationLookup motion_duration_lookup = {});
+           MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
     [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
     restore(const core::CompiledProject& project, ScriptInvocationPort& scripts,
             PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
             core::TypedSaveSlotStore& saves, core::TypedSaveSlotId slot,
             std::string runtime_locale = {}, RuntimeBudgetConfiguration runtime_budget = {},
-            MotionDurationLookup motion_duration_lookup = {});
+            MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
+    // The caller owns a fresh Project script VM and candidate presentation ports.
+    [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+    restore_structured(const core::CompiledProject& project, ScriptInvocationPort& scripts,
+                       PresentationModelPort& presentation_model,
+                       PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                       core::SaveState save, std::string runtime_locale = {},
+                       RuntimeBudgetConfiguration runtime_budget = {},
+                       MotionDurationLookup motion_duration_lookup = {},
+                       RuntimeProfileContext profile = {});
     ~RuntimeSession() override;
+    [[nodiscard]] core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+    prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
+                               PresentationRuntimePort& presentation,
+                               core::TypedSaveSlotStore& saves) const;
+    [[nodiscard]] const RuntimeRollbackHistory::Entry*
+    rollback_target(const core::RuntimeInputMessage& input) const noexcept;
+    void project_rollback_availability(core::TypedRuntimeUIViewState& view) const;
+    [[nodiscard]] std::size_t rollback_depth(bool forward) const noexcept;
+    [[nodiscard]] bool rollback_capture_enabled() const noexcept
+    {
+        return m_runtime_budget.capture_rollback && m_project.settings().rollback.enabled;
+    }
+    void set_rollback_capture_enabled(bool enabled) noexcept
+    {
+        m_runtime_budget.capture_rollback = enabled;
+        if (!enabled)
+            m_checkpoint_service.block_rollback();
+    }
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
+    [[nodiscard]] const core::CompiledProject& compiled_project() const noexcept
+    {
+        return m_project;
+    }
+    [[nodiscard]] core::Diagnostics seed_profile_state(const core::ProfileStateSeed&);
+    [[nodiscard]] const core::PlayerProfileState& profile_state() const noexcept
+    {
+        return m_profile.accepted_state();
+    }
+    [[nodiscard]] RuntimeProfileContext replacement_profile_context() const
+    {
+        return m_profile.replacement_context();
+    }
+    // A host additionally admits the immutable runtime publication and its UI/layout
+    // bindings. Graphics-free consumers settle at the RuntimeSession boundary instead.
+    void bind_profile_host_admission() noexcept { m_profile_host_admission = true; }
+    [[nodiscard]] core::Diagnostics settle_profile_host_transaction(bool admitted);
+    [[nodiscard]] std::shared_ptr<LayoutProfileWriteScope> begin_layout_profile_event();
+    // A successful callback yields a one-shot input, not a durable write.
+    // The host router can drop it without leaking the callback's progression.
+    [[nodiscard]] std::optional<core::LayoutProfileEventInput>
+    finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope, bool succeeded,
+                                std::vector<core::RuntimeInputMessage>& inputs,
+                                bool has_shell_commands, core::Diagnostics& diagnostics);
+    [[nodiscard]] core::Diagnostics take_profile_diagnostics()
+    {
+        return std::exchange(m_profile_diagnostics, {});
+    }
+    bool settle_presentation_publication(core::PresentationOperationId operation, bool admitted);
+    bool cancel_pending_presentation_publication();
     [[nodiscard]] RuntimeDispatchResult publish_initial_state();
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);
     [[nodiscard]] RuntimeDispatchResult reconcile_committed_locale_cues();
@@ -56,6 +118,8 @@ public:
         return core::AudioOperationId::from_number(m_next_audio_id++);
     }
     [[nodiscard]] const core::SessionState& presentation_state() const noexcept;
+    [[nodiscard]] std::optional<core::SeenContentId> current_text_identity() const;
+    [[nodiscard]] std::span<const core::AudioOperationId> current_line_voice_operations() const;
     [[nodiscard]] const RuntimeCheckpointService& checkpoint_service() const noexcept
     {
         assert_owner_thread();
@@ -89,10 +153,40 @@ public:
     [[nodiscard]] RuntimeCommandGateway& gateway() noexcept;
     [[nodiscard]] const RuntimeCommandGateway& gateway() const noexcept;
 
+    [[nodiscard]] core::SpatialClickability
+    spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const;
+
     [[nodiscard]] bool explicit_gameplay_paused() const noexcept;
+    [[nodiscard]] bool controller_snapshot_settled() const noexcept;
+    [[nodiscard]] std::uint64_t presentation_rollback_serial() const noexcept;
+    [[nodiscard]] bool controller_replay_active() const noexcept { return m_controller_replay; }
+    [[nodiscard]] const std::vector<core::RecordedControllerBatch>&
+    recorded_controller_batches() const noexcept
+    {
+        return m_recorded_controller_batches;
+    }
+    [[nodiscard]] std::size_t controller_replay_position() const noexcept
+    {
+        return m_controller_replay_position;
+    }
+    [[nodiscard]] const std::vector<core::RecordedStageActivityOutcome>&
+    recorded_stage_activity_outcomes() const noexcept
+    {
+        return m_recorded_stage_activity_outcomes;
+    }
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
 private:
+    [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+    restore_candidate(const core::CompiledProject& project, ScriptInvocationPort& scripts,
+                      PresentationModelPort& presentation_model,
+                      PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                      core::SaveState save, std::string encoded_save,
+                      std::optional<core::SaveCheckpointMetadata> metadata,
+                      std::optional<core::SaveCheckpointThumbnail> thumbnail,
+                      std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
+                      MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile);
+    [[nodiscard]] bool logical_stage_sample_settled() const;
     struct PredictionRequirementsCache {
         FlowPredictionContext discovery_context;
         std::optional<ActiveScenePredictionRoot> active_scene;
@@ -108,6 +202,15 @@ private:
         std::vector<core::RuntimeObservation> observations;
         core::Diagnostics diagnostics;
     };
+    struct LayoutProfileWork {
+        std::weak_ptr<const core::LayoutProfileEventToken> token;
+        core::PlayerProfileState base;
+        std::vector<LayoutProfileMutation> mutations;
+        std::vector<core::RuntimeInputMessage> inputs;
+        std::vector<DeferredRuntimeCommandRequest> commands;
+    };
+    [[nodiscard]] bool layout_profile_event_ready() const noexcept;
+    void apply_layout_profile_event(const core::LayoutProfileEventInput&, WorkResult&);
 
     struct PendingPresentationCompletion {
         core::PresentationOperationId operation;
@@ -116,6 +219,61 @@ private:
         bool room_navigation = false;
         std::optional<core::ScriptInvocationHandle> script = std::nullopt;
     };
+
+    struct PendingOperationPublication {
+        core::PresentationOperationId operation;
+        std::optional<RuntimePublication> previous;
+        std::optional<core::StageOccurrences> previous_stages;
+        std::optional<PendingPresentationCompletion> previous_completion;
+        std::optional<core::CheckpointRuntimeObservation> previous_checkpoint_observation;
+        bool composition_cut = false;
+        bool room_navigation = false;
+        bool rollback_barrier = false;
+        bool rollback_divergence = false;
+    };
+
+    struct ControllerReplayLineage {
+        std::map<core::StageOccurrenceId, core::StageOccurrenceId> nodes;
+        std::map<core::PresentationOwner, core::PresentationOwner> owners;
+    };
+    struct CommandBuilderState {
+        core::CommandBuilderOccurrenceId occurrence;
+        std::uint64_t capture_revision = 0;
+        std::optional<core::compiled::InteractionSubject> captured_subject;
+        std::vector<core::compiled::InteractionSubject> captured_subjects;
+        std::vector<core::compiled::InteractionSubject> watched_subjects;
+        std::optional<core::RoomId> room;
+    };
+    struct ControllerLayoutFade {
+        core::MountedLayoutPresentationKey target;
+        core::PresentationOwner owner;
+        std::chrono::milliseconds duration;
+        bool skippable;
+    };
+    struct PendingControllerRecording {
+        core::ControllerCommandBatchInput input;
+        std::size_t step_index;
+        bool recording;
+        std::optional<ControllerReplayLineage> replay_lineage = std::nullopt;
+        struct FeatureSelection {
+            std::vector<core::compiled::InteractionSubject> subjects;
+            bool menu_open;
+            std::optional<core::TriggerContext> context;
+            std::optional<core::LayoutPresentationParent> parent;
+        };
+        std::optional<FeatureSelection> previous_selection = std::nullopt;
+        std::optional<CommandBuilderState> previous_builder = std::nullopt;
+        std::vector<ControllerLayoutFade> layout_fades = {};
+        struct Audio {
+            core::ControllerAudioCommand command;
+            core::PresentationOwner owner;
+        };
+        std::vector<Audio> audio = {};
+    };
+    [[nodiscard]] core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
+    rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
+                             ControllerReplayLineage& lineage) const;
+    void finish_controller_recording(bool accepted);
 
     struct SceneEventPresentationOperation {
         core::FlowFrameId owner;
@@ -136,6 +294,7 @@ private:
         core::DialogueSegmentId segment;
         double target_progress = 0.0;
         bool skipping = false;
+        std::optional<std::size_t> page = std::nullopt;
     };
     struct DialogueAudioWait : DialogueCueWait {
         core::AudioFlowBlockerHandle completion;
@@ -155,10 +314,13 @@ private:
                    PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
                    core::TypedSaveSlotStore& saves, std::unique_ptr<RuntimeExecutor> executor,
                    std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
-                   MotionDurationLookup motion_duration_lookup) noexcept;
+                   MotionDurationLookup motion_duration_lookup,
+                   RuntimeProfileContext profile) noexcept;
 
-    [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input);
-    [[nodiscard]] core::Diagnostics settle_transaction();
+    [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input,
+                                         bool scripted = false);
+    [[nodiscard]] core::Diagnostics settle_transaction(bool capture_rollback = true);
+    [[nodiscard]] std::optional<core::SeenContentId> advancing_text_identity(bool skipping) const;
     void project_publication(WorkResult& work, RuntimeDispatchResult& result);
     [[nodiscard]] FlowPredictionContext
     build_prediction_context(const FlowPredictionContext& navigation_context,
@@ -188,6 +350,7 @@ private:
                             std::vector<core::RuntimeObservation>& observations,
                             core::Diagnostics& diagnostics,
                             std::chrono::milliseconds elapsed = std::chrono::milliseconds{0});
+    void stage_spatial_cut(core::SessionState source_state);
     [[nodiscard]] core::Diagnostics execute_deferred_command(const DeferredRuntimeCommand& command);
     [[nodiscard]] bool
     source_owner_is_current(const DeferredRuntimeCommand& command) const noexcept;
@@ -233,6 +396,10 @@ private:
                   double pan, bool await_completion, core::compiled::AudioCausality causality,
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior) override;
+    [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
+    {
+        return m_stage_occurrences.snapshot();
+    }
     [[nodiscard]] const core::TypedRuntimeUIViewState& current_view() const noexcept override
     {
         return m_script_view;
@@ -244,19 +411,36 @@ private:
                               std::optional<std::uint32_t> hotspot_y) override;
     [[nodiscard]] core::Result<void, core::Diagnostics> clear_gameplay_cursor() override;
     void queue_input(core::RuntimeInputMessage input) override;
+    [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const override;
+    void commit_logical_stage_sample();
 
     const core::CompiledProject& m_project;
+    RuntimeProfileProgression m_profile;
+    core::Diagnostics m_profile_diagnostics;
+    bool m_profile_host_admission = false;
+    std::shared_ptr<LayoutProfileWriteScope> m_layout_profile_scope;
+    std::vector<LayoutProfileWork> m_layout_profile_work;
     MotionDurationLookup m_motion_duration_lookup;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;
     PresentationRuntimePort& m_presentation;
     RuntimeCheckpointService m_checkpoint_service;
     MutationImpactJournal m_transaction_impacts;
+    bool m_transaction_snap_audio_filters = false;
     std::chrono::milliseconds m_transaction_elapsed{0};
     RuntimeBudgetOutcome m_transaction_budget_outcome;
     bool m_dispatch_active = false;
+    bool m_activity_preentry_boundary = false;
+    bool m_rollback_activity_hold = false;
     bool m_force_publication = false;
     std::optional<RuntimePublication> m_current_publication;
+    core::LogicalStageMotionClock m_logical_clock;
+    core::LogicalStageMotionClock m_committed_stage_clock;
+    core::LogicalStageMotionTimeline m_logical_stage_motion;
+    std::shared_ptr<const core::StageSnapshot> m_logical_stage_snapshot;
+    core::StageOccurrences m_stage_occurrences;
+    std::optional<PendingOperationPublication> m_pending_operation_publication;
     std::optional<PredictionRequirementsCache> m_prediction_requirements;
     RuntimePublicationRevision m_next_publication_revision =
         *RuntimePublicationRevision::from_number(1);
@@ -272,17 +456,15 @@ private:
     std::optional<core::AdvanceDialogueRevealInput> m_pending_locale_cue_reconciliation;
     bool m_running = false;
     bool m_playback = false;
+    bool m_controller_replay = false;
+    std::size_t m_controller_replay_position = 0;
+    ControllerReplayLineage m_controller_replay_lineage;
+    std::vector<core::RecordedControllerBatch> m_recorded_controller_batches;
+    std::vector<core::RecordedStageActivityOutcome> m_recorded_stage_activity_outcomes;
+    std::size_t m_activity_replay_position = 0;
+    std::optional<PendingControllerRecording> m_pending_controller_recording;
     core::EffectiveGameplayPause m_effective_gameplay_pause;
     std::size_t m_playback_step = 0;
-    struct CommandBuilderState {
-        core::CommandBuilderOccurrenceId occurrence;
-        std::uint64_t capture_revision = 0;
-        std::optional<core::compiled::InteractionSubject> captured_subject;
-        std::vector<core::compiled::InteractionSubject> captured_subjects;
-        std::vector<core::compiled::InteractionSubject> watched_subjects;
-        std::optional<core::RoomId> room;
-    };
-
     std::vector<core::compiled::InteractionSubject> m_selection;
     bool m_verb_menu_open = false;
     std::optional<core::TriggerContext> m_interaction_trigger_context;
@@ -296,7 +478,12 @@ private:
     std::vector<SceneEventAudioOperation> m_scene_event_audio_operations;
     std::optional<core::AudioOperation> m_pending_audio;
     std::optional<DialogueAudioWait> m_dialogue_audio_wait;
+    std::optional<core::InputFlowBlockerHandle> m_line_voice_wait;
+    std::vector<core::AudioOperationId> m_line_voice_operations;
     std::optional<DialoguePresentationWait> m_dialogue_presentation_wait;
+    // Continue crossing cues (or the original advance/skip) after a filter cut
+    // has been admitted. Rejected cuts restore the cue cursor and discard this.
+    std::optional<core::RuntimeInputMessage> m_dialogue_filter_resume;
     std::vector<RuntimeEvent> m_pending_events;
     std::uint64_t m_next_presentation_id = 1;
     std::uint64_t m_next_audio_id = 1;

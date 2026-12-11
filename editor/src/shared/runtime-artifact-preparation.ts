@@ -137,7 +137,7 @@ export interface RuntimeArtifactPathAdapter {
     entries: readonly {
       assetId: string;
       projectRelativePath: string;
-      expectedContentHash: Sha256Digest | null;
+      expectedContentHash: Sha256Digest | 'absent' | null;
     }[],
   ): Promise<
     readonly (
@@ -150,6 +150,7 @@ export interface RuntimeArtifactPathAdapter {
           byteLength?: number;
         }
       | { status: 'unavailable'; assetId: string }
+      | { status: 'absent'; assetId: string }
     )[]
   >;
 }
@@ -169,6 +170,8 @@ export interface PrepareRuntimeArtifactOptions {
   admittedAuthoringDiagnostics?: readonly ProjectValidationDiagnostic[];
   /** Native semantic Asset-reference closure pinned to the admitted Project generation. */
   admittedRuntimeAssetReferences?: readonly string[];
+  /** Exact physical revisions from the same native admission. */
+  admittedSourceRevisions?: Readonly<Record<string, string>>;
   projectRoot: string | null;
   profile: ExportProfileData;
   intent: RuntimeArtifactPreparationIntent;
@@ -186,6 +189,7 @@ export interface VerifyPreparedRuntimeArtifactOptions {
   recoveryFingerprint?: unknown;
   paths: RuntimeArtifactPathAdapter;
   admittedRuntimeAssetReferences?: readonly string[];
+  admittedSourceRevisions?: Readonly<Record<string, string>>;
 }
 
 export type PrepareRuntimeArtifactResult =
@@ -377,10 +381,15 @@ export function hasAuthoringShadersOrMaterials(project: AuthoringProject) {
 
 async function referencedRuntimeAssetIds(
   references: readonly string[] | undefined,
+  project: AuthoringProject,
 ): Promise<ReadonlySet<string>> {
   if (!Array.isArray(references))
     throw new Error('Runtime preparation requires native admitted Asset references.');
-  return new Set(references);
+  const retained = new Set(references);
+  for (const unlock of Object.values(project.unlocks ?? {})) {
+    if (unlock.asset) retained.add(unlock.asset.$ref.id);
+  }
+  return retained;
 }
 
 type CompiledMaterialInterface =
@@ -549,7 +558,10 @@ function compileRuntimeArtifact(options: PrepareRuntimeArtifactOptions) {
   )
     throw new Error('Runtime preparation requires complete native admission.');
   const authoringDiagnostics = options.admittedAuthoringDiagnostics;
-  const published = compileAuthoringProjectValue(runtimeProject);
+  const published = compileAuthoringProjectValue(
+    runtimeProject,
+    options.admittedSourceRevisions ?? {},
+  );
   return { authoringDiagnostics, runtimeProject, published };
 }
 
@@ -592,7 +604,10 @@ async function assembleRuntimeArtifact(
   };
 
   const sourceGraph = {
-    referencedAssetIds: await referencedRuntimeAssetIds(options.admittedRuntimeAssetReferences),
+    referencedAssetIds: await referencedRuntimeAssetIds(
+      options.admittedRuntimeAssetReferences,
+      project,
+    ),
     diagnostics: [] as ProjectValidationDiagnostic[],
   };
   const runtimeReferencedAssetIds = sourceGraph?.referencedAssetIds ?? null;
@@ -708,22 +723,32 @@ async function assembleRuntimeArtifact(
   }
   let materialParameterDiagnostics: ProjectValidationDiagnostic[] = [];
   if (compiledProject) {
-    const materialInterfaces = Object.entries(shaderBuild.project.materials)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([id, material]) => {
-        const shader = shaderBuild.project.shaders[material.shader];
-        return {
-          id,
-          role: material.role,
-          parameters: Object.entries(shader?.uniforms ?? {})
+    // Logical preflight has admitted declarations, not reflected custom
+    // uniforms. Keep the declarations until physical shader output exists.
+    const admittedInterfaces = compiledProject.resources.materialInterfaces;
+    const materialInterfaces =
+      options.shaderOutputs === undefined
+        ? admittedInterfaces.filter((item) => Object.hasOwn(shaderBuild.project.materials, item.id))
+        : Object.entries(shaderBuild.project.materials)
             .sort(([left], [right]) => left.localeCompare(right))
-            .map(([name, uniform]) => ({
-              name,
-              type: uniform.type,
-              rendererBinding: uniform.binding ?? null,
-            })),
-        };
-      });
+            .map(([id, material]) => {
+              const shader = shaderBuild.project.shaders[material.shader];
+              const admitted = admittedInterfaces.find((item) => item.id === id);
+              return {
+                ...(admitted?.textureAssets !== undefined
+                  ? { textureAssets: admitted.textureAssets }
+                  : {}),
+                id,
+                role: material.role,
+                parameters: Object.entries(shader?.uniforms ?? {})
+                  .sort(([left], [right]) => left.localeCompare(right))
+                  .map(([name, uniform]) => ({
+                    name,
+                    type: uniform.type,
+                    rendererBinding: uniform.binding ?? null,
+                  })),
+              };
+            });
     compiledProject = {
       ...compiledProject,
       resources: { ...compiledProject.resources, materialInterfaces },
@@ -893,9 +918,14 @@ async function validateShaderOutputs(
       request !== undefined &&
       variants.includes(output.variant) &&
       output.sourceIdentity === expectedSource &&
-      output.dependencyRevisions.length === output.dependencies.length &&
+      output.dependencyRevisions.filter((revision) => revision.contentHash !== 'absent').length ===
+        output.dependencies.length &&
+      output.dependencyRevisions
+        .filter((revision) => revision.contentHash !== 'absent')
+        .every((revision, index) => revision.identity === output.dependencies[index]) &&
       output.dependencyRevisions.every(
-        (revision, index) => revision.identity === output.dependencies[index],
+        (revision) =>
+          revision.contentHash !== 'absent' || revision.identity.startsWith('project:/shaders/'),
       ) &&
       output.runtimePath.startsWith(`project:/shaders/derived/${output.variant}/`) &&
       /^sha256:[0-9a-f]{64}$/.test(output.byteHash) &&
@@ -937,7 +967,7 @@ async function validateShaderOutputs(
     seen.add(key);
     accepted.push(output);
   }
-  const projectDependencies = new Map<string, Sha256Digest>();
+  const projectDependencies = new Map<string, Sha256Digest | 'absent'>();
   for (const output of accepted)
     for (const dependency of output.dependencyRevisions) {
       if (!dependency.identity.startsWith('project:/')) continue;
@@ -982,7 +1012,10 @@ async function validateShaderOutputs(
       const byId = new Map(observed.map((entry) => [entry.assetId, entry]));
       for (const entry of entries) {
         const result = byId.get(entry.assetId);
-        if (result?.status === 'ready' && result.contentHash === entry.expectedContentHash)
+        if (
+          (entry.expectedContentHash === 'absent' && result?.status === 'absent') ||
+          (result?.status === 'ready' && result.contentHash === entry.expectedContentHash)
+        )
           continue;
         diagnostics.push(
           createProjectValidationDiagnostic({
@@ -1453,7 +1486,7 @@ async function expectedFileEntriesForVerification(
 > {
   const entries: ExportFileEntry[] = [];
   const referencedAssetIds = options.profile.excludeUnusedAssets
-    ? await referencedRuntimeAssetIds(options.admittedRuntimeAssetReferences)
+    ? await referencedRuntimeAssetIds(options.admittedRuntimeAssetReferences, options.project)
     : null;
   if (options.profile.excludeUnusedAssets && referencedAssetIds === null)
     return {
@@ -1668,11 +1701,19 @@ export async function verifyPreparedRuntimeArtifact(
       '/artifact/gameplayJson',
     );
   const expectedRuntimeProject = runtimeCompilationProject(options.project);
-  const freshlyCompiled = compileAuthoringProjectValue(expectedRuntimeProject);
+  const freshlyCompiled = compileAuthoringProjectValue(
+    expectedRuntimeProject,
+    options.admittedSourceRevisions ?? {},
+  );
   if (!freshlyCompiled?.ok)
     return rejectedEvidence(
       'Current Project cannot be freshly compiled while verifying the prepared runtime artifact.',
       '/artifact/compiledProject',
+    );
+  if (artifact.compiledProject.saveContract !== freshlyCompiled.project.saveContract)
+    return rejectedEvidence(
+      'Prepared Save Contract does not match the current admitted Project and mask revisions.',
+      '/artifact/compiledProject/saveContract',
     );
   if (
     stableStringify(artifact.compiledProject.project) !==
@@ -1691,6 +1732,7 @@ export async function verifyPreparedRuntimeArtifact(
 
   const localizationBaseAssetIds = await referencedRuntimeAssetIds(
     options.admittedRuntimeAssetReferences,
+    options.project,
   );
   if (options.profile.excludeUnusedAssets && localizationBaseAssetIds === null)
     return rejectedEvidence(

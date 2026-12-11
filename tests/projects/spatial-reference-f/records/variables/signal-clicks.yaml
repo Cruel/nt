@@ -1,0 +1,3 @@
+id: signal-clicks
+label: Committed Composition Signal count
+data: {type: integer, value: 0}

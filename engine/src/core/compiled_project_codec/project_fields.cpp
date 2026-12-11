@@ -335,7 +335,8 @@ std::optional<Entrypoint> decode_entrypoint(Decoder& decoder, const nlohmann::js
 std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann::json& value,
                                                 std::string_view pointer)
 {
-    if (!decoder.object(value, pointer, {"catalogs", "defaultLocale", "locales", "sourceLocale"}))
+    if (!decoder.object(value, pointer,
+                        {"audioLocales", "catalogs", "defaultLocale", "locales", "sourceLocale"}))
         return std::nullopt;
     const auto* source_value = decoder.member(value, "sourceLocale", pointer);
     const auto* default_value = decoder.member(value, "defaultLocale", pointer);
@@ -419,12 +420,12 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                               : std::nullopt;
                       auto font_stack =
                           font_stack_value
-                              ? decoder.array<AssetId>(
+                              ? decoder.array<FontFamilyId>(
                                     *font_stack_value, pointer_child(item_pointer, "fontStack"),
                                     [&](const nlohmann::json& reference,
                                         const std::string& reference_pointer) {
-                                        return decode_reference<AssetId>(
-                                            decoder, reference, reference_pointer, "asset");
+                                        return decoder.id<FontFamilyId>(reference,
+                                                                        reference_pointer);
                                     })
                               : std::nullopt;
                       auto plural_categories =
@@ -717,16 +718,31 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
     }
     if (!source_locale || !default_locale || !locales || !catalogs)
         return std::nullopt;
+    std::vector<std::string> audio_locales;
+    if (const auto audio = value.find("audioLocales"); audio != value.end()) {
+        auto decoded = decoder.array<std::string>(
+            *audio, pointer_child(pointer, "audioLocales"),
+            [&](const nlohmann::json& item, const std::string& item_pointer) {
+                return decoder.string(item, item_pointer, false, true);
+            });
+        if (!decoded)
+            return std::nullopt;
+        audio_locales = std::move(*decoded);
+    }
     return Localization{std::move(*source_locale), std::move(*default_locale), std::move(*locales),
-                        std::move(*catalogs)};
+                        std::move(*catalogs), std::move(audio_locales)};
 }
+
+std::optional<LayoutStateShape>
+decode_layout_state_shape(Decoder& decoder, const nlohmann::json& value, std::string_view pointer);
 
 std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann::json& value,
                                                std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
                         {"accessibility", "audio", "cursors", "display", "interaction", "inventory",
-                         "roomNavigationTransition", "systemLayouts", "text", "titleScreen"}))
+                         "roomNavigationTransition", "systemLayouts", "titleScreen",
+                         "dialogueLineMetaShape", "rollback"}))
         return std::nullopt;
     const auto* accessibility_value = decoder.member(value, "accessibility", pointer);
     const auto* display_value = decoder.member(value, "display", pointer);
@@ -735,7 +751,6 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
     const auto* interaction_value = decoder.member(value, "interaction", pointer);
     const auto* inventory_value = decoder.member(value, "inventory", pointer);
     const auto* layouts_value = decoder.member(value, "systemLayouts", pointer);
-    const auto* text_value = decoder.member(value, "text", pointer);
     const auto* title_value = decoder.member(value, "titleScreen", pointer);
     const auto* transition_value = decoder.member(value, "roomNavigationTransition", pointer);
     std::optional<DisplaySettings> display;
@@ -1144,6 +1159,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
                                              {"command-builder", SystemLayoutRole::CommandBuilder},
                                              {"scene-text", SystemLayoutRole::SceneText},
                                              {"scene-choice", SystemLayoutRole::SceneChoice},
+                                             {"dialogue", SystemLayoutRole::Dialogue},
                                              {"licenses", SystemLayoutRole::Licenses}})
                                       : std::nullopt;
                       std::optional<LayoutId> id;
@@ -1158,31 +1174,6 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
                                  : std::nullopt;
                   })
             : std::nullopt;
-    std::optional<TextSettings> text;
-    if (text_value &&
-        decoder.object(*text_value, pointer_child(pointer, "text"), {"defaultFont", "fontStack"})) {
-        const auto text_pointer = pointer_child(pointer, "text");
-        const auto* font_value = decoder.member(*text_value, "defaultFont", text_pointer);
-        const auto* font_stack_value = decoder.member(*text_value, "fontStack", text_pointer);
-        std::optional<AssetId> font;
-        bool font_ok = font_value != nullptr;
-        if (font_value && !font_value->is_null()) {
-            font = decode_reference<AssetId>(decoder, *font_value,
-                                             pointer_child(text_pointer, "defaultFont"), "asset");
-            font_ok = font.has_value();
-        }
-        auto font_stack =
-            font_stack_value
-                ? decoder.array<AssetId>(
-                      *font_stack_value, pointer_child(text_pointer, "fontStack"),
-                      [&](const nlohmann::json& reference, const std::string& reference_pointer) {
-                          return decode_reference<AssetId>(decoder, reference, reference_pointer,
-                                                           "asset");
-                      })
-                : std::nullopt;
-        if (font_ok && font_stack)
-            text = TextSettings{std::move(font), std::move(*font_stack)};
-    }
     std::optional<TitleScreenSettings> title;
     if (title_value && decoder.object(*title_value, pointer_child(pointer, "titleScreen"),
                                       {"showAuthor", "showProjectTitle", "startLabel", "subtitle",
@@ -1220,48 +1211,71 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
                                         std::move(*subtitle), std::move(image)};
     }
     std::optional<RoomNavigationTransition> transition;
-    if (transition_value &&
-        decoder.object(*transition_value, pointer_child(pointer, "roomNavigationTransition"),
-                       {"color", "durationMs", "kind", "skippable"})) {
-        const auto transition_pointer = pointer_child(pointer, "roomNavigationTransition");
-        const auto* kind_value = decoder.member(*transition_value, "kind", transition_pointer);
-        const auto* duration_value =
-            decoder.member(*transition_value, "durationMs", transition_pointer);
-        const auto* color_value = decoder.member(*transition_value, "color", transition_pointer);
-        const auto* skippable_value =
-            decoder.member(*transition_value, "skippable", transition_pointer);
-        auto kind = kind_value ? decoder.enumeration<TransitionKind>(
-                                     *kind_value, pointer_child(transition_pointer, "kind"),
-                                     {{"fade", TransitionKind::Fade},
-                                      {"cut", TransitionKind::Cut},
-                                      {"dissolve", TransitionKind::Dissolve}})
-                               : std::nullopt;
-        auto duration = duration_value
-                            ? decoder.unsigned_integer<std::uint64_t>(
-                                  *duration_value, pointer_child(transition_pointer, "durationMs"))
-                            : std::nullopt;
-        std::optional<std::string> color;
-        bool color_ok = color_value != nullptr;
-        if (color_value && !color_value->is_null()) {
-            color = decoder.string(*color_value, pointer_child(transition_pointer, "color"));
-            color_ok = color.has_value();
-        }
-        auto skippable =
-            skippable_value
-                ? decoder.boolean(*skippable_value, pointer_child(transition_pointer, "skippable"))
-                : std::nullopt;
-        if (kind && duration && color_ok && skippable &&
-            ((*kind == TransitionKind::Cut) == (*duration == 0)) &&
-            (*kind == TransitionKind::Fade || !color))
-            transition = RoomNavigationTransition{*kind, *duration, std::move(color), *skippable};
-    }
+    if (transition_value)
+        transition = decode_navigation_transition(
+            decoder, *transition_value, pointer_child(pointer, "roomNavigationTransition"));
     if (!display || !accessibility || !cursors || !audio || !inventory || !interaction ||
-        !layouts || !text || !title || !transition)
+        !layouts || !title || !transition)
         return std::nullopt;
-    return RuntimeSettings{std::move(*display), std::move(*accessibility), std::move(*layouts),
-                           std::move(*text),    std::move(*title),         std::move(*transition),
-                           std::move(*audio),   std::move(*inventory),     std::move(*interaction),
-                           std::move(*cursors)};
+    std::optional<LayoutStateShape> dialogue_meta_shape;
+    if (const auto it = value.find("dialogueLineMetaShape"); it != value.end()) {
+        dialogue_meta_shape = decode_layout_state_shape(
+            decoder, *it, pointer_child(pointer, "dialogueLineMetaShape"));
+        if (!dialogue_meta_shape)
+            return std::nullopt;
+    }
+    compiled::RollbackSettings rollback;
+    if (const auto it = value.find("rollback"); it != value.end()) {
+        const auto path = pointer_child(pointer, "rollback");
+        if (!decoder.object(*it, path,
+                            {"enabled", "maxSteps", "memoryBudgetBytes", "allowAcrossChoices",
+                             "allowAcrossRoomTransitions", "allowAcrossStageActivities"}))
+            return std::nullopt;
+        const auto boolean = [&](const char* name, bool& target) {
+            if (const auto field = it->find(name); field != it->end()) {
+                const auto parsed = decoder.boolean(*field, pointer_child(path, name));
+                if (!parsed)
+                    return false;
+                target = *parsed;
+            }
+            return true;
+        };
+        const auto bounded = [&](const char* name, std::uint32_t& target, std::uint32_t cap) {
+            if (const auto field = it->find(name); field != it->end()) {
+                const auto field_path = pointer_child(path, name);
+                const auto parsed =
+                    decoder.unsigned_integer<std::uint32_t>(*field, field_path, true);
+                if (!parsed)
+                    return false;
+                if (*parsed > cap) {
+                    decoder.error("compiled.rollback_limit", "Rollback limit exceeds engine cap.",
+                                  field_path);
+                    return false;
+                }
+                target = *parsed;
+            }
+            return true;
+        };
+        if (!boolean("enabled", rollback.enabled) ||
+            !bounded("maxSteps", rollback.max_steps, compiled::RollbackSettings::max_steps_cap) ||
+            !bounded("memoryBudgetBytes", rollback.memory_budget_bytes,
+                     compiled::RollbackSettings::memory_budget_cap) ||
+            !boolean("allowAcrossChoices", rollback.allow_across_choices) ||
+            !boolean("allowAcrossRoomTransitions", rollback.allow_across_room_transitions) ||
+            !boolean("allowAcrossStageActivities", rollback.allow_across_stage_activities))
+            return std::nullopt;
+    }
+    return RuntimeSettings{std::move(*display),
+                           std::move(*accessibility),
+                           std::move(*layouts),
+                           std::move(*title),
+                           std::move(*transition),
+                           std::move(*audio),
+                           std::move(*inventory),
+                           std::move(*interaction),
+                           std::move(*cursors),
+                           std::move(dialogue_meta_shape),
+                           rollback};
 }
 
 std::optional<PropertyOwnerRef>

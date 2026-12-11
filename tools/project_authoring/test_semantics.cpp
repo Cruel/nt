@@ -100,6 +100,14 @@ void expectation_local(ValidationResult& out, const Json& value, const std::stri
     }
     if (type == "entity-state" && !is_equality(op))
         error("Entity-state expectations require eq or ne.");
+    if (type == "spatial-clickable" && op != "present")
+        error("Spatial clickability expectations require present.");
+    if (type == "expect-rollback-available" && op != "eq")
+        error("Rollback availability expectations require eq.");
+    if ((type == "expect-profile-unlocked" || type == "expect-profile-property" ||
+         type == "expect-seen") &&
+        op != "eq")
+        error("Profile expectations require eq.");
     if (type == "ui-element") {
         address(out, ui, path + "/uiElement", "UI element expectation");
         if (member(ui, "field", "present") && !is_presence(op))
@@ -148,6 +156,10 @@ struct References {
 
     bool has(std::string_view collection, std::string_view id) const
     {
+        if (collection == "unlocks" || collection == "profileProperties") {
+            const auto* declarations = field(&manifest, collection);
+            return declarations && declarations->contains(id);
+        }
         if (collection == "interactableInstances") {
             const auto* instances = field(&manifest, "interactableInstances");
             return instances && instances->contains(id);
@@ -163,6 +175,81 @@ struct References {
         if (!has(collection, id))
             issue(out, path, "authoring.test.reference-missing",
                   "Missing " + std::string(label) + " '" + id + "'.");
+    }
+
+    void seen_target(const Json* target, const std::string& path)
+    {
+        if (!target)
+            return;
+        const auto kind = str(target, "kind");
+        const bool dialogue = kind == "dialogue-line" || kind == "dialogue-choice";
+        const auto id = str(target, "recordId");
+        const auto source = resolve(dialogue ? "dialogues" : "scenes", id);
+        if (!source) {
+            record(dialogue ? "dialogues" : "scenes", id, path + "/recordId",
+                   dialogue ? "Dialogue" : "Scene");
+            return;
+        }
+        const auto normalized = Json::parse(*source);
+        const auto* data = field(&normalized, "data");
+        const auto tracked = [](const Json& item) {
+            return !member(&item, "seenTracking", "never");
+        };
+        const auto matches = [&](const Json& item) {
+            return tracked(item) &&
+                   (field(target, "seenKey") ? member(&item, "seenKey", str(target, "seenKey"))
+                                             : member(&item, "id", str(target, "itemId")));
+        };
+        bool found = false;
+        if (kind == "dialogue-line") {
+            if (const auto* blocks = field(data, "blocks"); blocks && blocks->is_array())
+                for (const auto& block : blocks->array_range())
+                    if (const auto* segments = field(&block, "segments");
+                        segments && segments->is_array())
+                        for (const auto& item : segments->array_range())
+                            found |= member(&item, "type", "line") && matches(item);
+        } else if (kind == "dialogue-choice") {
+            if (const auto* edges = field(data, "edges"); edges && edges->is_array())
+                for (const auto& item : edges->array_range())
+                    found |= member(&item, "kind", "choice") && matches(item);
+        } else if (const auto* events = field(data, "events"); events && events->is_array()) {
+            for (const auto& item : events->array_range()) {
+                if (const auto* enabled = field(&item, "enabled"); enabled && *enabled == false)
+                    continue;
+                if (kind == "scene-text")
+                    found |= member(&item, "type", "show-text") && matches(item);
+                else if (kind == "scene-choice" && member(&item, "type", "choice")) {
+                    const bool explicit_key = field(target, "seenKey") != nullptr;
+                    if (explicit_key || member(&item, "id", str(target, "stepId")))
+                        if (const auto* options = field(&item, "options");
+                            options && options->is_array())
+                            for (const auto& option : options->array_range())
+                                found |= tracked(option) &&
+                                         (explicit_key
+                                              ? member(&option, "seenKey", str(target, "seenKey"))
+                                              : member(&option, "id", str(target, "optionId")));
+                }
+            }
+        }
+        if (!found)
+            issue(out, path, "authoring.test.reference-missing",
+                  "Seen target is missing or is not tracked by its authored record.");
+    }
+
+    void profile_seed(const Json* seed, const std::string& path)
+    {
+        if (const auto* unlocks = field(seed, "unlocks"); unlocks && unlocks->is_array())
+            for (std::size_t i = 0; i < unlocks->size(); ++i)
+                record("unlocks", unlocks->at(i).as<std::string>(),
+                       path + "/unlocks/" + std::to_string(i), "Profile Unlock");
+        if (const auto* properties = field(seed, "properties");
+            properties && properties->is_object())
+            for (const auto& property : properties->object_range())
+                record("profileProperties", std::string(property.key()),
+                       path + "/properties/" + std::string(property.key()), "Profile Property");
+        if (const auto* seen = field(seed, "seen"); seen && seen->is_array())
+            for (std::size_t i = 0; i < seen->size(); ++i)
+                seen_target(&seen->at(i), path + "/seen/" + std::to_string(i));
     }
 
     void subject(const Json& subject, const std::string& path)
@@ -212,8 +299,41 @@ struct References {
 
     void expectation(const Json& value, const std::string& path)
     {
+        if (str(&value, "type") == "spatial-clickable") {
+            const auto* spatial = field(&value, "spatialClickable");
+            const auto kind = str(spatial, "targetKind");
+            const auto id = str(spatial, "targetId");
+            const auto room = str(spatial, "roomId");
+            if (kind == "interactable") {
+                record("interactableInstances", id, path + "/spatialClickable/targetId",
+                       "Interactable Instance");
+            } else if (const auto source = resolve("rooms", room)) {
+                const auto normalized = Json::parse(*source);
+                const auto* items = field(field(&normalized, "data"),
+                                          kind == "room-feature" ? "features" : "exits");
+                bool found = false;
+                if (items && items->is_array())
+                    for (const auto& item : items->array_range())
+                        found |= str(&item, "id") == id;
+                if (!found)
+                    issue(out, path + "/spatialClickable/targetId",
+                          "authoring.test.reference-missing",
+                          "Missing Room spatial target '" + id + "'.");
+            } else {
+                record("rooms", room, path + "/spatialClickable/roomId", "Room");
+            }
+        }
         const auto type = str(&value, "type");
         const auto op = str(&value, "operator");
+        if (type == "expect-profile-unlocked")
+            record("unlocks", str(field(&value, "profileUnlocked"), "id"),
+                   path + "/profileUnlocked/id", "Profile Unlock");
+        if (type == "expect-profile-property")
+            record("profileProperties", str(field(&value, "profileProperty"), "id"),
+                   path + "/profileProperty/id", "Profile Property");
+        if (type == "expect-seen")
+            seen_target(field(field(&value, "seenContent"), "target"),
+                        path + "/seenContent/target");
         if (type == "current-room" && is_equality(op)) {
             const auto id = str(field(&value, "currentRoom"), "roomId");
             if (id.empty())
@@ -332,6 +452,11 @@ ValidationResult validate_test_local(std::string_view record_json)
             if (step.at("enabled") == false)
                 continue;
             const auto input = str(&step, "input");
+            if (const auto* verify = field(&step, "verifyClickable"); verify && *verify == true &&
+                                                                      input != "primary-activate" &&
+                                                                      input != "open-verb-menu")
+                issue(out, path + "/verifyClickable", "authoring.test.verify-clickable",
+                      "verifyClickable requires primary-activate or open-verb-menu.");
             if ((input == "primary-activate" || input == "open-verb-menu") &&
                 step.at("subjectAction").at("subject").is_null())
                 issue(out, path + "/subjectAction/subject", "authoring.test.subject-required",
@@ -376,6 +501,8 @@ validate_test_dependencies(std::string_view record_json, std::string_view manife
                     refs.subject(subjects.at(j),
                                  path + "/selectSubjects/subjects/" + std::to_string(j));
             }
+            if (input == "set-profile-state")
+                refs.profile_seed(field(&step, "setProfileState"), path + "/setProfileState");
             if (input == "primary-activate" || input == "open-verb-menu") {
                 const auto& subject = step.at("subjectAction").at("subject");
                 if (!subject.is_null())

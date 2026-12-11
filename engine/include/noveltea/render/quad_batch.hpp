@@ -2,14 +2,34 @@
 
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render/render_surface.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace noveltea {
+
+struct ActiveTextLayout;
+struct StageTextMaterialResources;
+
+// Shaped text is retained by the Stage occurrence. Camera/parent transforms
+// and reveal are sampled independently of shaping, in the same draw stream.
+struct StageTextPaint {
+    std::shared_ptr<const ActiveTextLayout> layout;
+    std::array<float, 16> transform;
+    double reveal = 1.0;
+    double feather = 1.0;
+    double time_seconds = 0.0;
+    float opacity = 1.0f;
+    bool world_depth = false;
+    std::shared_ptr<StageTextMaterialResources> material_resources = nullptr;
+    bool culled = false;
+    bool source_range_reveal = false;
+};
 
 enum class GameLayer : uint8_t {
     Background = 0,
@@ -34,7 +54,8 @@ struct MaterialUniformOverride {
 struct MaterialTextureOverride {
     std::string name;
     std::string source;
-    bool operator==(const MaterialTextureOverride&) const = default;
+    std::optional<MaterialTextureSampler> sampler = std::nullopt;
+    auto operator<=>(const MaterialTextureOverride&) const = default;
 };
 
 struct QuadCommand {
@@ -59,6 +80,18 @@ struct QuadCommand {
     float rotation_degrees = 0.0f;
     Vec2 rotation_origin{};
     GameLayer layer = GameLayer::Main;
+    // Stage sprites may have a full planar affine transform, including shear.
+    // Corners are in logical target coordinates (TL, TR, BR, BL).
+    std::optional<std::array<Vec2, 4>> affine_corners = std::nullopt;
+    // A composited surface is already premultiplied. Its opaque handle must
+    // be resolved through the current pass, never treated as an asset texture.
+    std::optional<RenderSurface> surface_source = std::nullopt;
+    std::optional<std::array<std::uint16_t, 2>> grid = std::nullopt;
+    std::optional<StageTextPaint> text = std::nullopt;
+    // Exact analytic clip of an overlay, expressed in the owning quad's
+    // normalized UV. Submitted as one triangle plus a degenerate triangle.
+    std::optional<std::array<Vec2, 3>> overlay_triangle = std::nullopt;
+    bool hotspot_unit_coverage = false;
 };
 
 class QuadBatch {

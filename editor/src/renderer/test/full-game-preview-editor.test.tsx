@@ -113,15 +113,22 @@ beforeEach(() => {
           | Record<
               string,
               {
-                data?: { presentation?: { hotspots?: { kind?: string }; visual?: unknown } };
+                data?: {
+                  presentation?: {
+                    inputRegions?: { sampleVisualAlpha?: boolean }[];
+                    visual?: unknown;
+                    mesh?: unknown;
+                  };
+                };
               }
             >
           | undefined) ?? {};
       if (
         Object.values(interactables).some(
           (record) =>
-            record?.data?.presentation?.hotspots?.kind === 'visual-alpha' &&
-            !record?.data?.presentation?.visual,
+            record?.data?.presentation?.inputRegions?.some((region) => region.sampleVisualAlpha) &&
+            !record.data.presentation.visual &&
+            !record.data.presentation.mesh,
         )
       ) {
         return {
@@ -365,7 +372,11 @@ function devtoolsSnapshotFixture(): DevtoolsSnapshot {
       },
     ],
     rmluiDebugger: { available: true, visible: false, context: 'game-ui' },
-    world: {
+    stage: {
+      controllerMode: null,
+      nodes: [],
+      outputs: [],
+      hit: null,
       referenceX: 640,
       referenceY: 360,
       pointerValid: true,
@@ -1085,10 +1096,13 @@ describe('FullGamePreviewEditor', () => {
 
     const blocked = cloneProject(project);
     const interactable = defaultInteractableData('New Interactable');
-    interactable.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: defaultHotspotBehavior('New Interactable'),
-    };
+    interactable.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('New Interactable'),
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
+      },
+    ];
     blocked.interactables['new-interactable'] = {
       id: 'new-interactable',
       label: 'New Interactable',

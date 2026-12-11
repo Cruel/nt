@@ -43,6 +43,7 @@ struct MandatoryAssetDependencyClosure {
 struct MandatoryAssetDependencyContext {
     const core::RuntimePresentationSnapshot* current_presentation = nullptr;
     std::vector<core::compiled::SystemLayoutRole> required_system_layouts;
+    std::optional<core::MaterialId> transition_material = std::nullopt;
 };
 
 // Immutable lookup data over one loaded package and one renderer-selected shader variant. The
@@ -53,7 +54,8 @@ public:
 
     [[nodiscard]] static StructuredAssetDependencyIndex
     build(const core::LoadedCompiledPackage& package, std::string_view active_renderer_variant,
-          AssetSourceGeneration source_generation, std::string_view active_locale = {});
+          AssetSourceGeneration source_generation, std::string_view active_locale = {},
+          std::optional<std::string_view> voice_locale = std::nullopt);
 
     StructuredAssetDependencyIndex(const StructuredAssetDependencyIndex&) noexcept = default;
     StructuredAssetDependencyIndex&
@@ -80,6 +82,10 @@ public:
 
     [[nodiscard]] MandatoryAssetDependencyClosure
     collect(const MandatoryAssetDependencyContext& context) const;
+
+    [[nodiscard]] MandatoryAssetDependencyClosure
+    collect_spatial_residency(const core::StageSnapshot* candidate,
+                              const core::StageSnapshot* predecessor) const;
 
 private:
     StructuredAssetDependencyIndex m_index;

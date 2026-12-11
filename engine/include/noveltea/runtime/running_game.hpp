@@ -36,12 +36,14 @@ private:
     friend class RunningGame;
     RuntimeSessionCandidate(ScriptInvocationPort* scripts, std::unique_ptr<RuntimeSession> session,
                             RuntimeDispatchResult initial_result,
-                            core::PersistableValue startup_context) noexcept;
+                            core::PersistableValue startup_context,
+                            core::TypedSaveSlotStore* saves = nullptr) noexcept;
 
     ScriptInvocationPort* m_scripts = nullptr;
     std::unique_ptr<RuntimeSession> m_session;
     RuntimeDispatchResult m_initial_result;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
+    core::TypedSaveSlotStore* m_saves = nullptr;
 };
 
 class RunningGame final {
@@ -56,8 +58,9 @@ public:
            ScriptInvocationPort& scripts, PresentationModelPort& presentation_model,
            PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
            std::string runtime_locale = {},
-           core::PersistableValue startup_context = core::PersistableValue{
-               core::PersistableValue::Object{}});
+           core::PersistableValue startup_context =
+               core::PersistableValue{core::PersistableValue::Object{}},
+           RuntimeProfileContext profile = {}, RuntimeBudgetConfiguration runtime_budget = {});
 
     [[nodiscard]] const core::LoadedCompiledPackage& package() const noexcept { return m_package; }
     [[nodiscard]] std::string_view runtime_locale() const noexcept { return m_runtime_locale; }
@@ -70,6 +73,11 @@ public:
     void retain_locale_catalogs(std::string_view active_locale);
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);
     [[nodiscard]] RuntimeDispatchResult reconcile_committed_locale_cues();
+    void set_rollback_capture_enabled(bool enabled) noexcept
+    {
+        m_runtime_budget.capture_rollback = enabled;
+        m_session->set_rollback_capture_enabled(enabled);
+    }
     [[nodiscard]] RuntimeSession& session() noexcept { return *m_session; }
     [[nodiscard]] const RuntimeSession& session() const noexcept { return *m_session; }
     [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
@@ -78,6 +86,14 @@ public:
     [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
     prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocationPort& scripts,
                            PresentationRuntimePort& presentation);
+    [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+    prepare_rollback_candidate(const core::RuntimeInputMessage& input,
+                               ScriptInvocationPort& scripts,
+                               PresentationRuntimePort& presentation);
+    [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+    prepare_profile_title_candidate(ScriptInvocationPort& scripts,
+                                    PresentationRuntimePort& presentation,
+                                    core::TypedSaveSlotStore& saves, RuntimeProfileContext profile);
     [[nodiscard]] std::unique_ptr<RuntimeSessionCandidate>
     commit_candidate(std::unique_ptr<RuntimeSessionCandidate> candidate) noexcept;
 
@@ -91,6 +107,7 @@ private:
     PresentationModelPort* m_presentation_model = nullptr;
     core::TypedSaveSlotStore* m_saves = nullptr;
     std::string m_runtime_locale;
+    RuntimeBudgetConfiguration m_runtime_budget;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
 };
 

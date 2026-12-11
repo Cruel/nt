@@ -1,6 +1,90 @@
 #include "internal.hpp"
+#include "../audio_filter_codec.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
+
+std::optional<AudioFilterMutation>
+decode_audio_filter_mutation(Decoder& d, const nlohmann::json& value, std::string_view path)
+{
+    const auto invalid = [&]() -> std::optional<AudioFilterMutation> {
+        d.error("compiled_project.invalid_audio_filter", "Invalid Audio Filter mutation.",
+                std::string(path));
+        return std::nullopt;
+    };
+    const auto* action_value = d.member(value, "action", path);
+    const auto* kind_value = d.member(value, "filterKind", path);
+    const auto* params = d.member(value, "params", path);
+    const auto* target = d.member(value, "target", path);
+    const auto* fade_value = d.member(value, "fadeMs", path);
+    if (!action_value || !kind_value || !params || !target || !fade_value)
+        return std::nullopt;
+    auto action = d.string(*action_value, pointer_child(path, "action"));
+    auto kind = d.string(*kind_value, pointer_child(path, "filterKind"));
+    auto fade = d.unsigned_integer<std::uint32_t>(*fade_value, pointer_child(path, "fadeMs"));
+    if (!action || !kind || !fade || *fade > max_audio_filter_fade_ms || !target->is_object())
+        return invalid();
+    AudioFilterMutation result{};
+    result.fade_ms = *fade;
+    result.kind = audio_filter_kind_from_name(*kind);
+    if (!result.kind && *kind != "all")
+        return invalid();
+    if (*action == "remove") {
+        if (!params->is_null())
+            return invalid();
+    } else if (*action == "upsert" && result.kind) {
+        result.params =
+            decode_audio_filter_parameters(d, *result.kind, *params, pointer_child(path, "params"),
+                                           "compiled_project.invalid_audio_filter");
+        if (!result.params)
+            return std::nullopt;
+    } else
+        return invalid();
+    const auto tp = pointer_child(path, "target");
+    const auto* tk = d.member(*target, "kind", tp);
+    auto target_kind = tk ? d.string(*tk, pointer_child(tp, "kind")) : std::nullopt;
+    if (!target_kind)
+        return invalid();
+    if (*target_kind == "bus") {
+        if (!d.object(*target, tp, {"kind", "purpose"}))
+            return std::nullopt;
+        const auto* p = d.member(*target, "purpose", tp);
+        auto name = p ? d.string(*p, pointer_child(tp, "purpose")) : std::nullopt;
+        auto purpose = name ? audio_filter_bus_from_name(*name) : std::nullopt;
+        if (!purpose)
+            return invalid();
+        result.target = AudioFilterBusSelector{*purpose};
+    } else if (*target_kind == "instance") {
+        const auto* id = d.member(*target, "instanceId", tp);
+        const auto* own = d.member(*target, "instanceOwner", tp);
+        auto instance =
+            id ? d.id<DesiredAudioInstanceId>(*id, pointer_child(tp, "instanceId")) : std::nullopt;
+        auto owner = own ? d.enumeration<AudioFilterOwnerSelector>(
+                               *own, pointer_child(tp, "instanceOwner"),
+                               {{"declaring", AudioFilterOwnerSelector::Declaring},
+                                {"scene", AudioFilterOwnerSelector::Scene},
+                                {"dialogue", AudioFilterOwnerSelector::Dialogue},
+                                {"current-room", AudioFilterOwnerSelector::CurrentRoom},
+                                {"session", AudioFilterOwnerSelector::Session},
+                                {"room", AudioFilterOwnerSelector::Room}})
+                         : std::nullopt;
+        if (!instance || !owner)
+            return invalid();
+        std::optional<RoomId> room;
+        if (*owner == AudioFilterOwnerSelector::Room) {
+            if (!d.object(*target, tp, {"kind", "instanceId", "instanceOwner", "instanceRoom"}))
+                return std::nullopt;
+            const auto* r = d.member(*target, "instanceRoom", tp);
+            room = r ? decode_reference<RoomId>(d, *r, pointer_child(tp, "instanceRoom"), "room")
+                     : std::nullopt;
+            if (!room)
+                return invalid();
+        } else if (!d.object(*target, tp, {"kind", "instanceId", "instanceOwner"}))
+            return std::nullopt;
+        result.target = AudioFilterInstanceSelector{std::move(*instance), *owner, std::move(room)};
+    } else
+        return invalid();
+    return result;
+}
 
 std::optional<RuntimeValue> decode_runtime_value(Decoder& decoder, const nlohmann::json& value,
                                                  std::string_view pointer, bool allow_null)
@@ -237,6 +321,47 @@ std::optional<Condition> decode_condition_impl(Decoder& decoder, const nlohmann:
                           ? decoder.string(*source_value, pointer_child(pointer, "source"), true)
                           : std::nullopt;
         return source ? std::optional<Condition>(LuaPredicate{std::move(*source)}) : std::nullopt;
+    }
+    if (*kind == "profile-unlocked") {
+        decoder.object(value, pointer, {"kind", "unlockId", "unlocked"});
+        const auto* unlock_value = decoder.member(value, "unlockId", pointer);
+        auto unlock = unlock_value
+                          ? decoder.id<UnlockId>(*unlock_value, pointer_child(pointer, "unlockId"))
+                          : std::nullopt;
+        const auto* unlocked_value = json_access::member(value, "unlocked");
+        auto unlocked = unlocked_value
+                            ? decoder.boolean(*unlocked_value, pointer_child(pointer, "unlocked"))
+                            : std::optional<bool>{true};
+        if (unlock && unlocked)
+            return Condition{ProfileUnlockedCondition{std::move(*unlock), *unlocked}};
+        return std::nullopt;
+    }
+    if (*kind == "profile-property") {
+        decoder.object(value, pointer, {"kind", "propertyId", "operator", "value"});
+        const auto* property_value = decoder.member(value, "propertyId", pointer);
+        const auto* operation_value = decoder.member(value, "operator", pointer);
+        const auto* comparison_value = decoder.member(value, "value", pointer);
+        auto property = property_value ? decoder.id<ProfilePropertyId>(
+                                             *property_value, pointer_child(pointer, "propertyId"))
+                                       : std::nullopt;
+        auto operation = operation_value
+                             ? decoder.enumeration<ValueComparisonOperator>(
+                                   *operation_value, pointer_child(pointer, "operator"),
+                                   {{"equal", ValueComparisonOperator::Equal},
+                                    {"not-equal", ValueComparisonOperator::NotEqual},
+                                    {"less", ValueComparisonOperator::Less},
+                                    {"less-equal", ValueComparisonOperator::LessEqual},
+                                    {"greater", ValueComparisonOperator::Greater},
+                                    {"greater-equal", ValueComparisonOperator::GreaterEqual}})
+                             : std::nullopt;
+        auto comparison = comparison_value
+                              ? decode_persistable_value(decoder, *comparison_value,
+                                                         pointer_child(pointer, "value"))
+                              : std::nullopt;
+        if (property && operation && comparison)
+            return Condition{ProfilePropertyComparison{std::move(*property), *operation,
+                                                       std::move(*comparison)}};
+        return std::nullopt;
     }
     if (*kind == "global-property-comparison") {
         decoder.object(value, pointer, {"kind", "operator", "property", "value"});
@@ -575,6 +700,42 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
         return std::nullopt;
     };
 
+    if (*kind == "unlock-profile-entry") {
+        decoder.object(value, pointer, {"id", "kind", "unlockId"});
+        const auto* unlock_value = decoder.member(value, "unlockId", pointer);
+        auto unlock = unlock_value
+                          ? decoder.id<UnlockId>(*unlock_value, pointer_child(pointer, "unlockId"))
+                          : std::nullopt;
+        if (unlock)
+            return GameplayCommand{std::move(*id), UnlockProfileEntryCommand{std::move(*unlock)}};
+        return std::nullopt;
+    }
+    if (*kind == "set-profile-property" || *kind == "clear-profile-property") {
+        const bool setting = *kind == "set-profile-property";
+        decoder.object(
+            value, pointer,
+            setting ? std::initializer_list<std::string_view>{"id", "kind", "propertyId", "value"}
+                    : std::initializer_list<std::string_view>{"id", "kind", "propertyId"});
+        const auto* property_value = decoder.member(value, "propertyId", pointer);
+        auto profile_property =
+            property_value ? decoder.id<ProfilePropertyId>(*property_value,
+                                                           pointer_child(pointer, "propertyId"))
+                           : std::nullopt;
+        if (!profile_property)
+            return std::nullopt;
+        if (!setting)
+            return GameplayCommand{std::move(*id),
+                                   ClearProfilePropertyCommand{std::move(*profile_property)}};
+        const auto* assigned_value = decoder.member(value, "value", pointer);
+        auto assigned = assigned_value ? decode_persistable_value(decoder, *assigned_value,
+                                                                  pointer_child(pointer, "value"))
+                                       : std::nullopt;
+        if (assigned)
+            return GameplayCommand{
+                std::move(*id),
+                SetProfilePropertyCommand{std::move(*profile_property), std::move(*assigned)}};
+        return std::nullopt;
+    }
     if (*kind == "set-global-property") {
         decoder.object(value, pointer, {"id", "kind", "property", "value"});
         auto p = property("property");
@@ -646,7 +807,8 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 : GameplayCommand::Value(SetVisibleCommand{std::move(*subject), *state})};
     }
     if (*kind == "move-instance") {
-        decoder.object(value, pointer, {"id", "kind", "location", "roomPresentation", "subject"});
+        decoder.object(value, pointer,
+                       {"id", "kind", "location", "roomPresentation", "subject", "drop"});
         auto subject = location_subject("subject");
         auto target = location("location");
         auto presentation = RoomPresentationPolicy::Resolve;
@@ -659,18 +821,79 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 presentation = RoomPresentationPolicy::Resolve;
             else if (*text == "none")
                 presentation = RoomPresentationPolicy::None;
+            else if (*text == "drop")
+                presentation = RoomPresentationPolicy::Drop;
             else {
                 decoder.error(k_code_variant,
-                              "Room presentation policy must be 'resolve' or 'none'.",
+                              "Room presentation policy must be 'resolve', 'none', or 'drop'.",
                               pointer_child(pointer, "roomPresentation"));
                 return std::nullopt;
             }
         }
-        return subject && target
-                   ? std::optional<GameplayCommand>(GameplayCommand{
-                         std::move(*id), MoveInstanceCommand{std::move(*subject),
-                                                             std::move(*target), presentation}})
-                   : std::nullopt;
+        std::optional<DropSelection> drop;
+        if (const auto* selection = json_access::member(value, "drop")) {
+            const auto p = pointer_child(pointer, "drop");
+            if (presentation != RoomPresentationPolicy::Drop ||
+                !decoder.object(*selection, p, {"claimIndex", "target"})) {
+                decoder.error(k_code_variant, "Drop selection requires Drop policy.", p);
+                return std::nullopt;
+            }
+            const auto* index = decoder.member(*selection, "claimIndex", p);
+            const auto claim = index ? decoder.unsigned_integer<std::uint32_t>(
+                                           *index, pointer_child(p, "claimIndex"))
+                                     : std::nullopt;
+            if (!claim)
+                return std::nullopt;
+            drop = DropSelection{*claim};
+            if (const auto* selected = json_access::member(*selection, "target")) {
+                const auto tp = pointer_child(p, "target");
+                const auto* kind_value = decoder.member(*selected, "kind", tp);
+                const auto kind = kind_value
+                                      ? decoder.string(*kind_value, pointer_child(tp, "kind"))
+                                      : std::nullopt;
+                const auto coordinate = [&](const char* name) -> std::optional<float> {
+                    const auto* member = decoder.member(*selected, name, tp);
+                    const auto parsed =
+                        member ? decoder.finite_number(*member, pointer_child(tp, name))
+                               : std::nullopt;
+                    if (!parsed || std::abs(*parsed) > std::numeric_limits<float>::max()) {
+                        decoder.error(k_code_variant, "Invalid Drop target coordinate.",
+                                      pointer_child(tp, name));
+                        return std::nullopt;
+                    }
+                    return static_cast<float>(*parsed);
+                };
+                if (kind == "uv") {
+                    if (!decoder.object(*selected, tp, {"kind", "u", "v"}))
+                        return std::nullopt;
+                    const auto u = coordinate("u"), v = coordinate("v");
+                    if (!u || !v || *u < 0 || *u > 1 || *v < 0 || *v > 1) {
+                        decoder.error(k_code_variant, "Drop UV must be normalized.", tp);
+                        return std::nullopt;
+                    }
+                    drop->target = Vec2{*u, *v};
+                } else if (kind == "slot") {
+                    if (!decoder.object(*selected, tp, {"kind", "index", "offsetX", "offsetY"}))
+                        return std::nullopt;
+                    const auto* index_value = decoder.member(*selected, "index", tp);
+                    const auto slot = index_value ? decoder.unsigned_integer<std::uint32_t>(
+                                                        *index_value, pointer_child(tp, "index"))
+                                                  : std::nullopt;
+                    const auto x = coordinate("offsetX"), y = coordinate("offsetY");
+                    if (!slot || !x || !y)
+                        return std::nullopt;
+                    drop->target = DropSlotTarget{*slot, {*x, *y}};
+                } else {
+                    decoder.error(k_code_variant, "Unknown Drop target kind.", tp);
+                    return std::nullopt;
+                }
+            }
+        }
+        return subject && target ? std::optional<GameplayCommand>(GameplayCommand{
+                                       std::move(*id),
+                                       MoveInstanceCommand{std::move(*subject), std::move(*target),
+                                                           presentation, std::move(drop)}})
+                                 : std::nullopt;
     }
     if (*kind == "create-room" || *kind == "create-character") {
         if (*kind == "create-room")

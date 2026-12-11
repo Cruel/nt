@@ -7,6 +7,7 @@
     <div id="scene_choice_panel"
          data-if="gameplay.scene.choices.size > 0">
         <button data-for="choice : gameplay.scene.choices"
+                data-class-seen="choice.seen"
                 data-class-disabled="!choice.enabled"
                 data-attrif-disabled="!choice.enabled"
                 data-event-click="ui_choose('scene', choice.id)">

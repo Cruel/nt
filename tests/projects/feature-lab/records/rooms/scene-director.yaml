@@ -2,42 +2,41 @@ id: scene-director
 label: scene-director
 data:
   displayName: scene-director
-  background:
-    asset: pilot-room-backdrop
-    color: "#151827"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#151827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
+          - id: director-gate-lever-placement
+            transform: {position: [1574.4, 777.6, 0]}
+            bounds: {x: 0, "y": 0, width: 153.6, height: 151.2}
+            painterOrder: 10
+      slotClaims:
+        - node: [director-gate-lever-placement]
+          placementId: director-gate-lever-placement
+          occupants:
+            - id: director-gate-lever
+              interactable: {$ref: {registry: interactableInstances, id: gate-lever-1}}
+              condition: {kind: always}
   description:
     source:
       kind: inline
       text: Follow the Scene captions. Reopen Feature Lab for acceptance instructions.
     markup: plain
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  interactables:
-    - id: director-gate-lever
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: gate-lever-1
-      placementId: director-gate-lever-placement
-      order: 10
   lifecycle:
     afterEnter:
       - id: begin
         kind: call-scene
         scene: scene-director
-  placements:
-    - id: director-gate-lever-placement
-      bounds:
-        x: 0.82
-        "y": 0.72
-        width: 0.08
-        height: 0.14
-      presentation:
-        label: null
-        layout: null

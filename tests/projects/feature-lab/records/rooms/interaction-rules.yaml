@@ -6,100 +6,213 @@ traits: []
 localProperties: []
 data:
   displayName: Interaction Rules
-  background:
-    color: "#211a2b"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#211a2b"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: guide
+            transform: {position: [1574.4, 237.6, 0]}
+            bounds: {x: 0, "y": 0, width: 268.8, height: 626.4}
+            painterOrder: 5
+            children:
+              - id: actor-anchor
+                transform: {position: [134.4, 626.4, 0]}
+                painterOrder: 5
+          - id: definition
+            transform: {position: [76.8, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 10
+          - id: trait
+            transform: {position: [249.6, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 11
+          - id: feature
+            transform: {position: [422.4, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 12
+          - id: exact
+            transform: {position: [595.2, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 13
+          - id: guard
+            transform: {position: [76.8, 410.4, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 20
+          - id: guard-toggle
+            transform: {position: [249.6, 410.4, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 21
+          - id: fallback
+            transform: {position: [76.8, 712.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 30
+          - id: atomic
+            transform: {position: [249.6, 712.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 31
+          - id: boundary
+            transform: {position: [422.4, 712.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 32
+          - id: verify
+            transform: {position: [595.2, 712.8, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 33
+          - id: runtime-fallback
+            transform: {position: [1056, 680.4, 0]}
+            bounds: {x: 0, "y": 0, width: 153.6, height: 129.6}
+            painterOrder: 0
+            dropSurface:
+              kind: canvas-region
+              bounds: {x: 75.8, "y": 63.8, width: 2, height: 2}
+        cast:
+          - id: guide
+            node: [guide, actor-anchor]
+            character: rules-recipient
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: neutral
+      slotClaims:
+        - node: [guide]
+          placementId: guide
+          label:
+            source:
+              kind: inline
+              text: Character
+            markup: plain
+        - node: [definition]
+          placementId: definition
+          label:
+            source:
+              kind: inline
+              text: Definition
+            markup: plain
+          occupants:
+            - id: definition
+              interactable: {$ref: {registry: interactableInstances, id: rule-definition-target}}
+              condition: {kind: always}
+        - node: [trait]
+          placementId: trait
+          label:
+            source:
+              kind: inline
+              text: Trait
+            markup: plain
+          occupants:
+            - id: trait
+              interactable: {$ref: {registry: interactableInstances, id: rule-trait-target}}
+              condition: {kind: always}
+        - node: [feature]
+          placementId: feature
+          label:
+            source:
+              kind: inline
+              text: Feature
+            markup: plain
+          occupants:
+            - id: feature
+              interactable: {$ref: {registry: interactableInstances, id: rule-feature-owner}}
+              condition: {kind: always}
+        - node: [exact]
+          placementId: exact
+          label:
+            source:
+              kind: inline
+              text: Exact
+            markup: plain
+          occupants:
+            - id: exact
+              interactable: {$ref: {registry: interactableInstances, id: rule-exact-target}}
+              condition: {kind: always}
+        - node: [guard]
+          placementId: guard
+          label:
+            source:
+              kind: inline
+              text: Guard tier
+            markup: plain
+          occupants:
+            - id: guard
+              interactable: {$ref: {registry: interactableInstances, id: guard-target}}
+              condition: {kind: always}
+        - node: [guard-toggle]
+          placementId: guard-toggle
+          label:
+            source:
+              kind: inline
+              text: Enable guard
+            markup: plain
+          occupants:
+            - id: guard-toggle
+              interactable: {$ref: {registry: interactableInstances, id: guard-toggle-target}}
+              condition: {kind: always}
+        - node: [fallback]
+          placementId: fallback
+          label:
+            source:
+              kind: inline
+              text: Fallback
+            markup: plain
+          occupants:
+            - id: fallback
+              interactable: {$ref: {registry: interactableInstances, id: fallback-target}}
+              condition: {kind: always}
+        - node: [atomic]
+          placementId: atomic
+          label:
+            source:
+              kind: inline
+              text: Atomic failure
+            markup: plain
+          occupants:
+            - id: atomic
+              interactable: {$ref: {registry: interactableInstances, id: atomic-target}}
+              condition: {kind: always}
+        - node: [boundary]
+          placementId: boundary
+          label:
+            source:
+              kind: inline
+              text: Boundary failure
+            markup: plain
+          occupants:
+            - id: boundary
+              interactable: {$ref: {registry: interactableInstances, id: boundary-target}}
+              condition: {kind: always}
+        - node: [verify]
+          placementId: verify
+          label:
+            source:
+              kind: inline
+              text: Verify markers
+            markup: plain
+          occupants:
+            - id: verify
+              interactable: {$ref: {registry: interactableInstances, id: verify-target}}
+              condition: {kind: always}
+        - node: [runtime-fallback]
+          placementId: runtime-fallback
+          label:
+            source:
+              kind: inline
+              text: Runtime-created parcel
+            markup: plain
+  dropSurfaces:
+    - slotId: default
+      node: {compositionInstances: [], terminal: [runtime-fallback]}
   description:
     source:
       kind: inline
       text: Resolve selector families and Guard tiers, then inspect fallback and transaction boundaries. Deliberate fault controls keep their real diagnostics visible.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  cast:
-    - id: guide
-      character: rules-recipient
-      placementId: guide
-      profileId: stage
-      poseId: standing
-      expressionId: neutral
-      appearanceId: null
-      order: 5
-  interactables:
-    - id: definition
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: rule-definition-target
-      placementId: definition
-      order: 10
-    - id: trait
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: rule-trait-target
-      placementId: trait
-      order: 11
-    - id: feature
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: rule-feature-owner
-      placementId: feature
-      order: 12
-    - id: exact
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: rule-exact-target
-      placementId: exact
-      order: 13
-    - id: guard
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: guard-target
-      placementId: guard
-      order: 20
-    - id: guard-toggle
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: guard-toggle-target
-      placementId: guard-toggle
-      order: 21
-    - id: fallback
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: fallback-target
-      placementId: fallback
-      order: 30
-    - id: atomic
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: atomic-target
-      placementId: atomic
-      order: 31
-    - id: boundary
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: boundary-target
-      placementId: boundary
-      order: 32
-    - id: verify
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: verify-target
-      placementId: verify
-      order: 33
   lifecycle:
     afterEnter:
       - id: create-runtime-selector-subject
@@ -119,161 +232,3 @@ data:
       label: Return to Feature Lab home
       direction: west
       target: feature-lab-home
-  placements:
-    - id: guide
-      bounds:
-        x: 0.82
-        "y": 0.22
-        width: 0.14
-        height: 0.58
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Character
-          markup: plain
-        layout: null
-    - id: definition
-      bounds:
-        x: 0.04
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Definition
-          markup: plain
-        layout: null
-    - id: trait
-      bounds:
-        x: 0.13
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Trait
-          markup: plain
-        layout: null
-    - id: feature
-      bounds:
-        x: 0.22
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Feature
-          markup: plain
-        layout: null
-    - id: exact
-      bounds:
-        x: 0.31
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Exact
-          markup: plain
-        layout: null
-    - id: guard
-      bounds:
-        x: 0.04
-        "y": 0.38
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Guard tier
-          markup: plain
-        layout: null
-    - id: guard-toggle
-      bounds:
-        x: 0.13
-        "y": 0.38
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Enable guard
-          markup: plain
-        layout: null
-    - id: fallback
-      bounds:
-        x: 0.04
-        "y": 0.66
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Fallback
-          markup: plain
-        layout: null
-    - id: atomic
-      bounds:
-        x: 0.13
-        "y": 0.66
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Atomic failure
-          markup: plain
-        layout: null
-    - id: boundary
-      bounds:
-        x: 0.22
-        "y": 0.66
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Boundary failure
-          markup: plain
-        layout: null
-    - id: verify
-      bounds:
-        x: 0.31
-        "y": 0.66
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Verify markers
-          markup: plain
-        layout: null
-    - id: runtime-fallback
-      bounds:
-        x: 0.55
-        "y": 0.63
-        width: 0.08
-        height: 0.12
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Runtime-created parcel
-          markup: plain
-        layout: null
-  fallbackInteractablePlacementId: runtime-fallback

@@ -7,6 +7,7 @@ import {
   defaultDialogueSegment,
   dialogueCharacterRef,
   dialogueDataSchema,
+  dialogueLineCueSchema,
   validateDialogueData,
   type DialogueLineCue,
 } from '../../shared/project-schema/authoring-dialogues';
@@ -23,6 +24,102 @@ import {
 } from '../../shared/project-schema/dialogue-project';
 
 describe('authoring dialogues schema', () => {
+  it('preserves typed audio filter cues through semantic markup', () => {
+    const cue = dialogueLineCueSchema.parse({
+      id: 'muffle',
+      kind: 'audio-filter',
+      position: { offset: 2, order: 0 },
+      action: 'upsert',
+      filterKind: 'reverb',
+      target: { kind: 'instance', instanceId: 'radio', instanceOwner: 'session' },
+      params: { roomSize: 0.6, damping: 0.2 },
+    });
+    expect(cue).toMatchObject({
+      params: { roomSize: 0.6, damping: 0.2, wet: 0.35, width: 1 },
+      fadeMs: 0,
+    });
+    const parsed = parseDialogueCueMarkup(serializeDialogueCueMarkup('Hi!', [cue]));
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.cues).toEqual([cue]);
+    expect(dialogueLineCueSchema.safeParse({ ...cue, owner: 'session' }).success).toBe(false);
+  });
+  it('rejects unresolved named Room audio filter cue targets', () => {
+    const project = createAuthoringProject();
+    const data = defaultDialogueData('Filter');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected a Line.');
+    block.segments[0].text = inlineTextContent('Hello');
+    block.segments[0].cues = [
+      dialogueLineCueSchema.parse({
+        id: 'filter',
+        kind: 'audio-filter',
+        position: { offset: 1, order: 0 },
+        action: 'remove',
+        filterKind: 'all',
+        target: {
+          kind: 'instance',
+          instanceId: 'radio',
+          instanceOwner: 'room',
+          instanceRoom: { $ref: { collection: 'rooms', id: 'missing-room' } },
+        },
+      }),
+    ];
+    project.dialogues.filter = { id: 'filter', label: 'Filter', data };
+    expect(validateDialogueData(project, 'filter', project.dialogues.filter)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: expect.stringContaining('/target/instanceRoom'),
+        }),
+      ]),
+    );
+  });
+  it('admits an optional boolean rollback barrier on lines only', () => {
+    const data = defaultDialogueData('Intro');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected a Line.');
+    block.segments[0].blockRollback = true;
+    expect(dialogueDataSchema.safeParse(data).success).toBe(true);
+    block.segments[0].blockRollback = 'true' as never;
+    expect(dialogueDataSchema.safeParse(data).success).toBe(false);
+  });
+
+  it('validates merged Dialogue Window metadata and clear-window segments', () => {
+    const project = createAuthoringProject();
+    project.settings.dialogueLineMetaShape = {
+      type: 'object',
+      nullable: false,
+      fields: {
+        tone: { required: true, shape: { type: 'string', nullable: false } },
+        count: { required: true, shape: { type: 'integer', nullable: false } },
+      },
+    };
+    const data = defaultDialogueData('Intro');
+    data.presentationMode = 'nvl';
+    data.windowPolicy = 'append';
+    data.meta = { tone: 'dialogue' };
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default Sequence and Line.');
+    block.meta = { count: 1 };
+    block.segments[0].meta = { tone: 'line' };
+    block.segments[0].text = inlineTextContent('Hello');
+    block.segments.push(defaultDialogueSegment('clear-window', 'clear'));
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data };
+    expect(dialogueDataSchema.safeParse(data).success).toBe(true);
+    expect(validateDialogueData(project, 'intro', project.dialogues.intro)).toEqual([]);
+    block.segments[0].meta = { tone: 7 };
+    expect(validateDialogueData(project, 'intro', project.dialogues.intro)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/dialogues/intro/data/blocks/0/segments/0/meta',
+          severity: 'error',
+        }),
+      ]),
+    );
+  });
+
   it('round-trips ActiveText and semantic markup through one positioned cue model', () => {
     const source =
       '[b]Hi[nt-cue id=pose kind=speaker-expression data=%7B%22expressionId%22%3A%22angry%22%7D] there[/b]';
@@ -47,6 +144,18 @@ describe('authoring dialogues schema', () => {
         token: '[/b]',
       }),
     ]);
+    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
+  });
+
+  it('round-trips escaped brackets as literal dialogue text', () => {
+    const source = '[[label|id]] [obj=key]Key[/obj]';
+    const parsed = parseDialogueCueMarkup(source);
+    expect(parsed.text).toBe('[label|id] Key');
+    expect(parsed.cues).toEqual([
+      expect.objectContaining({ kind: 'active-text', token: '[obj=key]' }),
+      expect.objectContaining({ kind: 'active-text', token: '[/obj]' }),
+    ]);
+    expect(parsed.diagnostics).toEqual([]);
     expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
   });
 

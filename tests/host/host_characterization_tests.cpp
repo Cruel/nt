@@ -9,10 +9,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace noveltea::host {
@@ -372,6 +375,22 @@ TEST_CASE("Devtools generation markers include host-only replacement")
     CHECK(trace.records().back().detail.find("Host generation 2 replaced 1") != std::string::npos);
 }
 
+TEST_CASE("Controller preview traces belong to the host, not the gameplay generation")
+{
+    devtools::TraceBuffer trace;
+    trace.set_generations(2, 5, 10);
+    trace.append_controller_preview("local settlement", 11);
+    const auto& record = trace.records().back();
+    CHECK(record.kind == devtools::TraceRecordKind::ControllerPreview);
+    CHECK(record.host_generation == 2);
+    CHECK_FALSE(record.runtime_generation.has_value());
+    CHECK(record.category == "controller-preview");
+    CHECK(record.detail == "local settlement");
+    CHECK(record.first_frame == 11);
+    CHECK_FALSE(record.input.has_value());
+    CHECK_FALSE(record.debugger_mutation.has_value());
+}
+
 TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding transitions")
 {
     devtools::TraceBuffer trace(4);
@@ -398,12 +417,22 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
         .world_hit = "room/foyer/hotspot/door",
         .world_hovered = "room/foyer/hotspot/door",
     };
+    over_world.spatial.evaluated = true;
+    over_world.spatial.hit =
+        core::SpatialHitResult{.node = core::StageOccurrenceId::from_number(7),
+                               .region = core::InputRegionId::create("door").value(),
+                               .local_position = {1, 2, 0},
+                               .world_position = {1, 2, 3},
+                               .ray_distance = 3,
+                               .uv = Vec2{0.25f, 0.5f},
+                               .surface_normal = Vec3{0, 0, 1}};
     trace.append_input(over_world, 11);
     over_world.host_x = 321.0f;
     over_world.reference_x = 642.0f;
     trace.append_input(over_world, 12);
     over_world.host_x = 322.0f;
     over_world.reference_x = 644.0f;
+    over_world.spatial.hit->local_position.x = 4;
     trace.append_input(over_world, 13);
 
     REQUIRE(trace.records().size() == 2);
@@ -415,6 +444,8 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
     CHECK(repeated.global_sequence > repeated.first_global_sequence);
     CHECK(repeated.input->host_x == 322.0f);
     CHECK(repeated.input->reference_x == 644.0f);
+    REQUIRE(repeated.input->spatial.hit);
+    CHECK(repeated.input->spatial.hit->local_position.x == 4);
 
     auto blocked = over_world;
     blocked.gameplay_admitted = false;
@@ -429,6 +460,7 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
     blocked.world_evaluated = false;
     blocked.world_hit.reset();
     blocked.world_hovered.reset();
+    blocked.spatial = {};
     trace.append_input(blocked, 14);
     trace.append_input(over_world, 15);
 
@@ -440,6 +472,8 @@ TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding t
     CHECK(trace.records()[2].input->rmlui_hover->pointer_events == "auto");
     CHECK_FALSE(trace.records()[2].input->world_evaluated);
     CHECK_FALSE(trace.records()[2].input->world_hit);
+    CHECK_FALSE(trace.records()[2].input->spatial.evaluated);
+    CHECK_FALSE(trace.records()[2].input->spatial.hit);
     CHECK(trace.records()[3].input->gameplay_admitted);
     CHECK_FALSE(trace.records()[3].input->runtime_ui_consumed);
     REQUIRE(trace.records()[3].input->rmlui_hover);
@@ -503,6 +537,102 @@ TEST_CASE("Devtools Trace reports retained gaps and keeps generation and debugge
 }
 
 #if NOVELTEA_ENABLE_DEVTOOLS
+TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize", "[spatial][gpu]")
+{
+    const std::filesystem::path source{NOVELTEA_SOURCE_DIR};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    std::ifstream minimal(source /
+                          "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    auto project = nlohmann::json::parse(minimal, nullptr, false);
+    REQUIRE(project.is_object());
+    project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                    {"source", "return {}"}};
+    project["resources"]["layouts"] = nlohmann::json::parse(R"JSON([
+      {"id":"panel","kind":"fragment","target":"room-overlay",
+       "scalePolicy":{"ui":"inherit","text":"inherit"},
+       "mount":{"defaultParent":"panel-root","scopedStyles":true},
+       "rml":{"kind":"inline","text":"<div id='panel-hit'></div>"},
+       "rcss":{"kind":"inline","text":"#panel-hit { position:absolute; left:0; top:0; width:1920px; height:1080px; background-color:#ff0000; }"},
+       "lua":{"kind":"inline","text":""},"script":{"enabled":false,"namespace":"panel"},
+       "dependencies":{"images":[],"fonts":[],"stylesheets":[],"scripts":[],"materials":[],"data":[]}}
+    ])JSON");
+    project["stages"] = nlohmann::json::parse(R"JSON([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"camera","camera":{"projection":"orthographic-3d","verticalSize":4,"near":1,"far":20}},
+        {"id":"monitor","transform":{"position":[0,0,-4]},
+         "mesh":{"primitive":"plane","size":[2,2,1]},
+         "inputRegion":{"shape":"bounds"},
+         "layoutSurface":{"layout":{"kind":"layout","id":"panel"},"surface":"panel-color"}}
+      ]}
+    ])JSON");
+    project["roomStageMounts"] = nlohmann::json::parse(
+        R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    struct TempProject {
+        std::filesystem::path root;
+        ~TempProject()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(root, error);
+        }
+    } fixture{std::filesystem::temp_directory_path() /
+              ("noveltea-panel-pointer-" + std::to_string(SDL_GetPerformanceCounter()))};
+    std::filesystem::create_directories(fixture.root);
+    {
+        std::ofstream output(fixture.root / "game.json");
+        output << project.dump();
+        REQUIRE(output.good());
+    }
+    Engine engine;
+    REQUIRE(EngineTooling::initialize(
+        engine,
+        {.title = "LayoutSurface pointer witness",
+         .width = 640,
+         .height = 360,
+         .resizable = false,
+         .vsync = false},
+        {.system_asset_root = runtime_assets / "system",
+         .project_asset_root = fixture.root,
+         .compiled_project = "project:/game.json",
+         .load_title_screen = false,
+         .enable_audio = false},
+        {.fixed_delta_seconds = 0.016, .keep_runtime_running = true, .preview_widget = true}));
+    EngineTooling::set_preview_running(engine, true);
+    const auto panel_hovered = [&] {
+        const auto snapshot = EngineTooling::devtools_snapshot(engine);
+        REQUIRE(snapshot);
+        return std::ranges::any_of(snapshot.value().rmlui, [](const auto& context) {
+            return context.composition_group ==
+                       static_cast<std::uint32_t>(
+                           core::PresentationCompositionGroup::LayoutSurface) &&
+                   context.hover && context.hover->id == "panel-hit";
+        });
+    };
+    for (int i = 0; i < 8; ++i)
+        REQUIRE(engine.tick());
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = 320;
+    motion.motion.y = 180;
+    REQUIRE(SDL_PushEvent(&motion));
+    REQUIRE(engine.tick());
+    REQUIRE(panel_hovered());
+
+    // The stationary host-logical position is still over the plane after this
+    // resize, although its ray and document UV have changed.
+    engine.resize(make_host_surface_metrics(800, 450, 640, 360));
+    SDL_PumpEvents();
+    SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
+    REQUIRE(engine.tick());
+    CHECK(panel_hovered());
+    // No new motion: the same logical pointer is now outside the plane.
+    engine.resize(make_host_surface_metrics(1280, 720, 640, 360));
+    SDL_PumpEvents();
+    SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
+    REQUIRE(engine.tick());
+    CHECK_FALSE(panel_hovered());
+    engine.shutdown();
+}
+
 TEST_CASE("Devtools Snapshot tracks the populated canonical Runtime Debug Snapshot")
 {
     const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};

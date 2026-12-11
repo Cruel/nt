@@ -321,6 +321,52 @@ runtime shell's `StartGameShellCommand`, which starts gameplay, hides the modal 
 shows the Game HUD as one operation. Native preview commands report success only for `Handled`
 runtime input; `Unhandled` is a rejected command rather than a successful no-op.
 
+### Ephemeral Preview Player V1
+
+Play's Player Profile control is available when the widget advertises
+`preview-player-v1`. The preview host never binds a player's durable Profile
+storage or external save slots. A successful compiled-project load starts with
+default Profile progression and Runtime User Settings, plus fresh in-memory save
+slots. Runtime session replacements within that loaded game (such as gameplay
+reset, save restoration, or rollback) preserve accepted Profile progression and
+settings. A failed candidate load preserves the previous committed state.
+
+The MessageChannel connection carries a fresh `previewPlayerLeaseId` UUID.
+`preview-player-handle` obtains a `preview-player-handle-result` containing that
+lease ID, the transport generation, and the native session and backend
+generations. Every `preview-player-request` carries that exact handle, an
+operation, a request ID, and version 1. The widget rejects an obsolete lease or
+transport generation before calling the native export. It forwards the original
+session/backend generations (never substituted with the latest values) in the
+strict `noveltea.editor.preview-player-request` version 1 JSON envelope. Native
+admission rejects retired session/backend generations without mutation.
+
+Operations:
+
+- `preview.profile.seed`: atomically merges the supplied unlocks, typed properties,
+  and seen targets using the same seed decoder and native semantic validation as
+  headless playback. Scene Choice targets are
+  `{kind:"scene-choice",recordId,stepId,optionId}`.
+- `preview.profile.reset`: reloads the compiled project at the title, replacing
+  progression, settings, rollback history, and preview save slots with defaults.
+- `preview.settings.setVoiceLocale`: sets a supported text or declared audio-only
+  locale, or `null` to follow the text locale, through the runtime preference path.
+- `preview.rollback.inspect`: reads effective capture enablement, current backward
+  and forward availability/depth, retained bytes, and configured memory budget.
+  Depth is zero when traversal in that direction is unavailable.
+- `preview.rollback.setEnabled`: changes only preview-session capture, respecting
+  the Project's authored policy. Disabling clears retained history. The result
+  contains the same inspection fields as inspect.
+
+The native `noveltea.editor.preview-player-response` version 1 envelope contains
+the post-operation session/backend generations, `ok`, diagnostics, and a typed
+result on success (empty for non-inspection operations). The widget returns it
+as `preview-player-result`, echoing the request handle and request ID. The
+editor rejects mismatched or malformed replies and cancels pending player
+requests on transport/runtime replacement. Only a successful Profile Reset
+may return a strictly newer native handle; the editor reinspects using that
+handle. Profile operations do not enter CommandBus or modify authored sources.
+
 Focus moving between the embedded game canvas and editor-owned inspector controls does not suspend
 the preview host. Preview suspension is controlled explicitly through `set-preview-activity`; SDL
 focus loss inside the embedded widget is not equivalent to a standalone player losing platform
@@ -379,7 +425,7 @@ the devtools layer is `devtools-snapshot-v1`, `rmlui-debugger-v1`, `devtools-con
 capabilities.
 
 `devtools-request-snapshot` calls the narrow `noveltea_devtools_snapshot()` export and emits
-`devtools-snapshot` with the same request ID. Alongside host/input/RmlUi/world/tooling/runtime state,
+`devtools-snapshot` with the same request ID. Alongside host/input/RmlUi/stage/tooling/runtime state,
 the payload includes `rmluiDebugger` with availability, visibility, and the exact currently selected
 RmlUi context name. RmlUi context observations include their NovelTea lifecycle identity,
 plane/clock/input/owner/scale-domain values, resolved context/raster metrics, recent input
@@ -387,7 +433,13 @@ processing/consumption, and hover/focus element identity with owning document ID
 not copied to the root or re-encoded into a second gameplay-debugger DTO. Existing consumers may
 continue using `runtime-debug-snapshot` directly. Play requests both contracts when supported: the
 narrow runtime snapshot remains authoritative for runtime-only tooling, while the broader snapshot
-drives the Input Routing, RmlUi State, and World Hotspots inspector sections.
+drives the Input Routing, RmlUi State, and Stage inspector sections. The current V1 Stage
+snapshot contains mounted node occurrences, authored record/path identities, restorable mount
+keys with their owners and composition-instance paths, parent occurrences, attachment kinds,
+active camera outputs with their viewport and Render Surface identities, and evaluated
+column-major world matrices per camera. The geometric pointer hit includes local and world
+positions, ray distance for World picking, UV and surface normal where available. The Room
+hotspot observations remain in the Stage payload for semantic target and cursor inspection.
 The canonical host payload also requires `gpu`, `videoHardware`, and `videoOccurrences`; they are
 preserved in debug reports and available to editor tooling without scraping native logs. Rendering
 acceleration is distinct from hardware video decoding; availability, confirmed current-world
@@ -456,6 +508,11 @@ that logical event through RmlUi, so an event consumed earlier by developer UI c
 previous event's `recentEventProcessed`/`recentEventConsumed` context. World evaluation similarly
 reports only geometry/hit work actually performed for that event; merely receiving an inadmissible or
 cancelled pointer event is not itself a hit-test.
+The spatial routing observation records the admitted Stage pick and the candidate LayoutSurface
+document before dispatch, the documents actually dispatched in event order, and whether the
+panel consumed the event. A candidate is not necessarily a dispatched document (for example,
+another pointer may own capture). Motion over
+the same occurrence and region coalesces while retaining the latest complete intersection.
 
 `noveltea_devtools_trace_delta(afterSequence)` returns newer retained records plus
 `earliestRetainedSequence`, `latestSequence`, `historyGap`, and `lostRecordCount`; sequence and
@@ -591,6 +648,29 @@ Custom profile controls remain editor-owned inputs to the authored environment. 
 fills its current preview placeholder without React-side aspect fitting or transforms. The widget
 reports its actual surface, coalesces resize observations to the latest complete tuple, suppresses
 duplicate engine resizes, and leaves viewport fitting and presentation bars to the engine.
+Stage and Composition Edit mode instead uses the entire widget as a native workspace viewport.
+Its presentation extent is derived from the actual host size without changing Project reference
+resolution or persisted Camera settings. Canvas editing preserves uniform scale, draws the
+camera's reference rectangle as a guide, and permits drawing and picking beyond that guide.
+World editing uses the actual workspace aspect ratio with the existing vertical lens. Returning
+to Preview restores the authored presentation fit, input boundary, and Camera; workspace
+navigation remains disposable. Render-surface outputs continue to use their own authored lenses.
+The optional Stage camera inset is editor-only: it samples the same native Stage resources and
+disposable authored transforms/bounds, without applying the workspace lens or editor overlays.
+Screen camera/flatten targets are separately leased and released when the inset is disabled;
+authored offscreen producers remain shared. The inset image and its border are submitted in the
+same native bgfx view using the same framebuffer rectangle; there is no inset-specific DOM visual.
+The editor sends only visibility and persisted size/edge/offset settings and forwards ordinary
+viewport input. The native editor viewport controller derives geometry from the engine's admitted
+logical extent and authored reference resolution, owns hit-testing, drag capture, edge snapping,
+wheel scaling and interruptible Twink smoothing, and returns only durable preference edits.
+Native hit-testing uses the animated rectangle; there is no geometry feedback channel or
+duplicate TypeScript placement model. Camera surfaces use the target raster extent during
+interpolation to avoid per-frame allocation.
+A shared user preference
+stores independent Canvas2D and World3D visibility flags and shared percentage of the largest
+fitted authored-aspect rectangle, shortcut, edge and normalized offset; no Project data or absolute pixel position is persisted. The viewport settings
+demo uses the same native inset and drag control. Preview mode has no inset.
 CSS-size-stable DPR changes are genuine resize transactions: the widget keeps the same iframe,
 document, and runtime state, updates the backing buffer and host framebuffer metrics, and lets RmlUi
 and ActiveText rerasterize against the newly committed context environment.
@@ -618,6 +698,449 @@ snapshot. Backend validation or resource failures are forwarded through `runtime
 `preview-diagnostic`; preview transport must not fabricate a completed acknowledgement.
 
 ## Editor-Managed Authoring Previews
+
+### Application-owned viewport demonstration
+
+`BuiltinViewportPreview` is a lazy, independently mounted consumer of the
+ordinary `EnginePreviewHost`, `useEnginePreview`, native focused-document and
+Stage input paths. It does not claim a Project host-pool lease or primary Play
+session. The owning settings category mounts it on entry, passes visibility
+while retained, and unmounts it on exit. The initial candidate is active but
+visually concealed until the document and Edit configuration acknowledge.
+Hidden hosts use the ordinary native activity suspension; the existing FPS
+policy applies when visible. No idle-render optimization is introduced.
+
+The closed `builtin:viewport-demo` source uses the same engine distribution
+and HTTP listener as Project previews but a distinct origin and capability.
+The built-in document is a typed, resource-free World3D or Canvas2D Stage with local
+`builtin:viewport-demo:<uuid>` identity. The wire field
+`projectInstanceId` identifies the focused document only; it does not grant
+Project session authority. Native picking, gizmos, camera controls, hover,
+speculative transforms and retirement are unchanged. A local destination
+queues released transforms in order, merging sparse values onto the last
+acknowledged node and sending certified StageTransformDelta messages. Reset
+invalidates outstanding local operations, clears overlays and reapplies the
+fixture before restoring the workspace camera. No Project CommandBus,
+undo, Save Unit, graph refresh, asset staging or authoring diagnostics are
+involved. The demo includes an independently selectable read-only nested
+Composition, dark mesh, editable box and occluder. Projection changes also
+reset the temporary scene; Reset scene restores perspective, Transform,
+World orientation, initial selection and camera without resetting preferences.
+The Canvas2D fixture uses only local rectangular bounds and a Canvas camera.
+Bounds releases publish a new local focused document with the retired overlay ID;
+transforms use the same delta path as World3D. The Settings space selector
+shows one native host at a time and binds its controls to that space's
+independent saved profile. Switching spaces disposes the previous demo. Hiding the category suspends retained
+hosts; unmounting a host disposes its context. The built-in widget ingress
+admits resource-free Canvas2D bounds and the local `readonly-box` Composition
+with primitive-only geometry and the validated viewport style command;
+it still rejects Project-backed resources, arbitrary Composition references
+and runtime commands. The ingress regression uses the actual demo document
+producer to catch drift between the fixture and its allowlist.
+
+Editor Settings → Viewport owns the demos and the application-wide
+`worldViewportStyle` and `canvasViewportStyle` preferences. The existing
+user-config service normalizes and saves them in `config.json`; a legacy
+shared style seeds both profiles when the Canvas profile is absent. style-only writes coalesce over 150 ms, while
+native delivery coalesces at animation-frame boundaries. Both the demo and
+resident Stage/Composition preview hosts consume both profiles atomically over
+`set-stage-viewport-style`, independently of focused-document publication,
+leases and camera state. Each output uses the profile matching its space;
+legacy single-style commands apply the supplied value to both. The native
+bridge defers style admission during a
+gesture. Hit-region visibility is local to the Settings component and never
+sent as true to a project host or serialized. The tolerance label reports
+logical-pixel padding derived from the configured radius. Small outputs
+clip oversized handles instead of reducing the radius.
+Pressing the tolerance slider temporarily enables the same native hit-region
+diagnostic throughout the pointer gesture, including stationary holds. After
+release (or the last non-pointer value change), it holds for 2 seconds, then
+fades out over 500 ms,
+independently of the checkbox. The native overlay owns the fade clock and
+uses the Twink-backed `animation::TweenService` (SineInOut easing), not a
+gameplay or scene animation clock. No per-frame messages or additional pick
+geometry are computed by the editor. A new adjustment cancels the fade immediately.
+Translucent native gizmos resolve the nearest surface in a depth-only pass
+before blending color with separate source-over alpha factors. Rotation
+rings share indexed vertices and smooth normals. This avoids rear-face
+alpha accumulation and visible segment seams without an extra render
+target or a separate picking representation.
+Room adoption belongs to #684, not the legacy Room adapter.
+
+`editor/scripts/certify-builtin-viewport.cjs` runs the real Electron native
+preview witness against the supplied engine build. It checks lazy no-Project
+admission, native pointer hover/drag, two real releases with the first delta
+held at the MessageChannel boundary, speculative pixel changes before
+acknowledgment, ordered retirement, cancellation, concurrent Project preview,
+capability revocation, retained visibility, reset, frame detachment and
+remount. It mounts the real Settings controls and additionally verifies
+native pixel changes from the size slider and hit-region toggle, default
+restoration and unchanged focused-document revision/publication count.
+Unit tests additionally cover visibility changes during admission, stale
+acknowledgments, shared preferences and retained Stage/Composition delivery.
+
+`node editor/scripts/certify-packaged-builtin-viewport.mjs` runs the
+Linux packaged-editor witness using the latest package (or a supplied
+executable), its real main process, guarded preload, CSP and engine files.
+The proof host is mounted through a test-only DevTools connection until the
+Settings consumer lands; there is no production test route. The witness opens
+a real scratch Project, starts a concurrent Project preview, drags the demo
+gizmo, verifies the saved manifest and native working revision are unchanged,
+then closes the Project and disposes the demo.
+
+On the software-rendered Xvfb host using packaged engine resources, one
+run measured 509 ms from lazy mount to ready, 505 ms for remount and 15,520
+changed viewport pixels before acknowledgment. A separate packaged-app
+witness admitted the demonstration in 993 ms. The isolated witness observed
+one, two, three and two live frames before mount, after admission, alongside
+the Project preview and after disposal respectively. The demo renderer
+process exited; the shared GPU-process working set was approximately 169,
+267, 311 and 290 MiB at those boundaries. These are process-level RSS
+snapshots, not per-context GPU allocations, performance targets or hardware
+benchmarks. Chromium and the driver may retain shared caches.
+
+### Project Stage previews
+
+Stage record tabs use the focused `stage-preview` document route and a dedicated
+derived preview host, not the legacy Room WebGL renderer. The Layers tree
+distinguishes nodes authored directly in the Stage from Composition-owned
+descendants, which can be inspected but not written from the Stage tab.
+
+The Stage viewport transaction boundary captures the acknowledged project
+instance, session, project revision, native working revision, and direct
+authored node ID path at gesture start. A release submits a sparse local
+transform change as one manual-save CommandBus command. Admission rechecks
+the captured revisions inside the native command queue. Cancel and Undo/Redo
+invalidate unsubmitted gestures synchronously; acknowledged commands follow
+normal history and Save Unit rules.
+
+The Edit mode supports native Canvas and World node manipulation. G/R/T
+select Move/Rotate/Scale; colored axis handles constrain the gesture and the
+Inspector receives sparse position, authored YXZ rotation, scale, or pivot values.
+Translation is world-space with inverse-parent conversion, while rotation
+composes quaternions and scale changes the authored local axes. The native
+selection outline uses the sampled output geometry; picking reports stable
+occurrence paths (including explicit Composition boundaries). Private nodes
+remain read-only except for a single explicitly exposed, invertible vector
+input handle on a direct Stage mount.
+The lease-scoped `set-stage-viewport-edit` configuration binds the native
+focused document revision and stable authored node path. The widget maps
+pointer coordinates through the native fitted viewport; `ViewportEditOverlay`
+inverts the evaluated Canvas view and parent transform. Each pointer update
+samples a disposable transform in the renderer using committed resource
+leases; the committed Stage snapshot and gameplay picking remain unchanged.
+In the Electron editor, a lease-scoped transparent input surface in the
+top-level renderer owns the gesture while Stage Edit is configured. Like the
+workbench tab drag sensor, it listens on the owner document without an explicit
+pointer grab; mouse compatibility events provide an alternate input path.
+It sends normalized viewport input through the established MessageChannel,
+without per-sample acknowledgments or main-process IPC. The iframe owns the
+native overlay and renderer, not mouse capture; this avoids lost motion in
+Chromium out-of-process iframes under WSLg/X11 and window scaling differences.
+The standalone widget retains its local pointer path. Genuine focus loss and
+pointer cancellation discard an unreleased gesture.
+The widget reports `stage-viewport-drag` begin, throttled update, release,
+and cancel events with the configuration, lease and drag identities. A native
+begin identifies its exact picked writable node; the editor changes selection
+without reconfiguring the active gesture. A click without meaningful motion
+selects without committing. Only
+release requests a CommandBus transaction. An effective release promotes its
+disposable transform into an ordered native overlay queue and immediately
+unlocks the next gesture. Picking and manipulation use the current composed
+pose, not the last acknowledged Project. The editor mirrors sparse transforms
+for Inspector readouts and dispatches one native command per release in FIFO
+order, chaining only revisions proven to originate from that queue.
+A certified delta or compatible full focused replacement retires the applied
+prefix while retaining newer releases and the active sample. Rejection or an
+unrelated mutation invalidates the dependent chain. Focus loss and Escape
+cancel the active gesture without discarding already released transforms.
+Save and close barriers await released commands before inspecting dirty state;
+Undo and Redo additionally clear speculative samples before history traversal.
+
+Canvas2D and World3D selection support Shift-toggle and a native marquee over
+projected bounds. World3D projects bounds clipped to the camera depth range,
+uses projected pivots for non-renderable nodes, and admits partial overlap
+without a visibility-depth test. Selection events carry ordered occurrence paths; the last
+path identifies the Inspector selection. A group begin binds the full selection,
+and its tagged group release carries one sparse transform per selected hierarchy
+root: position for Move, position and rotation for Rotate, or position and
+scale for Scale. Canvas2D permits group Move only. The native overlay validates
+every selected member before moving anything,
+including members whose ancestors are also selected. CommandBus submits the
+root edits as one atomic patch. World3D group translation uses a shared
+camera-facing plane through the selection centroid. World3D manipulation
+orientation is independent of Stage space; World rotation and axis scaling
+that cannot preserve authored TRS latch Local orientation at single-node gesture admission,
+reported as `localFallback: true` on the begin event. World3D groups instead
+share one frozen orthonormal World or Local frame and do not fall back to
+individual local axes. Handles requiring shear on any selected root are omitted.
+Group Local uses the active (last-selected) node's authored world X direction
+and orthogonalized Y direction; their cross product gives a right-handed Z.
+The centroid averages every selected member's authored world pivot, but a
+selected descendant of a selected ancestor receives no separate authored edit.
+Group scale uses one positive multiplicative factor, including for snapping;
+it scales both relative positions and affected authored scale components,
+preserving signs and pivot values. Pivot editing remains single-node only.
+A writable bounded direct node with an
+invertible projected transform can instead emit a tagged bounds intent from
+one of eight projected corner and edge handles. The native manipulator uses
+logical-pixel-sized handles and directional cursors; crossed edges clamp to a
+positive extent, Shift locks corner aspect ratio, Alt anchors the center, and
+the two modifiers compose before clamping. Shift-drag on a free Move locks the
+dominant world axis rather than toggling selection. Exterior corner zones and
+the Rotate ring measure angular motion in the frozen parent basis; Scale axis
+drags follow their projected local directions. Bounds edits retain
+their speculative sprite geometry, outline and Inspector sample until full
+focused-document admission retires the release; they are not certified
+transform-only deltas. The disposable frame uses existing sprite leases,
+never modifies committed gameplay input geometry, and does not allocate
+replacement textures. Empty bounds and Room placement Layout placeholders
+are drawn as editor-only frames, not as gameplay attachments.
+
+World3D defaults to Transform (combined Move and Rotate, including the view-axis
+roll ring; the wire tool remains `select`); its explicit Move,
+Rotate, and Scale tools expose native indexed arrow, planar, ring, and cube
+handles. The editor derives size from the evaluated camera's clip-space
+depth and logical screen size, independent of perspective/orthographic
+zoom, viewport resizing and the framebuffer's device-pixel ratio. The nominal
+radius is 80 logical pixels by default, with no viewport-size cap. Oversized
+handles are clipped to the output. Axes point
+in the positive effective manipulation frame rather than flipping toward the camera. Native
+ray-sphere, ray-capsule, finite cone, quad and ray-plane ring-band tests
+identify candidate handles; indexed triangle intersections refine the
+actual visible depth. Shafts are guides only. If no visible interactive
+triangle is hit, the picker ranks eligible projected handle edges by screen
+distance, depth and stable priority, using the same effective radius and
+padding for hover and admission. A capsule chain handles grazing rotation
+rings. Move and Scale have no center handle or hidden center pick region;
+direct object manipulation supplies free translation and uniform scale.
+The dedicated Pivot tool retains its explicit pivot handle. Axis arrows,
+scale cubes and planar handles remain visible at all camera angles, with
+constant configured opacity.
+Axis and plane picks are disabled when alignment makes their gestures
+unsafe (axis within 8 degrees of the view, plane normal dot <= .15).
+Axis rotation rings always draw a single camera-facing semicircle; the
+outer view-axis roll ring remains full, with 85% of the nominal gizmo
+radius and half the axis-ring thickness. Arrow shafts extend from 3% to
+94% of the nominal radius, with short heads extending to 110%. Planar
+squares span 16–29% of each axis, with unchanged independent pick padding.
+Plane selectors use the flat color of the perpendicular axis. The unlit,
+subdued camera-parallel roll ring has a fixed screen-space radius, independent
+of camera angle or pivot position. Its nominal radius also drives picking
+and the rotation sweep. World gizmos use the original scene projection
+for drawing, picking, hit diagnostics and drag admission. The scene camera
+supplies world units per pixel at the pivot. Under perspective, individual
+handles are uniformly reduced about the pivot when their projected extent
+would exceed the nominal arrow length or the inside of the roll ring,
+preserving their actual projected axis direction. Grazing-angle admission
+uses the eye-to-pivot direction in perspective and the camera direction
+in orthographic projection. Constrained Move and Pivot
+gestures invert the scene projection on the frozen
+world/local axis or plane, preserving the grab offset from the projected
+pivot. Axis drags follow the nearest point on the projected constraint
+line; plane drags follow the pointer in both dimensions. Singular or
+depth-clipped updates retain the last finite sample until the cursor
+returns to a valid region. Scene picking and direct object dragging keep
+the original scene camera. No extra render target or camera instance is needed.
+There are no angle-driven tweens,
+hysteresis or rear-half transitions. The existing uniform style-opacity
+depth prepass remains in use.
+Wheel input is normalized to CSS pixels (16 pixels per line, viewport height
+per page). The native workspace camera accumulates logarithmic wheel deltas
+in one Twink SmoothDamp controller (40 ms critical response time constant,
+maximum speed of 12 log units/s, absolute settling tolerances of 0.0001
+position and 0.001 velocity).
+The controller advances before each engine tick, retains velocity across
+retargets, and uses the existing camera navigation solver. Canvas zoom stays
+pointer-anchored; World zoom retains its per-camera dolly reference across settled
+wheel bursts, including with no selection. A selected pivot can replace the
+reference on a new burst; explicit pan/orbit/look/fly, framing, and reset
+invalidate it. The reference follows the same focused-root and camera lifetime
+as the workspace view, rather than the lifetime of the smoothing controller.
+Perspective dolly uses
+signed forward depth rather than the Euclidean orbit radius, with a continuous
+logarithmic-to-linear response near and beyond the target (minimum travel scale
+of ten near-clip distances, at least 0.1 world units). Sustained wheel bursts
+can pass the target without stalling, and reversing input reverses the dolly.
+Gesture starts,
+camera resets/framing, deconfiguration, generation changes, and output
+viewport changes discard pending zoom while keeping the already applied
+camera pose. This does not publish authored camera edits.
+Workspace cameras are scoped to the focused semantic root, not the input
+lease. Reclaiming the same root preserves camera-only overrides while clearing
+old gesture authority. Deconfiguration restores the authored Preview camera;
+a dormant camera snapshot can be restored on re-entry to the same document
+generation, but not for another root or unproven camera occurrence identities.
+Rotation
+sweeps wrap per complete signed revolution, while accumulated rotation and
+numeric readout remain unwrapped. RMB during a left-button gesture cancels
+through the existing Escape path; the remaining button chord is swallowed
+until release, preventing an accidental commit or Fly start. Idle RMB Fly
+is unchanged.
+The selected hierarchy's centroid is the group Move, Rotate and Scale anchor.
+Rotation eligibility requires that conjugating the world rotation generator
+by each selected root's parent basis yields a skew-symmetric unit generator;
+axis/planar scale requires each authored world axis to lie in one eigenspace
+of the shared scale projector. Uniform scale needs only an invertible parent.
+Each sampled root transform is checked against the desired world affine map
+within the native numerical tolerance before the complete group sample is
+published. A failed sample rejects the gesture atomically. The disposable
+gesture retains the camera and admitted authored TRS frame, not a copy of
+the output's draw list, and planar moves, axis scale, and rotation-ring
+samples remain in that frame until release or cancellation. Authored local
+TRS layers reconstruct the parent hierarchy before camera-facing billboard
+transforms, including when an ancestor is billboarded.
+
+`set-stage-viewport-style` independently updates editor-only viewport appearance:
+logical gizmo radius (36–200), thickness multiplier (0.25–2.5), opacity
+(0.25–1), additional hit tolerance (0–0.25 of effective radius, minimum
+three logical pixels when nonzero), selection mode (silhouette, bounds, both),
+logical outline width (1–10), editable/read-only RGB hex colors and occluded
+bounds visibility. The initial style uses 80, 1.5, 1, 0.1, both, 2,
+`#ff9d32`, `#b38aff`, and visible occluded bounds. Canvas2D uses its independent profile: its default 42-logical-pixel axis/ring
+radius is scaled by its configured nominal radius relative to 80, and handle
+sizes, stroke thickness and hit padding use the same derived metrics for
+drawing, hover and admission. Selection colors/width apply to Canvas bounds
+and sprite edges. Canvas bounds use a centered stroke with half the
+configured logical width on either side of the authored boundary; resize
+markers remain centered on that boundary. Winding-aware joins and clipping
+also support mirrored and sheared bounds. World silhouette strokes extend
+the configured width outward only and retain their depth classification
+and dark exterior contrast border. Depth-aware silhouette/bounds mode and occluded
+bounds controls remain World3D-specific. Size changes do not resize authored
+bounds. The eight Canvas resize markers use a light fill and dark frame,
+painted above the outlines, with an eight-logical-pixel minimum size.
+The resize pick radius covers the visible square plus the configured
+padding; hovering uses the editable selection hue. Canvas hit diagnostics show the native circular and annular admission
+regions. The transient
+`showHitRegions` flag belongs to the preview, not the authored document.
+Style updates do not reconfigure the edit lease; active gestures defer style
+replacement until completion. The selection mask replays depth once and
+classifies oriented hierarchy-root bounds in a secondary editor-only color
+attachment; the composite uses configurable colors and a contrasting border.
+
+The editor-only renderer accepts indexed mesh draw lists through a narrow
+compile-gated submission seam. Two shared depth-cleared views (regular and
+foremost handles) precede debug and screenshot readback, with no editor
+Render Surface allocation. Later World viewport rectangles clip earlier
+gizmo draws into disjoint rectangles; per-draw clip-space placement
+keeps the view count independent of the number of Stage outputs. The
+`editor_gizmo` shader is loaded lazily from the isolated editor shader
+tree and is not a runtime asset. Hover highlighting follows the same
+lease-correlated pointer path as cursor feedback, including explicit
+clear on pointer leave. Preview unregisters the overlay draw callbacks.
+
+Overlapped World gizmos are composed in output order with ordinary color and
+outlines, rather than clipped by the entire later viewport. Picking and gesture
+admission sample retained raster coverage and evaluated opacity in that same
+order. The stacked-output witnesses certify transparent clears and texture
+alpha cutouts, including matching visible and pickable earlier handles.
+
+The focused editor overlay registration owns both the screen callback and
+one World frame callback. The latter returns `EditorWorldOverlayFrame` once
+per realized Stage sample: per-output depth-mask/grid requests go to
+`Renderer::set_editor_world_overlays` before Stage surface submission;
+indexed gizmos remain separate and go to `Renderer::draw_editor_gizmos`
+after World composition, postprocess and Game UI underlays. Gizmos do not
+depend on the mask pool or allocate World surfaces. The unified hover path
+clears both states before each pick and returns on a gizmo hit before
+testing the underlying scene.
+
+Canvas Pivot Edit is a lease configuration flag (default off) for a single
+writable Canvas2D Stage or standalone Composition selection. Both position
+and pivot must be unbound and writable, including during speculative replay.
+Its crosshair uses the gesture-start evaluated transform
+and Canvas parallax basis. Dragging it emits the atomic pair
+`{ position, pivot }` with `position' = position + R * S * (pivot' - pivot)`,
+so the projected geometry remains stationary. The wire admits only one sparse
+transform field or that exact pair; a group intent remains position-only.
+The pair is promoted, replayed, retired, and persisted together as one
+CommandBus entry, including via the certified direct transform delta. The raw
+pivot tool remains available for mounted Composition pivot inputs and World3D;
+those gestures and numeric Inspector pivot edits do not perform compensation.
+
+The host accepts project-local Image Asset, Animation and Composition drags.
+It forwards normalized host coordinates with the record identity through
+the lease-scoped input channel. The widget invokes
+`noveltea_viewport_project_canvas_point` and reports a revision-bound
+`stage-viewport-drop` event containing the native Stage-space point. The
+Stage editor admits one undoable root-node creation through CommandBus,
+rejecting stale revisions, unsupported records and World3D drops. Image
+and Animation bounds preserve aspect ratio around the projected point.
+
+Workspace navigation uses view-only camera overrides: middle-drag or Space+drag pans,
+Canvas wheel zoom anchors the point under the cursor, right-drag orbits a World selection, and Shift+right-drag looks
+around. WASD/QE Fly movement is owned by a held right mouse button, with Shift
+boost; release, cancellation, blur and visibility loss clear held keys.
+Idle Edit keys Q/W/E/R select tools, T changes orientation, V changes Canvas
+Pivot Edit, F frames selection (or visible nodes), and Escape cancels or clears
+selection. Multi-selection uses a World-oriented Move gesture only; returning
+to a single selection restores the previously chosen tool and orientation.
+Frame fits native evaluated bounds with a 15% inset on each viewport edge;
+empty-selection fitting honors sampled motion visibility, including hidden
+ancestors. An explicitly selected occurrence remains eligible for framing.
+Canvas Reset view fits the reference canvas with unit zoom and zero
+pan/rotation, and World Reset view restores the authored camera. Workspace
+camera views follow stable authored camera addresses within
+the same focused Project and Stage across native document generations, so the
+first frame of the replacement (including pre-publication GPU surface
+admission) uses the existing workspace lens. The renderer
+evaluates the camera with the same scene geometry and
+resources, without changing authored camera nodes, offscreen RenderSurface
+producers, gameplay picking, or Command History. Preview mode clears the
+overlay and restores authored cameras and interactive keyboard/pointer input.
+
+`StageEditor` opens in Edit. The registration at
+`EngineTooling::set_focused_stage_overlay` is the existing generic engine
+tooling seam, not a new editor renderer implementation. It is bound to the
+admitted Project, Stage, lease (route ID), and native generation. Updating the
+same registration advances its generation and replaces its draw callback without
+canceling gameplay or Layout pointer state again. The bridge retains readable
+occurrence addresses separately from writable authored paths and rebinds the
+pending speculative suffix after same-revision replay or recognized retirement.
+A changed full document with unretired releases and no recognized retirement
+discards those releases after successful publication; rejected documents do not
+clear the admitted overlay. Rejected same-owner configuration requests restore
+the last acknowledged configuration, even when requests overlap. Leaving Edit
+explicitly clears the registration and workspace lens.
+
+Idle pointer motion uses the unacknowledged direct iframe MessageChannel,
+coalesced to the newest normalized point per animation frame. The
+`stage-viewport-input` hover variant carries a positive safe-integer
+`hoverEpoch`, finite coordinates in [0, 1], and modifier booleans.
+`stage-viewport-hover` returns only the scoped epoch and a closed cursor enum.
+The host surface rejects replies outside the current route, configuration, and
+epoch; pointer leave, gesture takeover, configuration changes, and Preview
+invalidate the epoch immediately. The host's scoped hover-clear input also
+removes native handle highlighting on pointer leave. Applying a cursor updates the DOM style
+without a React render or an Electron main-process request.
+
+The optional snap configuration carries enabled, moveStep, rotateStepDeg,
+and scaleStep (strictly positive finite native floats). Ctrl/Cmd inverts
+snapping for the current sample. The native overlay applies precision,
+quantization, constraints and bounds/scale clamping to the disposable
+gesture. Normalized bounds convert their dimensionless deltas through the
+evaluated Canvas axes to logical snap units before applying constraints.
+Drag begin and throttled updates carry optional handle, deltaSummary
+and localFallback metadata; the React input surface displays these without
+main-process IPC or an engine text overlay.
+
+`NOVELTEA_ENABLE_EDITOR_VIEWPORT` links the concrete overlay and its WASM exports
+into the editor-preview application, not the player target. Release symbol
+audits distinguish the existing generic EngineTooling registration and disposable
+sampling seam from the concrete editor-preview overlay implementation and exports.
+Editor-only shader programs use the separate `NovelTeaEditorShaderManifest.cmake`,
+the `editor-shaders` cache kind, and the private editor-preview asset tree at
+`/assets/system/editor-viewport`; runtime staging copies only the runtime manifest.
+The
+Electron main process recognizes Edit using the focused preview frame's
+session origin/token and Edit marker before consuming shortcuts. Interactive
+preview frames retain keyboard input.
+
+See [the World overlay certification record](../../architecture/certifications/editor-viewport-world-overlays.md)
+for the #695 automated evidence, open gates, and maintainer Linux/WSLg
+physical-display checklist. A headless run is not a substitute for either
+physical-display sign-off.
 
 Editor-authored preview content is sent over the MessageChannel protocol. It is
 not passed through startup arguments such as `--rmlui-document` and it is not
@@ -668,10 +1191,11 @@ Focused publication prepares only the selected initial/marker sample through the
 prepared-video request builder as world presentation; subsequent samples use native persistent
 sessions or browser decoding with ordinary asynchronous residency.
 
-The focused presenter uses the production resource resolver and raster world backend under focused
+The focused presenter uses the production resource resolver and Stage backend under focused
 mandatory leases. Successful prepared publication preserves compatible live Animation occurrence
 epochs, including backend-local pause/seek anchors; unrelated edits therefore do not restart playback. Replacement or backend reconstruction
-starts at semantic start/initial marker. No playback phase is transported in the focused document. See
+starts at semantic start/initial marker. Frozen Room documents do not transport a
+playback phase. Authored Stage documents optionally select a fixed sample time. See
 [Animation realization](../../rendering/ANIMATION_AND_TWEENING.md#raster-animation-realization).
 
 Focused Room Hotspot documents preserve authored `target: { kind: 'none' }` so the editor can keep
@@ -725,6 +1249,238 @@ the non-failing publication boundary, after focused candidate preparation succee
 host can correctly apply Room state while the previously loaded legacy RML document remains above
 the focused world and HUD, making the stale preview appear to persist.
 
+Authored `stage-preview` data uses schema `noveltea.stage-preview` and carries
+compiled Stage definitions, reachable Compositions, ordered `{slotId, stageId}` objects in `mounts`
+(unique slots; multiple slots may reference the same Stage definition),
+the preview environment, animation and Material catalogs, and referenced Layout
+preview definitions for LayoutSurface producers. The verified manifest is the
+resource admission authority. An optional integer `sampleTimeMs` (0–86400000)
+selects a fixed preview clock; null or omission uses the host clock. The
+`room-preview` transport shares the native Stage presenter (`FocusedPreviewPresenter`)
+and does not emit the retired `roomResolution` acknowledgment field.
+
+Every Room preview requires `spatial` with compiled Stage definitions, ordered
+mount slots, reachable Compositions, Motion Tracks, Animations, and LayoutSurface
+definitions. An empty stack is explicit; an absent stack is rejected. The Room
+supplies the sole environment, Material catalog and resource
+manifest; duplicate image dependencies union their alpha-coverage requirements.
+The native presenter expands each slot under the Room identity, keeping
+occurrences stable across slot reordering, and admits the complete stack with
+the Room's resolved gameplay metadata and Layouts in one transaction. The
+full-stack Room viewport
+lease admits only native mount picking for the exact project, Room, and
+publication revision. The native pick returns the mount slot, Stage ID, and
+optional Composition ID; a single click selects the mount, and double-click
+opens the owning record. A replacement publication revokes the lease until the
+renderer admits the new proof. Room picking never grants Stage transform or camera mutation authority.
+Transparent stacked Stage outputs follow one unified native visibility and
+ownership contract across reverse output-order picking, hover, gesture
+admission, and GPU overlay/gizmo compositing: transparent empty World space and
+alpha holes never hide or block earlier targets or handles, while opaque
+coverage in a later output occludes earlier picks, hover, gestures, and
+overlapped 2D/3D overlays (with overlapped 3D World gizmos rendered into
+on-demand pooled color+depth surfaces and composited immediately after their
+owning output).
+
+Room slot picking samples known raster coverage and evaluated draw opacity from
+the last admitted native input frame, including repeated mount occurrences. The
+Room manifest retains coverage for drawable raster images and animation frames;
+custom shader output, flattened surfaces, and arbitrary World mesh UV coverage
+are not inferred from source-image alpha, so unknown coverage remains
+conservative.
+
+`RoomEditor` uses `RoomNativeViewport` for full-stack preview and mount navigation.
+Opening an Inline Stage embeds the shared Stage editor in the Room tab. The focused
+Stage identity is `room:<roomId>:<inlineId>`; the edit owner and save unit remain
+the Room record. Standalone Stage and Composition selections instead navigate to
+their own editor. Inline and standalone geometry use the same native
+`ViewportEditOverlay` and Stage gesture transaction path, including revision-bound
+gesture admission, speculative overlay retirement, and undoable release commands.
+There is no separate implicit Room Canvas editing protocol, Room gesture FIFO, or
+legacy Room selection overlay. The former #684 implicit Room edit parity backlog
+is superseded by this shared Stage editing authority.
+
+For an already resident authored Stage, `set-focused-preview-sample-time` carries
+the acknowledged native `applySequence` as `generation`, a strictly increasing
+`requestSeq`, and a nullable `sampleTimeMs`. This command is independent of
+focused document publication: it does not stage a manifest, advance the document
+revision or resource generation, or enter the authoring command history. Native
+acceptance requires the current committed generation, no pending replacement,
+and a newer request sequence. A numeric sample sets both presentation clocks to
+that time with zero-based motion epochs and disables reactive offsets. Null
+returns to the host clock with fresh live epochs. The Stage Editor retains the
+playhead separately from structural preview inputs and re-sends it after a new
+document acknowledgment.
+
+The Typography workspace uses the same generation-fenced resident command for
+interactive Text Style cards. An explicitly admitted `textStylePlayback` card
+prepares all shaped pages and their native pacing plans before publication.
+The optional `textPlaybackAction` is `sample` (seek from the beginning),
+`advance` (advance the resident clock), `click` (deliver one semantic click)
+or `replay` (reset at zero). These actions require an explicit clock sample;
+they never mutate the project. Seeking reconstructs the playback state without
+inventing clicks across hard waits. Authored Stage Text and static CLI cards
+continue to use static markup and their existing reveal semantics.
+
+The shared Stage and Composition Motion Track timeline uses this resident
+transport for its play/pause, looping, zoom and deterministic scrub controls.
+Its selection, range, playhead and drag drafts are transient renderer state;
+only an accepted authoring edit enters CommandBus history. Inline tracks are
+owned by the active Stage or Composition Save Unit. Referenced reusable Motion
+Tracks are inspect-only in that timeline; Open preset navigates to their own
+record editor and Save Unit. Keyframe and marker retiming is committed once on
+release, with invalid timestamps rejected and Escape discarding the draft.
+Canonical segment trees, easing, markers and playback policies are stored in
+the existing Motion Track YAML schema, not in an editor-specific model.
+The timeline cancels active drafts on focus loss, project/session replacement,
+or a changed native working revision. Released commands remain registered for
+Save/Undo flush until acknowledgment, even if their editor tab unmounts.
+Playback coalesces the latest requested sample into one scheduled frame rather
+than canceling a pending dispatch on every renderer update.
+Analytic oscillations display their scheduled interval. An ordered-target stagger
+displays each occurrence at its actual offset, while editing the first lane
+changes the single canonical template shared by every occurrence.
+
+The native round-trip witness runs automatically in the editor test job with
+the qualified CLI and native authoring addon. To run it locally with built
+binaries, set `NOVELTEA_CLI_PATH` and `NOVELTEA_AUTHORING_NODE_ADDON` to their
+absolute paths and run:
+
+```sh
+pnpm -C editor run test src/renderer/test/motion-track-native-roundtrip.test.tsx
+```
+
+It replays the actual timeline's CommandBus patches through C++ ProjectSession,
+asserts that each Save writes only its owning record, and checks CLI validation,
+formatting idempotence, and inspection of the reopened physical YAML.
+
+Standalone Composition previews use a distinct `composition-preview` owner
+and `noveltea.composition-preview` schema. The request carries reachable
+Composition and Motion Track definitions plus a `compositionContext` containing
+the Composition ID, preview space, and sparse ephemeral input values. It does
+not carry authored Stages or mounts. The native presenter constructs the
+transient Stage and primary camera, and validates and expands the Composition
+mount using the runtime binding pipeline. The Canvas camera uses the Project
+reference resolution; the World camera uses the default perspective projection
+and frames the expanded geometry after input evaluation (Z=10 for an empty
+preview). Test values and space selection are preview-only controls;
+mounted Stage Inspector overrides instead commit sparse values to the owning
+Stage via CommandBus.
+
+The Composition Contract panel authors declarations and bindings as one
+Composition-owned command. Inputs have required typed defaults, optional
+editor hints, and opt-in handles limited to exactly one direct vector position,
+scale, or pivot binding. Signal declarations and Input Region emission payloads
+support typed literals and assignable input references. The draft is isolated
+from preview test values and cannot overwrite a newer admitted Composition.
+
+Standalone Composition Edit uses the same native viewport, speculative
+release queue, marquee and bounds tools as Stage Edit. Its native scope is
+derived from the committed Composition owner, never from the widget's
+selection. Only nodes authored directly in that Composition are editable:
+the synthetic camera and root mount are excluded from selection paths, and
+nested Composition descendants remain read-only. A transform channel bound
+to an input cannot be overwritten by a direct node gesture.
+
+Stage Edit's mounted input handles use the native expanded node's binding
+provenance. Position, scale and pivot handles map to exactly one declared
+direct vector input on a public Stage mount; vec2 handles preserve the
+unbound Z component. A handle release carries the qualified occurrence path
+and sparse transform sample. The CommandBus resolves the contract again and
+stores only the corresponding sparse input override in the owning Stage.
+Private node bounds, rotation, nested bindings and mixed-private group
+gestures cannot write through this path. Speculative releases retire against
+matching owner/revision publications and retain distinct sibling identities.
+If motion or a finite override drives the bound channel, the native handle
+is disabled rather than baking the evaluated motion pose into the authored
+input; the typed Inspector remains available.
+
+For a consecutive Stage-only transform publication with the same owner, input
+revision, Shader variant, transport and native-certified semantic graph generation,
+the focused coordinator may send `apply-stage-transform-delta` instead of
+building the document. Its version-1 native envelope uses
+`protocol: 'noveltea.stage-transform-delta'`, the request/apply sequence and
+resource stage generation, and a `delta` containing the Project instance, Stage
+record, exact base/next revision, retired overlay IDs and unique direct Stage
+node addresses with their complete authored transforms. The next revision is a
+SHA-256 token chained to the previously applied revision and the exact edit.
+Missing graph certification, an intervening revision, changes outside direct
+transform fields, or a rejected native delta select full document replacement.
+
+Delta application prepares the geometry against the existing mounted occurrence
+identities and resource leases, then commits the new base and revision together.
+No manifest staging or resource admission occurs. Workspace camera overrides and
+unretired speculative samples remain separate from the authored base. The
+widget uses the existing focused-document-applied acknowledgment with the same
+resource generation; a failed delta is recoverable and does not publish a
+failure banner. The coordinator requires the resident native graph proof
+introduced by #672/#673; incomplete evidence selects full replacement. The
+multi-gesture overlay queue is supplied separately by #675.
+
+Overlay retirement acknowledges the exact dispatched IDs against their
+originating Stage transaction queue, independently of the current renderer
+Project revision. A verified older apply on the same Project, Stage, lease
+and transport remains the actual native base for the next delta even when a
+newer desired revision arrived during application. It retires only that
+apply's overlay prefix without publishing stale freshness or visibility.
+Lease/transport replacement and unverified acknowledgments cannot authorize
+retirement or reuse of that base.
+
+To certify the real optimized Web preview delta ABI and measure warm native
+application latency in Electron, build and run:
+
+```sh
+cmake --build --preset web-editor-preview --target noveltea-editor-preview
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs
+```
+
+The harness uses 100 measured applications after 10 warmups for each of a
+minimal Canvas Stage and World Stage, requiring native WASM p95 below 5 ms.
+It separately measures active native gesture sampling and requires p95 below
+1 ms. Consecutive speculative gestures can start before the prior native
+acknowledgment; a revision-preserving working-source import probe does not
+discard their samples. Confirmed external changes and uncertain import
+failures still invalidate the gesture queue.
+It also exercises widget acknowledgments, stale-base rejection, real pointer
+gesture retirement, selection pixel readback, native hover, Preview transition,
+and full replacement after rejection. To exercise the real reference-B World
+Stage (including the Layout surface, images, and material), additionally export
+and extract a native package, and pass the extracted directory to the witness:
+
+```sh
+build/cli/linux/noveltea --project tests/projects/spatial-reference-b \
+  package export --output /tmp/reference-b.ntpackage --allow-localization-warnings
+cmake -E make_directory /tmp/reference-b
+(cd /tmp/reference-b && cmake -E tar xf /tmp/reference-b.ntpackage)
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs \
+  ../build/web-editor-preview/apps/editor_preview /tmp/reference-b
+```
+
+This is not a
+packaged-editor or large-Project performance qualification; see the
+[#676 scale and acceptance report](../project/SPATIAL_EDIT_PERFORMANCE_676.md).
+
+For #715, the same harness can apply a real interactive native preparation
+instead of constructing its own Stage document. Build the host
+`noveltea-focused-preparation-certify` target and optimized Web preview first.
+For example, with the host build in `build/linux-debug`:
+
+```sh
+scratch=$(mktemp -d)
+build/linux-debug/tools/editor_tool/noveltea-focused-preparation-certify \
+  --emit-interactive-witness tests/projects/spatial-reference-a stage layered en "$scratch"
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs \
+  ../build/web-editor-preview/apps/editor_preview "$scratch" --native-prepared-only
+rm -rf "$scratch"
+```
+
+The witness checks the exact staged bytes against the native manifest, applies
+the native document twice, and verifies stable resource generation. For a Stage,
+it also applies chained transform deltas from the native full-document revision
+and rejects stale replay. Room, Composition and Layout subjects can use the
+same witness. This exercises the optimized WASM/widget boundary, not the
+independent packaged-editor matched-host latency acceptance gate.
+
 The focused native envelope is closed and versioned:
 
 ```ts
@@ -735,7 +1491,7 @@ The focused native envelope is closed and versioned:
   applySequence,
   projectInstanceId,
   resourceStageGeneration,
-  kind: 'room-preview' | 'layout-preview' | 'shader-preview',
+  kind: 'room-preview' | 'stage-preview' | 'layout-preview' | 'shader-preview',
   recordId,
   revision: 'sha256:...',
   resourceRevision: 'sha256:...',
@@ -753,6 +1509,16 @@ The focused native envelope is closed and versioned:
   data: {},
 }
 ```
+
+For standalone Stage Hotspot Focus, the native Stage document may contain
+`hotspotFocus: { nodePath: string[], regionId: string }`. The path identifies a direct
+Canvas Visual node in the sole mounted Stage (not a Composition instance), and the region ID
+must identify one of its Input Regions. The native decoder rejects unresolved or incompatible
+selections. In the detached preview definitions only, the selected region admits input so an
+unwired region can show its exact, undilated mask and HotspotOverlay Material. Staged region
+edits and the selection belong to the focused preview document; applying it neither saves the
+Stage nor creates a gameplay target. Done commits through the owning Stage Save Unit; Cancel
+discards the draft.
 
 The editor-facing manifest carries semantic usage roles plus one source-owned fetch authority.
 Authoring Assets require the main-owned `noveltea-asset://source/` URL in `fetchUrl`; compiled Shader
@@ -1042,3 +1808,59 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 These are for the local development editor preview. The engine preview still
 uses the normal Emscripten/bgfx canvas path.
+
+### Detached Controller resource catalog
+
+Interactive Stage, Composition and Room documents containing Controllers may include a
+`controllerResources` projection. It is prepared from the admitted working
+snapshot, and travels inside the existing opaque focused-document `data`
+envelope. It includes compiled Asset, Script Module, Layout and Material
+interface declarations, named cursor IDs, and read-only initial authored
+gameplay evidence: scalar Global and entity Properties, definition summaries,
+and Character and Interactable locations. Query-only records are source-fenced
+independently of the rendering closure; they do not contribute executable
+scripts or presentation assets. Message-valued Properties and live gameplay
+state are not projected. Localization and spatial definitions are shared
+with the document's render data. The native decoder rebuilds the canonical
+feature-contract graph and rejects missing Controller Script Modules; the catalog
+does not grant gameplay mutations or bootstrap execution authority. Static CLI
+render documents never receive this execution catalog. Its presence alone does
+not mount or tick a Controller.
+
+
+### Focused Controller playback
+
+Stage, Composition and Room Preview expose an independent Controller toolbar. Edit,
+document replacement and timeline sampling retire the disposable Controller
+VMs and restore the authored Stage. Neutral previews never mount Controllers.
+Play starts a detached host, with a scoped read-only query provider and a
+preview-local clock. Pause freezes that clock and clears input; Play without
+new inputs resumes the same host. Reset retires transient occurrences and
+controller samples. The Activity contract declares input types rather than
+authored defaults; the toolbar starts with editable type-appropriate sample
+values. Room Preview runs mounted Controllers without a modal Activity contract.
+No Activity completion enters the gameplay Flow scheduler.
+
+The V1 `set-focused-controller-mode` command carries the admitted focused
+document generation, a monotonically increasing request sequence, an action
+(`play`, `pause`, or `reset`) and, for a new Play, a compiled typed input map.
+The native decoder and presenter reject stale generations, duplicate sequences,
+invalid input types and attempts to play static documents. Native
+`focused-controller-state` events report the generation and authoritative
+mode (`neutral`, `live-play`, `live-paused`), plus a terminal Activity
+settlement and its typed scalar payload where applicable. An Activity
+settlement freezes the preview rather than navigating to a gameplay branch.
+The renderer ignores state events from other document generations.
+
+Inspect reads the native DevTools report, including Controller mode, transient
+Stage nodes, and fault quarantine details. Console and Trace retain native
+read-only mutation rejection diagnostics, local Composition signals and
+Activity settlements. Refresh requests a new snapshot; the inspector also
+refreshes on mode changes.
+
+Controller SFX use only admitted audio assets and preview-owned resource
+leases and voices. Explicit Play with audio assets lazily enables the host's
+audio device; ordinary authoring previews do not initialize it. Pause freezes
+both clock domains, and Reset, replacement, or host deactivation retires all
+preview voices and leases. The initialized device is retained until host
+shutdown.

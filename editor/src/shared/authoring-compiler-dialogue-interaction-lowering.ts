@@ -11,6 +11,7 @@ import type { InteractionProgram as AuthoringInteractionProgram } from './projec
 import type { AuthoringProject } from './project-schema/authoring-project';
 import { compileSubjectSelector } from './authoring-compiler-shared-lowering';
 import { parseDialogueData } from './project-schema/authoring-dialogues';
+import { compileAudioFilterMutation } from './project-schema/authoring-audio';
 import type {
   DialogueLineCue,
   DialogueMediaContent,
@@ -183,6 +184,13 @@ function compileDialogueSemanticCue(
       synchronized: cue.synchronized,
       skipBehavior: cue.skipBehavior,
     };
+  if (cue.kind === 'audio-filter') {
+    return {
+      ...common,
+      kind: cue.kind,
+      ...compileAudioFilterMutation(cue),
+    };
+  }
   return { ...common, kind: cue.kind, emphasis: cue.emphasis };
 }
 
@@ -192,6 +200,10 @@ export function compileGameplayCommand(
   semanticPath: string,
 ): CompiledGameplayCommand {
   switch (command.kind) {
+    case 'unlock-profile-entry':
+    case 'set-profile-property':
+    case 'clear-profile-property':
+      return command;
     case 'set-global-property':
       return {
         id: command.id,
@@ -249,6 +261,7 @@ export function compileGameplayCommand(
         subject: compileLocationSubjectOperand(command.subject),
         location: compileLocationOperand(command.location),
         ...(command.roomPresentation ? { roomPresentation: command.roomPresentation } : {}),
+        ...(command.drop ? { drop: command.drop } : {}),
       };
     case 'create-room':
     case 'create-character': {
@@ -449,7 +462,13 @@ export function lowerDialogueAndInteractionPrograms(
     for (const block of data.blocks) {
       if (block.type === 'comment') continue;
       if (block.type === 'choice') {
-        blocks.push({ id: block.id, kind: 'choice' });
+        blocks.push({
+          id: block.id,
+          kind: 'choice',
+          presentationMode: block.presentationMode,
+          windowPolicy: block.windowPolicy,
+          meta: block.meta,
+        });
         continue;
       }
       if (block.type === 'redirect') {
@@ -483,6 +502,14 @@ export function lowerDialogueAndInteractionPrograms(
             })),
             uiPolicy: segment.uiPolicy,
           });
+        } else if (segment.type === 'clear-window') {
+          segments.push({
+            id: segment.id,
+            kind: 'clear-window',
+            ...(segment.condition === undefined
+              ? {}
+              : { condition: compileCondition(segment.condition) }),
+          });
         } else if (segment.type === 'handoff') {
           segments.push({
             id: segment.id,
@@ -496,6 +523,13 @@ export function lowerDialogueAndInteractionPrograms(
           segments.push({
             id: segment.id,
             kind: 'line',
+            presentationMode: segment.presentationMode,
+            windowPolicy: segment.windowPolicy,
+            meta: segment.meta,
+            clearWindow: segment.clearWindow,
+            blockRollback: segment.blockRollback,
+            seenTracking: segment.seenTracking,
+            seenKey: segment.seenKey,
             speaker: segment.speaker ? { kind: 'character', id: segment.speaker.$ref.id } : null,
             text: compileDialogueLineText(
               project,
@@ -536,6 +570,9 @@ export function lowerDialogueAndInteractionPrograms(
       blocks.push({
         id: block.id,
         kind: 'sequence',
+        presentationMode: block.presentationMode,
+        windowPolicy: block.windowPolicy,
+        meta: block.meta,
         defaultSpeaker: block.defaultSpeaker
           ? { kind: 'character', id: block.defaultSpeaker.$ref.id }
           : null,
@@ -544,6 +581,12 @@ export function lowerDialogueAndInteractionPrograms(
     }
     dialogues.push({
       ...dialogue,
+      presentationMode: data.presentationMode,
+      windowPolicy: data.windowPolicy,
+      meta: data.meta,
+      layout: data.layout ? { kind: 'layout', id: data.layout.$ref.id } : undefined,
+      includeChoicesInWindow: data.includeChoicesInWindow,
+      maxWindowEntries: data.maxWindowEntries,
       stageSlots: data.stageSlots.map((slot) => ({
         id: slot.id,
         speakerSync: slot.speakerSync,
@@ -568,6 +611,8 @@ export function lowerDialogueAndInteractionPrograms(
             : {
                 id: edge.id,
                 kind: 'choice' as const,
+                seenTracking: edge.seenTracking,
+                seenKey: edge.seenKey,
                 fromBlockId: edge.fromBlockId,
                 toBlockId: edge.toBlockId,
                 label: compileText(

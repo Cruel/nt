@@ -4,6 +4,20 @@
 
 Collect the supported local build, test, smoke, and packaging verification commands for NovelTea.
 
+## Choosing verification scope
+
+The repository's [development policy](../agents/development.md#verification-boundaries) defines
+V1 implementation verification, V2 integration certification, and V3 release qualification.
+Commands in this guide are available verification tools, not a checklist to execute for every
+ticket. Select the smallest sufficient checks for the ticket's level and touched contracts.
+
+For routine V1 work, build affected targets and select relevant tests (for example, CTest
+`-R` or focused editor test files); use the quick native tier when broader component coverage
+is appropriate. Reserve full relevant regression suites, cross-feature witnesses and statistical
+performance runs for their owning V2 boundary, and production/platform qualification for V3
+unless a specific risk or explicit acceptance requirement requires earlier evidence.
+Record deferred checks and their owner; do not treat them as passing results.
+
 ## Prerequisites
 
 The `noveltea_engine` target requires bgfx, RmlUi (with Lua plugin), Lua 5.5 + sol2,
@@ -71,14 +85,32 @@ pnpm -C editor run noveltea:build
 For the local Ninja/debug artifact defaults and optional shared dependency
 packages, see [Local build cache](LOCAL_BUILD_CACHE.md).
 
+For normal development, use the quick component tier instead of invoking all
+native CTests. With an already built tree, these commands do not rebuild:
+
+```sh
+xvfb-run -a python3 scripts/ci/linux-native-shards.py local quick
+xvfb-run -a python3 scripts/ci/linux-native-shards.py local regression
+# Alternate existing build tree:
+xvfb-run -a python3 scripts/ci/linux-native-shards.py --build build/issue-694-linux local quick
+```
+
+The existing `scripts/run-tests.sh` build-and-test helper defaults to quick;
+use `--regression`, `--all` (exhaustive Debug), or explicit CTest arguments
+for a targeted test. The local selector honors `CTEST_PARALLEL_LEVEL`
+for native and stateless `--no-daemon` CLI tests (default two), keeps
+daemon/broker CLI integration serial, and can report exact registration counts
+with `--list-only`. Explicit certification against optimized artifacts is
+separate from regression.
+See [Native test consolidation](NATIVE_TEST_CONSOLIDATION.md) for the
+timing baseline, ownership decisions and remaining reduction work.
+
 ```sh
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 cmake --build --preset linux-debug --target cxx-policy
 cmake --build --preset linux-debug --target public-header-probes module-dependency-inventory
-ctest --test-dir build/linux-debug --output-on-failure
-ctest --test-dir build/linux-debug \
-  -R noveltea_production_asset_path_policy --output-on-failure
+xvfb-run -a python3 scripts/ci/linux-native-shards.py local quick
 cmake --preset linux-debug-no-threads
 cmake --build --preset linux-debug-no-threads --target noveltea_asset_tests
 cmake --preset web-debug
@@ -188,7 +220,10 @@ configuration from `ANDROID_SDK_ROOT`/`ANDROID_HOME` and `JAVA_HOME`. Shader com
 by the standalone `noveltea` host CLI and no external `shaderc` executable is configured for export.
 The standalone CLI is direct C++ on Linux x64, Windows x64 and macOS arm64. Build it with
 `pnpm -C editor run noveltea:build`; the command configures the native authoring CMake
-preset and stages the installed executable and UI Test runner under `build/cli/<platform>/`.
+preset and stages the installed executable and private engine worker under `build/cli/<platform>/`.
+Desktop builds compile the runtime glsl-330 (Linux/Windows) or metal (macOS)
+shader manifest with the newly linked CLI and verify its presence in the relocated
+worker system assets before publishing the build proof.
 Windows CLI builds use the MinGW GNU ABI, separate from the MSVC-built desktop player/editor.
 No ScriptC, QuickJS, Zig ScriptC target, or Node execution is required at runtime. The build
 emits `native-production-build.json` binding the exact native executables by SHA-256;
@@ -360,14 +395,12 @@ failures. See [JSON Boundary Policy](../architecture/JSON_BOUNDARY_POLICY.md) an
 [Module Boundary Policy](../architecture/MODULE_BOUNDARY_POLICY.md) for the machine-validated
 exception formats.
 
-Asset-streaming or package-path changes must also run
-`noveltea_production_asset_path_policy`. This permanent source audit rejects deleted synchronous
-prepared `AssetManager` methods, public raw/path-based `AudioSystem` playback, synchronous prepared
-fallbacks in the audited world/material/ActiveText/runtime-audio/preview-audio consumers, production
-whole-package `MemoryAssetSource` materialization, `.ntpkg` writes to the Web virtual filesystem, and
-the removed `NOVELTEA_WEB_THREADS` symbol. Validate both canonical threaded Linux and
-`linux-debug-no-threads` cooperative asset builds when changing request, residency, or package-source
-behavior.
+When changing asset request, residency, streaming, or package-source behavior, validate both
+canonical threaded Linux and `linux-debug-no-threads` cooperative asset builds
+(`noveltea_asset_tests`), and preserve the production asset-path boundaries (no synchronous prepared
+`AssetManager` fallbacks, no public raw/path-based `AudioSystem` playback, no production
+whole-package `MemoryAssetSource` materialization, and no `.ntpkg` writes to the Web virtual
+filesystem).
 
 `public-header-probes` verifies every dependency-clean module consumer surface, fake runtime ports
 without Lua/backends, presentation without host backends, the private Lua adapter boundary, and a
@@ -502,9 +535,9 @@ producer from an earlier attempt of the same run remains valid for a failed-job 
 its artifact is retained. All consumers run on Ubuntu 24.04; the archive preserves executable
 modes and symlinks and does not strip Debug symbols. The separate Feature Lab authored Tests
 consumer stages the pinned FFmpeg and downloads a narrower, independently
-identified archive of the exact staged native CLI, UI Test runner, runtime assets
+identified archive of the exact staged native CLI, engine worker, runtime assets
 and prebuilt shader inputs, rather than the full CTest closure. The CTest archive
-stores the duplicate UI Test runner only once: packing checks both binaries are
+stores the duplicate engine worker only once: packing checks both binaries are
 byte-identical, and restoration recreates the staged sibling as a separate file.
 Neither profile strips debug information or compiles replacements.
 Long-distance zstd matching reduces repeated linked/debug data without
@@ -523,7 +556,7 @@ and packages the actual player template. Four independent certification
 consumers restore its exact artifact ID and verify the producer's source/run,
 checkout path, archive hash and selected CTest registration inventories. They
 run lightweight native and Project transaction tests, incremental validation
-and recovery, platform export/repair/launch, and CLI/editor cache-writer handoff.
+and recovery, platform export/repair/launch, and saved CLI/editor read-only cache interoperation.
 The latter still builds the real native Node addon independently. The
 `windows-native-policy` job uses the identical configure and toolchain setup
 and runs the complete `cxx-policy` target including public-header probes,

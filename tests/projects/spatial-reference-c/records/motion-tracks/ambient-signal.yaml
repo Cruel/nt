@@ -1,0 +1,34 @@
+id: ambient-signal
+label: Ambient markers must never dispatch
+data:
+  durationMs: 200
+  loop: ping-pong
+  blend: additive
+  markers:
+    - {
+        timeMs: 100,
+        name: ambient,
+        signal: selected
+      }
+  root:
+    type: keyframes
+    durationMs: 200
+    target: self
+    property: position
+    frames:
+      - {
+          timeMs: 0,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 200,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }

@@ -4,7 +4,8 @@
 
 #include <string>
 #include <string_view>
-#include <vector>
+#include <map>
+#include <utility>
 
 namespace noveltea::core {
 class CompiledProject;
@@ -22,18 +23,15 @@ public:
     ProjectAudioAssetResolver(ProjectAudioAssetResolver&&) = delete;
     ProjectAudioAssetResolver& operator=(ProjectAudioAssetResolver&&) = delete;
 
-    void install(const core::CompiledProject& project, std::string_view active_locale = {});
+    void install(const core::CompiledProject& project, std::string_view active_locale = {},
+                 std::optional<std::string_view> voice_locale = std::nullopt);
     void clear() noexcept { m_assets.clear(); }
 
-    [[nodiscard]] std::optional<std::string> resolve(const core::AssetId& asset) const override;
+    [[nodiscard]] std::optional<std::string>
+    resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const override;
 
 private:
-    struct AssetEntry {
-        core::AssetId id;
-        std::string logical_path;
-    };
-
-    std::vector<AssetEntry> m_assets;
+    std::map<std::pair<core::AssetId, core::compiled::AudioPurpose>, std::string> m_assets;
 };
 
 } // namespace noveltea::host

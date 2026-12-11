@@ -1,0 +1,28 @@
+id: unscaled-clock
+label: Unscaled clock position
+data:
+  durationMs: 3000
+  loop: once
+  clock: unscaled
+  root:
+    type: keyframes
+    durationMs: 3000
+    target: self
+    property: position
+    frames:
+      - {
+          timeMs: 0,
+          value: [
+            300,
+            390,
+            0
+          ]
+        }
+      - {
+          timeMs: 3000,
+          value: [
+            900,
+            390,
+            0
+          ]
+        }

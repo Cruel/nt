@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { ActiveProjectSessionService } from '../../main/services/active-project-session-service';
 import { admitNativeTestProject } from './native-admitted-project-fixture';
@@ -9,6 +10,7 @@ import {
   createProjectOriginalAssetProtocolHandler,
   resolveContainedOriginalAsset,
   resolveProjectOriginalAssetUrl,
+  readProjectMaskRaster,
 } from '../../main/services/project-original-asset-service';
 import { PROJECT_ORIGINAL_ASSET_MAX_BYTES } from '../../shared/project-original-asset';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -78,6 +80,23 @@ afterEach(() => {
 });
 
 describe('session-scoped original Asset streaming', () => {
+  it('decodes straight-alpha mask indices without premultiplication', async () => {
+    const { root, projectFilePath } = tempProject('mask');
+    const pixels = Buffer.from([137, 24, 7, 1]);
+    const bytes = await sharp(pixels, { raw: { width: 1, height: 1, channels: 4 } })
+      .png()
+      .toBuffer();
+    fs.writeFileSync(path.join(root, 'assets', 'images', 'mask.png'), bytes);
+    const { sessions, sessionId } = await activate(
+      projectFilePath,
+      projectWithAsset('mask', 'assets/images/mask.png', bytes),
+    );
+    const raster = await readProjectMaskRaster(sessions, sessionId, 'mask');
+    expect(raster?.width).toBe(1);
+    expect(raster?.height).toBe(1);
+    expect(Array.from(raster?.pixels ?? [])).toEqual(Array.from(pixels));
+    expect(await readProjectMaskRaster(sessions, 'invalid-session', 'mask')).toBeNull();
+  });
   it('returns only a protocol URL and streams an admitted image with authoritative headers', async () => {
     const { root, projectFilePath } = tempProject();
     const bytes = Buffer.from('png-bytes');

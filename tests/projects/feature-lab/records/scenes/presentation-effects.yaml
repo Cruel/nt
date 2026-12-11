@@ -407,7 +407,7 @@ data:
       text:
         source:
           kind: inline
-          text: '[mat id="lab-text" u_amount="1" u_tint="1,0.27,0,1"]Outer orange [mat id="lab-text" u_amount="0"]inner default white[/mat] orange again[/mat].[page][mat id="lab-text" u_amount="1" u_tint="0,0.87,1,1"]Page two cyan overrides survive pagination.[/mat]'
+          text: '[fx=lab-text u_amount=1 u_tint=1,0.27,0,1]Outer orange [fx=lab-text u_amount=0]inner default white[/fx] orange again[/fx].[page][fx=lab-text u_amount=1 u_tint=0,0.87,1,1]Page two cyan overrides survive pagination.[/fx]'
         markup: active-text
       speaker: null
       wait: input

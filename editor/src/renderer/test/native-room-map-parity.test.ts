@@ -1,7 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { defaultRoomData, validateRoomData } from '../../shared/project-schema/authoring-rooms';
+import {
+  defaultRoomData,
+  parseRoomData,
+  validateRoomData,
+} from '../../shared/project-schema/authoring-rooms';
 import { defaultMapData, validateMapData } from '../../shared/project-schema/authoring-maps';
 import { mapRecordSchema } from '../../shared/project-schema/authoring-records';
 import {
@@ -10,7 +14,10 @@ import {
 } from '../../shared/project-workspace/sparse-record-yaml-source';
 import { validateRoomHotspotAuthoringSemantics } from '../../shared/project-schema/authoring-hotspot-validation';
 import { validateInteractableRecordHotspotAuthoringSemantics } from '../../shared/project-schema/authoring-hotspot-validation';
-import { defaultInteractableData } from '../../shared/project-schema/authoring-interactables';
+import {
+  defaultInteractableData,
+  parseInteractableData,
+} from '../../shared/project-schema/authoring-interactables';
 import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
 import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
@@ -20,7 +27,6 @@ import {
   defaultVariableData,
   validateVariableData,
 } from '../../shared/project-schema/authoring-variables';
-
 const executable = process.env.NOVELTEA_ROOM_MAP_CERTIFY;
 type NativeResult = {
   valid: boolean;
@@ -136,7 +142,7 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
 
     project.rooms.foyer!.data.exits[0]!.target.$ref.id = 'attic';
     project.maps.world!.data.locations[1]!.room.$ref.id = 'foyer';
-    project.rooms.foyer!.data.presentationSpace.defaultView.center.x = -1;
+    project.rooms.foyer!.data.stages[0]!.camera = 'missing-camera';
     const ts = [
       ...validateMapData(project, 'world', project.maps.world!),
       ...validateRoomData(project, 'foyer', project.rooms.foyer!),
@@ -147,7 +153,7 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
     for (const path of [
       '/maps/world/data/locations/1/room/$ref',
       '/maps/world/data/connections/0/exits',
-      '/rooms/foyer/data/presentationSpace/defaultView/center',
+      '/rooms/foyer/data/stages/0/camera',
     ]) {
       expect(ts.map((d) => d.path)).toContain(path);
       expect(native.diagnostics.map((d) => d.path)).toContain(path);
@@ -176,24 +182,27 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
       data: defaultCharacterData('Guard'),
     };
     const room = project.rooms.foyer!.data;
-    room.placements.push({
-      id: 'doorway',
-      bounds: { x: 0, y: 0, width: 0.5, height: 0.5 },
-      presentation: { label: null, layout: null },
-    });
-    room.cast.push({
-      id: 'guard',
-      character: { $ref: { collection: 'characters', id: 'guard' } },
-      condition: { kind: 'always' },
-      placementId: 'doorway',
-      profileId: null,
-      poseId: null,
-      expressionId: 'neutral',
-      appearanceId: null,
-      idleId: null,
-      visible: true,
-      order: 1,
-    });
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [{ id: 'doorway', bounds: { x: 0, y: 0, width: 0.5, height: 0.5 } }],
+          cast: [
+            {
+              id: 'guard',
+              node: ['doorway'],
+              character: { $ref: { collection: 'characters', id: 'guard' } },
+              condition: { kind: 'always' },
+              expressionId: 'neutral',
+            },
+          ],
+        },
+      },
+    ];
+    const mount = room.stages[0]!;
+    if (!('inline' in mount)) throw new Error('Expected inline Stage');
+    const cast = mount.inline.cast![0]!;
     const baseline = call('--project', JSON.stringify(project));
     expect(baseline.valid, JSON.stringify(baseline.diagnostics)).toBe(true);
     expect(
@@ -208,8 +217,8 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
       'appearanceId',
       'idleId',
     ] as const) {
-      room.cast[0]![selector] = 'not-in-character';
-      const target = `/rooms/foyer/data/cast/0/${selector}`;
+      cast[selector] = 'not-in-character';
+      const target = `/rooms/foyer/data/stages/0/inline/cast/0/${selector}`;
       const ts = validateRoomData(project, 'foyer', project.rooms.foyer!);
       const native = call('--project', JSON.stringify(project));
       expect(
@@ -221,20 +230,15 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
         selector,
       ).toContain(target);
       expect(native.valid, selector).toBe(false);
-      room.cast[0]![selector] = null;
+      delete cast[selector];
     }
     // The default profile's default pose is used only if not explicitly overridden.
-    room.cast[0]!.poseId = 'default';
+    cast.poseId = 'default';
     expect(call('--project', JSON.stringify(project)).valid).toBe(true);
   });
 
-  it('matches missing environment Animation motions without rejecting null selection', () => {
+  it('validates Animation motion selection on canonical Inline Stage nodes', () => {
     const project = fixture();
-    project.materials.world = {
-      id: 'world',
-      label: 'World',
-      data: defaultMaterialData('World', 'engine-2d'),
-    };
     project.animations.loop = {
       id: 'loop',
       label: 'Loop',
@@ -245,32 +249,30 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
         motions: [{ id: 'idle', kind: 'sprite-sequence', frames: [], markers: [] }],
       },
     };
-    project.rooms.foyer!.data.environments.push({
-      id: 'rain',
-      condition: { kind: 'always' },
-      visual: {
-        kind: 'animation',
-        animation: { $ref: { collection: 'animations', id: 'loop' } },
-        motionId: null,
-        playback: null,
-      },
-      materialApplication: emptyMaterialApplication('world'),
-      bounds: { x: 0, y: 0, width: 1, height: 1 },
-      plane: 'world-background',
-      order: 0,
-      clock: 'gameplay',
-      scrollPerSecond: { x: 0, y: 0 },
-      opacity: 1,
-      visible: true,
-    });
-    expect(call('--project', JSON.stringify(project)).valid).toBe(true);
-    project.rooms.foyer!.data.environments[0]!.visual = {
-      kind: 'animation',
-      animation: { $ref: { collection: 'animations', id: 'loop' } },
-      motionId: 'unknown-motion',
+    const visual = {
+      kind: 'animation' as const,
+      animation: { $ref: { collection: 'animations' as const, id: 'loop' } },
+      motionId: null as string | null,
       playback: null,
     };
-    const path = '/rooms/foyer/data/environments/0/visual/motionId';
+    project.rooms.foyer!.data.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            {
+              id: 'rain',
+              plane: 'world-background',
+              visual,
+            },
+          ],
+        },
+      },
+    ];
+    expect(call('--project', JSON.stringify(project)).valid).toBe(true);
+    visual.motionId = 'unknown-motion';
+    const path = '/rooms/foyer/data/stages/0/inline/nodes/0/visual/motionId';
     expect(validateRoomData(project, 'foyer', project.rooms.foyer!).map((d) => d.path)).toContain(
       path,
     );
@@ -409,6 +411,317 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
     );
   });
 
+  it('validates visual references at the actual Inline Stage owner and standalone Stage owner', () => {
+    const project = fixture();
+    project.rooms.foyer!.data.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          background: {
+            visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'missing-bg' } } },
+          },
+          nodes: [
+            {
+              id: 'group',
+              children: [
+                {
+                  id: 'sprite',
+                  visual: {
+                    kind: 'image',
+                    image: { $ref: { collection: 'assets', id: 'missing-sprite' } },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+    const paths = [
+      '/rooms/foyer/data/stages/0/inline/background/visual/image/$ref',
+      '/rooms/foyer/data/stages/0/inline/nodes/0/children/0/visual/image/$ref',
+    ];
+    const ts = validateRoomData(project, 'foyer', project.rooms.foyer!);
+    const native = call('--project', JSON.stringify(project));
+    for (const issues of [ts, native.diagnostics])
+      expect(
+        issues
+          .filter((d) => d.code === 'spatial.invalid_visual_image')
+          .map((d) => d.path)
+          .sort(),
+      ).toEqual(paths.sort());
+    project.stages.extracted = {
+      id: 'extracted',
+      label: 'Extracted',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'sprite',
+            visual: {
+              kind: 'image',
+              image: { $ref: { collection: 'assets', id: 'missing-sprite' } },
+            },
+          },
+        ],
+      },
+    };
+    project.rooms.foyer!.data.stages = [
+      { slotId: 'default', stage: { $ref: { collection: 'stages', id: 'extracted' } } },
+    ];
+    expect(call('--project', JSON.stringify(project)).diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/stages/extracted/data/nodes/0/visual/image/$ref',
+          code: 'spatial.invalid_visual_image',
+        }),
+      ]),
+    );
+  });
+
+  it('validates canonical Stage Canvas Layout references instead of retired Room overlays', () => {
+    const project = fixture();
+    const room = project.rooms.foyer!.data;
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            {
+              id: 'hud',
+              plane: 'world-overlay',
+              canvasLayout: {
+                layout: { $ref: { collection: 'layouts', id: 'missing-hud' } },
+                mode: 'screen',
+                condition: { kind: 'always' },
+              },
+            },
+          ],
+        },
+      },
+    ];
+    const expected = {
+      path: '/rooms/foyer/data/stages/0/inline/nodes/0/canvasLayout/layout/$ref',
+      code: 'spatial.invalid_canvas_layout',
+    };
+    expect(validateRoomData(project, 'foyer', project.rooms.foyer!)).toEqual(
+      expect.arrayContaining([expect.objectContaining(expected)]),
+    );
+    expect(call('--project', JSON.stringify(project)).diagnostics).toEqual(
+      expect.arrayContaining([expect.objectContaining(expected)]),
+    );
+    project.stages.hud = {
+      id: 'hud',
+      label: 'HUD',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'hud',
+            canvasLayout: {
+              layout: { $ref: { collection: 'layouts', id: 'missing-hud' } },
+              mode: 'screen',
+            },
+          },
+        ],
+      },
+    };
+    room.stages = [{ slotId: 'hud', stage: { $ref: { collection: 'stages', id: 'hud' } } }];
+    expect(call('--project', JSON.stringify(project)).diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/stages/hud/data/nodes/0/canvasLayout/layout/$ref',
+          code: 'spatial.invalid_canvas_layout',
+        }),
+      ]),
+    );
+  });
+
+  it('rejects retired Room overlays in native normalization, including an empty list', () => {
+    const project = fixture();
+    const room = project.rooms.foyer!;
+    const retired = { ...room.data, overlays: [] };
+    const native = call('--room', JSON.stringify(retired));
+    expect(native.valid).toBe(false);
+    expect(native.nativeNormalized).toBeUndefined();
+  });
+
+  it('rejects retired Room environments in native normalization, including an empty list', () => {
+    const project = fixture();
+    const room = project.rooms.foyer!;
+    const retired = { ...room.data, environments: [] };
+    const native = call('--room', JSON.stringify(retired));
+    expect(native.valid).toBe(false);
+    expect(native.nativeNormalized).toBeUndefined();
+  });
+
+  it('rejects retired Room props in native normalization, including an empty list', () => {
+    const project = fixture();
+    const room = project.rooms.foyer!;
+    expect(parseRoomData({ ...room.data, props: [] })).toBeNull();
+    const native = call('--room', JSON.stringify({ ...room.data, props: [] }));
+    expect(native.valid).toBe(false);
+    expect(native.nativeNormalized).toBeUndefined();
+  });
+
+  it('rejects retired Room cast, interactables, and placements even when empty', () => {
+    const room = fixture().rooms.foyer!.data;
+    for (const field of ['cast', 'interactables', 'placements'] as const) {
+      const legacy = { ...room, [field]: [] };
+      expect(parseRoomData(legacy), field).toBeNull();
+      const native = call('--room', JSON.stringify(legacy));
+      expect(native.valid, field).toBe(false);
+      expect(native.nativeNormalized, field).toBeUndefined();
+    }
+  });
+
+  it('fails closed on legacy-only and mixed-shape Rooms and the retired compose hook', () => {
+    const room = fixture().rooms.foyer!.data;
+    const { stages: _stages, ...withoutStages } = room;
+    const cases = [
+      { ...withoutStages, background: null },
+      { ...room, background: null },
+      {
+        ...room,
+        scriptHooks: [
+          {
+            hook: 'compose',
+            handler: {
+              module: { $ref: { collection: 'scripts', id: 'legacy' } },
+              export: 'compose',
+            },
+          },
+        ],
+      },
+    ];
+    for (const legacy of cases) {
+      expect(parseRoomData(legacy)).toBeNull();
+      const native = call('--room', JSON.stringify(legacy));
+      expect(native.valid).toBe(false);
+      expect(native.nativeNormalized).toBeUndefined();
+    }
+  });
+
+  it('rejects the retired InteractableHotspots presentation shape', () => {
+    const project = fixture();
+    const data = defaultInteractableData('Legacy');
+    const legacy = {
+      ...data,
+      presentation: { ...data.presentation, hotspots: { mode: 'visual-alpha' } },
+    };
+    expect(parseInteractableData(legacy)).toBeNull();
+    project.interactables.legacy = { id: 'legacy', label: 'Legacy', data: legacy as typeof data };
+    const native = call('--project', JSON.stringify(project));
+    expect(native.valid).toBe(false);
+  });
+
+  it('rejects duplicate and unbounded mounted Canvas Anchors', () => {
+    const project = fixture();
+    const room = project.rooms.foyer!.data;
+    room.stages = [
+      {
+        inline: {
+          id: 'first',
+          space: 'canvas-2d',
+          nodes: [{ id: 'desk', anchor: true, bounds: { x: 10, y: 10, width: 20, height: 20 } }],
+        },
+      },
+      {
+        inline: {
+          id: 'second',
+          space: 'canvas-2d',
+          nodes: [
+            { id: 'desk', anchor: true, bounds: { x: 30, y: 10, width: 20, height: 20 } },
+            { id: 'unbounded', anchor: true },
+          ],
+        },
+      },
+    ];
+    const diagnostics = [
+      validateRoomData(project, 'foyer', project.rooms.foyer!),
+      call('--project', JSON.stringify(project)).diagnostics,
+    ];
+    for (const issues of diagnostics)
+      expect(issues.filter((d) => d.code === 'spatial.invalid_room_anchor')).toEqual([
+        expect.objectContaining({ path: '/rooms/foyer/data/stages/1' }),
+        expect.objectContaining({ path: '/rooms/foyer/data/stages/1' }),
+      ]);
+  });
+
+  it('resolves nested neutral Input Regions and rejects stale or duplicate Room bindings', () => {
+    const project = fixture();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          {
+            id: 'door',
+            bounds: { x: 0, y: 0, width: 100, height: 100 },
+            inputRegions: [{ id: 'touch', shape: 'bounds' }],
+          },
+        ],
+      },
+    };
+    const room = project.rooms.foyer!.data;
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            { id: 'panel', composition: { $ref: { collection: 'compositions', id: 'panel' } } },
+          ],
+        },
+      },
+    ];
+    const binding = {
+      slotId: 'default',
+      node: { compositionInstances: [['panel']], terminal: ['door'] },
+      regionId: 'touch',
+      target: { kind: 'exit' as const, exitId: 'to-hall' },
+    };
+    room.regionBindings = [binding];
+    const diagnostics = () => [
+      validateRoomData(project, 'foyer', project.rooms.foyer!),
+      call('--project', JSON.stringify(project)).diagnostics,
+    ];
+    for (const issues of diagnostics())
+      expect(issues.filter((d) => d.code === 'spatial.invalid_region_binding')).toEqual([]);
+
+    for (const invalid of [
+      { ...binding, slotId: 'missing' },
+      { ...binding, regionId: 'missing' },
+      { ...binding, node: { ...binding.node, terminal: ['missing'] } },
+    ]) {
+      room.regionBindings = [invalid];
+      for (const issues of diagnostics())
+        expect(issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: '/rooms/foyer/data/regionBindings/0',
+              code: 'spatial.invalid_region_binding',
+            }),
+          ]),
+        );
+    }
+    room.regionBindings = [binding, structuredClone(binding)];
+    for (const issues of diagnostics())
+      expect(issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: '/rooms/foyer/data/regionBindings/1',
+            code: 'spatial.invalid_region_binding',
+          }),
+        ]),
+      );
+  });
+
   it('matches Room and Interactable Hotspot target, image, and informational diagnostics', () => {
     const project = fixture();
     project.assets.image = {
@@ -427,28 +740,43 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
       },
     };
     const room = project.rooms.foyer!.data;
-    room.background.asset = { $ref: { collection: 'assets', id: 'image' } };
-    room.hotspots.push({
-      id: 'exit-hotspot',
-      label: 'Exit',
-      condition: { kind: 'always' },
-      inputOrder: 0,
-      highlight: { kind: 'none' },
-      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 0.2, height: 0.2 } },
-      target: { kind: 'exit', exitId: 'unknown' },
-    });
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            {
+              id: 'background',
+              visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'image' } } },
+              bounds: { x: 0, y: 0, width: 640, height: 480 },
+              inputRegions: [{ id: 'exit-hotspot', shape: 'bounds', highlight: { kind: 'none' } }],
+            },
+          ],
+        },
+      },
+    ];
+    room.regionBindings = [
+      {
+        slotId: 'default',
+        node: { compositionInstances: [], terminal: ['background'] },
+        regionId: 'exit-hotspot',
+        target: { kind: 'exit', exitId: 'unknown' },
+      },
+    ];
     const interactable = defaultInteractableData('Coin');
     interactable.presentation.visual = {
       kind: 'image',
       image: { $ref: { collection: 'assets', id: 'image' } },
     };
-    interactable.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: {
+    interactable.presentation.inputRegions = [
+      {
         ...defaultHotspotBehavior('Coin'),
         target: { kind: 'owner-feature', featureId: 'unknown' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
-    };
+    ];
     project.interactables.coin = { id: 'coin', label: 'Coin', data: interactable };
     const ts = [
       ...validateRoomHotspotAuthoringSemantics(project, 'foyer'),
@@ -456,7 +784,7 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
     ];
     const native = call('--project', JSON.stringify(project));
     for (const code of [
-      'hotspot.authoring.exit.foreign',
+      'spatial.invalid_region_target',
       'hotspot.authoring.target.feature-missing',
       'hotspot.authoring.alpha.opaque-image',
     ]) {
@@ -481,16 +809,19 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
         imageMetadata: { width: 640, height: 480, hasAlpha: true, orientation: 1 },
       },
     };
-    project.rooms.foyer!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'image' },
+    const interactable = defaultInteractableData('Focus');
+    interactable.presentation.visual = {
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'image' } },
     };
-    project.rooms.foyer!.data.hotspots.push({
+    interactable.presentation.inputRegions.push({
       ...defaultHotspotBehavior('Focus'),
       id: 'focus',
       target: { kind: 'none' },
       shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
       highlight: { kind: 'material', materialApplication: emptyMaterialApplication('hotspot') },
     });
+    project.interactables.focus = { id: 'focus', label: 'Focus', data: interactable };
     project.materials.hotspot = {
       id: 'hotspot',
       label: 'Hotspot',
@@ -501,16 +832,16 @@ describe.skipIf(!executable)('native Room/Map/Hotspot semantic differential', ()
       'hotspot.authoring.highlight.sampler-interface',
     );
     expect(
-      validateRoomHotspotAuthoringSemantics(project, 'foyer').map((d) => d.code),
+      validateInteractableRecordHotspotAuthoringSemantics(project, 'focus').map((d) => d.code),
     ).not.toContain('hotspot.authoring.highlight.sampler-interface');
     project.materials.hotspot!.data = defaultMaterialData('Hotspot', 'hotspot-overlay-alpha');
     const invalidNative = call('--project', JSON.stringify(project));
     expect(invalidNative.diagnostics.map((d) => d.code)).toContain(
       'hotspot.authoring.highlight.sampler-interface',
     );
-    expect(validateRoomHotspotAuthoringSemantics(project, 'foyer').map((d) => d.code)).toContain(
-      'hotspot.authoring.highlight.sampler-interface',
-    );
+    expect(
+      validateInteractableRecordHotspotAuthoringSemantics(project, 'focus').map((d) => d.code),
+    ).toContain('hotspot.authoring.highlight.sampler-interface');
     project.materials.hotspot!.data = defaultMaterialData('Hotspot', 'engine-2d');
     expect(call('--project', JSON.stringify(project)).diagnostics.map((d) => d.code)).toContain(
       'hotspot.authoring.highlight.material-role',

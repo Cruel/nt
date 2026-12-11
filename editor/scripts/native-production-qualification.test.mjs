@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
   assertInstalledNativeCliBuild,
+  assertPackagedEditorRevision,
   assertProductionInputs,
   checkProductionJsonCommand,
   isolatedProductionEnvironment,
@@ -52,10 +53,10 @@ void test('native source revision verification respects container ownership and 
   );
 });
 
-void test('installed native CLI build proof binds the executable and UI Test runner without a JS island', async () => {
+void test('installed native CLI build proof binds the executable and engine worker without a JS island', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-cli-proof-'));
   const cli = path.join(directory, 'noveltea');
-  const runner = path.join(directory, 'noveltea-ui-test-runner');
+  const runner = path.join(directory, 'noveltea-engine-worker');
   const sha = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   try {
     const executable = Buffer.concat([
@@ -68,36 +69,58 @@ void test('installed native CLI build proof binds the executable and UI Test run
     await writeFile(
       path.join(directory, 'native-production-build.json'),
       JSON.stringify({
-        contract: 'noveltea.native-cli-production-build.v2',
+        contract: 'noveltea.native-cli-production-build.v3',
         runtime: 'direct-cxx',
         executableSha256: sha(executable),
-        uiTestRunnerSha256: sha(runnerBytes),
+        engineWorkerSha256: sha(runnerBytes),
       }),
     );
     await assertInstalledNativeCliBuild(cli);
     await writeFile(cli, Buffer.from('modified-native-binary'));
     await assert.rejects(assertInstalledNativeCliBuild(cli), /executable differs/i);
     await writeFile(cli, executable);
-    await writeFile(runner, Buffer.from('tampered UI Test runner'));
-    await assert.rejects(assertInstalledNativeCliBuild(cli), /Test runner differs/i);
+    await writeFile(runner, Buffer.from('tampered engine worker'));
+    await assert.rejects(assertInstalledNativeCliBuild(cli), /engine worker differs/i);
     await writeFile(runner, runnerBytes);
+    for (const legacyProof of [
+      {
+        contract: 'noveltea.native-cli-production-build.v2',
+        runtime: 'direct-cxx',
+        executableSha256: sha(executable),
+        uiTestRunnerSha256: sha(runnerBytes),
+      },
+      {
+        contract: 'noveltea.native-cli-production-build.v3',
+        runtime: 'direct-cxx',
+        executableSha256: sha(executable),
+        engineWorkerSha256: sha(runnerBytes),
+        uiTestRunnerSha256: sha(runnerBytes),
+      },
+    ]) {
+      await writeFile(
+        path.join(directory, 'native-production-build.json'),
+        JSON.stringify(legacyProof),
+      );
+      await assert.rejects(assertInstalledNativeCliBuild(cli), /provenance/i);
+    }
     for (const badExecutable of [
       Buffer.from('#!/usr/bin/env node\n'),
       Buffer.concat([executable, Buffer.from('noveltea_tooling_scriptc_')]),
+      Buffer.concat([executable, Buffer.from('SDL_CreateWindow')]),
     ]) {
       await writeFile(cli, badExecutable);
       await writeFile(
         path.join(directory, 'native-production-build.json'),
         JSON.stringify({
-          contract: 'noveltea.native-cli-production-build.v2',
+          contract: 'noveltea.native-cli-production-build.v3',
           runtime: 'direct-cxx',
           executableSha256: sha(badExecutable),
-          uiTestRunnerSha256: sha(runnerBytes),
+          engineWorkerSha256: sha(runnerBytes),
         }),
       );
       await assert.rejects(
         assertInstalledNativeCliBuild(cli),
-        /not an ELF, PE, or Mach-O|Retired CLI runtime symbol/,
+        /not an ELF, PE, or Mach-O|Retired CLI runtime symbol|Player rendering dependency/,
         'A matching build manifest must not bypass native binary inspection.',
       );
     }
@@ -112,6 +135,71 @@ void test('production qualification rejects certification-only routing and missi
     /certification.*environment/i,
   );
   await assert.rejects(assertProductionInputs('/unavailable', {}), /installed CLI/i);
+});
+
+void test('packaged editor benchmark proof binds its separate source revision and runtime bytes', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'nt-editor-proof-'));
+  const { createPackage } = await import('@electron/asar');
+  const source = path.join(root, 'stage/app');
+  const packaged = path.join(root, 'packaged');
+  const executable = path.join(packaged, 'noveltea-editor');
+  const manifest = path.join(root, 'stage-manifest.json');
+  const revision = 'a'.repeat(40);
+  const entries = [
+    'app/dist-electron/main/main.cjs',
+    'app/dist-electron/renderer/index.html',
+    'app/dist-electron/authoring-worker/native-authoring-worker.cjs',
+    'resources/authoring/noveltea-authoring-node.node',
+    'resources/bin/noveltea',
+    'resources/engine-preview/index.html',
+  ];
+  try {
+    const files = [];
+    for (const name of entries) {
+      const bytes = Buffer.from(name);
+      const file = name.startsWith('app/')
+        ? path.join(source, name.slice(4))
+        : path.join(packaged, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, bytes);
+      files.push({
+        path: name,
+        type: 'file',
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      });
+    }
+    await writeFile(executable, 'test executable');
+    await createPackage(source, path.join(packaged, 'resources/app.asar'));
+    const proof = {
+      schema: 'noveltea.editor-stage-manifest',
+      schemaVersion: 1,
+      buildRevision: revision,
+      files,
+    };
+    await writeFile(manifest, JSON.stringify(proof));
+    assert.equal(
+      (await assertPackagedEditorRevision(executable, manifest, revision)).verifiedFiles,
+      6,
+    );
+    await assert.rejects(
+      assertPackagedEditorRevision(executable, manifest, 'b'.repeat(40)),
+      /revision mismatch/,
+    );
+    await writeFile(path.join(packaged, 'resources/bin/noveltea'), 'tampered artifact');
+    await assert.rejects(
+      assertPackagedEditorRevision(executable, manifest, revision),
+      /file (size|hash) mismatch/,
+    );
+    await writeFile(path.join(packaged, 'resources/bin/noveltea'), 'resources/bin/noveltea');
+    await writeFile(manifest, JSON.stringify({ ...proof, files: files.slice(1) }));
+    await assert.rejects(
+      assertPackagedEditorRevision(executable, manifest, revision),
+      /Missing packaged editor benchmark input/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 void test('production invocation isolates host state and never injects certification flags', async () => {

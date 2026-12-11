@@ -181,6 +181,8 @@ export function applyExportLocalizationClosure(
   const fallbackAssetIds = new Set<string>();
   const selectedVariantIds = new Set<string>();
   const allVariantIds = new Set<string>();
+  const audioLocales = authoringProject.localization.audioLocales ?? [];
+  const retainedAudioLocales = new Set<string>();
   for (const targets of Object.values(authoringProject.localization.assets))
     for (const target of Object.values(targets))
       if (!('useSource' in target)) allVariantIds.add(target.asset.$ref.id);
@@ -193,17 +195,22 @@ export function applyExportLocalizationClosure(
       state: 'source' | 'variant';
       asset?: { kind: 'asset'; id: string };
     }> = [];
-    for (const locale of includedLocales) {
+    const assetLocales =
+      asset.kind === 'audio' ? [...includedLocales, ...audioLocales] : includedLocales;
+    for (const locale of assetLocales) {
+      const voiceOnly = audioLocales.includes(locale);
       const view = localizationAssetWorkflowView(authoringProject, locale, asset.id);
       if (!view) continue;
       if (locale === authoringProject.localization.sourceLocale) {
-        mappings.push({ locale, state: 'source' });
+        if (asset.kind === 'audio') fallbackAssetIds.add(asset.id);
+        else mappings.push({ locale, state: 'source' });
         continue;
       }
       const effective = effectiveLocalizationAssetTarget(authoringProject, locale, asset.id);
       if (effective.target && !('useSource' in effective.target)) {
         const variantId = effective.target.asset.$ref.id;
         selectedVariantIds.add(variantId);
+        if (voiceOnly) retainedAudioLocales.add(locale);
         mappings.push({ locale, state: 'variant', asset: { kind: 'asset', id: variantId } });
         if (view.freshness === 'outdated' && shouldWarnOutdated(policy.quality))
           diagnostics.push(
@@ -224,9 +231,9 @@ export function applyExportLocalizationClosure(
             ),
           );
       } else {
-        mappings.push({ locale, state: 'source' });
-        fallbackAssetIds.add(asset.id);
-        if (!effective.target)
+        if (asset.kind !== 'audio' || effective.target) mappings.push({ locale, state: 'source' });
+        if (!voiceOnly || effective.target) fallbackAssetIds.add(asset.id);
+        if (!effective.target && !voiceOnly)
           diagnostics.push(
             diagnostic(
               'localization.export.asset_missing',
@@ -254,15 +261,25 @@ export function applyExportLocalizationClosure(
     const compiledLocale = compiledProject.localization.locales.find(
       (item) => item.locale === locale,
     );
-    for (const font of compiledLocale?.fontStack ?? []) {
-      payloadAssetIds.add(font.id);
-      requiredLocalizationAssetIds.add(font.id);
+    for (const id of compiledLocale?.fontStack ?? []) {
+      const family = compiledProject.typography?.fontFamilies[id];
+      if (!family) continue;
+      for (const face of [family.regular, family.bold, family.italic, family.boldItalic]) {
+        if (!face) continue;
+        payloadAssetIds.add(face.id);
+        requiredLocalizationAssetIds.add(face.id);
+      }
     }
   }
 
   const preparedAssets = compiledProject.resources.assets.map((asset) => {
-    const mappings = selectedMappings.get(asset.id);
-    if (!mappings) {
+    const mappings = selectedMappings
+      .get(asset.id)
+      ?.filter(
+        (mapping) =>
+          !audioLocales.includes(mapping.locale) || retainedAudioLocales.has(mapping.locale),
+      );
+    if (!mappings?.length) {
       const { localized: _localized, ...rest } = asset;
       return rest;
     }
@@ -272,15 +289,60 @@ export function applyExportLocalizationClosure(
     const definition = compiledProject.localization.locales.find((item) => item.locale === locale);
     return definition ? [{ ...definition, parentLocale: null, supported: true }] : [];
   });
+  // Export materializes locale catalogs and removes locale parent links.
+  // Flatten the same base-to-child style / parent-to-child locale merge
+  // before pruning locale definitions, retaining the style inheritance DAG.
+  const typography = compiledProject.typography;
+  const preparedTypography = typography && {
+    ...typography,
+    styles: Object.fromEntries(
+      Object.entries(typography.styles).map(([id, style]) => {
+        const ancestors: (typeof style)[] = [];
+        const seen = new Set<string>();
+        let current: string | undefined = id;
+        while (current && !seen.has(current)) {
+          seen.add(current);
+          const definition: typeof style | undefined = typography.styles[current];
+          if (!definition) break;
+          ancestors.unshift(definition);
+          current = definition.extends;
+        }
+        const overrides: NonNullable<typeof style.localeOverrides> = {};
+        for (const ancestor of ancestors)
+          for (const [locale, fields] of Object.entries(ancestor.localeOverrides ?? {}))
+            overrides[locale] = { ...overrides[locale], ...fields };
+        const localeOverrides: NonNullable<typeof style.localeOverrides> = {};
+        for (const locale of includedLocales) {
+          const chain: string[] = [];
+          const visited = new Set<string>();
+          let active: string | null = locale;
+          while (active && !visited.has(active)) {
+            visited.add(active);
+            chain.unshift(active);
+            active =
+              compiledProject.localization.locales.find((item) => item.locale === active)
+                ?.parentLocale ?? null;
+          }
+          const effective = Object.assign({}, ...chain.map((key) => overrides[key] ?? {}));
+          if (Object.keys(effective).length) localeOverrides[locale] = effective;
+        }
+        return [id, { ...style, localeOverrides }];
+      }),
+    ),
+  };
 
   return {
     project: {
       ...compiledProject,
+      ...(preparedTypography ? { typography: preparedTypography } : {}),
       localization: {
         sourceLocale: policy.defaultLocale,
         defaultLocale: policy.defaultLocale,
         locales: preparedLocales,
         catalogs: preparedCatalogs,
+        ...(authoringProject.localization.audioLocales
+          ? { audioLocales: audioLocales.filter((locale) => retainedAudioLocales.has(locale)) }
+          : {}),
       },
       resources: { ...compiledProject.resources, assets: preparedAssets },
     },

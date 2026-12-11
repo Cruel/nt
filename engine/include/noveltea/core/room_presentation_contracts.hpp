@@ -2,8 +2,10 @@
 
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/spatial_math.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -22,6 +24,20 @@ using RoomPresentationConditionTokenEvaluator =
     std::function<Result<bool, Diagnostics>(RoomPresentationConditionToken)>;
 using RoomPresentationTextTokenResolver =
     std::function<Result<std::string, Diagnostics>(RoomPresentationTextToken)>;
+
+struct StageNodeResolveFields {
+    std::optional<bool> visible;
+    std::optional<Vec3> position;
+};
+
+// Only public authored node paths are admitted. These values are derived on
+// every resolution, never written to SessionState or the authored definition.
+struct RoomStageResolveDraft {
+    StageId stage;
+    StageMountSlotId slot;
+    std::map<StageNodePath, StageNodeResolveFields> nodes;
+    std::vector<StageCastEntryId> visible_cast = {};
+};
 
 struct RoomPresentationDefinitionView {
     struct CharacterDefaults {
@@ -110,11 +126,11 @@ struct RoomPresentationDefinitionView {
     std::vector<Overlay> overlays;
     std::vector<CastEntry> cast;
     std::vector<InteractableOccurrence> interactables;
-    std::optional<RoomPlacementId> fallback_interactable_placement;
     std::vector<Prop> props;
     std::vector<Environment> environments;
     std::vector<Placement> placements;
     std::vector<Exit> exits;
+    std::vector<RoomStageResolveDraft> stage_drafts = {};
 };
 
 struct RoomPresentationStateView {
@@ -129,6 +145,7 @@ struct RoomPresentationStateView {
         bool visible = true;
         bool room_location_matches = false;
         std::optional<RoomPlacementId> dynamic_placement;
+        std::optional<StageRootDropPlacement> stage_drop = std::nullopt;
     };
     struct OverlayVisibility {
         RoomOverlayId overlay;
@@ -170,22 +187,18 @@ struct DynamicRoomInteractableOccurrenceId {
     auto operator<=>(const DynamicRoomInteractableOccurrenceId&) const = default;
 };
 
-struct FallbackRoomInteractableOccurrenceId {
-    InteractableInstanceId interactable;
-    auto operator<=>(const FallbackRoomInteractableOccurrenceId&) const = default;
-};
-
 using ResolvedRoomInteractableOccurrenceId =
-    std::variant<RoomInteractableEntryId, DynamicRoomInteractableOccurrenceId,
-                 FallbackRoomInteractableOccurrenceId>;
+    std::variant<RoomInteractableEntryId, DynamicRoomInteractableOccurrenceId>;
 
 struct ResolvedRoomInteractable {
     ResolvedRoomInteractableOccurrenceId occurrence;
     InteractableInstanceId interactable;
-    RoomPlacementId placement;
+    std::optional<RoomPlacementId> placement;
     bool enabled = true;
     bool visible = true;
     std::int32_t order = 0;
+    std::optional<StageRootDropPlacement> stage_drop = std::nullopt;
+    bool operator==(const ResolvedRoomInteractable&) const = default;
 };
 
 struct ResolvedRoomProp {
@@ -238,6 +251,25 @@ struct RoomPresentationDraft {
     std::vector<ResolvedRoomProp> props;
     std::vector<ResolvedRoomEnvironment> environments;
     std::vector<RoomOverlayView> overlays;
+    std::vector<RoomStageResolveDraft> stage_drafts = {};
+};
+
+struct ResolvedSubjectReachability {
+    compiled::InteractionSubject subject;
+    compiled::Reachability policy;
+};
+
+struct SharedStageRoomPresence {
+    RoomId room;
+    std::vector<ResolvedRoomActor> actors;
+    std::vector<ResolvedRoomInteractable> interactables;
+};
+
+struct ResolvedStageRegionTarget {
+    InteractableInstanceId owner;
+    HotspotId region;
+    compiled::ResolvedHotspotTarget target;
+    bool admits_input = false;
 };
 
 struct ResolvedRoomPresentation {
@@ -249,6 +281,10 @@ struct ResolvedRoomPresentation {
     std::vector<ResolvedRoomEnvironment> environments;
     std::vector<RoomOverlayView> overlays;
     std::vector<ResolvedPresentationHotspot> hotspots;
+    std::vector<RoomStageResolveDraft> stage_drafts = {};
+    std::vector<ResolvedSubjectReachability> subject_reachability = {};
+    std::vector<SharedStageRoomPresence> shared_stage_rooms = {};
+    std::vector<ResolvedStageRegionTarget> stage_region_targets = {};
 };
 
 struct RoomPresentationResolution {
@@ -289,6 +325,11 @@ struct PreparedRoomNavigationTarget {
 class RoomCompositionCallback {
 public:
     virtual ~RoomCompositionCallback() = default;
+    [[nodiscard]] virtual Result<void, Diagnostics>
+    resolve_stage(const RoomVisitContext&, const RoomStageResolveDraft&, RoomPresentationDraft&)
+    {
+        return Result<void, Diagnostics>::success();
+    }
     [[nodiscard]] virtual Result<void, Diagnostics> compose(const RoomVisitContext& visit,
                                                             RoomPresentationDraft& draft) = 0;
 };

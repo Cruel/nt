@@ -49,11 +49,119 @@ auto invoke_checked(core::Result<Ptr, core::Diagnostics> target, Fn&& fn)
 
 } // namespace
 
+core::Result<void, core::Diagnostics>
+ControllerCommandBatch::append(core::ControllerCommand command)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_input)
+        return Result::failure(stale());
+    if (!m_input->commands.empty() &&
+        std::holds_alternative<core::ControllerTransition>(m_input->commands.back()))
+        return Result::failure({core::Diagnostic{
+            .code = "runtime.controller_transition_not_last",
+            .message =
+                "A Controller callback permits only one trailing Flow or navigation transition"}});
+    if (m_input->commands.size() >= RuntimeBudgetConfiguration{}.command_limit)
+        return Result::failure(
+            {core::Diagnostic{.code = "runtime.command_budget_exhausted",
+                              .message = "Controller callback command budget exhausted"}});
+    m_input->commands.push_back(std::move(command));
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_property(core::ControllerPropertyCommand command) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(RuntimeCapabilityGroup::Properties))
+        return Result::failure(denied("Controller Property write"));
+    auto gateway = require_query(RuntimeCapabilityGroup::Properties, "Controller Property write");
+    if (!gateway)
+        return Result::failure(std::move(gateway).error());
+    auto checked =
+        gateway.value()->validate_controller_property(command, m_controller_batch->commands());
+    if (!checked)
+        return checked;
+    return m_controller_batch->append(std::move(command));
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_state(RuntimeCapabilityGroup group,
+                                              core::ControllerStateCommand command) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(group))
+        return Result::failure(denied("Controller state command"));
+    auto gateway = require_query(group, "Controller state command");
+    if (!gateway)
+        return Result::failure(std::move(gateway).error());
+    if (const auto* mount = std::get_if<core::ControllerMountStage>(&command)) {
+        auto admitted = gateway.value()->validate_controller_stage_mount(
+            m_controller_batch->owner(), mount->mount.stage);
+        if (!admitted)
+            return admitted;
+    }
+    auto checked =
+        gateway.value()->validate_controller_state_command(command, m_controller_batch->commands());
+    if (!checked)
+        return checked;
+    return m_controller_batch->append(core::ControllerCommand{std::move(command)});
+}
+
+core::Result<core::ControllerWorldResult, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_world(RuntimeCapabilityGroup group,
+                                              core::ControllerWorldOperation operation) const
+{
+    using Result = core::Result<core::ControllerWorldResult, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(group))
+        return Result::failure(denied("Controller world command"));
+    auto gateway = require_query(group, "Controller world command");
+    if (!gateway)
+        return Result::failure(std::move(gateway).error());
+    auto prepared = gateway.value()->prepare_controller_world_command(
+        m_controller_batch->commands(), std::move(operation));
+    if (!prepared)
+        return Result::failure(std::move(prepared).error());
+    auto expected = prepared.value().expected;
+    auto appended =
+        m_controller_batch->append(core::ControllerStateCommand{std::move(prepared).value()});
+    if (!appended)
+        return Result::failure(std::move(appended).error());
+    return Result::success(std::move(expected));
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_transition(RuntimeCapabilityGroup group,
+                                                   core::ControllerTransition transition) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(group))
+        return Result::failure(denied("Controller transition"));
+    const auto* gateway = command_gateway(group);
+    if (!gateway || !gateway->active(generation()))
+        return Result::failure(stale());
+    auto checked =
+        gateway->validate_controller_transition(transition, m_controller_batch->commands());
+    if (!checked)
+        return checked;
+    return m_controller_batch->append(core::ControllerCommand{std::move(transition)});
+}
+
 core::Result<const RuntimeQueryProvider*, core::Diagnostics>
 RuntimeCapabilitySet::require_provider(RuntimeCapabilityGroup group,
                                        std::string_view operation) const
 {
     using Result = core::Result<const RuntimeQueryProvider*, core::Diagnostics>;
+    if (m_layout_profile_scope && !m_layout_profile_scope->active())
+        return Result::failure(stale());
     const auto* provider = query_provider(group);
     if (provider == nullptr)
         return Result::failure(denied(operation));
@@ -66,6 +174,8 @@ core::Result<const RuntimeCommandGateway*, core::Diagnostics>
 RuntimeCapabilitySet::require_query(RuntimeCapabilityGroup group, std::string_view operation) const
 {
     using Result = core::Result<const RuntimeCommandGateway*, core::Diagnostics>;
+    if (m_layout_profile_scope && !m_layout_profile_scope->active())
+        return Result::failure(stale());
     const auto* gateway = query_gateway(group);
     if (gateway == nullptr)
         return Result::failure(denied(operation));
@@ -79,6 +189,10 @@ RuntimeCapabilitySet::require_command(RuntimeCapabilityGroup group,
                                       std::string_view operation) const
 {
     using Result = core::Result<RuntimeCommandGateway*, core::Diagnostics>;
+    // Ambient writes must never fall through to the immediate gateway.
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient || !can_command(group) ||
+        (m_layout_profile_scope && !m_layout_profile_scope->active()))
+        return Result::failure(denied(operation));
     auto* gateway = command_gateway(group);
     if (gateway == nullptr)
         return Result::failure(denied(operation));
@@ -115,6 +229,8 @@ RuntimeCapabilitySet::command_presentation_owner(RuntimeCapabilityGroup group,
                                                  RuntimePresentationOwnerScope scope,
                                                  std::optional<core::RoomId> room) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient && can_command(group))
+        return query_presentation_owner(group, scope, std::move(room));
     return invoke_checked(require_command(group, "presentation owner command"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->presentation_owner(scope, std::move(room));
@@ -128,6 +244,71 @@ RuntimeCapabilitySet::definition(core::ProjectDefinitionKind kind, std::string i
                           [&](const RuntimeQueryProvider* provider) {
                               return provider->definition(kind, std::move(id));
                           });
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeCapabilitySet::profile_unlocked(const core::UnlockId& id) const
+{
+    return invoke_checked(
+        require_provider(RuntimeCapabilityGroup::Profile, "Profile Unlock read"),
+        [&](const RuntimeQueryProvider* provider) { return provider->profile_unlocked(id); });
+}
+
+core::Result<core::PersistableValue, core::Diagnostics>
+RuntimeCapabilitySet::profile_property(const core::ProfilePropertyId& id) const
+{
+    return invoke_checked(
+        require_provider(RuntimeCapabilityGroup::Profile, "Profile Property read"),
+        [&](const RuntimeQueryProvider* provider) { return provider->profile_property(id); });
+}
+
+core::Result<core::LayoutStateShape, core::Diagnostics>
+RuntimeCapabilitySet::profile_property_shape(const core::ProfilePropertyId& id) const
+{
+    return invoke_checked(
+        require_provider(RuntimeCapabilityGroup::Profile, "Profile Property declaration"),
+        [&](const RuntimeQueryProvider* provider) { return provider->profile_property_shape(id); });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::unlock_profile_entry(const core::UnlockId& id) const
+{
+    auto result = invoke_checked(
+        require_command(RuntimeCapabilityGroup::Profile, "Profile Unlock write"),
+        [&](RuntimeCommandGateway* gateway) { return gateway->unlock_profile_entry(id); });
+    if (result && m_layout_profile_scope)
+        m_layout_profile_scope->m_mutations.emplace_back(core::UnlockProfileEntryCommand{id});
+    return result;
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::set_profile_property(const core::ProfilePropertyId& id,
+                                           core::PersistableValue value) const
+{
+    if (!m_layout_profile_scope)
+        return invoke_checked(
+            require_command(RuntimeCapabilityGroup::Profile, "Profile Property write"),
+            [&](RuntimeCommandGateway* gateway) {
+                return gateway->set_profile_property(id, std::move(value));
+            });
+    auto result = invoke_checked(
+        require_command(RuntimeCapabilityGroup::Profile, "Profile Property write"),
+        [&](RuntimeCommandGateway* gateway) { return gateway->set_profile_property(id, value); });
+    if (result && m_layout_profile_scope)
+        m_layout_profile_scope->m_mutations.emplace_back(
+            core::SetProfilePropertyCommand{id, std::move(value)});
+    return result;
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::clear_profile_property(const core::ProfilePropertyId& id) const
+{
+    auto result = invoke_checked(
+        require_command(RuntimeCapabilityGroup::Profile, "Profile Property clear"),
+        [&](RuntimeCommandGateway* gateway) { return gateway->clear_profile_property(id); });
+    if (result && m_layout_profile_scope)
+        m_layout_profile_scope->m_mutations.emplace_back(core::ClearProfilePropertyCommand{id});
+    return result;
 }
 
 core::Result<core::RuntimeValue, core::Diagnostics>
@@ -150,6 +331,8 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_global_property(const core::PropertyId& id,
                                           core::RuntimeValue value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property({std::nullopt, id, std::move(value)});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Properties, "Global Property write"),
         [&](RuntimeCommandGateway* gateway) {
@@ -160,6 +343,8 @@ RuntimeCapabilitySet::set_global_property(const core::PropertyId& id,
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::unset_global_property(const core::PropertyId& id) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property({std::nullopt, id, std::nullopt});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Properties, "Global Property unset"),
         [&](RuntimeCommandGateway* gateway) { return gateway->unset_global_property(id); });
@@ -178,6 +363,9 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_property(core::PropertyOwnerRef owner, core::PropertyId property,
                                    core::RuntimeValue value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property(
+            {std::move(owner), std::move(property), std::move(value)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Properties, "property write"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->set_property(std::move(owner), std::move(property),
@@ -189,6 +377,8 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::unset_property(const core::PropertyOwnerRef& owner,
                                      const core::PropertyId& property) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property({owner, property, std::nullopt});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Properties, "property unset"),
         [&](RuntimeCommandGateway* gateway) { return gateway->unset_property(owner, property); });
@@ -207,6 +397,16 @@ RuntimeCapabilitySet::create_character(RuntimeInstanceConfigurationRequest sourc
                                        core::CharacterWorldLocation location, bool enabled,
                                        bool visible) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered =
+            buffer_controller_world(RuntimeCapabilityGroup::Character,
+                                    core::ControllerCreateCharacter{
+                                        std::move(source), std::move(location), enabled, visible});
+        using Result = core::Result<core::CharacterId, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<core::CharacterId>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Character, "Character instance creation"),
         [&](RuntimeCommandGateway* gateway) {
@@ -221,6 +421,16 @@ RuntimeCapabilitySet::create_interactable_quantity(
     core::compiled::InteractableLocation location, bool enabled, bool visible,
     InteractableRoomPresentationPolicy presentation) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerCreateQuantity{std::move(definition), quantity, std::move(location),
+                                           enabled, visible, presentation});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable quantity creation"),
         [&](RuntimeCommandGateway* gateway) {
@@ -234,6 +444,15 @@ core::Result<InteractableQuantityMutation, core::Diagnostics>
 RuntimeCapabilitySet::split_interactable_quantity(core::InteractableInstanceId source,
                                                   std::uint64_t quantity) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered =
+            buffer_controller_world(RuntimeCapabilityGroup::Interactable,
+                                    core::ControllerSplitQuantity{std::move(source), quantity});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable quantity split"),
         [&](RuntimeCommandGateway* gateway) {
@@ -245,6 +464,15 @@ core::Result<InteractableQuantityMutation, core::Diagnostics>
 RuntimeCapabilitySet::merge_interactable_quantities(core::InteractableInstanceId receiver,
                                                     core::InteractableInstanceId donor) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerMergeQuantity{std::move(receiver), std::move(donor)});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable quantity merge"),
         [&](RuntimeCommandGateway* gateway) {
@@ -257,6 +485,15 @@ RuntimeCapabilitySet::transfer_interactable_quantity(
     core::InteractableInstanceId source, std::uint64_t quantity,
     core::compiled::InteractableLocation location) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerTransferQuantity{std::move(source), quantity, std::move(location)});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable quantity transfer"),
         [&](RuntimeCommandGateway* gateway) {
@@ -270,6 +507,15 @@ RuntimeCapabilitySet::transfer_interactable_quantity(
     InteractableQuantityFilter filter, std::uint64_t quantity,
     core::compiled::InteractableLocation location) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerTransferQuantity{std::move(filter), quantity, std::move(location)});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(require_command(RuntimeCapabilityGroup::Interactable,
                                           "Interactable aggregate quantity transfer"),
                           [&](RuntimeCommandGateway* gateway) {
@@ -283,6 +529,15 @@ RuntimeCapabilitySet::add_interactable_quantity(core::InteractableDefinitionId d
                                                 std::uint64_t quantity,
                                                 core::compiled::InteractableLocation location) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerAddQuantity{std::move(definition), quantity, std::move(location)});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable quantity add"),
         [&](RuntimeCommandGateway* gateway) {
@@ -295,6 +550,15 @@ core::Result<InteractableQuantityMutation, core::Diagnostics>
 RuntimeCapabilitySet::consume_interactable_quantity(core::InteractableInstanceId instance,
                                                     std::uint64_t quantity) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered =
+            buffer_controller_world(RuntimeCapabilityGroup::Interactable,
+                                    core::ControllerConsumeQuantity{std::move(instance), quantity});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable quantity consume"),
         [&](RuntimeCommandGateway* gateway) {
@@ -306,6 +570,15 @@ core::Result<InteractableQuantityMutation, core::Diagnostics>
 RuntimeCapabilitySet::consume_interactable_quantity(InteractableQuantityFilter filter,
                                                     std::uint64_t quantity) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered =
+            buffer_controller_world(RuntimeCapabilityGroup::Interactable,
+                                    core::ControllerConsumeQuantity{std::move(filter), quantity});
+        using Result = core::Result<InteractableQuantityMutation, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success(std::get<InteractableQuantityMutation>(std::move(buffered).value()));
+    }
     return invoke_checked(require_command(RuntimeCapabilityGroup::Interactable,
                                           "Interactable aggregate quantity consume"),
                           [&](RuntimeCommandGateway* gateway) {
@@ -328,6 +601,15 @@ RuntimeCapabilitySet::aggregate_interactable_quantity(
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::replace_instance_configuration(
     core::GameplayInstanceRef instance, RuntimeInstanceConfigurationRequest source) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(
+            instance_group(instance),
+            core::ControllerReplaceConfiguration{instance, std::move(source)});
+        using Result = core::Result<void, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success();
+    }
     return invoke_checked(
         require_command(instance_group(instance), "Gameplay Instance configuration replacement"),
         [&](RuntimeCommandGateway* gateway) {
@@ -338,6 +620,14 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::replace_instance_con
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::clear_instance_configuration(core::GameplayInstanceRef instance) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(instance_group(instance),
+                                                core::ControllerClearConfiguration{instance});
+        using Result = core::Result<void, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success();
+    }
     return invoke_checked(
         require_command(instance_group(instance), "Gameplay Instance configuration clearing"),
         [&](RuntimeCommandGateway* gateway) {
@@ -359,6 +649,14 @@ RuntimeCapabilitySet::retarget_room_exit(core::RoomId room, core::RoomExitId exi
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::destroy_instance(core::GameplayInstanceRef instance) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        auto buffered = buffer_controller_world(instance_group(instance),
+                                                core::ControllerDestroyInstance{instance});
+        using Result = core::Result<void, core::Diagnostics>;
+        if (!buffered)
+            return Result::failure(std::move(buffered).error());
+        return Result::success();
+    }
     return invoke_checked(
         require_command(instance_group(instance), "Gameplay Instance destruction"),
         [&](RuntimeCommandGateway* gateway) {
@@ -407,13 +705,20 @@ RuntimeCapabilitySet::character_location(const core::CharacterId& character) con
 }
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_interactable_location(
-    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target) const
+    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
+    bool require_drop, std::optional<core::DropSelection> drop) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerMoveInteractable{std::move(interactable), std::move(target),
+                                             require_drop, std::move(drop)});
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable move"),
         [&](RuntimeCommandGateway* gateway) {
-            return gateway->request_interactable_location(std::move(interactable),
-                                                          std::move(target));
+            return gateway->request_interactable_location(
+                std::move(interactable), std::move(target), require_drop, std::move(drop));
         });
 }
 
@@ -421,6 +726,10 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_character_location(core::CharacterId character,
                                                  core::CharacterWorldLocation target) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Character,
+            core::ControllerMoveCharacter{std::move(character), std::move(target)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Character, "Character move"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_character_world_state(
@@ -429,9 +738,39 @@ RuntimeCapabilitySet::request_character_location(core::CharacterId character,
                           });
 }
 
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeCapabilitySet::interactable_visibility(
+    const core::InteractableInstanceId& interactable) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Interactable, "Canonical Interactable visibility"),
+        [&](const RuntimeCommandGateway* gateway) {
+            return gateway->interactable_visibility(interactable);
+        });
+}
+
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::move_interactable_offscreen(
+    const core::InteractableInstanceId& interactable, const core::RoomId& room,
+    const core::StageMountSlotId& mount, const core::StageNodePath& node,
+    RuntimePublicationRevision revision) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerMoveOffscreen{interactable, room, mount, node, revision.number()});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Interactable, "Off-screen Interactable relocation"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->move_interactable_offscreen(interactable, room, mount, node, revision);
+        });
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_navigation(core::compiled::RoomExitRef exit) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Room,
+                                            core::ControllerNavigate{std::move(exit)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Room, "Room navigation"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_navigation(std::move(exit));
@@ -441,6 +780,9 @@ RuntimeCapabilitySet::request_navigation(core::compiled::RoomExitRef exit) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_transient(core::SceneId scene) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerStartTransient{std::move(scene)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "transient Scene start"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_transient(std::move(scene));
@@ -450,6 +792,9 @@ RuntimeCapabilitySet::request_transient(core::SceneId scene) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_transient(core::DialogueId dialogue) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerStartTransient{std::move(dialogue)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "transient Dialogue start"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_transient(std::move(dialogue));
@@ -458,6 +803,9 @@ RuntimeCapabilitySet::request_transient(core::DialogueId dialogue) const
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_child(core::SceneId scene) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerCallChild{std::move(scene)});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Flow, "child Scene call"),
         [&](RuntimeCommandGateway* gateway) { return gateway->request_child(std::move(scene)); });
@@ -466,6 +814,9 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_child(core::
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_child(core::DialogueId dialogue) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerCallChild{std::move(dialogue)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "child Dialogue call"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_child(std::move(dialogue));
@@ -475,6 +826,9 @@ RuntimeCapabilitySet::request_child(core::DialogueId dialogue) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_tail_replacement(core::FlowTarget target) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerReplaceFlow{std::move(target)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "Flow tail replacement"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_tail_replacement(std::move(target));
@@ -533,6 +887,9 @@ RuntimeCapabilitySet::layout(core::compiled::LayoutSlot slot) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_layout(core::compiled::LayoutSlot slot, core::LayoutId layout) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerReservedLayout{slot, std::move(layout)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Layout mutation"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->set_layout(slot, std::move(layout));
@@ -542,15 +899,54 @@ RuntimeCapabilitySet::set_layout(core::compiled::LayoutSlot slot, core::LayoutId
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::clear_layout(core::compiled::LayoutSlot slot) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerReservedLayout{slot, std::nullopt});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "Layout clearing"),
         [&](RuntimeCommandGateway* gateway) { return gateway->clear_layout(slot); });
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::upsert_mounted_stage(core::DesiredMountedStage value) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerMountStage{std::move(value)});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage mount"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->upsert_mounted_stage(std::move(value));
+                          });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::remove_mounted_stage(core::StageMountKey key) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerUnmountStage{std::move(key)});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage unmount"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->remove_mounted_stage(std::move(key));
+                          });
+}
+
+core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Presentation, "Stage mount query"),
+        [&](const RuntimeCommandGateway* gateway) { return gateway->mounted_stage(key); });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_mounted_layout(core::DesiredMountedLayout value,
                                             std::optional<LayoutFadeRequest> entrance) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerMountLayout{std::move(value), entrance});
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "custom Layout mutation"),
         [&](RuntimeCommandGateway* gateway) {
@@ -563,6 +959,11 @@ RuntimeCapabilitySet::remove_mounted_layout(core::MountedLayoutPresentationKey k
                                             core::PresentationOwner owner,
                                             std::optional<LayoutFadeRequest> exit) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Presentation,
+            core::ControllerUnmountLayout{std::move(key), std::move(owner), exit});
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "custom Layout clearing"),
         [&](RuntimeCommandGateway* gateway) {
@@ -810,8 +1211,8 @@ RuntimeCapabilitySet::upsert_material_parameter(core::DesiredMaterialParameter v
 }
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::remove_material_parameter(
-    core::MaterialOccurrence occurrence, core::PresentationOwner owner, core::MaterialId material,
-    std::string parameter) const
+    core::MaterialParameterTarget occurrence, core::PresentationOwner owner,
+    core::MaterialId material, std::string parameter) const
 {
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "Material Parameter clearing"),
@@ -822,7 +1223,7 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::remove_material_para
 }
 
 core::Result<std::optional<core::DesiredMaterialParameter>, core::Diagnostics>
-RuntimeCapabilitySet::material_parameter(const core::MaterialOccurrence& occurrence,
+RuntimeCapabilitySet::material_parameter(const core::MaterialParameterTarget& occurrence,
                                          const core::PresentationOwner& owner,
                                          const core::MaterialId& material,
                                          std::string_view parameter) const
@@ -902,6 +1303,20 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
     core::compiled::AudioPausePolicy pause_policy,
     core::compiled::AudioSkipBehavior skip_behavior) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        using Result = core::Result<void, core::Diagnostics>;
+        if (await_completion || !m_controller_batch || !m_controller_batch->active() ||
+            !can_command(RuntimeCapabilityGroup::Audio))
+            return Result::failure(denied("Controller awaited audio"));
+        auto gateway = require_query(RuntimeCapabilityGroup::Audio, "Controller audio");
+        if (!gateway)
+            return Result::failure(std::move(gateway).error());
+        core::ControllerAudioCommand command{action,    purpose,      std::move(asset),
+                                             fade,      gain,         pan,
+                                             causality, pause_policy, skip_behavior};
+        auto valid = gateway.value()->validate_controller_audio(command);
+        return valid ? m_controller_batch->append(std::move(command)) : valid;
+    }
     return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "audio command"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_audio(action, purpose, std::move(asset), fade,
@@ -913,6 +1328,9 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_desired_audio(core::DesiredAudioInstance value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Audio,
+                                       core::ControllerSetAudio{std::move(value)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "desired audio mutation"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->upsert_desired_audio(std::move(value));
@@ -923,6 +1341,10 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::remove_desired_audio(core::DesiredAudioInstanceId instance,
                                            core::PresentationOwner owner) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Audio,
+            core::ControllerRemoveAudio{std::move(instance), std::move(owner)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "desired audio clearing"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->remove_desired_audio(std::move(instance),
@@ -934,6 +1356,10 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::remove_desired_audio_purpose(core::compiled::AudioPurpose purpose,
                                                    core::PresentationOwner owner) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Audio,
+            core::ControllerRemoveAudioPurpose{purpose, std::move(owner)});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Audio, "desired audio purpose clearing"),
         [&](RuntimeCommandGateway* gateway) {
@@ -948,6 +1374,44 @@ RuntimeCapabilitySet::desired_audio(const core::DesiredAudioInstanceId& instance
     return invoke_checked(require_query(RuntimeCapabilityGroup::Audio, "desired audio query"),
                           [&](const RuntimeCommandGateway* gateway) {
                               return gateway->desired_audio(instance, owner);
+                          });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::upsert_desired_audio_filter(core::DesiredAudioFilter value,
+                                                  std::uint32_t fade_ms) const
+{
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "Audio Filter mutation"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->upsert_desired_audio_filter(std::move(value),
+                                                                          fade_ms);
+                          });
+}
+
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::remove_desired_audio_filter(
+    core::PresentationOwner owner, core::AudioFilterTarget target,
+    std::optional<core::AudioFilterKind> kind, std::uint32_t fade_ms) const
+{
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "Audio Filter clearing"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->remove_desired_audio_filter(
+                                  std::move(owner), std::move(target), kind, fade_ms);
+                          });
+}
+
+core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>
+RuntimeCapabilitySet::audio_filter_state(const core::PresentationOwner& owner,
+                                         const core::AudioFilterTarget& target,
+                                         std::optional<core::AudioFilterKind> kind,
+                                         bool effective) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient ||
+        m_profile == RuntimeCapabilityProfile::StageControllerActivity)
+        return core::Result<std::vector<core::DesiredAudioFilter>, core::Diagnostics>::failure(
+            denied("Audio Filter query"));
+    return invoke_checked(require_query(RuntimeCapabilityGroup::Audio, "Audio Filter query"),
+                          [&](const RuntimeCommandGateway* gateway) {
+                              return gateway->audio_filter_state(owner, target, kind, effective);
                           });
 }
 
@@ -1051,6 +1515,17 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::load(core::TypedSave
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::autosave() const
 {
     return save(core::TypedSaveSlotId::autosave());
+}
+
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::block_rollback() const
+{
+    if (m_profile != RuntimeCapabilityProfile::GameplayScript)
+        return core::Result<void, core::Diagnostics>::failure(denied("noveltea.rollback.block"));
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "noveltea.rollback.block"),
+                          [](RuntimeCommandGateway* gateway) {
+                              gateway->request_rollback_barrier();
+                              return core::Result<void, core::Diagnostics>::success();
+                          });
 }
 
 } // namespace noveltea::runtime

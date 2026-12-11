@@ -1,0 +1,85 @@
+id: tile-motion
+label: Tile animation
+data:
+  durationMs: 2000
+  loop: once
+  root:
+    type: parallel
+    durationMs: 2000
+    children:
+      - type: sequence
+        durationMs: 2000
+        children:
+          - type: keyframes
+            durationMs: 1000
+            target: self
+            property: position
+            frames:
+              - {
+                  timeMs: 0,
+                  value: [
+                    0,
+                    0,
+                    0
+                  ]
+                }
+              - {
+                  timeMs: 1000,
+                  value: [
+                    180,
+                    0,
+                    0
+                  ]
+                }
+          - type: keyframes
+            durationMs: 1000
+            target: self
+            property: position
+            frames:
+              - {
+                  timeMs: 0,
+                  value: [
+                    180,
+                    0,
+                    0
+                  ]
+                }
+              - {
+                  timeMs: 1000,
+                  value: [
+                    360,
+                    0,
+                    0
+                  ]
+                }
+      - type: stagger
+        durationMs: 2000
+        stepMs: 250
+        children:
+          - type: keyframes
+            durationMs: 1750
+            target: self
+            property: opacity
+            frames:
+              - {
+                  timeMs: 0,
+                  value: 0.5
+                }
+              - {
+                  timeMs: 1750,
+                  value: 1
+                }
+          - type: keyframes
+            durationMs: 1750
+            target: self
+            property: materialParameter
+            parameter: u_strength
+            frames:
+              - {
+                  timeMs: 0,
+                  value: 0
+                }
+              - {
+                  timeMs: 1750,
+                  value: 1
+                }

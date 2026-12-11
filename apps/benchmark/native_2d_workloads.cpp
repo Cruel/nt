@@ -455,6 +455,11 @@ void Native2DScenario::diagnostic_frame(DiagnosticObservation& observation)
     observation.bgfx_frame_cpu_ms = bgfx_frame_cpu_ms_;
     observation.submitted_frame = renderer_.last_submitted_bgfx_frame();
     capture_bgfx_diagnostics(observation);
+    const auto counters = renderer_.spatial_render_counters();
+    observation.spatial_passes = counters.passes;
+    observation.spatial_color_allocations = counters.color_target_allocations;
+    observation.spatial_depth_allocations = counters.depth_target_allocations;
+    observation.spatial_merged_quads = counters.merged_quads;
 }
 
 void Native2DScenario::diagnostic_completion(std::vector<DiagnosticObservation>& late)
@@ -544,6 +549,12 @@ bool Native2DScenario::inspect(const Options& options, std::string& reason)
     const auto path = make_inspection_path(options, reason);
     if (path.empty())
         return false;
+    std::error_code directory_error;
+    std::filesystem::create_directories(path.parent_path(), directory_error);
+    if (directory_error) {
+        reason = "unable to create native 2D inspection directory: " + directory_error.message();
+        return false;
+    }
     std::ofstream output(path, std::ios::binary);
     output.write(reinterpret_cast<const char*>(encoded.data()),
                  static_cast<std::streamsize>(encoded.size()));

@@ -2,6 +2,8 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/render/material.hpp"
 
 #include <cstdint>
@@ -44,6 +46,7 @@ struct FocusedEditorManifestProjection {
     std::string kind;
     std::optional<std::string> sampling;
     bool retain_alpha_coverage = false;
+    bool retain_region_mask_coverage = false;
     std::optional<std::string> asset_id;
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;
@@ -55,7 +58,7 @@ struct FocusedEditorManifestProjection {
 enum class FocusedEditorDocumentKind : std::uint8_t {
     Layout,
     Shader,
-    Room
+    Stage
 };
 
 struct FocusedEditorDocumentRequest {
@@ -69,6 +72,75 @@ struct FocusedEditorDocumentRequest {
     std::string resource_revision;
     std::vector<FocusedEditorManifestProjection> resources;
     std::string data_json;
+    // Room Edit is a frozen transport adapter, not a separate presenter kind.
+    bool room_adapter = true;
+    bool composition_adapter = false;
+    // Native worker policy, never accepted from the editor wire protocol.
+    bool static_only = false;
+    bool text_style_adapter = false;
+};
+
+enum class FocusedApplyState : std::uint8_t {
+    Pending,
+    Applied,
+    Failed,
+    Superseded,
+};
+
+struct FocusedApplyResult {
+    std::string request_id;
+    std::uint64_t apply_sequence = 0;
+    FocusedApplyState state = FocusedApplyState::Pending;
+    std::optional<std::string> committed_revision;
+    Diagnostics diagnostics;
+};
+
+struct StageTransformDelta {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string base_revision;
+    std::string next_revision;
+    std::vector<std::string> retired_overlay_ids;
+    std::vector<std::pair<StageNodeAddress, Transform>> transforms;
+};
+
+struct StageTransformDeltaRequest {
+    std::string request_id;
+    std::uint64_t apply_sequence = 0;
+    std::uint64_t resource_stage_generation = 0;
+    StageTransformDelta delta;
+};
+
+enum class FocusedControllerMode : std::uint8_t {
+    Neutral,
+    LivePlay,
+    LivePaused
+};
+struct FocusedControllerRequest {
+    enum class Action : std::uint8_t {
+        Play,
+        Pause,
+        Reset
+    };
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+    Action action = Action::Reset;
+    // Omitted inputs resume an existing paused VM. A supplied map starts a
+    // new preview and is checked against the primary Activity contract.
+    std::optional<CompositionInputs> inputs;
+};
+
+struct FocusedPreviewSampleTimeRequest {
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+    std::optional<std::uint64_t> sample_time_ms;
+    enum class TextPlaybackAction {
+        Sample,
+        Advance,
+        Click,
+        Replay
+    };
+    TextPlaybackAction text_playback_action = TextPlaybackAction::Sample;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {
@@ -132,6 +204,7 @@ struct TypedFocusedRoomLayoutDefinition {
     LayoutContract contract;
     std::vector<LayoutResolvedInput> preview_inputs;
     std::optional<PersistableValue> preview_state;
+    std::optional<StageOccurrenceId> surface_node = std::nullopt;
 };
 
 struct TypedFocusedRoomLuaAdmission {
@@ -175,10 +248,15 @@ struct TypedFocusedRoomQueryState {
         std::string interactable_id;
         compiled::InteractableLocation location = compiled::UnplacedLocation{};
     };
+    struct CharacterLocation {
+        std::string character_id;
+        compiled::CharacterInitialWorldLocation location = compiled::UnplacedLocation{};
+    };
     std::vector<Variable> variables;
     std::vector<Property> properties;
     std::vector<Definition> definitions;
     std::vector<InteractableLocation> interactable_locations;
+    std::vector<CharacterLocation> character_locations{};
 };
 
 struct TypedFocusedCondition {
@@ -322,6 +400,8 @@ struct TypedFocusedRoomWorldDefinition {
         bool occurrence_visible = false;
         std::int32_t order = 0;
         TypedFocusedCharacterVisual visual;
+        std::string stage_slot_id;
+        std::vector<std::string> stage_node_path;
     };
     struct Interactable {
         std::string occurrence_id;
@@ -391,6 +471,9 @@ struct TypedFocusedRoomWorldDefinition {
         std::uint16_t source_width = 0;
         std::uint16_t source_height = 0;
         std::optional<std::string> placement_id;
+        // A bounded, non-dispatching projection of the additive Interactable
+        // Input Region. Semantic target and condition stay in the fields above.
+        std::optional<compiled::InteractableInputRegion> input_region = std::nullopt;
     };
     PresentationSpace presentation_space;
     std::vector<Animation> animations;
@@ -444,6 +527,8 @@ struct TypedFocusedRoomCompositionDefinition {
     Source source;
 };
 
+struct TypedEditorStagePreviewDocument;
+
 struct TypedEditorRoomPreviewDocument {
     TypedFocusedRoomPreviewEnvironment environment;
     std::string room_id;
@@ -457,6 +542,11 @@ struct TypedEditorRoomPreviewDocument {
     TypedFocusedRoomWorldDefinition world;
     TypedFocusedRoomUiDefinition ui;
     std::optional<TypedFocusedRoomCompositionDefinition> composition;
+    // Presence (even with no mounts) replaces the implicit Room Canvas.
+    std::shared_ptr<const TypedEditorStagePreviewDocument> spatial;
+    // One-shot Room authority: a bounded compiled initial world. Interactive
+    // Room Edit still uses the ordinary authored preview projection above.
+    std::shared_ptr<const CompiledProject> static_project;
 };
 
 enum class EditorPreviewLayoutKind : std::uint8_t {
@@ -490,6 +580,10 @@ struct TypedEditorLayoutPreviewDocument {
     std::optional<ShaderMaterialProject> shader_materials;
     TypedEditorPreviewCursorSettings cursors;
     TypedEditorAuthoredPreviewEnvironment environment;
+    // Native one-shot preview metadata; interactive documents omit it.
+    std::optional<compiled::Localization> localization;
+    std::optional<compiled::Typography> typography;
+    std::optional<std::uint64_t> sample_time_ms;
 };
 
 struct TypedEditorShaderPreviewDocument {
@@ -498,6 +592,45 @@ struct TypedEditorShaderPreviewDocument {
     std::string shader_id;
     std::string template_id;
     EditorPreviewShaderVariant active_shader_variant = EditorPreviewShaderVariant::Glsl330;
+};
+
+// The projection contains no flow programs, mutable runtime state, or bootstrap.
+struct TypedFocusedControllerResources {
+    StageControllerResourceCatalog catalog;
+    TypedFocusedRoomQueryState queries;
+};
+
+struct TypedEditorStagePreviewDocument {
+    TypedEditorAuthoredPreviewEnvironment environment;
+    std::shared_ptr<const SpatialDefinitions> definitions;
+    struct Mount {
+        StageMountSlotId slot;
+        StageId stage;
+    };
+    std::vector<Mount> mounts;
+    // A detached inline Stage has exactly one Room-owned mount.
+    std::optional<RoomId> inline_stage_room;
+    std::vector<compiled::AnimationResource> animations;
+    std::vector<TypedEditorLayoutPreviewDocument> layouts;
+    ShaderMaterialProject shader_materials;
+    std::optional<std::uint64_t> sample_time_ms;
+    bool text_style_playback = false;
+    // Optional pinned locale and typography projection for Stage Text.
+    // Non-text interactive documents may omit both fields.
+    std::optional<compiled::Localization> localization;
+    std::optional<compiled::Typography> typography;
+    std::optional<TypedFocusedControllerResources> controllers;
+    struct CompositionContext {
+        CompositionId composition;
+        StageSpace space;
+        CompositionInputs inputs;
+    };
+    std::optional<CompositionContext> composition_context;
+    struct HotspotFocus {
+        StageNodePath node_path;
+        InputRegionId region;
+    };
+    std::optional<HotspotFocus> hotspot_focus;
 };
 
 using TypedEditorPreviewDocument =

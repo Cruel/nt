@@ -1,4 +1,5 @@
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include "compiled_project_validation.hpp"
 
@@ -39,6 +40,34 @@ compiled::hotspot_motion_coverage_regions(const RectHotspotShape& shape)
     return regions;
 }
 
+std::optional<compiled::NormalizedRect>
+compiled::sample_hotspot_shape(const RectHotspotShape& shape,
+                               const std::optional<AnimationMotionId>& motion, long double time_ms)
+{
+    if (!motion)
+        return shape.bounds;
+    const auto track = std::ranges::find_if(
+        shape.motion_tracks, [&](const auto& candidate) { return candidate.motion_id == *motion; });
+    if (track == shape.motion_tracks.end() || track->keyframes.empty())
+        return shape.bounds;
+    const auto next = std::ranges::find_if(
+        track->keyframes, [&](const auto& keyframe) { return time_ms < keyframe.time_ms; });
+    if (next == track->keyframes.begin())
+        return shape.bounds;
+    const auto& current = *(next - 1);
+    if (!current.active)
+        return std::nullopt;
+    if (current.interpolation != RectHotspotShape::Interpolation::Linear ||
+        next == track->keyframes.end() || !next->active || next->time_ms <= current.time_ms)
+        return current.bounds;
+    const auto t =
+        static_cast<double>((time_ms - current.time_ms) / (next->time_ms - current.time_ms));
+    return NormalizedRect{std::lerp(current.bounds.x, next->bounds.x, t),
+                          std::lerp(current.bounds.y, next->bounds.y, t),
+                          std::lerp(current.bounds.width, next->bounds.width, t),
+                          std::lerp(current.bounds.height, next->bounds.height, t)};
+}
+
 namespace {
 
 Diagnostics duplicate_id(std::string_view collection, std::string_view id)
@@ -55,7 +84,7 @@ Diagnostics invalid_model(std::string message)
 
 bool valid_save_contract(std::string_view value) noexcept
 {
-    if (!value.starts_with("sc1:") || value.size() != 36)
+    if (!value.starts_with("sc2:") || value.size() != 36)
         return false;
     for (const char character : value.substr(4))
         if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')))
@@ -88,6 +117,222 @@ bool valid_rect(const compiled::NormalizedRect& value) noexcept
     return finite(value.x) && finite(value.y) && finite(value.width) && finite(value.height) &&
            value.x >= 0.0 && value.x <= 1.0 && value.y >= 0.0 && value.y <= 1.0 &&
            value.width > 0.0 && value.width <= 1.0 && value.height > 0.0 && value.height <= 1.0;
+}
+
+// Room slot IDs remain gameplay addresses. Their geometry and occupants are
+// derived from the claimed Stage nodes, never authored again on the Room.
+// Build the existing semantic Room view from these declarations at admission
+// so Location/placement operations and Room view consumers share one source.
+std::optional<compiled::NormalizedRect>
+room_slot_bounds(const Stage& stage, const RoomStageMount& mount, const StageNodePath& path)
+{
+    if (stage.space != StageSpace::Canvas2D)
+        return std::nullopt;
+    const Canvas2D* projection = nullptr;
+    const auto camera = [&](const auto& self, const std::vector<StageNode>& nodes) -> void {
+        for (const auto& node : nodes) {
+            if (!mount.camera || node.id == *mount.camera)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* lens = std::get_if<Camera>(&attachment))
+                        if (const auto* canvas = std::get_if<Canvas2D>(&lens->projection)) {
+                            if (!projection)
+                                projection = canvas;
+                        }
+            self(self, node.children);
+        }
+    };
+    camera(camera, stage.nodes);
+    if (!projection || projection->reference_size.width <= 0 ||
+        projection->reference_size.height <= 0)
+        return std::nullopt;
+    const auto* nodes = &stage.nodes;
+    const StageNode* slot = nullptr;
+    auto world = identity_matrix;
+    for (const auto& id : path) {
+        const auto found = std::ranges::find(*nodes, id, &StageNode::id);
+        if (found == nodes->end() || found->composition)
+            return std::nullopt;
+        slot = &*found;
+        const auto local = local_matrix(slot->transform);
+        if (!local)
+            return std::nullopt;
+        world = multiply(world, *local);
+        nodes = &slot->children;
+    }
+    if (!slot || !slot->canvas_bounds)
+        return std::nullopt;
+    const auto& bounds = *slot->canvas_bounds;
+    const std::array<Vec3, 4> corners{
+        transform_point(world, {bounds.x, bounds.y, 0}),
+        transform_point(world, {bounds.x + bounds.width, bounds.y, 0}),
+        transform_point(world, {bounds.x, bounds.y + bounds.height, 0}),
+        transform_point(world, {bounds.x + bounds.width, bounds.y + bounds.height, 0})};
+    float left = corners[0].x, right = left, top = corners[0].y, bottom = top;
+    for (const auto& point : corners) {
+        left = std::min(left, point.x);
+        right = std::max(right, point.x);
+        top = std::min(top, point.y);
+        bottom = std::max(bottom, point.y);
+    }
+    const compiled::NormalizedRect result{left / projection->reference_size.width,
+                                          top / projection->reference_size.height,
+                                          (right - left) / projection->reference_size.width,
+                                          (bottom - top) / projection->reference_size.height};
+    return valid_rect(result) ? std::optional{result} : std::nullopt;
+}
+
+bool derive_room_slot_views(compiled::CompiledProjectInput& input, Diagnostics& diagnostics)
+{
+    if (!input.spatial)
+        return true;
+    const auto& spatial = *input.spatial;
+    const auto derive = [&](compiled::RoomDefinition& room,
+                            const RoomSpatialConfiguration& configuration) -> bool {
+        room.spatial_configuration =
+            std::make_shared<const RoomSpatialConfiguration>(configuration);
+        for (const auto& mount : configuration.mounts) {
+            const auto stage = spatial.stages.find(mount.stage);
+            if (stage == spatial.stages.end())
+                continue; // diagnosed by mount validation
+            // Existing gameplay camera/anchor operations consume a semantic
+            // view, derived from the first mounted Canvas Stage's lenses.
+            if (&mount == &configuration.mounts.front() &&
+                stage->second.space == StageSpace::Canvas2D) {
+                std::vector<std::pair<StageNodeId, compiled::CameraView>> views;
+                const auto collect = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                         const Mat4& parent) -> void {
+                    for (const auto& node : nodes) {
+                        const auto local = local_matrix(node.transform);
+                        if (!local)
+                            continue;
+                        const auto world = multiply(parent, *local);
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* camera = std::get_if<Camera>(&attachment))
+                                if (const auto* lens = std::get_if<Canvas2D>(&camera->projection)) {
+                                    const auto direction = transform_vector(world, {1, 0, 0});
+                                    compiled::CameraView view{
+                                        {world[12] + lens->reference_size.width / 2,
+                                         world[13] + lens->reference_size.height / 2},
+                                        lens->zoom,
+                                        std::atan2(direction.y, direction.x) *
+                                            57.295779513082320877};
+                                    if (views.empty() ||
+                                        (mount.camera && node.id == *mount.camera)) {
+                                        room.presentation_space = {
+                                            {lens->reference_size.width,
+                                             lens->reference_size.height},
+                                            camera->canvas_containment,
+                                            camera->canvas_containment
+                                                ? compiled::WorldPresentationEdgePolicy::Contain
+                                                : compiled::WorldPresentationEdgePolicy::Overscan,
+                                            view,
+                                            {}};
+                                    }
+                                    views.emplace_back(node.id, view);
+                                }
+                        self(self, node.children, world);
+                    }
+                };
+                collect(collect, stage->second.nodes, identity_matrix);
+                for (const auto& [node, view] : views)
+                    if (const auto id = CameraViewId::create(node.text()); id)
+                        room.presentation_space.views.push_back({id.value(), view});
+            }
+            const auto derive_anchors = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                            StageNodePath parent) -> bool {
+                for (const auto& node : nodes) {
+                    auto path = parent;
+                    path.push_back(node.id);
+                    if (node.anchor && stage->second.space == StageSpace::Canvas2D) {
+                        const auto bounds = room_slot_bounds(stage->second, mount, path);
+                        const auto id = RoomAnchorId::create(node.id.text());
+                        if (!bounds || !id ||
+                            std::ranges::find(room.anchors, id.value(),
+                                              &compiled::RoomAnchor::id) != room.anchors.end()) {
+                            diagnostics.push_back(
+                                {.code = "spatial.invalid_room_anchor",
+                                 .message =
+                                     "Stage Anchor requires unique identity and Canvas bounds: " +
+                                     node.id.text()});
+                            return false;
+                        }
+                        room.anchors.push_back({id.value(), *bounds});
+                    }
+                    if (node.canvas_layout && node.canvas_layout->screen) {
+                        const auto& layout = *node.canvas_layout;
+                        const auto id = RoomOverlayId::create(node.id.text());
+                        if (!id ||
+                            std::ranges::find(room.overlays, id.value(),
+                                              &compiled::RoomOverlay::id) != room.overlays.end()) {
+                            diagnostics.push_back({.code = "spatial.duplicate_canvas_layout",
+                                                   .message = "Screen Canvas Layout identity must "
+                                                              "be unique within its Room"});
+                            return false;
+                        }
+                        room.overlays.push_back({id.value(), layout.layout, layout.condition,
+                                                 node.visible, layout.order});
+                    }
+                    if (!self(self, node.children, std::move(path)))
+                        return false;
+                }
+                return true;
+            };
+            if (!derive_anchors(derive_anchors, stage->second.nodes, {}))
+                return false;
+            for (const auto& claim : mount.slot_claims) {
+                const auto existing = std::ranges::find(room.placements, claim.placement,
+                                                        &compiled::RoomPlacement::id);
+                if (existing != room.placements.end()) {
+                    diagnostics.push_back({.code = "spatial.conflicting_slot_declaration",
+                                           .message = "Slot identity must be owned exclusively by "
+                                                      "the Stage claim."});
+                    return false;
+                }
+                const auto bounds = room_slot_bounds(stage->second, mount, claim.node);
+                const auto* node = find_stage_slot(stage->second, claim.node);
+                if (!bounds || !node) {
+                    diagnostics.push_back(
+                        {.code = "spatial.invalid_slot_geometry",
+                         .message = "Room slot requires valid Stage Canvas bounds: " +
+                                    claim.placement.text()});
+                    return false;
+                }
+                const auto* layout = node->canvas_layout && !node->canvas_layout->screen
+                                         ? &*node->canvas_layout
+                                         : nullptr;
+                room.placements.push_back(
+                    {claim.placement,
+                     *bounds,
+                     {claim.label, layout ? std::optional{layout->layout} : std::nullopt,
+                      layout ? std::optional{layout->order} : std::nullopt}});
+                for (const auto& occupant : claim.occupants)
+                    room.interactables.push_back({occupant.id, occupant.interactable,
+                                                  occupant.condition, claim.placement,
+                                                  occupant.visible, node->canvas.painter_order});
+            }
+        }
+        return true;
+    };
+    for (auto& room : input.rooms) {
+        const auto mounts = spatial.room_mounts.find(room.identity.id);
+        if (mounts == spatial.room_mounts.end())
+            continue;
+        RoomSpatialConfiguration configuration{mounts->second, {}};
+        if (const auto claims = spatial.room_drop_surfaces.find(room.identity.id);
+            claims != spatial.room_drop_surfaces.end())
+            configuration.drop_surfaces = claims->second;
+        if (!derive(room, configuration))
+            return false;
+    }
+    for (auto& archetype : input.archetypes) {
+        const auto configuration = spatial.room_archetypes.find(archetype.id);
+        if (configuration == spatial.room_archetypes.end())
+            continue;
+        auto* room = std::get_if<compiled::RoomDefinition>(&archetype.configuration);
+        if (!room || !derive(*room, configuration->second))
+            return false;
+    }
+    return true;
 }
 
 bool valid_background(const compiled::BackgroundPresentation& value) noexcept
@@ -218,11 +463,30 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                        enum_at_most(value.skip_behavior, compiled::AudioSkipBehavior::Play) &&
                        finite(value.gain) && value.gain >= 0.0 && value.gain <= 1.0 &&
                        finite(value.pan) && value.pan >= -1.0 && value.pan <= 1.0;
+            } else if constexpr (std::is_same_v<T, compiled::AudioFilterInstruction>) {
+                return enum_at_most(value.owner,
+                                    compiled::ScenePresentationOwner::RuntimeSession) &&
+                       value.filter.fade_ms <= max_audio_filter_fade_ms &&
+                       (!value.filter.kind || *value.filter.kind <= AudioFilterKind::Reverb) &&
+                       (!value.filter.params ||
+                        (value.filter.kind &&
+                         valid_audio_filter_parameters(*value.filter.kind, *value.filter.params)));
             } else if constexpr (std::is_same_v<T, compiled::ConditionalBranchInstruction>)
                 return true;
             else if constexpr (std::is_same_v<T, compiled::ChoiceSceneInstruction>)
                 return !value.options.empty();
-            else if constexpr (std::is_same_v<T, compiled::SetLayoutInstruction>) {
+            else if constexpr (std::is_same_v<T, compiled::MountStageInstruction>) {
+                return enum_at_most(value.owner,
+                                    compiled::ScenePresentationOwner::RuntimeSession) &&
+                       enum_at_most(value.mount.during_modal_activity,
+                                    StageDuringModalActivity::Visible) &&
+                       (!value.mount.bounds || valid_stage_mount_bounds(*value.mount.bounds));
+            } else if constexpr (std::is_same_v<T, compiled::UnmountStageInstruction>) {
+                return enum_at_most(value.owner, compiled::ScenePresentationOwner::RuntimeSession);
+            } else if constexpr (std::is_same_v<T, compiled::RunStageActivityInstruction>) {
+                return !value.outcomes.empty() &&
+                       (!value.bounds || valid_stage_mount_bounds(*value.bounds));
+            } else if constexpr (std::is_same_v<T, compiled::SetLayoutInstruction>) {
                 if (!enum_at_most(value.action, compiled::LayoutAction::Swap) ||
                     !valid_scale_overrides(value.scale_overrides) ||
                     !enum_at_most(value.slot, compiled::LayoutSlot::Custom) ||
@@ -389,6 +653,17 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
             return false;
         }
     }
+    std::unordered_set<std::string> audio_locales;
+    for (const auto& locale : input.localization.audio_locales) {
+        if (locale.empty() || !audio_locales.insert(locale).second ||
+            std::ranges::any_of(input.localization.locales, [&](const auto& text_locale) {
+                return text_locale.locale == locale;
+            })) {
+            diagnostics = invalid_model("Voice-only locale declaration is invalid or duplicated");
+            return false;
+        }
+    }
+    std::unordered_set<std::string> realized_audio_locales;
     for (const auto& asset : input.assets) {
         const bool sampling_matches_kind = asset.kind == compiled::AssetKind::Image
                                                ? asset.sampling.has_value()
@@ -410,7 +685,9 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
                 input.localization.locales, [&](const compiled::LocaleDefinition& candidate) {
                     return candidate.locale == realization.locale;
                 });
-            if (realization.locale.empty() || !declared_locale ||
+            const bool audio_only = audio_locales.contains(realization.locale);
+            if (realization.locale.empty() ||
+                (!declared_locale && !(audio_only && asset.kind == compiled::AssetKind::Audio)) ||
                 !localized_locales.insert(realization.locale).second ||
                 !enum_at_most(realization.state,
                               compiled::LocalizedAssetRealizationState::Variant) ||
@@ -432,8 +709,14 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
                         invalid_model("Localized Asset variant is missing or incompatible");
                     return false;
                 }
+                if (audio_only)
+                    realized_audio_locales.insert(realization.locale);
             }
         }
+    }
+    if (realized_audio_locales != audio_locales) {
+        diagnostics = invalid_model("Voice-only locales require a localized audio variant");
+        return false;
     }
     const auto& cursor_settings = input.settings.cursors;
     const auto valid_cursor_target = [](const compiled::CursorTarget& target, bool allow_inherit) {
@@ -507,7 +790,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
         }
     }
     for (const auto& material : input.material_interfaces) {
-        if (!enum_at_most(material.role, compiled::MaterialRole::HotspotOverlay) ||
+        if (!enum_at_most(material.role, compiled::MaterialRole::Transition) ||
             std::any_of(
                 material.parameters.begin(), material.parameters.end(),
                 [](const compiled::MaterialParameterDeclaration& parameter) {
@@ -554,7 +837,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
             std::any_of(room.script_hooks.begin(), room.script_hooks.end(),
                         [](const compiled::RoomScriptHookMapping& mapping) {
                             return !enum_at_most(mapping.hook,
-                                                 compiled::RoomScriptHookKind::Compose) ||
+                                                 compiled::RoomScriptHookKind::Resolve) ||
                                    mapping.handler.export_name.empty();
                         })) {
             diagnostics = invalid_model("Room definition is invalid");
@@ -566,21 +849,9 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
             diagnostics = invalid_model("Interactable presentation cursor is invalid");
             return false;
         }
-        const bool hotspots_valid = std::visit(
-            [&](const auto& hotspots) {
-                using Hotspots = std::decay_t<decltype(hotspots)>;
-                if constexpr (std::is_same_v<Hotspots, compiled::NoInteractableHotspots>) {
-                    return true;
-                } else if constexpr (std::is_same_v<Hotspots, compiled::VisualAlphaHotspots>) {
-                    return valid_hotspot_cursor(hotspots.hotspot.cursor);
-                } else {
-                    return std::ranges::all_of(hotspots.hotspots, [&](const auto& hotspot) {
-                        return valid_hotspot_cursor(hotspot.cursor);
-                    });
-                }
-            },
-            interactable.presentation.hotspots);
-        if (!hotspots_valid) {
+        if (std::ranges::any_of(interactable.presentation.input_regions, [&](const auto& region) {
+                return !valid_hotspot_cursor(region.cursor);
+            })) {
             diagnostics = invalid_model("Interactable hotspot cursor is invalid");
             return false;
         }
@@ -707,13 +978,46 @@ const Value* checked_find(const Id& id, const std::unordered_map<Id, std::size_t
 
 } // namespace
 
+compiled::Reachability compiled::resolve_reachability(const std::vector<ReachabilityRule>& rules,
+                                                      const InteractionSubject& subject,
+                                                      const RoomId& current_room,
+                                                      const std::optional<RoomId>& presence_room,
+                                                      const std::vector<std::string>& slot_groups)
+{
+    for (const auto& rule : rules)
+        if (const auto* exact = std::get_if<InteractionSubject>(&rule.match);
+            exact && *exact == subject)
+            return rule.policy;
+    for (const auto& rule : rules)
+        if (const auto* group = std::get_if<SlotGroupReachabilityMatch>(&rule.match);
+            group && std::ranges::find(slot_groups, group->group) != slot_groups.end())
+            return rule.policy;
+    if (presence_room && *presence_room != current_room)
+        for (const auto& rule : rules)
+            if (const auto* room = std::get_if<RoomId>(&rule.match);
+                room && *room == *presence_room)
+                return rule.policy;
+    return presence_room && *presence_room != current_room ? Reachability{VisualOnlyReachability{}}
+                                                           : Reachability{FullReachability{}};
+}
+
+bool compiled::reachability_allows(const Reachability& policy, const VerbId& verb)
+{
+    if (std::holds_alternative<FullReachability>(policy))
+        return true;
+    if (const auto* distant = std::get_if<DistantVerbReachability>(&policy))
+        return std::ranges::find(distant->verbs, verb) != distant->verbs.end();
+    return false;
+}
+
 Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledProjectInput input)
 {
     Diagnostics diagnostics;
     if (!valid_save_contract(input.save_contract))
         return Result<CompiledProject, Diagnostics>::failure(
             invalid_model("Compiled Project Save Contract identity is invalid."));
-    if (!validate_structural_model(input, diagnostics))
+    if (!derive_room_slot_views(input, diagnostics) ||
+        !validate_structural_model(input, diagnostics))
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 #define BUILD_INDEX(id_type, member, expression, label)                                            \
     std::unordered_map<id_type, std::size_t> member##_index;                                       \
@@ -790,14 +1094,186 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
 #undef BUILD_DEFINITION_INDEX
 #undef BUILD_INDEX
 
-    diagnostics = compiled::detail::validate_semantics(input);
+    std::set<MessageId> active_text_messages;
+    diagnostics = compiled::detail::validate_semantics(input, &active_text_messages);
     if (!diagnostics.empty())
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 
-    return Result<CompiledProject, Diagnostics>::success(CompiledProject(std::move(input)));
+    std::shared_ptr<const FeatureContractGraph> features;
+    const auto scene_motion_roots = collect_scene_motion_track_roots(input.scenes);
+    const SpatialDefinitions empty_spatial;
+    const auto& spatial = input.spatial ? *input.spatial : empty_spatial;
+    auto composition_roots = collect_scene_composition_override_roots(spatial, input.scenes);
+    if (!composition_roots)
+        return Result<CompiledProject, Diagnostics>::failure(std::move(composition_roots.error()));
+    for (const auto& scene : input.scenes) {
+        for (const auto& instruction : scene.program.instructions) {
+            const auto* wait =
+                std::get_if<compiled::WaitCompositionSignalInstruction>(&instruction);
+            if (!wait)
+                continue;
+            auto declares = [&](const CompositionId& id) {
+                const auto composition = spatial.compositions.find(id);
+                return composition != spatial.compositions.end() &&
+                       composition->second.contract.signals.contains(wait->signal);
+            };
+            bool valid = false;
+            if (const auto* named = std::get_if<CompositionId>(&wait->target)) {
+                valid = declares(*named);
+            } else {
+                const auto& target =
+                    std::get<compiled::CompositionSignalInstanceTarget>(wait->target);
+                auto in_room = [&](const RoomId& room) {
+                    const auto* node =
+                        find_composition_mount(spatial, room, target.slot, target.address);
+                    return node && declares(*node->composition);
+                };
+                if (wait->owner == compiled::ScenePresentationOwner::Invocation) {
+                    if (const auto* staged =
+                            std::get_if<compiled::StagedRoomSceneStage>(&scene.stage))
+                        valid = in_room(staged->room);
+                } else {
+                    valid = std::ranges::any_of(spatial.room_mounts, [&](const auto& entry) {
+                        return in_room(entry.first);
+                    });
+                }
+            }
+            if (!valid)
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown Composition Signal wait target in Scene: " +
+                                  scene.identity.id.text()));
+        }
+    }
+    auto global_resource_roots = compiled_typography_roots(input.typography);
+    for (const auto& [id, unlock] : input.profile_declarations.unlocks) {
+        (void)id;
+        if (unlock.asset)
+            global_resource_roots.emplace_back(*unlock.asset);
+    }
+    for (const auto& locale : input.localization.locales)
+        global_resource_roots.insert(global_resource_roots.end(), locale.font_stack.begin(),
+                                     locale.font_stack.end());
+    const auto append_transition_root = [&](const compiled::RoomNavigationTransition& policy) {
+        if (policy.material)
+            global_resource_roots.emplace_back(*policy.material);
+    };
+    append_transition_root(input.settings.room_navigation_transition);
+    for (const auto& room : input.rooms)
+        for (const auto& exit : room.exits)
+            if (exit.transition)
+                append_transition_root(*exit.transition);
+    const bool has_interactable_regions =
+        std::ranges::any_of(input.interactables,
+                            [](const auto& definition) {
+                                return definition.presentation.mesh ||
+                                       !definition.presentation.input_regions.empty();
+                            }) ||
+        std::ranges::any_of(input.archetypes, [](const auto& archetype) {
+            const auto* definition =
+                std::get_if<compiled::InteractableDefinition>(&archetype.configuration);
+            return definition && (definition->presentation.mesh ||
+                                  !definition->presentation.input_regions.empty());
+        });
+    if (input.spatial || !scene_motion_roots.empty() || !global_resource_roots.empty() ||
+        has_interactable_regions) {
+        for (const auto& [room, claims] : spatial.room_drop_surfaces)
+            if (!rooms_index.contains(room))
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown Drop Surface claim Room: " + room.text()));
+        std::map<std::pair<StageId, StageNodePath>, RoomId> continuous_claims;
+        for (const auto& [room, mounts] : spatial.room_mounts) {
+            const auto room_index = rooms_index.find(room);
+            if (room_index == rooms_index.end())
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown spatial mount Room: " + room.text()));
+            const auto& definition = input.rooms[room_index->second];
+            std::set<RoomPlacementId> claimed_placements;
+            for (const auto& mount : mounts) {
+                std::set<StageNodePath> claimed_nodes;
+                const auto stage = spatial.stages.find(mount.stage);
+                for (const auto& claim : mount.slot_claims) {
+                    if (stage == spatial.stages.end() ||
+                        !find_stage_slot(stage->second, claim.node) ||
+                        !std::ranges::any_of(definition.placements,
+                                             [&](const auto& placement) {
+                                                 return placement.id == claim.placement;
+                                             }) ||
+                        !claimed_placements.insert(claim.placement).second ||
+                        !claimed_nodes.insert(claim.node).second)
+                        return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                            "Invalid or duplicate Room Stage slot claim: " + room.text()));
+                    if (stage->second.continuity == StageContinuity::Continuous) {
+                        const auto [owner, inserted] =
+                            continuous_claims.emplace(std::pair{mount.stage, claim.node}, room);
+                        if (!inserted && owner->second != room)
+                            return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                                "Conflicting continuous Stage slot claim: " + mount.stage.text() +
+                                " in Rooms " + owner->second.text() + " and " + room.text()));
+                    }
+                }
+                std::set<std::pair<StageNodeAddress, std::string>> signals;
+                for (const auto& binding : mount.signal_bindings) {
+                    const auto* node =
+                        find_composition_mount(spatial, room, mount.slot, binding.instance);
+                    const auto contract = node ? spatial.compositions.find(*node->composition)
+                                               : spatial.compositions.end();
+                    if (contract == spatial.compositions.end() ||
+                        !contract->second.contract.signals.contains(binding.signal) ||
+                        !signals.emplace(binding.instance, binding.signal).second)
+                        return Result<CompiledProject, Diagnostics>::failure(
+                            invalid_model("Invalid or duplicate Room Composition Signal binding: " +
+                                          room.text()));
+                    const bool valid_target = std::visit(
+                        [&](const auto& id) {
+                            using T = std::decay_t<decltype(id)>;
+                            if constexpr (std::is_same_v<T, FeatureId>)
+                                return std::ranges::any_of(
+                                    definition.features,
+                                    [&](const auto& feature) { return feature.identity.id == id; });
+                            else
+                                return std::ranges::any_of(definition.exits, [&](const auto& exit) {
+                                    return exit.id == id;
+                                });
+                        },
+                        binding.target);
+                    if (!valid_target)
+                        return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                            "Unknown Room Composition Signal binding target: " + room.text()));
+                }
+            }
+        }
+        std::vector<MotionTrackId> motion_roots = scene_motion_roots;
+        for (const auto& [id, track] : spatial.motion_tracks) {
+            (void)track;
+            if (std::ranges::find(motion_roots, id) == motion_roots.end())
+                motion_roots.push_back(id);
+        }
+        CompositionAssetKinds asset_kinds;
+        for (const auto& asset : input.assets)
+            asset_kinds.emplace(asset.id, asset.kind);
+        auto graph = FeatureContractGraph::compile(
+            spatial,
+            compiled_feature_resources(input.assets, input.animations, input.layouts,
+                                       input.material_interfaces, input.typography),
+            motion_roots, composition_roots.value(), &asset_kinds, {}, global_resource_roots,
+            input.interactables, input.archetypes, input.scenes);
+        if (!graph)
+            return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
+        features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));
+    }
+    CompiledProject project(std::move(input), std::move(features));
+    project.m_active_text_messages = std::move(active_text_messages);
+    return Result<CompiledProject, Diagnostics>::success(std::move(project));
 }
 
-CompiledProject::CompiledProject(compiled::CompiledProjectInput input)
+const std::set<std::string>& CompiledProject::required_features() const noexcept
+{
+    static const std::set<std::string> empty;
+    return m_feature_contract ? m_feature_contract->required_features() : empty;
+}
+
+CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
+                                 std::shared_ptr<const FeatureContractGraph> features)
     : m_identity(std::move(input.identity)), m_settings(std::move(input.settings)),
       m_entrypoint(std::move(input.entrypoint)),
       m_flow_prediction(std::move(input.flow_prediction)),
@@ -814,7 +1290,10 @@ CompiledProject::CompiledProject(compiled::CompiledProjectInput input)
       m_verbs(std::move(input.verbs)), m_interactions(std::move(input.interactions)),
       m_undefined_interaction_program(std::move(input.undefined_interaction_program)),
       m_scenes(std::move(input.scenes)), m_dialogues(std::move(input.dialogues)),
-      m_maps(std::move(input.maps))
+      m_maps(std::move(input.maps)), m_spatial(std::move(input.spatial)),
+      m_feature_contract(std::move(features)), m_typography(std::move(input.typography)),
+      m_profile_declarations(std::move(input.profile_declarations)),
+      m_input_actions(build_input_action_catalog(input.input_actions).value())
 {
     Diagnostics unused;
 #define INDEX(id_type, singular, plural, expression, label)                                        \
@@ -962,11 +1441,31 @@ FIND(animation, animations, AnimationId, compiled::AnimationResource)
 const compiled::AssetResource*
 CompiledProject::resolve_asset(const AssetId& id, std::string_view locale) const noexcept
 {
+    if (const auto* realized = find_asset_realization(id, locale))
+        return realized;
+    return find_asset(id);
+}
+
+const compiled::AssetResource*
+CompiledProject::resolve_audio_asset(const AssetId& id, compiled::AudioPurpose purpose,
+                                     std::string_view text_locale,
+                                     std::optional<std::string_view> voice_locale) const noexcept
+{
+    if (purpose == compiled::AudioPurpose::Voice && voice_locale) {
+        if (const auto* realized = find_asset_realization(id, *voice_locale))
+            return realized;
+    }
+    return resolve_asset(id, text_locale);
+}
+
+const compiled::AssetResource*
+CompiledProject::find_asset_realization(const AssetId& id, std::string_view locale) const noexcept
+{
     // Export closure may rebind the package source locale to the selected export default, so an
     // explicit realization for that locale must still take precedence over the authored base path.
     const auto* base = find_asset(id);
     if (base == nullptr || base->localized.empty() || locale.empty())
-        return base;
+        return nullptr;
 
     std::unordered_set<std::string> visited;
     std::string current(locale);
@@ -990,7 +1489,7 @@ CompiledProject::resolve_asset(const AssetId& id, std::string_view locale) const
             break;
         current = *definition->parent_locale;
     }
-    return base;
+    return nullptr;
 }
 
 FIND(material_interface, material_interfaces, MaterialId, compiled::MaterialInterfaceResource)

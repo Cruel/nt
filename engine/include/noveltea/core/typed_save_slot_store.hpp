@@ -5,6 +5,7 @@
 #include "noveltea/core/typed_save_slot_id.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -53,7 +54,11 @@ private:
 
 class TypedFilesystemSaveSlotStore final : public TypedSaveSlotStore {
 public:
-    explicit TypedFilesystemSaveSlotStore(std::filesystem::path root) : m_root(std::move(root)) {}
+    explicit TypedFilesystemSaveSlotStore(std::filesystem::path root,
+                                          std::function<void()> on_write = {})
+        : m_root(std::move(root)), m_on_write(std::move(on_write))
+    {
+    }
     [[nodiscard]] Result<bool, Diagnostics> has_slot(TypedSaveSlotId slot) const override;
     [[nodiscard]] Result<std::string, Diagnostics> read_slot(TypedSaveSlotId slot) const override;
     [[nodiscard]] Result<void, Diagnostics> write_slot(TypedSaveSlotId slot,
@@ -68,6 +73,7 @@ public:
 private:
     [[nodiscard]] std::filesystem::path slot_path(TypedSaveSlotId slot) const;
     std::filesystem::path m_root;
+    std::function<void()> m_on_write;
 };
 
 } // namespace noveltea::core

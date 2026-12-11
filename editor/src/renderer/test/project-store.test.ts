@@ -2,8 +2,48 @@ import { describe, expect, it } from 'vite-plus/test';
 import { selectProjectDirty, useProjectStore } from '@/project/project-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { toJsonValue } from '@/project/json-value';
+import { applyJsonPatch } from '@/project/json-patch';
 
 describe('project store selectors', () => {
+  it('shares immutable working content and does not publish local-only metadata as a content revision', () => {
+    useProjectStore.getState().loadProjectDocument({
+      document: {
+        rooms: { a: { label: 'A' }, b: { label: 'B' } },
+        editor: { tags: [], workbench: null },
+      },
+      projectPath: '/mock',
+      projectFilePath: '/mock/project.yaml',
+      nativeSession: true,
+      nativeDirtyOwnerPaths: {},
+    });
+    const before = useProjectStore.getState();
+    const local = applyJsonPatch(before.document!, [
+      { op: 'replace', path: '/editor/workbench', value: { active: 'a' } },
+    ]);
+    expect(
+      before.replaceDocumentFromCommand(local.document, 0, {
+        kind: 'command',
+        affectedPaths: local.touchedPaths,
+      }),
+    ).toBe(true);
+    const afterLocal = useProjectStore.getState();
+    expect(afterLocal.admittedProject).toBe(before.admittedProject);
+    expect(afterLocal.projectRevision).toBe(before.projectRevision);
+    expect(selectProjectDirty(afterLocal)).toBe(false);
+    const tracked = applyJsonPatch(afterLocal.document!, [
+      { op: 'replace', path: '/editor/tags', value: ['new'] },
+    ]);
+    expect(
+      afterLocal.replaceDocumentFromCommand(tracked.document, 1, {
+        kind: 'command',
+        affectedPaths: tracked.touchedPaths,
+      }),
+    ).toBe(true);
+    const afterTracked = useProjectStore.getState();
+    expect(afterTracked.projectRevision).toBe(before.projectRevision + 1);
+    expect(afterTracked.admittedProject?.rooms).toBe(before.admittedProject?.rooms);
+    afterTracked.clearProject();
+  });
   it('stores and clears the opaque active Project session id', () => {
     useProjectStore.getState().loadProjectDocument({
       document: createAuthoringProject(),

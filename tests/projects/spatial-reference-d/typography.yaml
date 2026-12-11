@@ -1,0 +1,46 @@
+defaultStyle: body
+fallbackFontStack: [dejavusans, ipag]
+fontFamilies:
+  dejavusans:
+    regular: {$ref: {collection: assets, id: dejavusans}}
+    bold: {$ref: {collection: assets, id: dejavusans-bold}}
+    italic: {$ref: {collection: assets, id: dejavusans-oblique}}
+  synthetic:
+    regular: {$ref: {collection: assets, id: dejavusans}}
+    syntheticStyles: true
+  ipag:
+    regular: {$ref: {collection: assets, id: ipag}}
+styles:
+  body:
+    fontFamily: dejavusans
+    size: 28
+    color: "#ffffff"
+  heading:
+    extends: body
+    size: 56
+    color: "#ffffff"
+  effects:
+    extends: heading
+    color: "#ffffff"
+    outline: {color: "#ff0000", size: 3}
+    shadow: {color: "#0000ff", offset: {x: 12, "y": 12}, softness: 2}
+    glow: {color: "#00ff00", radius: 5, intensity: 1}
+  alternate:
+    extends: heading
+    color: "#ffcc55"
+  japanese:
+    extends: body
+    fontFamily: ipag
+  textured-red:
+    extends: heading
+    material:
+      material: {$ref: {collection: materials, id: texture-style}}
+      parameters: {}
+      textures: {}
+  textured-green:
+    extends: textured-red
+    material:
+      material: {$ref: {collection: materials, id: texture-style}}
+      parameters: {}
+      textures:
+        s_pattern: {source: {$ref: {collection: assets, id: green}}}

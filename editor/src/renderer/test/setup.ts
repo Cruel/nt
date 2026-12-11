@@ -109,6 +109,7 @@ Object.defineProperty(window, 'noveltea', {
     completeAppWindowExit: vi.fn().mockResolvedValue(undefined),
     onAppWindowBeforeClose: vi.fn().mockReturnValue(() => {}),
     onEditorShortcut: vi.fn().mockReturnValue(() => {}),
+    onNativeProjectValidation: vi.fn().mockReturnValue(() => {}),
     isAppWindowMaximized: vi.fn().mockResolvedValue(false),
     setNativeWindowFrame: vi.fn().mockImplementation((nativeFrame: boolean) =>
       Promise.resolve({
@@ -161,6 +162,11 @@ Object.defineProperty(window, 'noveltea', {
       url: 'http://127.0.0.1:5000/?sessionToken=test-token',
       origin: 'http://127.0.0.1:5000',
       sessionToken: 'test-token',
+    }),
+    getBuiltinPreviewSession: vi.fn().mockResolvedValue({
+      url: 'http://localhost:5000/?sessionToken=builtin-token&builtin=viewport-demo',
+      origin: 'http://localhost:5000',
+      sessionToken: 'builtin-token',
     }),
     reloadEnginePreview: vi.fn().mockResolvedValue({
       url: 'http://127.0.0.1:5001/?sessionToken=test-token-2',
@@ -373,6 +379,7 @@ Object.defineProperty(window, 'noveltea', {
     }),
     observeRepairCandidate: vi.fn().mockResolvedValue(null),
     onRepairCandidateStatus: vi.fn().mockReturnValue(() => {}),
+    readProjectMaskRaster: vi.fn().mockResolvedValue(null),
     resolveProjectOriginalAssetUrl: vi.fn().mockResolvedValue({
       ok: true,
       url: 'noveltea-asset://source/session/logo',

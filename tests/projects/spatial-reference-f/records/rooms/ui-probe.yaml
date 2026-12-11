@@ -1,0 +1,11 @@
+id: ui-probe
+label: Rendered UI input arbitration
+data:
+  displayName: UI probe
+  description: {source: {kind: inline, text: A live transient region behind a RuntimeUI button.}}
+  stages:
+    - {slotId: ui-probe, stage: ui-probe}
+  features:
+    - {id: cover, label: Cover the transient, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: hall, label: Hall, direction: south, target: hall}

@@ -192,7 +192,7 @@ export async function verifyPackagedEditor(outputOrApplication) {
   }
   const cliName = process.platform === 'win32' ? 'noveltea.exe' : 'noveltea';
   const uiTestRunnerName =
-    process.platform === 'win32' ? 'noveltea-ui-test-runner.exe' : 'noveltea-ui-test-runner';
+    process.platform === 'win32' ? 'noveltea-engine-worker.exe' : 'noveltea-engine-worker';
   const cliPath = path.join(application.resources, 'bin', cliName);
   const cliInfo = await stat(cliPath);
   if (!cliInfo.isFile() || (process.platform !== 'win32' && (cliInfo.mode & 0o111) === 0)) {

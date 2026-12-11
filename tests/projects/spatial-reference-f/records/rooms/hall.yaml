@@ -1,0 +1,35 @@
+id: hall
+label: Compass hall
+localProperties:
+  - {id: compass-speed, type: integer, nullable: false, value: 60}
+data:
+  displayName: Compass hall
+  description: {source: {kind: inline, text: A corner compass above a Canvas room.}}
+  scriptHooks:
+    - hook: can-leave
+      handler: {module: bootstrap, export: can_leave_hall}
+  stages:
+    - {slotId: canvas, stage: canvas}
+    - slotId: replay-switch
+      stage: replay-switch
+      signalBindings:
+        - instance: {compositionInstances: [], terminal: [switch]}
+          signalId: selected
+          target: {kind: feature, id: replay-switch}
+  features:
+    - {id: behind-compass, label: behind-compass, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: start-activity, label: start-activity, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: edge, label: edge, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: outside, label: outside, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: unknown, label: unknown, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: replay-switch, label: Replay switch, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  regionBindings:
+    - {slotId: canvas, node: {compositionInstances: [], terminal: [behind-compass]}, regionId: hit, target: {kind: owner-feature, featureId: behind-compass}}
+    - {slotId: canvas, node: {compositionInstances: [], terminal: [start-activity]}, regionId: hit, target: {kind: owner-feature, featureId: start-activity}}
+    - {slotId: canvas, node: {compositionInstances: [], terminal: [edge]}, regionId: hit, target: {kind: owner-feature, featureId: edge}}
+    - {slotId: canvas, node: {compositionInstances: [], terminal: [outside]}, regionId: hit, target: {kind: owner-feature, featureId: outside}}
+    - {slotId: canvas, node: {compositionInstances: [], terminal: [unknown]}, regionId: hit, target: {kind: owner-feature, featureId: unknown}}
+  exits:
+    - {id: gallery, label: Gallery, direction: east, target: gallery}
+    - {id: coverage-canvas, label: Coverage, direction: north, target: coverage-canvas}
+    - {id: ui-probe, label: UI probe, direction: south, target: ui-probe}

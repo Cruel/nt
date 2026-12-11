@@ -1,4 +1,5 @@
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -83,8 +84,8 @@ constexpr std::array kSystemMessages{
     SystemMessageDefinition{kSystemMessageIdBase + 32, "noveltea.confirmation.load",
                             "Load this save? Current unsaved progress will be lost.",
                             "Carregar este salvamento? O progresso atual não salvo será perdido."},
-    SystemMessageDefinition{kSystemMessageIdBase + 33, "noveltea.settings.language", "Language",
-                            "Idioma"},
+    SystemMessageDefinition{kSystemMessageIdBase + 33, "noveltea.settings.language",
+                            "Text Language", "Idioma do texto"},
     SystemMessageDefinition{kSystemMessageIdBase + 34, "noveltea.status.language_updated",
                             "Language updated.", "Idioma atualizado."},
     SystemMessageDefinition{kSystemMessageIdBase + 35, "noveltea.status.language_change_failed",
@@ -107,6 +108,64 @@ constexpr std::array kSystemMessages{
                             "Rolar para cima"},
     SystemMessageDefinition{kSystemMessageIdBase + 43, "noveltea.licenses.scroll_down",
                             "Scroll down", "Rolar para baixo"},
+    SystemMessageDefinition{kSystemMessageIdBase + 44, "noveltea.text_log.jump", "Jump to line",
+                            "Voltar à linha"},
+    SystemMessageDefinition{kSystemMessageIdBase + 45, "noveltea.shell.rollback", "Rollback",
+                            "Retroceder"},
+    SystemMessageDefinition{kSystemMessageIdBase + 46, "noveltea.shell.rollforward", "Rollforward",
+                            "Avançar"},
+    SystemMessageDefinition{kSystemMessageIdBase + 47, "noveltea.shell.quicksave", "Quicksave",
+                            "Salvar rapidamente"},
+    SystemMessageDefinition{kSystemMessageIdBase + 48, "noveltea.shell.quickload", "Quickload",
+                            "Carregar rapidamente"},
+    SystemMessageDefinition{kSystemMessageIdBase + 64, "noveltea.settings.audio", "Audio", "Áudio"},
+    SystemMessageDefinition{kSystemMessageIdBase + 65, "noveltea.settings.volume_master", "Master",
+                            "Geral"},
+    SystemMessageDefinition{kSystemMessageIdBase + 66, "noveltea.settings.volume_music", "Music",
+                            "Música"},
+    SystemMessageDefinition{kSystemMessageIdBase + 67, "noveltea.settings.volume_ambience",
+                            "Ambience", "Ambiente"},
+    SystemMessageDefinition{kSystemMessageIdBase + 68, "noveltea.settings.volume_voice", "Voice",
+                            "Voz"},
+    SystemMessageDefinition{kSystemMessageIdBase + 69, "noveltea.settings.volume_sfx",
+                            "Sound effects", "Efeitos sonoros"},
+    SystemMessageDefinition{kSystemMessageIdBase + 70, "noveltea.settings.playback", "Playback",
+                            "Reprodução"},
+    SystemMessageDefinition{kSystemMessageIdBase + 71, "noveltea.settings.reveal_speed",
+                            "Text reveal speed", "Velocidade de exibição do texto"},
+    SystemMessageDefinition{kSystemMessageIdBase + 72, "noveltea.settings.instant", "Instant",
+                            "Instantâneo"},
+    SystemMessageDefinition{kSystemMessageIdBase + 73, "noveltea.settings.auto_delay",
+                            "Auto-advance delay", "Atraso do avanço automático"},
+    SystemMessageDefinition{kSystemMessageIdBase + 74, "noveltea.settings.auto_wait_for_voice",
+                            "Wait for voice", "Aguardar voz"},
+    SystemMessageDefinition{kSystemMessageIdBase + 75, "noveltea.settings.skip_unseen",
+                            "Skip unseen text", "Pular texto não lido"},
+    SystemMessageDefinition{kSystemMessageIdBase + 76, "noveltea.settings.skip_after_choices",
+                            "Skip after choices", "Pular após escolhas"},
+    SystemMessageDefinition{kSystemMessageIdBase + 77, "noveltea.settings.touch_gestures_enabled",
+                            "Touch gestures", "Gestos de toque"},
+    SystemMessageDefinition{kSystemMessageIdBase + 78, "noveltea.settings.on", "On", "Ativado"},
+    SystemMessageDefinition{kSystemMessageIdBase + 79, "noveltea.settings.off", "Off",
+                            "Desativado"},
+    SystemMessageDefinition{kSystemMessageIdBase + 80, "noveltea.settings.voice_language",
+                            "Voice language", "Idioma da voz"},
+    SystemMessageDefinition{kSystemMessageIdBase + 81, "noveltea.settings.follow_text_language",
+                            "Follow text language", "Seguir idioma do texto"},
+    SystemMessageDefinition{kSystemMessageIdBase + 82, "noveltea.settings.input_bindings",
+                            "Input bindings", "Controles"},
+    SystemMessageDefinition{kSystemMessageIdBase + 83, "noveltea.settings.keyboard",
+                            "Keyboard / wheel", "Teclado / roda"},
+    SystemMessageDefinition{kSystemMessageIdBase + 84, "noveltea.settings.gamepad", "Gamepad",
+                            "Controle"},
+    SystemMessageDefinition{kSystemMessageIdBase + 85, "noveltea.settings.capture_keyboard",
+                            "Press a key or scroll", "Pressione uma tecla ou role"},
+    SystemMessageDefinition{kSystemMessageIdBase + 86, "noveltea.settings.capture_gamepad",
+                            "Press a gamepad button", "Pressione um botão do controle"},
+    SystemMessageDefinition{kSystemMessageIdBase + 87, "noveltea.settings.reset_binding", "Reset",
+                            "Restaurar"},
+    SystemMessageDefinition{kSystemMessageIdBase + 88, "noveltea.settings.reset_bindings",
+                            "Reset all bindings", "Restaurar todos os controles"},
 };
 
 const SystemMessageDefinition* find_system_message(MessageId id) noexcept
@@ -321,7 +380,7 @@ std::optional<std::string> format_value(const MessageArgumentValue& value,
 std::optional<std::string> interpolate(const compiled::LocalizationEntry& entry,
                                        const std::vector<MessageArgument>& arguments,
                                        const compiled::Localization& localization,
-                                       std::string_view locale)
+                                       std::string_view locale, TextMarkup markup)
 {
     if (entry.arguments.empty())
         return arguments.empty() ? std::optional<std::string>{entry.value} : std::nullopt;
@@ -364,7 +423,8 @@ std::optional<std::string> interpolate(const compiled::LocalizationEntry& entry,
             });
             if (value == values.end())
                 return std::nullopt;
-            output.append(value->second);
+            output.append(markup == TextMarkup::ActiveText ? escape_rich_text_literal(value->second)
+                                                           : value->second);
             index = close + 1;
             continue;
         }
@@ -503,7 +563,7 @@ const MessageArgument* find_argument(const std::vector<MessageArgument>& argumen
 std::optional<std::string> realize_pattern(const compiled::LocalizationEntry& entry,
                                            const std::vector<MessageArgument>& arguments,
                                            const compiled::Localization& localization,
-                                           std::string_view locale)
+                                           std::string_view locale, TextMarkup markup)
 {
     if (!entry.pattern || entry.pattern->nodes.empty() ||
         entry.pattern->root >= entry.pattern->nodes.size())
@@ -518,7 +578,7 @@ std::optional<std::string> realize_pattern(const compiled::LocalizationEntry& en
             auto leaf = entry;
             leaf.value = node.text;
             leaf.pattern.reset();
-            return interpolate(leaf, arguments, localization, locale);
+            return interpolate(leaf, arguments, localization, locale, markup);
         }
 
         const auto* argument = find_argument(arguments, node.argument);
@@ -608,10 +668,10 @@ MessageRealizer::realize(const MessageRealizationRequest& request) const
         request.locale.empty() ? std::string_view{m_localization.default_locale} : request.locale;
     if (const auto negotiated = supported_locale(m_localization, requested)) {
         if (const auto* entry = find_message(m_localization, *negotiated, request.message_id)) {
-            auto text =
-                entry->pattern
-                    ? realize_pattern(*entry, request.arguments, m_localization, *negotiated)
-                    : interpolate(*entry, request.arguments, m_localization, *negotiated);
+            auto text = entry->pattern ? realize_pattern(*entry, request.arguments, m_localization,
+                                                         *negotiated, request.markup)
+                                       : interpolate(*entry, request.arguments, m_localization,
+                                                     *negotiated, request.markup);
             if (!text)
                 return std::nullopt;
             return RealizedMessage{std::move(*text), *negotiated};
@@ -621,9 +681,9 @@ MessageRealizer::realize(const MessageRealizationRequest& request) const
     if (const auto* source =
             find_message(m_localization, m_localization.source_locale, request.message_id)) {
         auto text = source->pattern ? realize_pattern(*source, request.arguments, m_localization,
-                                                      m_localization.source_locale)
+                                                      m_localization.source_locale, request.markup)
                                     : interpolate(*source, request.arguments, m_localization,
-                                                  m_localization.source_locale);
+                                                  m_localization.source_locale, request.markup);
         if (!text)
             return std::nullopt;
         return RealizedMessage{std::move(*text), m_localization.source_locale};

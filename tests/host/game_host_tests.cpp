@@ -4,25 +4,38 @@
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
 #include "core/editor_asset_profiler_service.hpp"
 #endif
+#include "noveltea/assets/asset_residency.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_source.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/package_export.hpp"
+#include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/script/script_runtime.hpp"
+#include "noveltea/text/text_asset_loader.hpp"
+#include "noveltea/world_transition.hpp"
+#include "text/text_engine.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
+#include "support/phase5a_rollback_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -35,6 +48,97 @@ namespace noveltea::host {
 using presentation::RuntimeSystemLayoutHost;
 
 namespace {
+
+class RecordingBusAudioBackend final : public AudioBackend {
+public:
+    AudioBackendInfo backend_info() const override { return {"settings-test", true}; }
+    core::DiagnosticResult<void> initialize(const assets::AssetManager&,
+                                            const jobs::JobExecutionConfig&) override
+    {
+        return core::DiagnosticResult<void>::success();
+    }
+    void shutdown() override { active.clear(); }
+    std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
+    create_audio_preparation_task(const assets::AssetManager&,
+                                  const assets::AudioAssetRequest& request) override
+    {
+        class Task final : public assets::AssetPreparationTask<assets::AudioAsset> {
+        public:
+            Task(RecordingBusAudioBackend& backend, assets::AudioAssetRequest request)
+                : backend(backend), request(std::move(request))
+            {
+            }
+            assets::ResidencyCost estimated_cost_on_owner() const noexcept override
+            {
+                return {.audio_bytes = 1};
+            }
+            jobs::JobStepOutcome step(jobs::JobContext& context) noexcept override
+            {
+                ready = !context.cancellation_requested();
+                return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
+            }
+            core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>
+            finalize_on_owner() noexcept override
+            {
+                using Result =
+                    core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>;
+                if (!ready)
+                    return Result::failure({{.code = "test.audio_canceled",
+                                             .message = "Test audio preparation canceled"}});
+                const AudioClipHandle clip{backend.next_clip++};
+                backend.clips.emplace(clip.id, request);
+                return Result::success({.asset = {.clip = clip,
+                                                  .path = request.path,
+                                                  .mode = request.mode,
+                                                  .kind = request.kind},
+                                        .cost = {.audio_bytes = 1},
+                                        .destroy_on_owner = {}});
+            }
+
+        private:
+            RecordingBusAudioBackend& backend;
+            assets::AudioAssetRequest request;
+            bool ready = false;
+        };
+        return std::make_unique<Task>(*this, request);
+    }
+    AudioVoiceHandle play(AudioClipHandle clip, const AudioPlaybackDesc& desc) override
+    {
+        const auto found = clips.find(clip.id);
+        if (found == clips.end())
+            return {};
+        const AudioVoiceHandle voice{next_voice++};
+        active.insert(voice.id);
+        played.emplace_back(voice, found->second);
+        buses.emplace_back(desc.bus);
+        return voice;
+    }
+    void stop(AudioVoiceHandle voice) override { active.erase(voice.id); }
+    void set_volume(AudioVoiceHandle, float) override {}
+    void set_bus_volume(AudioBus bus, float volume) override { volumes[bus] = volume; }
+    bool can_filter_bus(AudioBus bus) const noexcept override { return bus != AudioBus::UiSound; }
+    bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
+    {
+        if (!can_filter_bus(bus) || !update.valid())
+            return false;
+        filters.emplace_back(bus, update);
+        return true;
+    }
+    void pause() override {}
+    void resume() override {}
+    bool voice_active(AudioVoiceHandle voice) const override { return active.contains(voice.id); }
+    AudioBackendStats stats() const override { return {}; }
+    void collect_finished_voices() override {}
+
+    std::map<AudioBus, float> volumes;
+    std::vector<std::pair<AudioBus, AudioFilterUpdate>> filters;
+    std::uint32_t next_clip = 1;
+    std::uint32_t next_voice = 1;
+    std::map<std::uint32_t, assets::AudioAssetRequest> clips;
+    std::set<std::uint32_t> active;
+    std::vector<std::pair<AudioVoiceHandle, assets::AudioAssetRequest>> played;
+    std::vector<AudioBus> buses;
+};
 
 class FakeScriptInvocationPort final : public runtime::ScriptInvocationPort {
 public:
@@ -142,6 +246,29 @@ public:
         return core::Result<void, core::Diagnostics>::success();
     }
 
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_runtime_player_preference(const core::RuntimePlayerPreferenceChange&) override
+    {
+        return core::Result<void, core::Diagnostics>::success();
+    }
+
+    core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>
+    replace_profile_title_layouts(const presentation::LayoutPublicationAdmission& admit) override
+    {
+        using Outcome = core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>;
+        if (fail_next_mount) {
+            fail_next_mount = false;
+            return Outcome::failure({{.code = "test.profile_mount_failed",
+                                      .message = "Injected atomic layout preparation failure"}});
+        }
+        auto accepted = admit();
+        if (!accepted)
+            return Outcome::failure(std::move(accepted).error());
+        using Id = core::MountedLayoutInstanceId;
+        return Outcome::success({Id::from_number(1), Id::from_number(2), Id::from_number(3),
+                                 Id::from_number(4), Id::from_number(5), Id::from_number(6)});
+    }
+
     [[nodiscard]] core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,
@@ -152,6 +279,8 @@ public:
         view.settings = core::RuntimeUserSettings::defaults();
         view.confirmation = confirmation;
         view.game_active = game_active;
+        view.profiles_allow_multiple = profiles_enabled;
+        view.profiles = profiles;
         return view;
     }
 
@@ -164,6 +293,8 @@ public:
     void request_shell_quit() override {}
 
     bool fail_next_mount = false;
+    bool profiles_enabled = false;
+    std::vector<core::RuntimeShellProfileView> profiles;
     std::function<void()> on_mount;
     std::function<bool(core::RuntimeInputMessage)> dispatch_runtime_input;
 };
@@ -189,6 +320,26 @@ public:
     }
 
     void clear_gameplay_ui_values() override { gameplay_values.reset(); }
+    [[nodiscard]] bool replace_gameplay_ui_values(const RuntimeUiGameplayValues& values) override
+    {
+        if (!accept_gameplay_values || values.revision == 0)
+            return false;
+        gameplay_values = values;
+        startup_context = values.startup_context;
+        if (on_apply_gameplay_ui)
+            on_apply_gameplay_ui();
+        return true;
+    }
+    void apply_profile_values(std::optional<RuntimeUiProfileValues> values) override
+    {
+        profile_values = std::move(values);
+    }
+    std::optional<RuntimeUiProfileValues> profile_values;
+    [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept override
+    {
+        return profile_layout_error_serial;
+    }
+    std::optional<std::uint64_t> profile_layout_error_serial;
     void clear_runtime_shell_view() override { ++shell_clear_count; }
     void set_runtime_notification(std::string notification) override
     {
@@ -409,6 +560,7 @@ std::string navigable_compiled_project_fixture()
           {"target", {{"kind", "room"}, {"id", "hall"}}},
           {"transition", nullptr}}});
     rooms.push_back(std::move(hall));
+    project["roomStageMounts"]["hall"] = nlohmann::json::array();
     return project.dump();
 }
 
@@ -520,6 +672,34 @@ constexpr const char* kRuntimeUiGenerationDocument = R"(
 </rml>
 )";
 
+TEST_CASE("Package and loose gameplay load require host support for a 3D Stage")
+{
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture());
+    project["stages"] = nlohmann::json::parse(
+        R"([{"id":"world","space":"world-3d","nodes":[
+             {"id":"camera","camera":{"projection":"perspective-3d"}}
+        ]}])");
+    project["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
+    const auto gameplay = project.dump();
+    const auto source = runtime_package_source(gameplay);
+    const auto package = runtime::resolve_running_game_package_source(source, "game.ntpkg");
+    REQUIRE_FALSE(package);
+    CHECK(package.error().front().code == "content.compiled_feature_unsupported");
+
+    auto loose_source = std::make_shared<assets::MemoryAssetSource>();
+    loose_source->add("project:/game.json", assets::AssetBytes(gameplay.begin(), gameplay.end()));
+    assets::AssetManager assets;
+    assets.mount("project", std::move(loose_source));
+    const auto loose = runtime::resolve_running_game_source(assets, "project:/game.json");
+    REQUIRE_FALSE(loose);
+    CHECK(loose.error().front().code == "content.compiled_feature_unsupported");
+
+    const std::set<std::string> features{"spatial-3d"};
+    CHECK(runtime::resolve_running_game_package_source(source, "game.ntpkg", {}, features));
+    CHECK(runtime::resolve_running_game_source(assets, "project:/game.json", {}, features));
+}
+
 TEST_CASE("GameHost owns runtime integration state and borrows explicit host dependencies")
 {
     STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<GameHost>);
@@ -606,7 +786,10 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     core::TypedMemorySaveSlotStore saves;
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
-    AudioSystem audio;
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded_audio = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -633,7 +816,8 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
                                   const assets::AssetManager&) {
         ++prepare_calls;
         CHECK(candidate.package().project().identity().name == "Golden Minimal");
-        CHECK(publication.revision.number() == 1);
+        // Loading stopped dispatches Start and Stop before admission.
+        CHECK(publication.revision.number() == 2);
         return core::Result<void, core::Diagnostics>::success();
     };
     hooks.detach_current_resources = [&]() { ++detach_calls; };
@@ -671,7 +855,7 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
     CHECK(host.compiled_project_path() == "project:/minimal.json");
     REQUIRE(host.runtime_publication());
-    CHECK(host.runtime_publication()->revision.number() == 1);
+    CHECK(host.runtime_publication()->revision.number() == 2);
     CHECK(prepare_calls == 1);
     CHECK(detach_calls == 1);
     CHECK(commit_calls == 1);
@@ -719,6 +903,238 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     REQUIRE(default_locale_loaded);
     REQUIRE(host.running_game() != nullptr);
     CHECK(host.running_game()->runtime_locale() == "es");
+    CHECK(host.runtime_user_settings().preferences().text_locale == "es");
+    const auto save_contract = host.running_game()->package().project().save_contract();
+    const auto before_revision = host.runtime_publication()->revision;
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.volumes = {0.9, 0.8, 0.7, 0.6, 0.5};
+    auto adjusted = host.runtime_user_settings().with_preferences(std::move(preferences));
+    REQUIRE(adjusted);
+    host.set_runtime_user_settings(adjusted.value());
+    REQUIRE(recorded_audio->volumes.size() == 6);
+    CHECK(recorded_audio->volumes.at(AudioBus::Master) == static_cast<float>(0.9));
+    CHECK(recorded_audio->volumes.at(AudioBus::Music) == static_cast<float>(0.8));
+    CHECK(recorded_audio->volumes.at(AudioBus::Ambience) == static_cast<float>(0.7));
+    CHECK(recorded_audio->volumes.at(AudioBus::Voice) == static_cast<float>(0.6));
+    CHECK(recorded_audio->volumes.at(AudioBus::Sfx) == static_cast<float>(0.5));
+    CHECK(recorded_audio->volumes.at(AudioBus::UiSound) == static_cast<float>(0.5));
+    CHECK(host.runtime_publication()->revision == before_revision);
+    CHECK(host.running_game()->package().project().save_contract() == save_contract);
+    const auto before_failed_locale_load = host.runtime_user_settings();
+    auto failed_locale_load = host.load_compiled_project({.logical_path = "project:/minimal.json",
+                                                          .runtime_locale = "en",
+                                                          .load_title_screen = false,
+                                                          .stop_runtime_after_load = true},
+                                                         first_load_failure_hooks);
+    REQUIRE_FALSE(failed_locale_load);
+    CHECK(host.running_game()->runtime_locale() == "es");
+    CHECK(host.runtime_user_settings() == before_failed_locale_load);
+}
+
+TEST_CASE("GameHost binds profile persistence only when the game candidate commits", "[profile]")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto fixture_document = nlohmann::json::parse(spanish_default_compiled_project_fixture());
+    fixture_document["profileProperties"] = {
+        {"visits",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto fixture = fixture_document.dump();
+    project_assets->add("minimal.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-profile");
+    assets.mount("project", project_assets);
+    auto decoded = core::decode_compiled_project(nlohmann::json::parse(fixture), "minimal.json");
+    REQUIRE(decoded);
+    const auto& project = decoded.value();
+    class FaultProfileStorage final : public core::MemoryPlayerProfileStorage {
+    public:
+        bool reject_settings = false;
+        bool reject_registry = false;
+        core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
+                                                    std::string_view bytes) override
+        {
+            if (reject_registry && std::holds_alternative<core::ProfileRegistryFile>(file))
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.registry_write_failed",
+                      .message = "Injected registry failure"}});
+            if (const auto* data = std::get_if<core::ProfileDataFile>(&file);
+                reject_settings && data && data->kind == core::ProfileFileKind::Settings)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.settings_write_failed",
+                      .message = "Injected settings failure"}});
+            return MemoryPlayerProfileStorage::write(file, bytes);
+        }
+    } storage;
+    core::Diagnostics recovery;
+    const auto profile_id = core::PlayerProfileId::create("second").value();
+    const auto scales =
+        core::RuntimeUserSettings::load(1.1, 1.2, project.settings().accessibility).value();
+    auto preferences = scales.preferences();
+    preferences.volumes = {0.9, 0.8, 0.7, 0.6, 0.5};
+    preferences.voice_locale = "es";
+    preferences.auto_advance_delay_ms = 2500;
+    const auto settings = scales.with_preferences(std::move(preferences)).value();
+    {
+        auto opened = core::PlayerProfileRepository::open(
+            storage, project.profile_declarations(), project.settings().accessibility, recovery);
+        REQUIRE(opened);
+        REQUIRE(opened.value().create_profile(profile_id, "Second"));
+        REQUIRE(opened.value().activate_profile(profile_id, recovery));
+        REQUIRE(opened.value().save_settings(settings));
+    }
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore fallback_saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = fallback_saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier});
+    host.bind_profile_storage(&storage);
+    GameHostLoadRequest request{.logical_path = "project:/minimal.json",
+                                .load_title_screen = false,
+                                .stop_runtime_after_load = true};
+    GameHostLoadHooks rejecting_hooks;
+    rejecting_hooks.commit_candidate_resources = [](const runtime::RunningGame&,
+                                                    const runtime::RuntimePublication&) {
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "test.commit_failed", .message = "Injected resource failure"}});
+    };
+    REQUIRE_FALSE(host.load_compiled_project(request, rejecting_hooks));
+    CHECK_FALSE(host.profile_repository());
+    CHECK(&host.save_slots() == &fallback_saves);
+    REQUIRE(host.load_compiled_project(request, {}));
+    REQUIRE(host.profile_repository());
+    CHECK(host.profile_repository()->registry().active == profile_id);
+    CHECK(host.running_game()->runtime_locale() == "en");
+    CHECK(host.runtime_user_settings() == settings);
+    CHECK(&host.save_slots() == &storage.save_slots(profile_id));
+    REQUIRE(runtime_ui.profile_values);
+    CHECK(runtime_ui.profile_values->seen_count == 0);
+    const auto visits = core::ProfilePropertyId::create("visits").value();
+    CHECK(runtime_ui.profile_values->properties.at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    REQUIRE(host.submit_runtime_input(core::StartRuntimeInput{}).accepted());
+    REQUIRE(runtime_ui.input_sink);
+    runtime_ui.profile_layout_error_serial = 0;
+    RuntimeUiLayoutEventCapture rejected_layout;
+    CHECK(runtime_ui.input_sink->dispatch_captured_layout_event(
+        core::MountedLayoutOwner::Gameplay,
+        [&] {
+            REQUIRE(script_certifier.execute("assert(Game.profile.set('visits', 1))"));
+            CHECK(host.profile_repository()->state().properties().at(visits) ==
+                  core::PersistableValue{std::int64_t{0}});
+            ++*runtime_ui.profile_layout_error_serial;
+            return true;
+        },
+        rejected_layout));
+    CHECK(rejected_layout.inputs.empty());
+    CHECK(host.profile_repository()->state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    RuntimeUiLayoutEventCapture accepted_layout;
+    // False is input non-consumption, not a Lua failure.
+    CHECK_FALSE(runtime_ui.input_sink->dispatch_captured_layout_event(
+        core::MountedLayoutOwner::Gameplay,
+        [&] {
+            REQUIRE(script_certifier.execute("assert(Game.profile.set('visits', 2))"));
+            return false;
+        },
+        accepted_layout));
+    REQUIRE(accepted_layout.inputs.size() == 1);
+    CHECK(host.profile_repository()->state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    REQUIRE(host.submit_runtime_input(std::move(accepted_layout.inputs.front())).accepted());
+    CHECK(host.profile_repository()->state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{2}});
+    CHECK(runtime_ui.profile_values->properties.at(visits) ==
+          core::PersistableValue{std::int64_t{2}});
+    REQUIRE(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
+
+    const auto changed = settings.with_ui_scale(1.3, project.settings().accessibility).value();
+    storage.reject_settings = true;
+    REQUIRE_FALSE(host.persist_runtime_user_settings(changed));
+    CHECK(host.runtime_user_settings() == settings);
+    CHECK(host.profile_repository()->settings() == settings);
+    storage.reject_settings = false;
+    REQUIRE(host.persist_runtime_user_settings(changed));
+    auto* original_repo = host.profile_repository();
+    auto* original_game = host.running_game();
+    const auto generation = host.session_generation();
+    REQUIRE_FALSE(host.load_compiled_project(request, rejecting_hooks));
+    CHECK(host.profile_repository() == original_repo);
+    CHECK(host.running_game() == original_game);
+    CHECK(host.session_generation() == generation);
+    CHECK(host.runtime_user_settings() == changed);
+    CHECK(&host.save_slots() == &storage.save_slots(profile_id));
+    REQUIRE(host.load_compiled_project(request, {}));
+    CHECK(host.running_game()->runtime_locale() == "en");
+    CHECK(host.runtime_user_settings() == changed);
+    const auto default_id = core::PlayerProfileId::create("default").value();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(host.save_slots().write_slot(slot, "old-profile-save"));
+    auto* old_session = &host.running_game()->session();
+    const auto old_profile_generation = host.profile_repository()->generation();
+    const auto old_session_generation = host.session_generation();
+    auto prepare_settings = [](const core::RuntimeUserSettings&) {
+        return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+    };
+    const core::RuntimeShellCommand switch_profile = core::SwitchProfileShellCommand{default_id};
+    system_layout_host.fail_next_mount = true;
+    REQUIRE_FALSE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
+    CHECK(&host.running_game()->session() == old_session);
+    CHECK(host.profile_repository()->generation() == old_profile_generation);
+    REQUIRE_FALSE(host.apply_confirmed_profile_command(switch_profile, [](const auto&) {
+        return core::Result<std::function<void()>, core::Diagnostics>::failure(
+            {{.code = "test.settings_prepare_failed",
+              .message = "Injected settings preparation failure"}});
+    }));
+    CHECK(&host.running_game()->session() == old_session);
+    storage.reject_registry = true;
+    REQUIRE_FALSE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
+    CHECK(&host.running_game()->session() == old_session);
+    CHECK(host.session_generation() == old_session_generation);
+    CHECK(host.profile_repository()->registry().active == profile_id);
+    storage.reject_registry = false;
+    REQUIRE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
+    CHECK(host.profile_repository()->registry().active == default_id);
+    CHECK(host.profile_repository()->generation() == old_profile_generation + 1);
+    CHECK(host.session_generation().number() == old_session_generation.number() + 1);
+    CHECK(&host.running_game()->session() != old_session);
+    CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    CHECK_FALSE(host.system_layouts().game_active());
+    CHECK(host.runtime_user_settings() == core::RuntimeUserSettings::defaults());
+    CHECK_FALSE(host.save_slots().has_slot(slot).value());
+    CHECK_FALSE(
+        host.submit_runtime_input(old_session_generation, core::StartRuntimeInput{}).accepted());
+    REQUIRE(host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{profile_id},
+                                                 prepare_settings));
+    CHECK(host.runtime_user_settings() == changed);
+    CHECK(host.save_slots().read_slot(slot).value() == "old-profile-save");
+    REQUIRE(host.apply_confirmed_profile_command(core::DeleteProfileShellCommand{default_id},
+                                                 prepare_settings));
+    CHECK(host.profile_repository()->registry().profiles.size() == 1);
+    host.shutdown();
+    CHECK_FALSE(host.profile_repository());
+    CHECK(&host.save_slots() == &fallback_saves);
+    CHECK_FALSE(runtime_ui.profile_values);
+    auto restarted = core::PlayerProfileRepository::open(
+        storage, project.profile_declarations(), project.settings().accessibility, recovery);
+    REQUIRE(restarted);
+    CHECK(restarted.value().registry().active == profile_id);
+    CHECK(restarted.value().settings() == changed);
+    CHECK(restarted.value().registry().profiles.size() == 1);
 }
 
 TEST_CASE("GameHost publishes JSON data Asset IDs to frontend Layout Lua")
@@ -837,6 +1253,9 @@ TEST_CASE(
     const auto frame = started.publication->gameplay_ui.dialogue->frame;
     const auto dialogue = started.publication->gameplay_ui.dialogue->dialogue;
     const auto segment = *started.publication->gameplay_ui.dialogue->segment;
+    const auto original_playback = host.vn_playback_frame();
+    REQUIRE(original_playback.line);
+    CHECK(original_playback.line->text_locale == "en");
 
     auto halfway = host.submit_runtime_input(core::RuntimeInputMessage{
         core::AdvanceDialogueRevealInput{frame, dialogue, segment, 0.5, false}});
@@ -844,10 +1263,16 @@ TEST_CASE(
 
     auto changed = host.commit_runtime_locale("es");
     REQUIRE(changed.accepted());
+    CHECK(host.runtime_user_settings().preferences().text_locale == "es");
     REQUIRE(changed.publication);
     REQUIRE(changed.publication->gameplay_ui.dialogue);
     REQUIRE(changed.publication->gameplay_ui.dialogue->line);
     CHECK(changed.publication->gameplay_ui.dialogue->line->text == "abcdefghij");
+    const auto localized_playback = host.vn_playback_frame();
+    REQUIRE(localized_playback.line);
+    CHECK(localized_playback.line->text_locale == "es");
+    CHECK(localized_playback.line != original_playback.line);
+    CHECK(localized_playback.generation == original_playback.generation);
 
     auto reconciled = host.reconcile_committed_locale_cues();
     REQUIRE_FALSE(reconciled.accepted());
@@ -855,6 +1280,663 @@ TEST_CASE(
     REQUIRE(reconciled.diagnostics.size() == 1);
     CHECK(reconciled.diagnostics.front().code ==
           "presentation.world_transition_backend_unavailable");
+}
+
+TEST_CASE("GameHost VN Auto and Skip preserve Rollforward until accepted Continue",
+          "[rollback][vn-playback][profile]")
+{
+    using namespace std::chrono_literals;
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project = nlohmann::json::parse(localized_dialogue_cue_compiled_project_fixture());
+    auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
+    segments[0]["cues"] = nlohmann::json::array();
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            entry.erase("dialogueCues");
+    auto next = segments[0];
+    next["id"] = "second";
+    next["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Second"}}}};
+    segments.push_back(next);
+    next["id"] = "third";
+    segments.push_back(next);
+    const auto encoded = project.dump();
+    fixture.project_assets().add("vn.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                                 "game-host-vn-playback");
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/vn.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    REQUIRE(host.profile_repository());
+    const auto other = core::PlayerProfileId::create("other").value();
+    REQUIRE(
+        host.apply_confirmed_profile_command(core::CreateProfileShellCommand{other, "Other"}, {}));
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.auto_advance_delay_ms = 500;
+    REQUIRE(host.persist_runtime_user_settings(
+        host.runtime_user_settings().with_preferences(preferences).value()));
+    const auto tick = [&](std::chrono::microseconds delta = 0ms) {
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        // ActiveText fade/reveal completion removes a presentation barrier;
+        // the following runtime transaction settles its checkpoint boundary.
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{}).accepted());
+    };
+    const auto line = [&]() {
+        REQUIRE(host.runtime_publication());
+        const auto& view = host.runtime_publication()->gameplay_ui;
+        REQUIRE(view.dialogue);
+        REQUIRE(view.dialogue->segment);
+        return view.dialogue->segment->text();
+    };
+    const auto rollforward = [&]() {
+        return host.running_game()
+            ->session()
+            .checkpoint_service()
+            .rollback_history()
+            .forward_depth();
+    };
+    REQUIRE(line() == "line");
+    const auto first = host.vn_playback_frame();
+    REQUIRE(first.context == VnPlaybackContext::Text);
+    REQUIRE(first.line);
+    CHECK_FALSE(first.seen);
+    tick(250ms);
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->reveal_progress == 1.0);
+    REQUIRE(ui.activate_continue_action());
+    REQUIRE(line() == "second");
+    CHECK_FALSE(host.vn_playback_frame().seen);
+    tick(250ms);
+    REQUIRE(ui.activate_continue_action());
+    REQUIRE(line() == "third");
+    tick(250ms);
+    ui.toggle_auto_advance();
+    tick();
+    tick(499ms);
+    const auto stale_generation = host.session_generation();
+    const auto stale = host.vn_playback_frame();
+    REQUIRE(stale.line);
+    REQUIRE(host.runtime_publication()->gameplay_ui.text_log.can_rollback);
+    const auto rewind = host.submit_runtime_input(core::RollbackInput{});
+    for (const auto& diagnostic : rewind.diagnostics)
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(rewind.accepted());
+    REQUIRE(line() == "second");
+    REQUIRE(rollforward() == 1);
+    const auto rewound = host.vn_playback_frame();
+    REQUIRE(rewound.line);
+    CHECK(rewound.line != stale.line);
+    CHECK(rewound.seen);
+    CHECK_FALSE(host.submit_runtime_input(stale_generation, core::ContinueInput{}).accepted());
+    tick(1ms);
+    REQUIRE(line() == "second");
+    CHECK(rollforward() == 1);
+    tick();
+    tick(499ms);
+    CHECK(rollforward() == 1);
+    tick(1ms);
+    CHECK(line() == "third");
+    CHECK(rollforward() == 0);
+    REQUIRE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+    REQUIRE(rollforward() == 1);
+    ui.toggle_auto_advance();
+    ui.toggle_skip();
+    ui.toggle_skip();
+    ui.set_gameplay_ui_hidden(true);
+    ui.set_gameplay_ui_hidden(false);
+    tick();
+    CHECK(rollforward() == 1);
+
+    SECTION("quickload replaces the timer identity")
+    {
+        REQUIRE(
+            host.submit_runtime_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+        const auto saved = host.vn_playback_frame();
+        ui.toggle_auto_advance();
+        tick();
+        tick(499ms);
+        REQUIRE(
+            host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+        const auto loaded = host.vn_playback_frame();
+        REQUIRE(loaded.line);
+        CHECK(loaded.line != saved.line);
+        tick(1ms);
+        REQUIRE(line() == "second");
+    }
+    SECTION("profile switch clears the active wait and isolates seen history")
+    {
+        ui.toggle_auto_advance();
+        tick();
+        tick(499ms);
+        const auto before = host.vn_playback_frame();
+        REQUIRE(host.apply_confirmed_profile_command(
+            core::SwitchProfileShellCommand{other}, [](const core::RuntimeUserSettings&) {
+                return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+            }));
+        const auto stopped = host.vn_playback_frame();
+        CHECK(stopped.context == VnPlaybackContext::Inactive);
+        CHECK_FALSE(stopped.line);
+        CHECK(stopped.generation != before.generation);
+        // No intervening frame at Title: profile replacement itself must
+        // discard Auto, not rely on observing an inactive presentation.
+        REQUIRE(host.submit_runtime_input(core::StartRuntimeInput{}).accepted());
+        REQUIRE(line() == "line");
+        CHECK_FALSE(host.vn_playback_frame().seen);
+        tick(1s);
+        CHECK(line() == "line");
+    }
+    host.shutdown();
+}
+
+TEST_CASE("GameHost Audio Filter ramps snap through semantic and VN Skip inputs",
+          "[vn-playback][audio]")
+{
+    using namespace std::chrono_literals;
+    using Json = nlohmann::json;
+    const bool vn_skip = GENERATE(false, true);
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
+    segments[0]["text"] = {{"markup", "plain"},
+                           {"source", {{"kind", "inline"}, {"text", "First"}}}};
+    segments[0]["cues"] = Json::array({{{"id", "muffle"},
+                                        {"kind", "audio-filter"},
+                                        {"position", {{"offset", 1}, {"order", 0}}},
+                                        {"action", "upsert"},
+                                        {"target", {{"kind", "bus"}, {"purpose", "music"}}},
+                                        {"filterKind", "low-pass"},
+                                        {"params", {{"cutoffHz", 400}, {"order", 4}, {"wet", 1}}},
+                                        {"fadeMs", 1000}}});
+    auto next = segments[0];
+    next["id"] = "second";
+    next["text"]["source"]["text"] = "Second";
+    next["cues"][0]["id"] = "clear";
+    next["cues"][0]["action"] = "remove";
+    next["cues"][0]["filterKind"] = "all";
+    next["cues"][0]["params"] = nullptr;
+    segments.push_back(next);
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            entry.erase("dialogueCues");
+    const auto encoded = project.dump();
+    fixture.project_assets().add("filter-skip.json",
+                                 assets::AssetBytes(encoded.begin(), encoded.end()), "filter-skip");
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(fixture.assets()));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/filter-skip.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.skip_unseen = true;
+    REQUIRE(host.persist_runtime_user_settings(
+        host.runtime_user_settings().with_preferences(preferences).value()));
+    const auto tick = [&](std::chrono::microseconds delta = 0ms) {
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+    };
+    const auto has_update = [&](AudioFilterTransition transition, bool enabled) {
+        return std::ranges::any_of(recorded->filters, [&](const auto& item) {
+            return item.first == AudioBus::Music &&
+                   item.second.kind == core::AudioFilterKind::LowPass &&
+                   item.second.transition == transition &&
+                   item.second.parameters.has_value() == enabled;
+        });
+    };
+    tick(250ms);
+    REQUIRE(has_update(AudioFilterTransition::Ramp, true));
+    recorded->filters.clear();
+    if (vn_skip) {
+        ui.toggle_skip();
+        tick();
+    } else {
+        REQUIRE(host.submit_runtime_input(core::FastForwardInput{}).accepted());
+        REQUIRE(host.flush_runtime_presentation());
+    }
+    CHECK(has_update(AudioFilterTransition::Snap, true));
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue);
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->segment);
+    REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->segment->text() == "second");
+    recorded->filters.clear();
+    if (vn_skip) {
+        tick();
+    } else {
+        REQUIRE(host.submit_runtime_input(core::FastForwardInput{}).accepted());
+        REQUIRE(host.flush_runtime_presentation());
+    }
+    CHECK(has_update(AudioFilterTransition::Snap, false));
+    CHECK_FALSE(has_update(AudioFilterTransition::Ramp, false));
+    host.shutdown();
+}
+
+TEST_CASE("GameHost active Voice remains occurrence-bound across player replacements",
+          "[phase5a][input][voice-locale]")
+{
+    using namespace std::chrono_literals;
+    using Json = nlohmann::json;
+    const bool explicit_source = GENERATE(false, true);
+    CAPTURE(explicit_source);
+    test::RuntimeUiLifecycleFixture fixture;
+    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    project["localization"]["audioLocales"] = {"ja"};
+    project["resources"]["assets"] = Json::array(
+        {{{"id", "voice"},
+          {"kind", "audio"},
+          {"path", "assets/voice.ogg"},
+          {"aliases", Json::array()},
+          {"localized", Json::array({{{"locale", "es"},
+                                      {"state", "variant"},
+                                      {"asset", {{"kind", "asset"}, {"id", "voice-es"}}}}})}},
+         {{"id", "voice-es"},
+          {"kind", "audio"},
+          {"path", "assets/voice-es.ogg"},
+          {"aliases", Json::array()}},
+         {{"id", "other"},
+          {"kind", "audio"},
+          {"path", "assets/other.ogg"},
+          {"aliases", Json::array()},
+          {"localized", Json::array({{{"locale", "ja"},
+                                      {"state", "variant"},
+                                      {"asset", {{"kind", "asset"}, {"id", "other-ja"}}}}})}},
+         {{"id", "other-ja"},
+          {"kind", "audio"},
+          {"path", "assets/other-ja.ogg"},
+          {"aliases", Json::array()}}});
+    if (explicit_source)
+        project["resources"]["assets"][0]["localized"].push_back(
+            {{"locale", "ja"}, {"state", "source"}});
+    auto& segments = project["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"];
+    const Json cue = {{"id", "voice"},
+                      {"kind", "voice"},
+                      {"position", {{"offset", 0}, {"order", 0}}},
+                      {"asset", {{"kind", "asset"}, {"id", "voice"}}},
+                      {"pausePolicy", "gameplay"},
+                      {"gain", 1.0},
+                      {"pan", 0.0},
+                      {"waitForCompletion", false},
+                      {"skipBehavior", "stop"}};
+    segments[0]["cues"] = Json::array({cue});
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            if (entry.contains("dialogueCues"))
+                entry["dialogueCues"] =
+                    Json::array({{{"id", "voice"}, {"position", {{"offset", 0}, {"order", 0}}}}});
+    auto next = segments[0];
+    next["id"] = "second";
+    next["text"] = {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Second"}}}};
+    next["cues"][0]["id"] = "second-voice";
+    segments.push_back(next);
+    next["id"] = "third";
+    next["text"]["source"]["text"] = "Third";
+    next["cues"][0]["id"] = "third-voice";
+    segments.push_back(next);
+    const auto encoded = project.dump();
+    fixture.project_assets().add("voice.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                                 "phase5a-active-voice");
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    auto& scripts = fixture.scripts();
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(fixture.assets()));
+    fixture.assets().bind_audio_loader(&audio);
+    assets::MandatoryPublicationScope leases(fixture.assets(),
+                                             assets::AssetLeaseLookupScope::Runtime);
+    std::vector<assets::StructuredAssetRequestDescriptor> requests;
+    for (const auto* path : {"project:/assets/voice.ogg", "project:/assets/voice-es.ogg"}) {
+        assets::AudioAssetRequest request{
+            .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Voice};
+        requests.push_back({.request = request,
+                            .cache_key = assets::make_audio_cache_key(
+                                request, fixture.assets().source_generation_on_owner())});
+    }
+    assets::MandatoryAssetRequestGroup group(fixture.assets(), std::move(requests));
+    REQUIRE(fixture.run_asset_jobs_until_idle());
+    group.poll_on_owner();
+    auto ready = group.take_ready_leases_on_owner();
+    REQUIRE(ready);
+    auto transaction = leases.begin_transaction_on_owner(
+        std::move(*ready), fixture.assets().source_generation_on_owner());
+    REQUIRE(transaction.commit_on_owner(false));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = fixture.assets(),
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    auto loaded = host.load_compiled_project({.logical_path = "project:/voice.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false},
+                                             {});
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded);
+    const auto other = core::PlayerProfileId::create("other").value();
+    REQUIRE(
+        host.apply_confirmed_profile_command(core::CreateProfileShellCommand{other, "Other"}, {}));
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.auto_advance_delay_ms = 500;
+    preferences.auto_wait_for_voice = true;
+    const auto set_preferences = [&] {
+        REQUIRE(host.persist_runtime_user_settings(
+            host.runtime_user_settings().with_preferences(preferences).value()));
+    };
+    set_preferences();
+    const auto tick = [&](std::chrono::microseconds delta = 0ms) {
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{delta, delta}).accepted());
+        host.poll_runtime_presentation();
+        ui.begin_frame({.gameplay_delta = delta}, false, host.runtime_user_settings().preferences(),
+                       host.vn_playback_frame());
+        REQUIRE(fixture.run_asset_jobs_until_idle());
+        REQUIRE(host.flush_runtime_presentation());
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        REQUIRE(host.submit_runtime_input(core::AdvanceTimeInput{}).accepted());
+    };
+    const auto line = [&] {
+        REQUIRE(host.runtime_publication());
+        REQUIRE(host.runtime_publication()->gameplay_ui.dialogue);
+        REQUIRE(host.runtime_publication()->gameplay_ui.dialogue->segment);
+        return host.runtime_publication()->gameplay_ui.dialogue->segment->text();
+    };
+    const auto live_voice = [&](std::string_view path) {
+        REQUIRE(host.vn_playback_frame().voice_pending);
+        REQUIRE_FALSE(recorded->played.empty());
+        CHECK(recorded->played.back().second.path == path);
+        CHECK(recorded->buses.back() == AudioBus::Voice);
+        const auto voice = recorded->played.back().first;
+        REQUIRE(recorded->voice_active(voice));
+        return voice;
+    };
+    tick(250ms);
+    tick();
+    REQUIRE(line() == "line");
+    const auto first_voice = live_voice("project:/assets/voice.ogg");
+    ui.toggle_auto_advance();
+    tick(1s);
+    CHECK(line() == "line");
+    const auto first_occurrence = host.vn_playback_frame().line;
+    preferences.voice_locale = "ja";
+    set_preferences();
+    tick(1s);
+    CHECK(host.vn_playback_frame().line == first_occurrence);
+    CHECK(live_voice("project:/assets/voice.ogg") == first_voice);
+    CHECK(recorded->played.size() == 1);
+    REQUIRE(host.commit_runtime_locale("es").accepted());
+    REQUIRE(host.reconcile_committed_locale_cues().accepted());
+    CHECK(host.vn_playback_frame().line != first_occurrence);
+    tick(1s);
+    CHECK(line() == "line");
+    CHECK(live_voice("project:/assets/voice.ogg") == first_voice);
+    recorded->stop(first_voice);
+    tick(1ms);
+    CHECK(line() == "line");
+    const auto save_slot = core::TypedSaveSlotId::quicksave();
+    REQUIRE(host.running_game()->session().checkpoint_service().readiness().can_capture());
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{save_slot}).accepted());
+    tick(499ms);
+    CHECK(line() == "line");
+    tick(1ms);
+    REQUIRE(line() == "second");
+    tick(250ms);
+    tick();
+    const auto expected =
+        explicit_source ? "project:/assets/voice.ogg" : "project:/assets/voice-es.ogg";
+    const auto second_voice = live_voice(expected);
+    const auto old_generation = host.session_generation();
+    const auto operations = host.running_game()->session().current_line_voice_operations();
+    REQUIRE(operations.size() == 1);
+    const core::AcknowledgeAudioTerminationInput retired_completion{operations.front()};
+    const auto reject_retired = [&] {
+        CHECK_FALSE(host.submit_runtime_input(old_generation, core::ContinueInput{}).accepted());
+        CHECK_FALSE(host.submit_runtime_input(old_generation, retired_completion).accepted());
+    };
+    SECTION("Rollback preserves the causal barrier and rejects the retired Voice acknowledgement")
+    {
+        const auto& checkpoints = host.running_game()->session().checkpoint_service();
+        REQUIRE_FALSE(checkpoints.readiness().can_capture());
+        const auto bytes = checkpoints.rollback_history().retained_bytes();
+        const auto rejected = host.submit_runtime_input(core::RollbackInput{});
+        REQUIRE_FALSE(rejected.accepted());
+        REQUIRE_FALSE(rejected.diagnostics.empty());
+        CHECK(rejected.diagnostics.front().code == "rollback.target_unavailable");
+        CHECK(host.session_generation() == old_generation);
+        CHECK(checkpoints.rollback_history().retained_bytes() == bytes);
+        CHECK(recorded->voice_active(second_voice));
+        REQUIRE(line() == "second");
+        // #763 forbids capture inside a causal barrier. Finish the non-awaited
+        // Voice, admit the settled boundary and rewind before Auto's delay expires.
+        recorded->stop(second_voice);
+        tick(1ms);
+        REQUIRE(checkpoints.readiness().can_capture());
+        REQUIRE(line() == "second");
+        REQUIRE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+        REQUIRE(line() == "line");
+        CHECK_FALSE(recorded->voice_active(second_voice));
+        reject_retired();
+        tick(1ms);
+        CHECK(line() == "line");
+    }
+    SECTION("quickload retires the active Voice")
+    {
+        REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+        REQUIRE(line() == "line");
+        CHECK_FALSE(recorded->voice_active(second_voice));
+        reject_retired();
+        tick(1ms);
+        CHECK(line() == "line");
+    }
+    SECTION("profile replacement retires active Voice and Auto")
+    {
+        REQUIRE(host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{other}, {}));
+        CHECK_FALSE(recorded->voice_active(second_voice));
+        CHECK(host.vn_playback_frame().context == VnPlaybackContext::Inactive);
+        reject_retired();
+        REQUIRE(host.submit_runtime_input(core::StartRuntimeInput{}).accepted());
+        tick(250ms);
+        tick(1s);
+        REQUIRE(line() == "line");
+    }
+    host.shutdown();
+    leases.clear_on_owner();
+    fixture.assets().bind_audio_loader(nullptr);
+}
+
+TEST_CASE("GameHost Title starts exactly one accepted Profile playthrough",
+          "[phase5a][profile][title]")
+{
+    using Json = nlohmann::json;
+    auto project = Json::parse(lua_counter_compiled_project_fixture());
+    project["profileProperties"] = {
+        {"starts",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    // Room hooks intentionally cannot write Profile progression; run both
+    // writes in a foreground Scene instruction instead.
+    const auto event = [](Json instruction) {
+        return Json{{"id", instruction.at("id")},
+                    {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
+                    {"completionDependencies", Json::array()},
+                    {"instruction", std::move(instruction)}};
+    };
+    project["definitions"]["scenes"] = Json::array(
+        {{{"id", "title-witness"},
+          {"displayName",
+           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Title witness"}}}}},
+          {"inputs", Json::array()},
+          {"outcomes", Json::array()},
+          {"stage", {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
+          {"program",
+           {{"events",
+             Json::array(
+                 {event({{"id", "started"},
+                         {"kind", "run-lua"},
+                         {"mayYield", true},
+                         {"autosaveSafePoint", false},
+                         {"source",
+                          "assert(Game.set_prop('hook-count', 1)); "
+                          "assert(Game.profile.set('starts', Game.profile.get('starts') + 1))"}}),
+                  event({{"id", "line"},
+                         {"kind", "show-text"},
+                         {"autosaveSafePoint", false},
+                         {"speaker", nullptr},
+                         {"wait", "input"},
+                         {"text",
+                          {{"markup", "plain"},
+                           {"source", {{"kind", "inline"}, {"text", "Started"}}}}}})})}}},
+          {"terminal", {{"kind", "complete-game"}}}}});
+    project["entrypoint"] = {{"kind", "scene"},
+                             {"scene", {{"kind", "scene"}, {"id", "title-witness"}}}};
+    const auto encoded = project.dump();
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("title.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "phase5a-title-start");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeRuntimeUiHost ui;
+    FakeLayoutRealizer layout;
+    FakeSystemLayoutHost shell;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = ui,
+                   .layout_realizer = &layout,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = shell,
+                   .script_certifier = scripts});
+    shell.dispatch_runtime_input = [&](core::RuntimeInputMessage input) {
+        const auto result = host.submit_runtime_input(std::move(input));
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        return result.accepted();
+    };
+    host.bind_profile_storage(&storage);
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/title.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = true,
+                                        .stop_runtime_after_load = true},
+                                       {}));
+    const auto starts = core::ProfilePropertyId::create("starts").value();
+    const auto hook_count = core::PropertyId::create("hook-count").value();
+    const auto check_counts = [&](std::int64_t durable, std::int64_t session) {
+        REQUIRE(host.profile_repository());
+        CHECK(host.profile_repository()->state().properties().at(starts) ==
+              core::PersistableValue{durable});
+        CHECK(host.running_game()->session().gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{session});
+    };
+    const auto title_pause = [&](bool suspended) {
+        core::EffectiveGameplayPause pause{
+            .paused = true,
+            .active_sources = {{.kind = core::GameplayPauseSourceKind::MountedLayout,
+                                .layout_instance = core::MountedLayoutInstanceId::from_number(1)}}};
+        if (suspended)
+            pause.active_sources.push_back(
+                {.kind = core::GameplayPauseSourceKind::PlatformSuspension});
+        host.running_game()->session().set_effective_gameplay_pause(std::move(pause));
+    };
+    REQUIRE(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    REQUIRE_FALSE(host.system_layouts().game_active());
+    check_counts(0, 0);
+    title_pause(true);
+    REQUIRE_FALSE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    CHECK_FALSE(host.system_layouts().game_active());
+    check_counts(0, 0);
+    title_pause(false);
+    REQUIRE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    REQUIRE(host.lifecycle_state() == LoadedGameLifecycleState::Running);
+    REQUIRE(host.system_layouts().game_active());
+    check_counts(1, 1);
+    REQUIRE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    check_counts(1, 1);
+    REQUIRE(host.system_layouts().complete_game());
+    REQUIRE(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    CHECK_FALSE(host.system_layouts().game_active());
+    check_counts(1, 0);
+    title_pause(false);
+    REQUIRE(host.system_layouts().dispatch(core::StartGameShellCommand{}));
+    check_counts(2, 1);
+    host.shutdown();
 }
 
 TEST_CASE("GameHost constructs stopped loads in a dedicated Project Lua VM")
@@ -1065,7 +2147,11 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    const auto project = navigable_compiled_project_fixture();
+    auto document = nlohmann::json::parse(navigable_compiled_project_fixture());
+    document["profileProperties"] = {
+        {"visits",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto project = document.dump();
     project_assets->add("navigable.json", assets::AssetBytes(project.begin(), project.end()),
                         "preview-navigation-test");
     assets.mount("project", project_assets);
@@ -1091,6 +2177,25 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
                    .world_transitions = nullptr,
                    .script_certifier = scripts,
                    .diagnostic_sink = {}});
+    class StorageSpy final : public core::MemoryPlayerProfileStorage {
+    public:
+        mutable int reads = 0;
+        int writes = 0;
+        core::Result<std::optional<std::string>, core::Diagnostics>
+        read(const core::ProfileStorageFile& file) const override
+        {
+            ++reads;
+            return MemoryPlayerProfileStorage::read(file);
+        }
+        core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
+                                                    std::string_view value) override
+        {
+            ++writes;
+            return MemoryPlayerProfileStorage::write(file, value);
+        }
+    } storage;
+    host.enable_ephemeral_preview();
+    host.bind_profile_storage(&storage);
     system_layout_host.dispatch_runtime_input = [&host](core::RuntimeInputMessage input) {
         return host.submit_runtime_input(std::move(input)).accepted();
     };
@@ -1121,6 +2226,70 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
                          .preview_running = preview_running});
 
     REQUIRE(preview.load_project("project:/navigable.json"));
+    SECTION("Player profile seeds are isolated and stale handles cannot mutate replacements")
+    {
+        const auto request = [&](core::editor::PreviewPlayerOperation operation) {
+            const auto handle = preview.runtime_handle();
+            return core::editor::PreviewPlayerRequest{handle.session_generation.number(),
+                                                      handle.backend_generation.number(),
+                                                      std::move(operation)};
+        };
+        core::ProfileStateSeed seed;
+        const auto property = core::ProfilePropertyId::create("visits");
+        REQUIRE(property);
+        seed.properties.emplace(property.value(), core::PersistableValue{std::int64_t{7}});
+        const auto stale_seed = request(seed);
+        REQUIRE(preview.player_request(stale_seed));
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        REQUIRE(preview.start());
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        // Start admits the already-created title session, while an actual
+        // gameplay reset replaces it and preserves the accepted profile.
+        REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        CHECK_FALSE(preview.player_request(stale_seed));
+        auto invalid = seed;
+        invalid.properties.insert_or_assign(property.value(),
+                                            core::PersistableValue{std::string("wrong")});
+        CHECK_FALSE(preview.player_request(request(invalid)));
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{7}});
+        auto preferences = host.runtime_user_settings().preferences();
+        preferences.volumes.master = 0.25;
+        auto changed = host.runtime_user_settings().with_preferences(preferences);
+        REQUIRE(changed);
+        REQUIRE(host.persist_runtime_user_settings(changed.value()));
+        auto inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
+        REQUIRE(inspect);
+        REQUIRE(inspect.value().rollback);
+        CHECK(inspect.value().rollback->enabled);
+        const auto north = core::RoomExitId::create("north-exit");
+        REQUIRE(north);
+        REQUIRE(preview.navigate(north.value()));
+        inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
+        REQUIRE(inspect);
+        REQUIRE(inspect.value().rollback);
+        CHECK(inspect.value().rollback->retained_bytes > 0);
+        REQUIRE(preview.player_request(request(core::editor::PreviewRollbackSetEnabled{false})));
+        inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
+        REQUIRE(inspect);
+        REQUIRE(inspect.value().rollback);
+        CHECK_FALSE(inspect.value().rollback->enabled);
+        CHECK(inspect.value().rollback->retained_bytes == 0);
+        REQUIRE(preview.player_request(request(core::editor::PreviewProfileReset{})));
+        CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
+              core::PersistableValue{std::int64_t{0}});
+        CHECK_FALSE(preview.player_request(stale_seed));
+        CHECK(host.profile_repository() == nullptr);
+        CHECK(host.runtime_user_settings().preferences().volumes.master ==
+              core::RuntimeUserSettings::defaults().preferences().volumes.master);
+        CHECK(storage.reads == 0);
+        CHECK(storage.writes == 0);
+        return;
+    }
     REQUIRE(preview.start());
     REQUIRE(preview.publication());
     REQUIRE(preview.publication()->gameplay_ui.room);
@@ -1644,7 +2813,9 @@ TEST_CASE("GameHost rolls back when initial predecessor realization fails")
     const auto previous_session_generation = host.session_generation();
     const auto previous_backend_generation = host.backend_generation();
 
-    const auto failing_backend = [](const core::RuntimePresentationSnapshot&) {
+    const auto failing_backend = [](const core::RuntimePresentationSnapshot&,
+                                    const RuntimePresentationBridge::SnapshotAdmission&,
+                                    const core::CoordinatedOperationDelivery*) {
         return core::Result<void, core::Diagnostics>::failure(
             {{.code = "host.test_predecessor_realization_failed",
               .message = "Exact predecessor realization failed for test"}});
@@ -1776,7 +2947,7 @@ TEST_CASE("Rejected runtime package validation does not advance the live asset g
          {"source",
           {{"kind", "project-file"}, {"path", "project:/scripts/candidate-compose.lua"}}}});
     candidate_project["definitions"]["rooms"][0]["scriptHooks"].push_back(
-        {{"hook", "compose"},
+        {{"hook", "resolve"},
          {"handler",
           {{"module", {{"id", "candidate-compose"}, {"kind", "script"}}}, {"export", "compose"}}}});
     const auto candidate_fixture = candidate_project.dump();
@@ -1979,6 +3150,1473 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
     CHECK(host.pending_runtime_inputs().empty());
     REQUIRE(host.runtime_publication());
     CHECK(host.runtime_publication()->revision.number() >= publication_before.number());
+}
+
+TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines only the fault")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    project["inputActions"] = {
+        {"move_right", {{"keyboard", {"right"}}, {"gamepad", {"gamepad_dpad_right"}}}}};
+    const auto controller =
+        nlohmann::json{{"script", {{"kind", "script"}, {"id", "controller"}}}, {"fixedStepMs", 10}};
+    auto& nodes = project["stages"][0]["nodes"];
+    nodes[0]["controller"] = controller;
+    nodes[0]["children"] = nlohmann::json::array({{{"id", "child"}, {"controller", controller}}});
+    nodes[0]["children"][0]["inputRegion"] = {
+        {"shape", "rect"}, {"rect", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
+    nodes[0]["children"][0]["text"] = {
+        {"content", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Before"}}}}},
+        {"bounds", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
+    nodes.push_back(
+        {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
+    auto fault_overlay = project["stages"][0];
+    fault_overlay["id"] = "fault-overlay";
+    auto overlay_camera = nodes[0];
+    overlay_camera.erase("controller");
+    auto overlay_fault = nodes[0]["children"][0];
+    overlay_fault["controller"] = nodes.back()["controller"];
+    overlay_fault.erase("text");
+    overlay_camera["children"] = nlohmann::json::array({overlay_fault});
+    fault_overlay["nodes"] = nlohmann::json::array({overlay_camera});
+    project["stages"].push_back(std::move(fault_overlay));
+    project["sessionStages"] = nlohmann::json::parse(R"([
+      {"slotId":"fault-overlay","stage":{"kind":"stage","id":"fault-overlay"}}
+    ])");
+    auto& modules = project["resources"]["scripts"];
+    const auto add_module = [&](std::string id, std::string source) {
+        modules.push_back({{"id", std::move(id)},
+                           {"source", {{"kind", "inline-lua"}, {"source", std::move(source)}}}});
+    };
+    add_module("helper", "local n = 0; return { next = function() n = n + 1; return n end }");
+    add_module("controller", R"(
+        local helper = import('helper')
+        local root
+        return {
+            on_mount = function(ctx)
+                root = assert(ctx:root())
+                assert(not ctx:node('../fault'))
+                assert(root:set_position(helper.next(), 0, 0))
+                local child = ctx:node('child')
+                if child then
+                    assert(ctx.cursor.set('crosshair'))
+                    assert(not ctx.cursor.set('auto'))
+                    assert(child:set_position(100, 0, 0))
+                    assert(child:set_opacity(0.25))
+                    assert(child:set_text_content('Parent'))
+                    assert(root:zoom() == 1)
+                    assert(root:set_zoom(2))
+                    assert(not root:set_zoom(0))
+                    assert(not root:set_fov(90))
+                else
+                    assert(ctx.cursor:set('move'))
+                    assert(not ctx.cursor.set_image('not-admitted'))
+                    assert(root:opacity() == 0.25 and root:text_content() == 'Parent')
+                    assert(root:set_opacity(0.5))
+                    assert(root:set_text_reveal(0.75))
+                    assert(root:set_text_content('Child'))
+                    assert(not root:set_text_content(string.char(255)))
+                    assert(not root:set_text_content(string.char(0)))
+                    assert(not root:set_text_content(string.rep('a', 16385)))
+                    assert(root:admits_input('child'))
+                    assert(not root:set_opacity(2))
+                end
+            end,
+            on_fixed_update = function(ctx, dt)
+                assert(dt == 0.01)
+                assert(root:set_position(helper.next(), 0, 0))
+            end,
+            on_update = function(ctx, dt)
+                assert(dt <= 0.05)
+                if ctx.input:is_down('a') and not ctx:node('child') then
+                    assert(root:commit_transform())
+                end
+            end,
+            on_pointer_down = function(ctx, event)
+                assert(event.region == 'child' and event.primary)
+                assert(event.y == 20.375)
+                if event.x == 11.125 then return true end
+                if event.x == 12.125 then
+                    assert(ctx:capture_pointer())
+                    return false
+                end
+                assert(event.x == 10.125)
+                assert(root:set_pivot(1, 0, 0))
+                assert(ctx:capture_pointer())
+                return true
+            end,
+            on_pointer_move = function(ctx, event)
+                if event.x == 201.125 then
+                    assert(ctx:release_pointer())
+                    return true
+                end
+                assert(event.region == 'child' and event.x == 200.125)
+                assert(math.abs(event.y - 0.12345678) < 0.00000001)
+                assert(root:set_pivot(2, 0, 0))
+                return false
+            end,
+            on_pointer_up = function(ctx, event)
+                assert(event.region == 'child')
+                assert(root:set_pivot(3, 0, 0))
+                assert(ctx.cursor.clear())
+                assert(ctx:release_pointer())
+                return false
+            end,
+            on_wheel = function(ctx, event)
+                assert(event.region == 'child' and event.delta_x == 0.25 and event.delta_y == -2)
+                assert(root:set_pivot(4, 0, 0))
+                return true
+            end,
+            on_key_down = function(ctx, key)
+                if key == 'a' then return true end
+                assert(key == 'right' and ctx.input:is_down('right'))
+                assert(ctx.input:axis('left', 'right') == 1)
+                assert(root:set_visible(false))
+                return true
+            end,
+            on_key_up = function(ctx, key)
+                if key == 'a' then return true end
+                assert(key == 'right' and not ctx.input:is_down('right'))
+                assert(root:set_visible(true))
+                assert(root:commit_transform())
+                return true
+            end,
+            on_action = function(ctx, action, pressed)
+                assert(action == 'move_right')
+                assert(ctx.input:is_action_down(action) == pressed)
+                local unknown = 'not_' .. action
+                local value, diagnostic = ctx.input:is_action_down(unknown)
+                assert(value == nil and diagnostic == 'stage.unknown_input_action')
+                assert(root:set_visible(not pressed))
+                return true
+            end,
+        }
+    )");
+    add_module("fault", R"(
+        return { on_update = function(ctx)
+            local root = assert(ctx:root())
+            assert(ctx.cursor.set('wait'))
+            assert(root:set_position(99, 0, 0))
+            assert(root:commit_transform())
+            error('deliberate controller fault')
+        end }
+    )");
+    auto decoded = core::decode_compiled_project(project, "controller-host-test.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
+                                          << diagnostic.source_path);
+    REQUIRE(decoded);
+    const auto fixture = project.dump();
+    project_assets->add("controller.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-test");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/controller.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_publication());
+    REQUIRE(host.runtime_publication()->stages);
+    const auto snapshot = host.runtime_publication()->stages;
+    REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
+    const auto& stage = snapshot->stages.front();
+    const auto find = [&](std::string_view name) -> const core::MountedStageNode& {
+        auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return item.authored.path.back().text() == name;
+        });
+        REQUIRE(node != stage.nodes.end());
+        return *node;
+    };
+    const auto& camera = find("camera");
+    const auto& child = find("child");
+    const auto& fault = find("fault");
+    const auto tick = [&](double delta) {
+        auto frame = runtime_clock.advance(delta, false, false);
+        REQUIRE(frame);
+        CHECK(host.advance({.frame_clock = frame.value()}));
+    };
+    tick(0.020);
+    const auto& samples = host.stage_controller_samples();
+    // The neutral overlay hits at the same point as the lower Room. Once the
+    // overlay Controller faults, only its authored region stops admitting input.
+    REQUIRE(snapshot->stages.size() == 2);
+    const auto& upper = snapshot->stages.back();
+    const Rect viewport{0, 0, 1280, 720};
+    const auto lower_output =
+        std::ranges::find(snapshot->outputs, stage.key, &core::StageOutputSnapshot::stage);
+    const auto upper_output =
+        std::ranges::find(snapshot->outputs, upper.key, &core::StageOutputSnapshot::stage);
+    REQUIRE(lower_output != snapshot->outputs.end());
+    REQUIRE(upper_output != snapshot->outputs.end());
+    const auto lower = core::evaluate_canvas_output(
+        stage, *lower_output, viewport, snapshot->desired, core::StageEvaluationSamples{});
+    const auto neutral = core::evaluate_canvas_output(
+        upper, *upper_output, viewport, snapshot->desired, core::StageEvaluationSamples{});
+    REQUIRE(lower);
+    REQUIRE(neutral);
+    REQUIRE(neutral.value().regions.size() == 1);
+    const auto& region = neutral.value().regions.front();
+    const auto point =
+        core::transform_point(core::multiply(region.view, region.world), {20, 20, 0});
+    const Vec2 pointer_point{point.x, point.y};
+    REQUIRE(core::pick_canvas_output(neutral.value(), pointer_point));
+    REQUIRE(core::pick_canvas_output(lower.value(), pointer_point));
+    REQUIRE(samples.contains(region.node));
+    core::StageEvaluationSamples quarantine_only;
+    quarantine_only.controllers.emplace(region.node, samples.at(region.node));
+    const auto quarantined = core::evaluate_canvas_output(upper, *upper_output, viewport,
+                                                          snapshot->desired, quarantine_only);
+    REQUIRE(quarantined);
+    const auto pick_stack = [&](const core::CanvasStageOutputFrame& overlay) {
+        const std::array frames{&lower.value(), &overlay};
+        return core::pick_admitting_stage_stack(
+            snapshot.get(), frames.size(), pointer_point,
+            [&](std::size_t i) {
+                return core::StageStackInputOutput{frames[i]->stage, frames[i]->viewport,
+                                                   frames[i]->admits_input};
+            },
+            [&](std::size_t i) { return core::pick_canvas_output(*frames[i], pointer_point); });
+    };
+    REQUIRE(pick_stack(neutral.value()));
+    CHECK(pick_stack(neutral.value())->hit.node == region.node);
+    REQUIRE(pick_stack(quarantined.value()));
+    CHECK(pick_stack(quarantined.value())->hit.node == child.occurrence);
+    REQUIRE(samples.contains(camera.occurrence));
+    REQUIRE(samples.contains(child.occurrence));
+    CHECK(samples.at(camera.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(samples.at(child.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(samples.at(camera.occurrence).camera_zoom == 2.f);
+    CHECK(samples.at(child.occurrence).opacity == 0.5);
+    CHECK(samples.at(child.occurrence).text_reveal == 0.75);
+    CHECK(samples.at(child.occurrence).text_content == "Child");
+    const core::SpatialHitResult hit{child.occurrence,
+                                     core::InputRegionId::create("child").value(),
+                                     {},
+                                     {},
+                                     std::nullopt,
+                                     std::nullopt,
+                                     std::nullopt};
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .reference_position = {10.125f, 20.375f},
+                              .primary = true,
+                              .admitted = true};
+    host.update_stage_controller_pointer(Vec2{10, 20}, false);
+    REQUIRE(host.has_stage_controller_cursor_requests());
+    const auto cursor = [&](const std::optional<core::SpatialHitResult>& target) {
+        return host.stage_controller_cursor({0.1f, 0.1f}, target);
+    };
+    REQUIRE(cursor(hit));
+    CHECK(cursor(hit)->occurrence == child.occurrence.number());
+    CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("move")});
+    pointer.kind = WorldPointerEventKind::MouseWheel;
+    pointer.wheel_delta = {0.25f, -2.f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{4, 0, 0});
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{1, 0, 0});
+    CHECK_FALSE(samples.at(camera.occurrence).transform.pivot);
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    pointer.reference_position = {200.125f, 0.12345678f};
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{2, 0, 0});
+    REQUIRE(cursor(std::nullopt));
+    CHECK(cursor(std::nullopt)->occurrence == child.occurrence.number());
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{3, 0, 0});
+    REQUIRE(cursor(hit));
+    CHECK(cursor(hit)->occurrence == camera.occurrence.number());
+    CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("crosshair")});
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    // Event consumption alone must not capture the pointer. Conversely, an
+    // explicit capture consumes the press even if the callback returns false.
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {11.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {12.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    pointer.reference_position = {201.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {10.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    host.clear_stage_controller_input();
+    CHECK_FALSE(host.has_stage_controller_cursor_requests());
+    CHECK_FALSE(cursor(hit));
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == false);
+    CHECK_FALSE(samples.at(camera.occurrence).visible);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == true);
+    CHECK(host.route_stage_controller_action("move_right", true, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == false);
+    CHECK_FALSE(host.route_stage_controller_action("move_right", true, false, nullptr));
+    CHECK_FALSE(host.route_stage_controller_action("unknown", true, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == true);
+    CHECK_FALSE(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", true, false, nullptr));
+    host.clear_stage_controller_input();
+    CHECK_FALSE(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", true, false, nullptr));
+    CHECK(host.route_stage_controller_action("move_right", false, false, nullptr));
+    CHECK_FALSE(samples.contains(fault.occurrence));
+    CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
+        fault.key));
+    tick(0.010);
+    CHECK(samples.at(camera.occurrence).transform.position == Vec3{4, 0, 0});
+    CHECK(samples.at(child.occurrence).transform.position == Vec3{4, 0, 0});
+    const auto& desired = host.running_game()->session().presentation_state().stage_desired_state();
+    REQUIRE(desired.contains(child.key));
+    CHECK(desired.at(child.key).position == Vec3{3, 0, 0});
+    const auto recorded = host.running_game()->session().recorded_controller_batches();
+    REQUIRE(recorded.size() == 1);
+    CHECK(recorded.front().input.key == child.key);
+    CHECK(recorded.front().ordinal == 0);
+    CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
+              return diagnostic.code == "stage.controller_fault" &&
+                     diagnostic.message.find("deliberate controller fault") != std::string::npos;
+          }) == 2);
+    // Restore a clean runtime generation; tick controllers at a different cadence and
+    // replay only the committed typed batch, not the presentation callbacks' writes.
+    REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
+    REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    REQUIRE(host.runtime_publication());
+    const auto replay_snapshot = host.runtime_publication()->stages;
+    REQUIRE(replay_snapshot);
+    const auto& replay_nodes = replay_snapshot->stages.front().nodes;
+    const auto replay_child = std::ranges::find_if(
+        replay_nodes, [&](const auto& node) { return node.key.address == child.key.address; });
+    REQUIRE(replay_child != replay_nodes.end());
+    CHECK(replay_child->occurrence != child.occurrence);
+    // A queued live callback must not leak across the mode transition.
+    host.enqueue_runtime_input(recorded.front().input);
+    REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
+    REQUIRE(host.running_game()->session().controller_replay_active());
+    tick(0.040);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
+    tick(0.020);
+    CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
+        replay_child->key));
+    CHECK(host.running_game()->session().controller_replay_position() == 0);
+    CHECK_FALSE(host.submit_runtime_input(recorded.front().input).accepted());
+    auto replay = recorded.front().replay_input();
+    auto gap = replay;
+    gap.replay_ordinal = 1;
+    CHECK_FALSE(host.submit_runtime_input(gap).accepted());
+    CHECK(host.running_game()->session().controller_replay_position() == 0);
+    auto replayed = host.submit_runtime_input(replay);
+    for (const auto& diagnostic : replayed.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(replayed.disposition == runtime::RuntimeInputDisposition::Handled);
+    CHECK(host.running_game()->session().controller_replay_position() == 1);
+    CHECK(host.running_game()
+              ->session()
+              .presentation_state()
+              .stage_desired_state()
+              .at(replay_child->key)
+              .position == Vec3{3, 0, 0});
+    CHECK_FALSE(host.submit_runtime_input(replay).accepted());
+    auto wrong_lifetime = replay;
+    wrong_lifetime.replay_ordinal = 1;
+    wrong_lifetime.key.address = camera.key.address;
+    CHECK_FALSE(host.submit_runtime_input(wrong_lifetime).accepted());
+    CHECK(host.running_game()->session().controller_replay_position() == 1);
+    CHECK(host.running_game()->session().recorded_controller_batches().empty());
+    REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
+    CHECK_FALSE(host.running_game()->session().controller_replay_active());
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+    tick(0.010);
+    tick(0.010);
+    tick(0.010);
+    CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
+              return diagnostic.code == "stage.controller_frame_mutation";
+          }) == 1);
+    host.clear_stage_controller_input();
+    CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
+    CHECK(host.stage_controller_samples().empty());
+    CHECK_FALSE(host.has_stage_controller_cursor_requests());
+}
+
+TEST_CASE("Stage Controller transient input follows the live owner and pause clock")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
+    auto& nodes = project["stages"][0]["nodes"];
+    nodes[0]["controller"] = {{"script", {{"kind", "script"}, {"id", "gameplay"}}}};
+    nodes.push_back(
+        {{"id", "unscaled"},
+         {"controller",
+          {{"script", {{"kind", "script"}, {"id", "unscaled"}}}, {"clock", "unscaled"}}}});
+    project["stages"].push_back(nlohmann::json::parse(R"({
+      "id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"shared-camera","camera":{"projection":"canvas-2d"}},
+        {"id":"continuous-owner","controller":{
+          "script":{"kind":"script","id":"unscaled"},"clock":"unscaled"}}
+      ]})"));
+    const auto shared_mount =
+        nlohmann::json::parse(R"({"slotId":"shared","stage":{"kind":"stage","id":"shared"}})");
+    project["roomStageMounts"]["start"].push_back(shared_mount);
+    project["roomStageMounts"]["hall"].push_back(shared_mount);
+    const auto module = R"(
+        local child, region, elapsed
+        return {
+          on_mount=function(ctx)
+            child=assert(ctx:spawn_node())
+            region=assert(ctx:spawn_input_region({parent=child,id="transient-hit",
+              bounds={x=0,y=0,width=20,height=20}}))
+            elapsed=0
+          end,
+          on_update=function(ctx,dt)
+            elapsed=elapsed+dt
+            assert(child:set_position(elapsed,0,0))
+          end,
+          on_pointer_down=function(ctx,event)
+            assert(event.region=="transient-hit" and event.node)
+            assert(event.local_position.x==5 and event.world_position.x==6)
+            assert(event.uv.x==0.25 and not event.ray_distance and not event.surface_normal)
+            assert(event.node:set_pivot(9,0,0))
+            assert(ctx:capture_pointer())
+            return true
+          end,
+          on_pointer_up=function(ctx,event)
+            assert(event.node and event.region=="transient-hit")
+            assert(event.node:destroy())
+            assert(not region:position())
+            return true
+          end,
+        }
+    )";
+    for (const auto* id : {"gameplay", "unscaled"})
+        project["resources"]["scripts"].push_back(
+            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", module}}}});
+    const auto encoded = project.dump();
+    project_assets->add("transients.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "game-host-test");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    std::optional<core::StageSnapshot> admitted;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier,
+                   .controller_transient_admission = [&](const core::StageSnapshot& candidate) {
+                       admitted = candidate;
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/transients.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_publication());
+    const auto base = host.runtime_publication()->stages;
+    REQUIRE(base);
+    const auto tick = [&](bool paused) {
+        auto frame = runtime_clock.advance(0.02, paused, false);
+        REQUIRE(frame);
+        REQUIRE(host.advance(
+            {.frame_clock = frame.value(), .effective_gameplay_pause = {.paused = paused}}));
+    };
+    tick(false);
+    REQUIRE(admitted);
+    CHECK(host.stage_controller_work_counts().first > 0);
+    CHECK(host.stage_controller_work_counts().second == 6);
+    const auto& stage = admitted->stages.front();
+    REQUIRE(stage.nodes.size() == base->stages.front().nodes.size() + 4);
+    const auto find = [&](std::string_view name) {
+        const auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return !item.transient && item.authored.path.back().text() == name;
+        });
+        REQUIRE(node != stage.nodes.end());
+        return node->occurrence;
+    };
+    const auto gameplay_owner = find("camera");
+    const auto unscaled_owner = find("unscaled");
+    const auto child_of = [&](core::StageOccurrenceId parent) {
+        const auto child = std::ranges::find_if(
+            stage.nodes, [&](const auto& node) { return node.transient && node.parent == parent; });
+        REQUIRE(child != stage.nodes.end());
+        return child->occurrence;
+    };
+    const auto gameplay_child = child_of(gameplay_owner);
+    const auto unscaled_child = child_of(unscaled_owner);
+    const auto target = child_of(gameplay_child);
+    const auto unscaled_target = child_of(unscaled_child);
+    const auto& samples = host.stage_controller_samples();
+    REQUIRE(samples.contains(gameplay_child));
+    REQUIRE(samples.contains(unscaled_child));
+    const auto before = samples.at(gameplay_child).transform.position;
+    const auto unscaled_before = samples.at(unscaled_child).transform.position;
+    tick(true);
+    CHECK(samples.at(gameplay_child).transform.position == before);
+    CHECK(samples.at(unscaled_child).transform.position != unscaled_before);
+    const auto paused_hit = [](core::StageOccurrenceId occurrence) {
+        return core::SpatialHitResult{
+            occurrence,   core::InputRegionId::create("transient-hit").value(),
+            {5, 5, 0},    {6, 5, 0},
+            std::nullopt, Vec2{0.25f, 0.25f},
+            std::nullopt};
+    };
+    const WorldPointerEvent paused_pointer{.kind = WorldPointerEventKind::MouseDown,
+                                           .reference_position = {10, 20},
+                                           .primary = true,
+                                           .admitted = true};
+    CHECK_FALSE(
+        host.route_stage_controller_pointer(paused_pointer, paused_hit(target), true, nullptr));
+    CHECK((!samples.contains(target) || !samples.at(target).transform.pivot));
+    REQUIRE(host.route_stage_controller_pointer(paused_pointer, paused_hit(unscaled_target), true,
+                                                nullptr));
+    REQUIRE(samples.contains(unscaled_target));
+    CHECK(samples.at(unscaled_target).transform.pivot == Vec3{9, 0, 0});
+    host.clear_stage_controller_input();
+    tick(false);
+    CHECK(samples.at(gameplay_child).transform.position != before);
+    const core::SpatialHitResult hit{
+        target,       core::InputRegionId::create("transient-hit").value(),
+        {5, 5, 0},    {6, 5, 0},
+        std::nullopt, Vec2{0.25f, 0.25f},
+        std::nullopt};
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .reference_position = {10, 20},
+                              .primary = true,
+                              .admitted = true};
+    REQUIRE(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(target).transform.pivot == Vec3{9, 0, 0});
+    tick(false); // A transient target remains a valid capture across frame ticks.
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    REQUIRE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK_FALSE(samples.contains(target));
+    REQUIRE(admitted->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    CHECK(host.stage_controller_work_counts().second == 6);
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{slot}).accepted());
+    const auto retained = host.compose_controller_transients(host.runtime_publication()->stages);
+    REQUIRE(retained->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto shared = std::ranges::find(
+        retained->stages, core::continuous_stage_mount_key(core::StageId::create("shared").value()),
+        &core::MountedStage::key);
+    REQUIRE(shared != retained->stages.end());
+    const auto shared_child =
+        std::ranges::find_if(shared->nodes, [](const auto& node) { return node.transient; });
+    REQUIRE(shared_child != shared->nodes.end());
+    const auto shared_id = shared_child->occurrence;
+    REQUIRE(samples.contains(shared_id));
+    REQUIRE(host.submit_runtime_input(
+                    core::NavigateRoomInput{core::RoomExitId::create("north-exit").value()})
+                .accepted());
+    const auto hall = host.compose_controller_transients(host.runtime_publication()->stages);
+    REQUIRE(hall->stages.size() == 1);
+    CHECK(std::ranges::any_of(hall->stages.front().nodes,
+                              [&](const auto& node) { return node.occurrence == shared_id; }));
+    CHECK(samples.contains(shared_id));
+    CHECK_FALSE(samples.contains(gameplay_child));
+    CHECK_FALSE(samples.contains(unscaled_child));
+    REQUIRE(host.submit_runtime_input(
+                    core::NavigateRoomInput{core::RoomExitId::create("south-exit").value()})
+                .accepted());
+    tick(false);
+    CHECK_FALSE(samples.contains(gameplay_child));
+    CHECK(samples.contains(shared_id));
+    REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    const auto reset = host.compose_controller_transients(host.runtime_publication()->stages);
+    CHECK(std::ranges::none_of(reset->stages.front().nodes,
+                               [](const auto& node) { return node.transient; }));
+    CHECK(host.stage_controller_samples().empty());
+}
+
+TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
+          "[stage-activity][phase5a][profile]")
+{
+    using Json = nlohmann::json;
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = Json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    project["profileProperties"] = {
+        {"visits",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    project["properties"].push_back({{"id", "count"},
+                                     {"label", "Count"},
+                                     {"description", ""},
+                                     {"scope", "global"},
+                                     {"type", "integer"},
+                                     {"enumValues", Json::array()},
+                                     {"nullable", false},
+                                     {"defaultValue", 7}});
+    auto add_script = [&](const char* id, const char* source) {
+        project["resources"]["scripts"].push_back(
+            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", source}}}});
+    };
+    add_script("background", R"(
+        return {
+            on_mount = function(ctx)
+                assert(not ctx:finish('done', 99))
+                assert(not ctx:cancel())
+            end,
+            on_update = function(ctx)
+                assert(not Game.set_prop('count', 99))
+                assert(ctx:root():set_position(2, 0, 0))
+            end
+        }
+    )");
+    add_script("secondary", R"(
+        return { on_mount = function(ctx)
+            assert(not ctx:finish('done', 99))
+            assert(not ctx:cancel())
+            assert(not Game.set_prop('count', 99))
+            assert(ctx:spawn_node())
+            error('isolated secondary activity fault')
+        end }
+    )");
+    add_script("primary", R"(
+        return {
+            on_mount = function(ctx, inputs)
+                assert(inputs.count == 7 and ctx.inputs.count == 7)
+                assert(not Game.set_prop('count', 99))
+                assert(ctx:root():set_position(3, 0, 0))
+                local child = assert(ctx:spawn_node())
+                assert(child:set_position(4, 0, 0))
+            end,
+            on_key_down = function(ctx, key)
+                if key == 'a' then
+                    assert(ctx:finish('done', 9))
+                    assert(not ctx:cancel())
+                    return true
+                elseif key == 'b' then
+                    assert(ctx:finish('done', 99))
+                    error('primary fault after finish')
+                end
+            end
+        }
+    )");
+    const auto attach = [](const char* id) {
+        return Json{{"script", {{"kind", "script"}, {"id", id}}}};
+    };
+    project["stages"][0]["nodes"][0]["controller"] = attach("background");
+    auto overlay = project["stages"][0];
+    overlay["id"] = "overlay";
+    project["stages"].push_back(overlay);
+    project["sessionStages"] = Json::parse(R"([
+      {"slotId":"visible","stage":{"kind":"stage","id":"overlay"},"duringModalActivity":"visible"},
+      {"slotId":"hidden","stage":{"kind":"stage","id":"overlay"},"duringModalActivity":"hide"}
+    ])");
+    auto activity = project["stages"][0];
+    activity["id"] = "activity";
+    activity["outputs"][0]["target"]["bounds"] = {
+        {"x", 0.2}, {"y", 0.2}, {"width", 0.5}, {"height", 0.5}};
+    activity["nodes"][0]["controller"] = attach("primary");
+    activity["nodes"][0]["controller"]["escapeBehavior"] = "cancel-activity";
+    activity["nodes"][0]["controller"]["activityContract"] = Json::parse(R"({
+      "inputs":{"count":{"type":"integer"}},"outcomes":{"done":{"payload":{"type":"integer"}}},
+      "allowCancel":true
+    })");
+    activity["nodes"].push_back({{"id", "secondary"}, {"controller", attach("secondary")}});
+    project["stages"].push_back(std::move(activity));
+    auto instructions = Json::parse(R"([
+      {"id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
+       "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
+       "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
+       "onCancel":"cancelled","onFault":"faulted"},
+      {"id":"finished","kind":"wait-input","skippable":false},
+      {"id":"cancelled","kind":"wait-input","skippable":false},
+      {"id":"faulted","kind":"wait-input","skippable":false}
+    ])");
+    Json events = Json::array();
+    for (const auto& instruction : instructions)
+        events.push_back({{"id", instruction.at("id")},
+                          {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
+                          {"completionDependencies", Json::array()},
+                          {"instruction", instruction}});
+    project["definitions"]["scenes"] = Json::array(
+        {{{"id", "opening"},
+          {"displayName",
+           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Activity"}}}}},
+          {"inputs", Json::array()},
+          {"outcomes", Json::array()},
+          {"stage", {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
+          {"program", {{"events", events}}},
+          {"terminal", {{"kind", "complete-game"}}}}});
+    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    project["flowPrediction"] = nullptr;
+    auto decoded = core::decode_compiled_project(project, "activity-host.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message + " " +
+                          diagnostic.json_pointer);
+    REQUIRE(decoded);
+    const auto bytes = project.dump();
+    project_assets->add("activity.json", assets::AssetBytes(bytes.begin(), bytes.end()),
+                        "activity-host");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime certifier;
+    REQUIRE(certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    FakeSystemLayoutHost layouts;
+    class FaultProfileStorage final : public core::MemoryPlayerProfileStorage {
+    public:
+        std::optional<core::ProfileStorageFile> reject_write;
+        std::optional<core::ProfileStorageFile> reject_read;
+
+        core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
+                                                    std::string_view bytes) override
+        {
+            if (reject_write == file)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.profile_write_failed", .message = "Injected write failure"}});
+            return MemoryPlayerProfileStorage::write(file, bytes);
+        }
+
+        core::Result<std::optional<std::string>, core::Diagnostics>
+        read(const core::ProfileStorageFile& file) const override
+        {
+            if (reject_read == file)
+                return core::Result<std::optional<std::string>, core::Diagnostics>::failure(
+                    {{.code = "test.profile_read_failed", .message = "Injected read failure"}});
+            return MemoryPlayerProfileStorage::read(file);
+        }
+
+        core::Result<void, core::Diagnostics> backup(const core::ProfileStorageFile& file) override
+        {
+            if (reject_read == file)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.profile_backup_failed", .message = "Injected backup failure"}});
+            return MemoryPlayerProfileStorage::backup(file);
+        }
+    } storage;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = layouts,
+                   .script_certifier = certifier,
+                   .controller_transient_admission = [](const core::StageSnapshot&) {
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    host.bind_profile_storage(&storage);
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/activity.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    const auto tick = [&](double delta) {
+        auto frame = clock.advance(delta, false, false);
+        REQUIRE(frame);
+        (void)host.advance({.frame_clock = frame.value()});
+    };
+    const auto count = core::PropertyId::create("count").value();
+    const auto transient_count = [&] {
+        const auto composed =
+            host.compose_controller_transients(host.runtime_publication()->stages);
+        std::size_t total = 0;
+        for (const auto& stage : composed->stages)
+            total +=
+                std::ranges::count_if(stage.nodes, [](const auto& node) { return node.transient; });
+        return total;
+    };
+    const auto enter = [&](double delta) {
+        for (int i = 0; i < 4; ++i) {
+            tick(delta);
+            if (host.runtime_publication()->stages->activity)
+                break;
+        }
+        REQUIRE(host.runtime_publication()->stages->activity);
+        tick(delta);
+        CHECK(transient_count() == 1);
+    };
+    enter(0.010);
+    auto snapshot = host.runtime_publication()->stages;
+    REQUIRE(snapshot->activity);
+    for (const auto& output : snapshot->outputs) {
+        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+        REQUIRE(viewport);
+        if (output.stage == snapshot->activity->mount) {
+            CHECK(viewport->bounds == Rect{0, 0, 1, 1});
+            CHECK(viewport->admits_input);
+        } else {
+            CHECK_FALSE(viewport->admits_input);
+            if (output.stage.slot.text() == "hidden")
+                CHECK_FALSE(viewport->visible);
+            if (output.stage.slot.text() == "visible")
+                CHECK(viewport->visible);
+        }
+    }
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(std::ranges::any_of(host.runtime_diagnostics(), [](const auto& diagnostic) {
+        return diagnostic.message.find("isolated secondary activity fault") != std::string::npos;
+    }));
+    const auto save_slot = core::TypedSaveSlotId::manual(71);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{save_slot}).accepted());
+    SECTION("Profile replacement retires blocked autosave and thumbnail work atomically")
+    {
+        REQUIRE(host.profile_repository());
+        const auto original = host.profile_repository()->registry().active;
+        const auto other = core::PlayerProfileId::create("other").value();
+        const auto visits = core::ProfilePropertyId::create("visits").value();
+        const auto autosave = core::TypedSaveSlotId::autosave();
+        REQUIRE(host.apply_confirmed_profile_command(
+            core::CreateProfileShellCommand{other, "Other"}, {}));
+        auto& session = host.running_game()->session();
+        const auto profile_generation = host.profile_repository()->generation();
+        const auto session_generation = host.session_generation();
+        const auto thumbnail = host.pending_checkpoint_thumbnail_capture();
+        REQUIRE(thumbnail);
+        REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{autosave}).accepted());
+        REQUIRE(session.checkpoint_service().pending_deferred_autosave());
+        const auto retained = session.checkpoint_service().latest_checkpoint();
+        REQUIRE(retained);
+        const auto& history = session.checkpoint_service().rollback_history();
+        const auto backward = history.backward_depth();
+        const auto forward = history.forward_depth();
+        const auto bytes = history.retained_bytes();
+        const auto* first_entry = history.find(1);
+        REQUIRE(first_entry);
+        const auto first_snapshot = first_entry->state;
+        const auto first_occurrence = first_entry->text_log_occurrence_id;
+        const auto old_slot = host.save_slots().read_checkpoint(save_slot);
+        REQUIRE(old_slot);
+
+        const auto assert_predecessor = [&] {
+            REQUIRE(&host.running_game()->session() == &session);
+            CHECK(host.session_generation() == session_generation);
+            CHECK(host.profile_repository()->generation() == profile_generation);
+            CHECK(host.profile_repository()->registry().active == original);
+            CHECK(session.checkpoint_service().latest_checkpoint() == retained);
+            CHECK(session.checkpoint_service().pending_deferred_autosave());
+            CHECK(history.backward_depth() == backward);
+            CHECK(history.forward_depth() == forward);
+            CHECK(history.retained_bytes() == bytes);
+            REQUIRE(history.find(1));
+            CHECK(history.find(1)->state == first_snapshot);
+            CHECK(history.find(1)->text_log_occurrence_id == first_occurrence);
+            CHECK(host.pending_checkpoint_thumbnail_capture() == thumbnail);
+            CHECK(host.runtime_publication()->stages->activity);
+        };
+        const core::RuntimeShellCommand change = core::SwitchProfileShellCommand{other};
+        layouts.profiles_enabled = true;
+        layouts.profiles = {{original, "Original", true}, {other, "Other", false}};
+        REQUIRE(host.submit_runtime_ui_shell_command(core::OpenPauseShellCommand{}));
+        REQUIRE(host.submit_runtime_ui_shell_command(change));
+        CHECK(host.system_layouts().current_screen() == core::RuntimeShellScreen::Confirmation);
+        REQUIRE(host.submit_runtime_ui_shell_command(core::CancelShellCommand{}));
+        CHECK(host.system_layouts().current_screen() == core::RuntimeShellScreen::Pause);
+        REQUIRE(host.submit_runtime_ui_shell_command(core::ResumeGameShellCommand{}));
+        assert_predecessor();
+        storage.reject_write = core::ProfileDataFile{original, core::ProfileFileKind::Progression};
+        const auto diagnostics = session.seed_profile_state(
+            {.properties = {{visits, core::PersistableValue{std::int64_t{2}}}}});
+        REQUIRE_FALSE(diagnostics.empty());
+        REQUIRE(host.profile_repository()->pending_durable_flush());
+        CHECK(host.profile_repository()->state().properties().at(visits) ==
+              core::PersistableValue{std::int64_t{2}});
+        CHECK_FALSE(host.apply_confirmed_profile_command(change, {}));
+        assert_predecessor();
+        storage.reject_write.reset();
+        storage.reject_read = core::ProfileDataFile{other, core::ProfileFileKind::Progression};
+        CHECK_FALSE(host.apply_confirmed_profile_command(change, {}));
+        assert_predecessor();
+        CHECK_FALSE(host.profile_repository()->pending_durable_flush());
+        storage.reject_read.reset();
+        REQUIRE(host.apply_confirmed_profile_command(change, {}));
+        CHECK(host.profile_repository()->generation() == profile_generation + 1);
+        CHECK(host.session_generation().number() == session_generation.number() + 1);
+        CHECK(host.profile_repository()->registry().active == other);
+        CHECK_FALSE(
+            host.running_game()->session().checkpoint_service().pending_deferred_autosave());
+        CHECK_FALSE(host.pending_checkpoint_thumbnail_capture());
+        CHECK_FALSE(host.save_slots().has_slot(save_slot).value());
+        CHECK_FALSE(host.save_slots().has_slot(autosave).value());
+        CHECK_FALSE(
+            host.submit_runtime_input(session_generation, core::ContinueInput{}).accepted());
+        CHECK_FALSE(host.attach_checkpoint_thumbnail(
+            *thumbnail, {.width = 320, .height = 180, .bytes = "\x89PNG\r\n\x1a\nstale"}));
+        CHECK_FALSE(host.save_slots().has_slot(save_slot).value());
+        const auto original_slot = storage.save_slots(original).read_checkpoint(save_slot);
+        REQUIRE(original_slot);
+        CHECK(original_slot.value().encoded_save == old_slot.value().encoded_save);
+        CHECK_FALSE(original_slot.value().thumbnail);
+        CHECK_FALSE(storage.save_slots(original).has_slot(autosave).value());
+        REQUIRE(
+            host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{original}, {}));
+        CHECK(host.profile_repository()->state().properties().at(visits) ==
+              core::PersistableValue{std::int64_t{2}});
+        host.shutdown();
+        return;
+    }
+    SECTION("Activity save, deterministic replay, cancellation and fault remain isolated")
+    {
+        // Restore directly while the Activity still owns a transient subtree.
+        // The retained pre-entry checkpoint must recreate the Activity, not
+        // preserve its live Lua environment or pending completion authority.
+        const auto prior_activity = *host.runtime_publication()->stages->activity;
+        REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+        enter(0.016);
+        const auto restored_activity = *host.runtime_publication()->stages->activity;
+        CHECK(restored_activity.session != prior_activity.session);
+        CHECK(transient_count() == 1);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
+        CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{9}});
+        const auto recorded = host.running_game()->session().recorded_stage_activity_outcomes();
+        REQUIRE(recorded.size() == 1);
+        const auto restore = [&](double delta) {
+            REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+            enter(delta);
+        };
+        restore(0.025);
+        REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
+        REQUIRE(host.submit_runtime_input(recorded.front().input).accepted());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{9}});
+        restore(0.016);
+        CHECK(host.route_stage_controller_key(core::StageControllerKey::Escape, true, false,
+                                              nullptr));
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        restore(0.016);
+        (void)host.route_stage_controller_key(core::StageControllerKey::B, true, false, nullptr);
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+    }
+}
+
+TEST_CASE("Stage Controller cursor authority is disposable and subordinate to RuntimeUI")
+{
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(make_host_surface_metrics(640, 360, 640, 360),
+                                                   {.reference = {.size = {640, 360}}});
+    REQUIRE(metrics);
+    ui.resize(metrics.value());
+    ui.configure_focused_preview_cursors({.default_cursor = "default",
+                                          .pointer_cursor = "pointer",
+                                          .hotspot_cursor = "pointer",
+                                          .named = {}});
+    const auto inspect = [&] { return ui::rmlui::RuntimeUiFacadeAccess::cursor_inspection(ui); };
+    ui.set_world_hotspot_cursor(std::nullopt, "hotspot");
+    CHECK(inspect().source == "world-hotspot");
+    ui.set_stage_controller_cursor(core::StageControllerCursorSelection{42, std::string("move")});
+    CHECK(inspect().source == "stage-controller");
+    CHECK(inspect().owner == "stage-controller:42");
+    CHECK(inspect().effective == CursorShape::Move);
+    REQUIRE(ui.set_gameplay_cursor("wait"));
+    CHECK(inspect().source == "gameplay-lua");
+    ui.clear_gameplay_cursor();
+    CHECK(inspect().source == "stage-controller");
+    ui.set_stage_controller_cursor(std::nullopt);
+    CHECK(inspect().source == "world-hotspot");
+    ui.set_stage_controller_cursor(core::StageControllerCursorSelection{43, std::string("none")});
+    CHECK(inspect().effective == CursorShape::Hidden);
+    ui.clear_project_cursors();
+    CHECK(inspect().source != "stage-controller");
+}
+
+TEST_CASE("GameHost restores exact repeated Dialogue visit after completed Activity",
+          "[phase5a][rollback]")
+{
+    using Json = nlohmann::json;
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/dialogue-program.json");
+    REQUIRE(input.good());
+    auto project = Json::parse(input, nullptr, false);
+    REQUIRE_FALSE(project.is_discarded());
+    test_support::prepare_phase5a_rollback_fixture(project);
+    for (auto& script : project["resources"]["scripts"])
+        if (script["id"] == "activity-controller")
+            script["source"]["source"] = R"(
+                return { on_key_down = function(ctx, key)
+                    if key == 'a' then
+                        assert(ctx:finish('done', 9))
+                        return true
+                    end
+                end }
+            )";
+    const auto encoded = project.dump();
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("rollback.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "phase5a-repeated-activity");
+    const std::string layout_script = "return {}";
+    project_assets->add("scripts/layout.lua",
+                        assets::AssetBytes(layout_script.begin(), layout_script.end()),
+                        "phase5a-repeated-activity");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    FakeSystemLayoutHost layouts;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = layouts,
+                   .script_certifier = scripts,
+                   .controller_transient_admission = [](const core::StageSnapshot&) {
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    host.bind_profile_storage(&storage);
+    auto loaded = host.load_compiled_project({.logical_path = "project:/rollback.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false},
+                                             {});
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded);
+    const auto send = [&](core::RuntimeInputMessage message) {
+        const auto result = host.submit_runtime_input(std::move(message));
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+        REQUIRE(result.accepted());
+    };
+    const auto session = [&]() -> runtime::RuntimeSession& {
+        return host.running_game()->session();
+    };
+    const auto log = [&]() -> const auto& {
+        return host.runtime_publication()->gameplay_ui.text_log.entries;
+    };
+    const auto visits = core::ProfilePropertyId::create("visits").value();
+    const auto ending = core::UnlockId::create("ending").value();
+    const auto count = core::PropertyId::create("count").value();
+    REQUIRE(log().size() == 1);
+    const auto first = log().front().occurrence_id;
+    send(core::ContinueInput{});
+    send(core::SelectDialogueChoiceInput{core::DialogueEdgeId::create("again").value()});
+    REQUIRE(log().size() == 2);
+    CHECK(log().front().text == log().back().text);
+    CHECK(log().back().occurrence_id != first);
+    send(core::ContinueInput{});
+    send(core::SelectDialogueChoiceInput{core::DialogueEdgeId::create("finish").value()});
+    const auto tick = [&] {
+        auto frame = clock.advance(0.010, false, false);
+        REQUIRE(frame);
+        (void)host.advance({.frame_clock = frame.value()});
+    };
+    tick();
+    REQUIRE(host.runtime_publication()->stages->activity);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+    tick();
+    REQUIRE_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    const auto profile = host.profile_repository()->state();
+    CHECK(profile.properties().at(visits) == core::PersistableValue{std::int64_t{2}});
+    CHECK(profile.unlocked().contains(ending));
+    const auto& history = session().checkpoint_service().rollback_history();
+    const auto bytes = history.retained_bytes();
+    const auto depth = history.backward_depth();
+    const auto generation = host.session_generation();
+    layouts.fail_next_mount = true;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+    CHECK(host.session_generation() == generation);
+    CHECK(history.retained_bytes() == bytes);
+    CHECK(history.backward_depth() == depth);
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::RollbackInput{});
+    auto& state = session().presentation_state();
+    REQUIRE_FALSE(state.flow_stack().empty());
+    REQUIRE(std::holds_alternative<core::SceneFrame>(state.flow_stack().back()));
+    CHECK(std::holds_alternative<core::SceneActivityPreEntryPosition>(
+        std::get<core::SceneFrame>(state.flow_stack().back()).position.substate));
+    send(core::AdvanceTimeInput{std::chrono::seconds{2}});
+    CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK_FALSE(session().presentation_state().blocker());
+    CHECK(session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::TextLogJumpInput{first});
+    REQUIRE(log().size() == 1);
+    CHECK(log().front().occurrence_id == first);
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::RollforwardInput{100});
+    CHECK(session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    CHECK(host.profile_repository()->state() == profile);
+    send(core::TextLogJumpInput{first});
+    send(core::ContinueInput{});
+    CHECK(session().checkpoint_service().rollback_history().forward_depth() == 0);
+    CHECK(host.profile_repository()->state() == profile);
+    host.shutdown();
+}
+
+TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidate timeline",
+          "[rollback]")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    const auto fixture = navigable_compiled_project_fixture();
+    project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-rollback");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = nullptr,
+                   .script_certifier = scripts,
+                   .diagnostic_sink = {}});
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/navigable.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    const auto north = core::RoomExitId::create("north-exit");
+    const auto south = core::RoomExitId::create("south-exit");
+    REQUIRE(north);
+    REQUIRE(south);
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{north.value()}).accepted());
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{south.value()}).accepted());
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{north.value()}).accepted());
+    const auto generation = host.session_generation();
+    REQUIRE(
+        host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+        3);
+    system_layout_host.fail_next_mount = true;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{2}).accepted());
+    CHECK(host.session_generation() == generation);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          3);
+    auto* original_session = &host.running_game()->session();
+    auto* original_scripts = host.project_script_runtime();
+    // A late UI admission failure must not retire the predecessor or advance
+    // its generation, even though its structured hydration was successful.
+    runtime_ui.accept_gameplay_values = false;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{2}).accepted());
+    runtime_ui.accept_gameplay_values = true;
+    CHECK(&host.running_game()->session() == original_session);
+    CHECK(host.project_script_runtime() == original_scripts);
+    CHECK(host.session_generation() == generation);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          3);
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    REQUIRE(runtime_ui.gameplay_values);
+    REQUIRE(runtime_ui.gameplay_values->view.room);
+    CHECK(runtime_ui.gameplay_values->view.room->room.text() == "hall");
+    host.enqueue_runtime_input(core::RollbackInput{2});
+    host.enqueue_runtime_input(core::RollforwardInput{2});
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK(host.session_generation() == generation);
+    host.enqueue_runtime_input(core::RollbackInput{});
+    host.enqueue_runtime_input(core::RollbackInput{});
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK(host.session_generation().number() == generation.number() + 1);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          2);
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    REQUIRE(host.submit_runtime_ui_shell_command(core::OpenPauseShellCommand{}));
+    REQUIRE(host.submit_runtime_ui_shell_command(core::OpenTextLogShellCommand{}));
+    REQUIRE(host.submit_runtime_ui_shell_command(core::CloseShellScreenCommand{}));
+    REQUIRE(host.submit_runtime_ui_shell_command(core::ResumeGameShellCommand{}));
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          2);
+    const auto second_generation = host.session_generation();
+    host.enqueue_runtime_input(core::RollforwardInput{100});
+    host.enqueue_runtime_input(core::RollbackInput{});
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK(host.session_generation().number() == second_generation.number() + 1);
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          1);
+    REQUIRE(host.submit_runtime_input(core::RollforwardInput{100}).accepted());
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
+          0);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+    REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .accepted());
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          0);
+    REQUIRE(host.running_game()->session().checkpoint_service().rollback_history().find(1));
+    REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{south.value()}).accepted());
+    CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
+          1);
+}
+
+TEST_CASE("GameHost bounds populated Dialogue history and coalesces 100-step traversal",
+          "[phase5a][history-budget][rollback]")
+{
+    using Clock = std::chrono::steady_clock;
+    using Json = nlohmann::json;
+    constexpr std::size_t window_entries = 100;
+    constexpr std::size_t max_rollback_steps = 100;
+    constexpr std::size_t history_entries = max_rollback_steps + 1;
+    // After eviction, even the oldest retained checkpoint has a completely
+    // populated 100-entry Window, so deep rewind/forward exercises that cost.
+    constexpr std::size_t line_count = 220;
+    constexpr std::size_t byte_budget = 32u * 1024u * 1024u;
+    const bool byte_eviction = GENERATE(false, true);
+    CAPTURE(byte_eviction);
+    // Default maxSteps = 100 retains 101 checkpoints for a full 100-step
+    // traversal. The separate tighter-budget run forces byte eviction first.
+    const std::size_t limit = byte_eviction ? 1024u * 1024u : byte_budget;
+    auto project = Json::parse(localized_dialogue_cue_compiled_project_fixture());
+    project["settings"]["rollback"] = {{"maxSteps", max_rollback_steps},
+                                       {"memoryBudgetBytes", limit}};
+    auto& dialogue = project["definitions"]["dialogues"][0];
+    dialogue["presentationMode"] = "nvl";
+    dialogue["windowPolicy"] = "append";
+    dialogue["maxWindowEntries"] = window_entries;
+    auto& segments = dialogue["program"]["blocks"][0]["segments"];
+    auto line = segments[0];
+    line["cues"] = Json::array();
+    segments = Json::array();
+    for (std::size_t index = 1; index <= line_count; ++index) {
+        line["id"] = "line-" + std::to_string(index);
+        line["text"] = {
+            {"markup", "plain"},
+            {"source",
+             {{"kind", "inline"},
+              {"text", "Visit " + std::to_string(index) + ": " + std::string(96, 'x')}}}};
+        segments.push_back(line);
+    }
+    for (auto& catalog : project["localization"]["catalogs"])
+        for (auto& entry : catalog["entries"])
+            entry.erase("dialogueCues");
+    const auto encoded = project.dump();
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("history.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "game-host-history-budget");
+    assets.mount("project", project_assets);
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    FakeSystemLayoutHost system_layout_host;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues host_values;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = scripts});
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/history.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       {}));
+    const auto history = [&]() -> const runtime::RuntimeRollbackHistory& {
+        return host.running_game()->session().checkpoint_service().rollback_history();
+    };
+    const auto view = [&]() -> const core::DialogueView& {
+        REQUIRE(host.runtime_publication());
+        REQUIRE(host.runtime_publication()->gameplay_ui.dialogue);
+        return *host.runtime_publication()->gameplay_ui.dialogue;
+    };
+    const auto check_line = [&](std::size_t index) {
+        REQUIRE(view().segment);
+        CHECK(view().segment->text() == "line-" + std::to_string(index));
+        CHECK(view().window_entries.size() == std::min(index, window_entries));
+        REQUIRE_FALSE(view().window_entries.empty());
+        CHECK(view().window_entries.back().is_current);
+        CHECK(view().window_entries.front().text.starts_with(
+            "Visit " + std::to_string(index - std::min(index, window_entries) + 1) + ": "));
+    };
+    std::vector<double> captures, rewinds, forwards;
+    std::size_t peak = 0;
+    std::uint64_t first_retained = 1;
+    std::size_t retained_bytes = 0;
+    std::vector<std::size_t> sizes;
+    for (std::size_t index = 1; index <= line_count; ++index) {
+        if (index > 1) {
+            const auto started = Clock::now();
+            REQUIRE(host.submit_runtime_input(core::ContinueInput{}).accepted());
+            captures.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - started).count());
+        }
+        check_line(index);
+        const auto* latest = history().find(index);
+        REQUIRE(latest);
+        sizes.push_back(latest->accounted_bytes);
+        retained_bytes += latest->accounted_bytes;
+        // Independently reconstruct the expected FIFO eviction from each
+        // actual checkpoint size, rather than infer it from the cursor.
+        while (index - first_retained + 1 > history_entries || retained_bytes > limit) {
+            retained_bytes -= sizes[first_retained - 1];
+            ++first_retained;
+        }
+        CHECK(history().retained_bytes() == retained_bytes);
+        CHECK(retained_bytes <= limit);
+        CHECK(history().backward_depth() == index - first_retained);
+        REQUIRE(history().find(first_retained));
+        if (first_retained > 1)
+            CHECK_FALSE(history().find(first_retained - 1));
+        peak = std::max(peak, retained_bytes);
+    }
+    if (byte_eviction) {
+        CHECK(first_retained > line_count - history_entries + 1);
+        CHECK(history().backward_depth() < 100);
+    } else {
+        REQUIRE(history().backward_depth() == 100);
+        CHECK(first_retained == line_count - history_entries + 1);
+        const auto last_id = line_count;
+        for (int trial = 0; trial < 10; ++trial) {
+            const auto generation = host.session_generation().number();
+            // Ten queued requests must perform one replacement, not ten
+            // consecutive full save-state hydrations.
+            const auto rewind_started = Clock::now();
+            for (int step = 0; step < 10; ++step)
+                host.enqueue_runtime_input(core::RollbackInput{10});
+            REQUIRE(host.dispatch_pending_runtime_inputs());
+            rewinds.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - rewind_started).count());
+            CHECK(host.session_generation().number() == generation + 1);
+            CHECK(history().forward_depth() == 100);
+            CHECK(history().retained_bytes() == retained_bytes);
+            check_line(first_retained);
+            const auto forward_started = Clock::now();
+            for (int step = 0; step < 10; ++step)
+                host.enqueue_runtime_input(core::RollforwardInput{10});
+            REQUIRE(host.dispatch_pending_runtime_inputs());
+            forwards.push_back(
+                std::chrono::duration<double, std::milli>(Clock::now() - forward_started).count());
+            CHECK(host.session_generation().number() == generation + 2);
+            CHECK(history().backward_depth() == 100);
+            CHECK(history().forward_depth() == 0);
+            CHECK(history().retained_bytes() == retained_bytes);
+            REQUIRE(history().find(last_id));
+            check_line(line_count);
+        }
+    }
+    const auto percentile = [](std::vector<double> samples, std::size_t percent) {
+        if (samples.empty())
+            return 0.0;
+        std::ranges::sort(samples);
+        return samples[(samples.size() * percent + 99) / 100 - 1];
+    };
+    std::printf(
+        "phase5a-history: budget=%zu peak=%zu oldest=%llu capture_n=%zu capture_p50_ms=%.3f "
+        "capture_p95_ms=%.3f rewind_n=%zu rewind_p50_ms=%.3f rewind_p95_ms=%.3f "
+        "forward_n=%zu forward_p50_ms=%.3f forward_p95_ms=%.3f\n",
+        limit, peak, static_cast<unsigned long long>(first_retained), captures.size(),
+        percentile(captures, 50), percentile(captures, 95), rewinds.size(), percentile(rewinds, 50),
+        percentile(rewinds, 95), forwards.size(), percentile(forwards, 50),
+        percentile(forwards, 95));
 }
 
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")
@@ -2453,6 +5091,516 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     CHECK(host.session_generation() == final_session);
     CHECK(host.backend_generation() == final_backend);
     CHECK(host.project_script_runtime() == nullptr);
+}
+
+TEST_CASE("Stage Controller rollback discards disposable state while preserving committed UI")
+{
+    bool reject_texture = false;
+    bool cut = false;
+    bool reject_hook = false;
+    SECTION("backend reset cancels a pending publication") {}
+    SECTION("late destination texture failure rejects the timed candidate")
+    {
+        reject_texture = true;
+    }
+    SECTION("Cut mandatory asset failure rolls back before hooks")
+    {
+        reject_texture = true;
+        cut = true;
+    }
+    SECTION("synchronous precommit hook failure rolls back") { reject_hook = true; }
+    jobs::InlineJobExecutor executor;
+    struct ExecutorShutdown {
+        jobs::InlineJobExecutor& exec;
+        ~ExecutorShutdown() { exec.begin_shutdown(); }
+    } shutdown_guard{executor};
+    assets::AssetManager assets;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    text::TextEngine text_engine(assets);
+    text::TextFontAssetLoader fonts(assets, text_engine);
+    assets.bind_font_loader(&fonts);
+    class FailingTextureTask final : public assets::AssetPreparationTask<assets::TextureAsset> {
+    public:
+        assets::ResidencyCost estimated_cost_on_owner() const noexcept override
+        {
+            return {.prepared_cpu_bytes = 1};
+        }
+        jobs::JobStepOutcome step(jobs::JobContext&) noexcept override
+        {
+            return {.status = jobs::JobStepStatus::Failed,
+                    .diagnostics = {{.code = "test.destination_texture_failed",
+                                     .message = "Destination texture failed preparation"}}};
+        }
+        core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>
+        finalize_on_owner() noexcept override
+        {
+            return core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                core::Diagnostics>::failure({{.code =
+                                                                  "test.destination_texture_failed",
+                                                              .message = "Texture unavailable"}});
+        }
+    };
+    class FailingTextureLoader final : public assets::TextureAssetLoader {
+    public:
+        std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+        create_texture_preparation_task(const assets::TextureAssetRequest&) override
+        {
+            return std::make_unique<FailingTextureTask>();
+        }
+    } textures;
+    assets.bind_texture_loader(&textures);
+
+    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
+    REQUIRE_FALSE(project.is_discarded());
+    project["definitions"]["rooms"][0]["exits"][0]["transition"] = {
+        {"color", cut ? nlohmann::json(nullptr) : nlohmann::json("#000000")},
+        {"durationMs", cut ? 0 : 250},
+        {"kind", cut ? "cut" : "fade"},
+        {"skippable", true}};
+    project["properties"].push_back({{"id", "hook-count"},
+                                     {"label", "Hook Count"},
+                                     {"description", ""},
+                                     {"type", "integer"},
+                                     {"nullable", false},
+                                     {"defaultValue", 0},
+                                     {"enumValues", nlohmann::json::array()},
+                                     {"scope", "global"}});
+    project["resources"]["scripts"].push_back(
+        {{"id", "navigation-hooks"},
+         {"source",
+          {{"kind", "inline-lua"},
+           {"source",
+            "return { before_enter = function() "
+            "assert(Game.set_prop('hook-count', 1)); "
+            "assert(noveltea.presentation.set_background({owner='session', color='#123456'})) "
+            "end, after_enter = function() assert(Game.set_prop('hook-count', 2)) end }"}}}});
+    if (reject_hook)
+        project["resources"]["scripts"].back()["source"]["source"] =
+            "return { before_enter = function() error('injected rollback') end, "
+            "after_enter = function() end }";
+    project["definitions"]["rooms"][1]["scriptHooks"] =
+        nlohmann::json::array({{{"hook", "before-enter"},
+                                {"handler",
+                                 {{"module", {{"kind", "script"}, {"id", "navigation-hooks"}}},
+                                  {"export", "before_enter"}}}},
+                               {{"hook", "after-enter"},
+                                {"handler",
+                                 {{"module", {{"kind", "script"}, {"id", "navigation-hooks"}}},
+                                  {"export", "after_enter"}}}}});
+    project["stages"] = nlohmann::json::parse(R"([
+      {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node",
+          "controller":{"script":{"kind":"script","id":"rollback-controller"}}}]}
+    ])");
+    project["resources"]["scripts"].push_back(
+        {{"id", "rollback-controller"},
+         {"source",
+          {{"kind", "inline-lua"},
+           {"source", "return {on_mount=function(ctx) local child=assert(ctx:spawn_node()); "
+                      "assert(child:set_position(42,0,0)) end}"}}}});
+    project["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
+      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
+    })");
+    if (reject_texture) {
+        project["resources"]["assets"].push_back({{"id", "late-image"},
+                                                  {"kind", "image"},
+                                                  {"path", "assets/images/late.png"},
+                                                  {"sampling", "nearest"},
+                                                  {"width", 16},
+                                                  {"height", 16},
+                                                  {"aliases", nlohmann::json::array()}});
+        project["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"destination","space":"canvas-2d","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},
+            {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"late-image"}}}
+          ]})"));
+        project["roomStageMounts"]["hall"].push_back(
+            {{"slotId", "destination"}, {"stage", {{"kind", "stage"}, {"id", "destination"}}}});
+    }
+    const auto fixture = project.dump();
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-reset-pending-test");
+    if (reject_texture)
+        project_assets->add("assets/images/late.png", assets::AssetBytes{1, 2, 3, 4},
+                            "game-host-invalid-texture");
+    assets.mount("project", project_assets);
+
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+
+    class AcceptingTransitionBackend final : public PresentationTransitionBackend {
+    public:
+        core::Result<void, core::Diagnostics>
+        realize(const core::CoordinatedOperationDelivery& delivery) override
+        {
+            m_acks.push_back({delivery.metadata.operation, delivery.metadata.sequence,
+                              delivery.metadata.owner, core::BackendOperationRunning{}});
+            return core::Result<void, core::Diagnostics>::success();
+        }
+        void reset(core::PresentationCancellationReason) override { m_acks.clear(); }
+        void advance(const core::RuntimeClockUpdate&) override {}
+        void snap_to_target(core::PresentationOperationRef) override {}
+        void fail_active(core::Diagnostic) override {}
+        void fail_operation(core::PresentationOperationRef, core::Diagnostic) override {}
+        std::vector<core::BackendOperationAcknowledgement> take_acknowledgements() override
+        {
+            auto acks = std::move(m_acks);
+            m_acks.clear();
+            return acks;
+        }
+        std::vector<CharacterGestureCueCrossing> take_gesture_cues() override { return {}; }
+        const std::optional<WorldTransitionRenderState>& render_state() const noexcept override
+        {
+            return m_render_state;
+        }
+        std::vector<LayoutTransitionRenderState> layout_render_states() const override
+        {
+            return {};
+        }
+        std::vector<core::PresentationSnapshotRevision> active_revisions() const override
+        {
+            return {};
+        }
+
+    private:
+        std::vector<core::BackendOperationAcknowledgement> m_acks;
+        std::optional<WorldTransitionRenderState> m_render_state;
+    } world_transitions;
+
+    std::optional<core::StageSnapshot> admitted_transients;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = &world_transitions,
+                   .script_certifier = script_certifier,
+                   .diagnostic_sink = {},
+                   .controller_transient_admission = [&](const core::StageSnapshot& snapshot) {
+                       admitted_transients = snapshot;
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+
+    assets::MandatoryAssetGate gate(assets);
+    GameHostLoadHooks hooks;
+    hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
+                                           const runtime::RuntimePublication&) {
+        assets.configure_fonts(assets::project_font_config(candidate.package().project(), "en"));
+        auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
+                                                assets.source_generation_on_owner(), "en");
+        if (!bound)
+            return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
+        host.runtime_presentation().bind_mandatory_asset_gate(&gate);
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    auto loaded = host.load_compiled_project({.logical_path = "project:/navigable.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false},
+                                             hooks);
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
+                                          << diagnostic.source_path);
+    REQUIRE(loaded);
+    for (std::size_t iteration = 0; iteration < 1024; ++iteration) {
+        (void)executor.dispatch_owner_completions(1024);
+        if (!executor.advance_one_step())
+            break;
+    }
+    (void)executor.dispatch_owner_completions(1024);
+    REQUIRE(host.flush_runtime_presentation());
+    const auto mount_frame = runtime_clock.advance(0.016, false, false);
+    REQUIRE(mount_frame);
+    REQUIRE(host.advance({.frame_clock = mount_frame.value(),
+                          .effective_gameplay_pause = {},
+                          .runtime_input_admitted = true}));
+    REQUIRE(admitted_transients);
+    const auto transient = std::ranges::find_if(admitted_transients->stages.front().nodes,
+                                                [](const auto& node) { return node.transient; });
+    REQUIRE(transient != admitted_transients->stages.front().nodes.end());
+    const auto transient_id = transient->occurrence;
+    REQUIRE(host.stage_controller_samples().contains(transient_id));
+    REQUIRE(host.runtime_publication());
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
+    const auto hook_count = core::PropertyId::create("hook-count").value();
+    REQUIRE(host.running_game());
+    auto& session = host.running_game()->session();
+    CHECK(session.gateway().global_property(hook_count).value() ==
+          core::RuntimeValue{std::int64_t{0}});
+    REQUIRE(host.runtime_publication()->presentation.stages);
+    const auto source_stages = host.runtime_publication()->presentation.stages;
+    REQUIRE(source_stages->stages.size() == 1);
+    CHECK(source_stages->stages.front().key ==
+          core::continuous_stage_mount_key(core::StageId::create("shared").value()));
+    const auto initial_revision = host.runtime_publication()->revision;
+    REQUIRE(runtime_ui.gameplay_values);
+    const auto committed_ui = *runtime_ui.gameplay_values;
+    const assets::FontAssetRequest system_font{.alias = "sys", .source_path = std::nullopt};
+    REQUIRE(assets.leased_font_on_owner(system_font));
+
+    // Advance defers presentation flush, leaving the navigation candidate pending admission.
+    // The trailing AdvanceTimeInput is blocked by the pending mandatory publication.
+    const auto exit_id = core::RoomExitId::create("north-exit");
+    REQUIRE(exit_id);
+    if (reject_hook) {
+        const auto serial = session.presentation_rollback_serial();
+        const auto rejected = host.submit_runtime_input(core::NavigateRoomInput{exit_id.value()});
+        CHECK_FALSE(rejected.diagnostics.empty());
+        CHECK(session.presentation_rollback_serial() != serial);
+        CHECK(host.stage_controller_samples().empty());
+        REQUIRE(admitted_transients);
+        CHECK(*admitted_transients == *source_stages);
+        CHECK(*host.compose_controller_transients(source_stages) == *source_stages);
+        CHECK(session.gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+        host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+        gate.clear_package_on_owner();
+        return;
+    }
+    host.enqueue_runtime_input(core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
+    const auto frame = runtime_clock.advance(0.016, false, false);
+    REQUIRE(frame);
+    (void)host.advance({.frame_clock = *frame.value_if(),
+                        .effective_gameplay_pause = {},
+                        .runtime_input_admitted = true});
+    for (const auto& diagnostic : host.runtime_diagnostics())
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(host.runtime_presentation().mandatory_assets_pending());
+    CHECK(host.runtime_publication()->revision == initial_revision);
+    CHECK(session.gateway().global_property(hook_count).value() ==
+          core::RuntimeValue{std::int64_t{1}});
+    CHECK_FALSE(session.presentation_state().background_overrides().empty());
+    if (cut)
+        CHECK_FALSE(session.presentation_state().blocker());
+
+    if (reject_texture) {
+        for (std::size_t iteration = 0; iteration < 1024; ++iteration) {
+            (void)executor.dispatch_owner_completions(1024);
+            if (!executor.advance_one_step())
+                break;
+        }
+        (void)executor.dispatch_owner_completions(1024);
+        core::Diagnostics diagnostics;
+        CHECK_FALSE(host.flush_runtime_presentation(&diagnostics));
+        CHECK_FALSE(diagnostics.empty());
+        CHECK_FALSE(host.runtime_presentation().mandatory_assets_pending());
+        REQUIRE(host.runtime_publication());
+        CHECK(host.runtime_publication()->revision == initial_revision);
+        CHECK(host.runtime_publication()->presentation.stages == source_stages);
+        CHECK(host.stage_controller_samples().empty());
+        const auto restored = host.compose_controller_transients(source_stages);
+        CHECK(*restored == *source_stages);
+        REQUIRE(admitted_transients);
+        CHECK(*admitted_transients == *source_stages);
+        CHECK(session.gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+        CHECK(session.presentation_state().background_overrides().empty());
+        REQUIRE(std::holds_alternative<core::RoomMode>(session.presentation_state().mode()));
+        CHECK(std::get<core::RoomMode>(session.presentation_state().mode()).room.text() == "start");
+        CHECK_FALSE(session.presentation_state().blocker());
+        CHECK(session.presentation_state().room_visits(core::RoomId::create("hall").value()) == 0);
+        REQUIRE(runtime_ui.gameplay_values);
+        CHECK(runtime_ui.gameplay_values->revision == committed_ui.revision);
+        REQUIRE(runtime_ui.gameplay_values->view.room);
+        REQUIRE(committed_ui.view.room);
+        CHECK(runtime_ui.gameplay_values->view.room->description ==
+              committed_ui.view.room->description);
+        CHECK(assets.leased_font_on_owner(system_font));
+        CHECK_FALSE(assets.leased_texture_on_owner({.path = "project:/assets/images/late.png"}));
+        host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+        gate.clear_package_on_owner();
+        return;
+    }
+
+    REQUIRE(host.begin_backend_reset());
+    REQUIRE(host.finish_backend_reset());
+    CHECK(host.stage_controller_samples().empty());
+    CHECK(*host.compose_controller_transients(source_stages) == *source_stages);
+
+    REQUIRE(host.runtime_publication());
+    CHECK(host.runtime_publication()->revision == initial_revision);
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
+    REQUIRE(host.running_game());
+    CHECK(std::get<core::RoomMode>(host.running_game()->session().presentation_state().mode())
+              .room.text() == "start");
+    CHECK_FALSE(host.running_game()->session().presentation_state().blocker());
+    CHECK(session.gateway().global_property(hook_count).value() ==
+          core::RuntimeValue{std::int64_t{0}});
+    CHECK(session.presentation_state().background_overrides().empty());
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    auto saved = host.submit_runtime_input(core::RuntimeInputMessage{core::SaveRuntimeInput{slot}});
+    CHECK(saved.accepted());
+
+    // Retrying the same navigation after backend reset must succeed cleanly.
+    auto retried = host.submit_runtime_input(
+        core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
+    CHECK(retried.accepted());
+    REQUIRE(host.runtime_publication()->gameplay_ui.room);
+    CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "hall");
+    host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+    gate.clear_package_on_owner();
+}
+
+TEST_CASE("GameHost rejected startup finite operation rolls back without deadlocking Flow")
+{
+    jobs::InlineJobExecutor executor;
+    struct ExecutorShutdown {
+        jobs::InlineJobExecutor& exec;
+        ~ExecutorShutdown() { exec.begin_shutdown(); }
+    } shutdown_guard{executor};
+    assets::AssetManager assets;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    REQUIRE_FALSE(project.is_discarded());
+    project["definitions"]["scenes"].push_back(
+        {{"displayName", {{"markup", "plain"}, {"source", {{"kind", "message"}, {"id", 1}}}}},
+         {"id", "startup-transition"},
+         {"inputs", nlohmann::json::array()},
+         {"outcomes", nlohmann::json::array()},
+         {"program",
+          {{"events",
+            nlohmann::json::array(
+                {{{"completionDependencies", nlohmann::json::array()},
+                  {"id", "startup-fade"},
+                  {"instruction",
+                   {{"children", nlohmann::json::array({{{"asset", nullptr},
+                                                         {"color", "#000000"},
+                                                         {"fit", "cover"},
+                                                         {"id", "startup-background"},
+                                                         {"kind", "set-background"},
+                                                         {"material", nullptr}}})},
+                    {"color", "#000000"},
+                    {"durationMs", 250},
+                    {"id", "startup-fade"},
+                    {"kind", "transition-group"},
+                    {"owner", "invocation"},
+                    {"skippable", true},
+                    {"transitionKind", "fade"},
+                    {"waitForCompletion", true}}},
+                  {"timeline", {{"durationMs", 0}, {"startMs", 0}, {"trackId", "main"}}}}})}}},
+         {"stage",
+          {{"background",
+            {{"asset", nullptr}, {"color", "#101010"}, {"fit", "cover"}, {"material", nullptr}}},
+           {"kind", "blank"},
+           {"layout", nullptr}}},
+         {"terminal", {{"kind", "complete-game"}}}});
+    project["entrypoint"] = {{"kind", "scene"},
+                             {"scene", {{"id", "startup-transition"}, {"kind", "scene"}}}};
+    const auto fixture = project.dump();
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("startup-transition.json",
+                        assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-startup-op-reject-test");
+    assets.mount("project", project_assets);
+
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = nullptr,
+                   .script_certifier = script_certifier,
+                   .diagnostic_sink = {}});
+
+    assets::MandatoryAssetGate gate(assets);
+    bool reject_candidate = false;
+    std::size_t predecessor_realizations = 0;
+    GameHostLoadHooks hooks;
+    hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
+                                           const runtime::RuntimePublication&) {
+        auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
+                                                assets.source_generation_on_owner(), "en");
+        if (!bound)
+            return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
+        host.runtime_presentation().bind_mandatory_asset_gate(&gate);
+        return host.runtime_presentation().bind_snapshot_backend(
+            [&](const core::RuntimePresentationSnapshot&,
+                const RuntimePresentationBridge::SnapshotAdmission& admit,
+                const core::CoordinatedOperationDelivery*) {
+                if (!admit) {
+                    ++predecessor_realizations;
+                    return core::Result<void, core::Diagnostics>::success();
+                }
+                if (reject_candidate) {
+                    return core::Result<void, core::Diagnostics>::failure(
+                        {{.code = "host.test_startup_candidate_rejected",
+                          .message = "Startup candidate rejected for test"}});
+                }
+                return admit();
+            });
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/startup-transition.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_presentation().mandatory_assets_pending());
+    CHECK(predecessor_realizations == 0);
+
+    reject_candidate = true;
+    core::Diagnostics flush_diagnostics;
+    CHECK_FALSE(host.flush_runtime_presentation(&flush_diagnostics));
+    CHECK(predecessor_realizations == 1);
+    REQUIRE_FALSE(flush_diagnostics.empty());
+    REQUIRE(host.running_game());
+    CHECK_FALSE(host.running_game()->session().presentation_state().blocker());
+
+    // Once the candidate backend recovers, advancing time must progress Flow rather than deadlock.
+    reject_candidate = false;
+    auto resumed = host.submit_runtime_input(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    CHECK(resumed.accepted());
+    CHECK(host.running_game()->session().presentation_state().blocker().has_value());
+    host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+    gate.clear_package_on_owner();
 }
 
 } // namespace

@@ -2,9 +2,12 @@
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/runtime_value.hpp"
 #include "noveltea/core/text_content.hpp"
+#include "noveltea/math/geometry.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -45,6 +48,17 @@ struct Always {
 struct LuaPredicate {
     std::string source;
     bool operator==(const LuaPredicate&) const = default;
+};
+struct ProfileUnlockedCondition {
+    UnlockId unlock_id;
+    bool unlocked = true;
+    bool operator==(const ProfileUnlockedCondition&) const = default;
+};
+struct ProfilePropertyComparison {
+    ProfilePropertyId property_id;
+    ValueComparisonOperator operation;
+    PersistableValue value;
+    bool operator==(const ProfilePropertyComparison&) const = default;
 };
 
 struct InteractablePropertyMatch {
@@ -114,10 +128,11 @@ struct NotCondition {
 };
 
 struct Condition {
-    using Value = std::variant<Always, AllCondition, AnyCondition, NotCondition,
-                               GlobalPropertyComparison, IdentityPropertyComparison,
-                               TraitPresenceCondition, LocationComparisonCondition,
-                               InventoryQuantityComparisonCondition, LuaPredicate>;
+    using Value =
+        std::variant<Always, AllCondition, AnyCondition, NotCondition, GlobalPropertyComparison,
+                     IdentityPropertyComparison, TraitPresenceCondition,
+                     LocationComparisonCondition, InventoryQuantityComparisonCondition,
+                     LuaPredicate, ProfileUnlockedCondition, ProfilePropertyComparison>;
 
     Condition() : value(Always{}) {}
     template<class T> Condition(T item) : value(std::move(item)) {}
@@ -152,6 +167,16 @@ struct SetGlobalPropertyCommand {
 struct UnsetGlobalPropertyCommand {
     PropertyId property;
 };
+struct UnlockProfileEntryCommand {
+    UnlockId unlock_id;
+};
+struct SetProfilePropertyCommand {
+    ProfilePropertyId property_id;
+    PersistableValue value;
+};
+struct ClearProfilePropertyCommand {
+    ProfilePropertyId property_id;
+};
 struct SetPropertyCommand {
     GameplayIdentityOperand owner;
     PropertyId property;
@@ -180,11 +205,26 @@ struct SetVisibleCommand {
 enum class RoomPresentationPolicy : std::uint8_t {
     Resolve,
     None,
+    Drop,
+};
+struct DropSlotTarget {
+    std::size_t index = 0;
+    Vec2 offset{};
+    bool operator==(const DropSlotTarget&) const = default;
+};
+using DropTarget = std::variant<Vec2, DropSlotTarget>;
+// Ordered Room claim and optional surface-local target; absent target samples
+// the selected claim using the session RNG.
+struct DropSelection {
+    std::size_t claim_index;
+    std::optional<DropTarget> target = std::nullopt;
+    bool operator==(const DropSelection&) const = default;
 };
 struct MoveInstanceCommand {
     LocationSubjectOperand subject;
     LocationOperand location;
     RoomPresentationPolicy room_presentation = RoomPresentationPolicy::Resolve;
+    std::optional<DropSelection> drop = std::nullopt;
 };
 struct CreateRoomCommand {
     GameplayConfigurationSource source;
@@ -276,7 +316,8 @@ struct GameplayCommand {
                      SplitQuantityCommand, MergeQuantityCommand, TransferQuantityCommand,
                      AddQuantityCommand, ConsumeQuantityCommand, PresentInventoryCommand,
                      NavigateExitCommand, ChangeRoomCommand, CallSceneCommand, CallDialogueCommand,
-                     NotifyCommand, RunLuaCommand, IfGameplayCommand>;
+                     NotifyCommand, RunLuaCommand, IfGameplayCommand, UnlockProfileEntryCommand,
+                     SetProfilePropertyCommand, ClearProfilePropertyCommand>;
 
     InteractionInstructionId id;
     Value value;
