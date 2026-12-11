@@ -62,6 +62,17 @@ public:
         (void)pan;
     }
     virtual void set_bus_volume(AudioBus bus, float volume) = 0;
+    [[nodiscard]] virtual bool can_filter_bus(AudioBus bus) const noexcept
+    {
+        (void)bus;
+        return false;
+    }
+    // Reserve an unattached chain on the owner thread before publication admission.
+    [[nodiscard]] virtual bool prepare_voice_filter(AudioVoiceHandle voice)
+    {
+        (void)voice;
+        return false;
+    }
     [[nodiscard]] virtual bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update)
     {
         (void)bus;

@@ -184,7 +184,6 @@ private:
     std::vector<core::PresentationOperationId> m_group_layout_ids;
     std::vector<core::CoordinatedOperationDelivery> m_admission_layout_deliveries;
     std::optional<core::RuntimePresentationSnapshot> m_primed_predecessor_snapshot;
-    std::vector<core::PresentationDesiredAudio> m_published_desired_audio;
     PresentationTransitionBackend* m_world_transition_backend = nullptr;
     assets::MandatoryAssetGate* m_mandatory_asset_gate = nullptr;
     std::optional<core::RuntimePresentationSnapshot> m_pending_mandatory_snapshot;

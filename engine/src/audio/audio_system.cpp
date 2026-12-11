@@ -131,6 +131,16 @@ void AudioSystem::set_bus_volume(AudioBus bus, float volume)
     }
 }
 
+bool AudioSystem::can_filter_bus(AudioBus bus) const noexcept
+{
+    return m_backend && m_initialized && m_backend->can_filter_bus(bus);
+}
+
+bool AudioSystem::set_bus_filter(AudioBus bus, const AudioFilterUpdate& update)
+{
+    return can_filter_bus(bus) && m_backend->set_bus_filter(bus, update);
+}
+
 void AudioSystem::pause()
 {
     if (m_backend && m_initialized && !m_paused) {
@@ -160,11 +170,6 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     desc.track_id = id;
 
     auto& voices = m_tracks[id];
-    if (desc.replace_mode == AudioTrackReplaceMode::Replace) {
-        for (auto& voice : voices)
-            fade_voice(voice, 0.0f, desc.fade_out_seconds, true);
-    }
-
     const std::string path = asset->path;
     AudioPlaybackDesc playback;
     playback.bus = desc.bus;
@@ -173,10 +178,15 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     playback.pan = std::clamp(desc.pan, -1.0f, 1.0f);
     playback.loop = desc.loop;
     playback.start_normalized_position = desc.start_normalized_position;
+    playback.start_paused = desc.start_paused;
     const AudioVoiceHandle voice = play(std::move(asset), playback);
     if (!voice)
         return {};
 
+    if (desc.replace_mode == AudioTrackReplaceMode::Replace) {
+        for (auto& old_voice : voices)
+            fade_voice(old_voice, 0.0f, desc.fade_out_seconds, true);
+    }
     ManagedVoice managed{.voice = voice,
                          .path = path,
                          .base_volume = clamp_volume(desc.volume),
@@ -239,6 +249,33 @@ void AudioSystem::set_track_pan(const AudioTrackId& track_id, float pan)
     const float clamped = std::clamp(pan, -1.0F, 1.0F);
     for (auto& voice : found->second)
         m_backend->set_pan(voice.voice, clamped);
+}
+
+std::optional<AudioVoiceHandle>
+AudioSystem::current_track_voice(const AudioTrackId& track_id) const noexcept
+{
+    if (!m_backend || !m_initialized)
+        return std::nullopt;
+    const auto found = m_tracks.find(track_id);
+    if (found == m_tracks.end())
+        return std::nullopt;
+    for (auto voice = found->second.rbegin(); voice != found->second.rend(); ++voice) {
+        if (!voice->stop_after_fade && m_backend->voice_active(voice->voice))
+            return voice->voice;
+    }
+    return std::nullopt;
+}
+
+bool AudioSystem::prepare_track_filter(const AudioTrackId& track_id)
+{
+    const auto voice = current_track_voice(track_id);
+    return voice && m_backend->prepare_voice_filter(*voice);
+}
+
+bool AudioSystem::set_track_filter(const AudioTrackId& track_id, const AudioFilterUpdate& update)
+{
+    const auto voice = current_track_voice(track_id);
+    return voice && m_backend->set_voice_filter(*voice, update);
 }
 
 bool AudioSystem::track_active(const AudioTrackId& track_id) const noexcept

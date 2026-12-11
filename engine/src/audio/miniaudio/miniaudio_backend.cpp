@@ -705,7 +705,7 @@ public:
             }
         }
 
-        result = ma_sound_start(&voice->sound);
+        result = desc.start_paused ? MA_SUCCESS : ma_sound_start(&voice->sound);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] sound start failed for '%s': %s (%d)\n",
@@ -713,6 +713,7 @@ public:
             cleanup_voice_source(*voice);
             return {};
         }
+        voice->paused = desc.start_paused;
 
         const AudioVoiceHandle handle{m_next_voice_id++};
         m_voices.emplace(handle.id, std::move(voice));
@@ -778,17 +779,22 @@ public:
             ma_sound_group_set_volume(&group.group, volume);
     }
 
+    bool can_filter_bus(AudioBus bus) const noexcept override
+    {
+        return m_initialized && filterable_bus(bus) && m_groups[index_for(bus)].filters != nullptr;
+    }
+
     bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
     {
-        if (!m_initialized || !filterable_bus(bus) || !update.valid())
+        if (!can_filter_bus(bus) || !update.valid())
             return false;
         auto& filters = m_groups[index_for(bus)].filters;
         return filters && filters->update(update);
     }
 
-    bool set_voice_filter(AudioVoiceHandle handle, const AudioFilterUpdate& update) override
+    bool prepare_voice_filter(AudioVoiceHandle handle) override
     {
-        if (!m_initialized || !update.valid())
+        if (!m_initialized)
             return false;
         auto it = m_voices.find(handle.id);
         if (it == m_voices.end() || !it->second || !it->second->loop ||
@@ -796,20 +802,46 @@ public:
             return false;
         auto& voice = *it->second;
         if (voice.filters)
-            return voice.filters->update(update);
-        if (!update.parameters)
             return true;
 
         auto filters = std::unique_ptr<miniaudio_detail::AudioFilterChain>(
             new (std::nothrow) miniaudio_detail::AudioFilterChain());
-        if (!filters || filters->initialize(m_engine) != MA_SUCCESS || !filters->update(update) ||
-            ma_node_attach_output_bus(filters->node(), 0, group_for(voice.bus), 0) != MA_SUCCESS ||
-            ma_node_attach_output_bus(&voice.sound, 0, filters->node(), 0) != MA_SUCCESS) {
+        if (!filters || filters->initialize(m_engine) != MA_SUCCESS ||
+            ma_node_get_output_channels(&voice.sound, 0) !=
+                ma_node_get_input_channels(filters->node(), 0) ||
+            ma_node_get_output_channels(filters->node(), 0) !=
+                ma_node_get_input_channels(group_for(voice.bus), 0)) {
             ++m_stats.backend_errors;
             return false;
         }
         voice.filters = std::move(filters);
         return true;
+    }
+
+    bool set_voice_filter(AudioVoiceHandle handle, const AudioFilterUpdate& update) override
+    {
+        if (!m_initialized || !update.valid())
+            return false;
+        const auto it = m_voices.find(handle.id);
+        if (it == m_voices.end() || !it->second || !it->second->loop ||
+            !filterable_bus(it->second->bus))
+            return false;
+        auto& voice = *it->second;
+        if (!voice.filters_attached && !update.parameters)
+            return true;
+        if (!prepare_voice_filter(handle))
+            return false;
+        if (!voice.filters_attached) {
+            if (ma_node_attach_output_bus(voice.filters->node(), 0, group_for(voice.bus), 0) !=
+                    MA_SUCCESS ||
+                ma_node_attach_output_bus(&voice.sound, 0, voice.filters->node(), 0) !=
+                    MA_SUCCESS) {
+                ++m_stats.backend_errors;
+                return false;
+            }
+            voice.filters_attached = true;
+        }
+        return voice.filters->update(update);
     }
 
     void pause() override
@@ -950,6 +982,7 @@ private:
         AudioBus bus = AudioBus::Sfx;
         bool loop = false;
         std::unique_ptr<miniaudio_detail::AudioFilterChain> filters;
+        bool filters_attached = false;
         bool data_source_initialized = false;
         bool sound_initialized = false;
         bool paused = false;
