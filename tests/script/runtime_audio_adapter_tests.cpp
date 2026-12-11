@@ -1928,6 +1928,39 @@ TEST_CASE("audio seek scopes match pending and live operation generations and di
     CHECK(ended.diagnostics.empty());
     CHECK(fake->active_voice_count() == 0);
     CHECK(bridge.poll_audio().inputs.empty());
+
+    // A queued seek belongs to the pending operation, not to its asset or
+    // purpose. Cancel it before the demand is published; the next generation
+    // must use its own authored offset.
+    auto pending = first;
+    pending.id = core::AudioOperationId::from_number(103);
+    pending.causality = core::compiled::AudioCausality::Disposable;
+    resolver.bind(asset, "project:/assets/audio/seek-cancelled.ogg");
+    REQUIRE(bridge.accept(pending));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    const auto queued = bridge.seek_audio({4, target, 1200});
+    REQUIRE(queued);
+    CHECK(queued.value() == 1);
+    REQUIRE(bridge.accept(
+        core::AudioOperation{.id = core::AudioOperationId::from_number(104),
+                             .action = core::compiled::AudioAction::Stop,
+                             .purpose = purpose,
+                             .audio_owner = owner,
+                             .target = core::AudioPlaybackOperationTarget{pending.id},
+                             .causality = core::compiled::AudioCausality::Disposable}));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    published_audio.run_until_idle();
+    REQUIRE(bridge.flush().diagnostics.empty());
+    CHECK(fake->active_voice_count() == 0);
+
+    pending.id = core::AudioOperationId::from_number(105);
+    pending.start_ms = 25;
+    REQUIRE(bridge.accept(pending));
+    published_audio.run_until_idle();
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE(fake->active_voice_count() == 1);
+    REQUIRE(fake->last_playback);
+    CHECK(fake->last_playback->start_ms == 25);
 }
 
 TEST_CASE("desired audio loop policy and initial offset are admitted without restarting the track",

@@ -588,6 +588,10 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
     set_tests_properties(native_cli_public_contract PROPERTIES
         ENVIRONMENT "NOVELTEA_TEST_COMPILER_IDENTITY=${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    add_test(NAME native_cli_audio_loop_validation
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/audio_loop_validation.py"
+            "$<TARGET_FILE:noveltea-native-cli>")
+    set_tests_properties(native_cli_audio_loop_validation PROPERTIES TIMEOUT 180)
     set(_stage_preparation_package)
     if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
         set(_stage_preparation_package --package)
