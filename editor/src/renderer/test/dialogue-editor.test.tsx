@@ -1,6 +1,6 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DialogueEditor } from '@/editors/dialogues/DialogueEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -16,6 +16,7 @@ import {
 } from '@/workbench/workbench-tab-state';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { holdFirstNativeProjectPatch } from '../test-support/native-acknowledged-command-fixture';
 
@@ -111,6 +112,47 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('authors optional Dialogue Window configuration and line metadata without losing sibling data', async () => {
+    const source = createAuthoringProject();
+    source.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };
+    source.layouts.vn = { id: 'vn', label: 'VN layout', data: defaultLayoutData('VN layout') };
+    admitNativeRendererCommandFixture(source);
+    const current = () =>
+      (useProjectStore.getState().document as typeof source).dialogues.intro!.data;
+    const view = render(<DialogueEditor tab={tab} />);
+    const window = within(
+      view.container.querySelector('[data-workbench-anchor="dialogue.window"]') as HTMLElement,
+    );
+    fireEvent.change(window.getByLabelText('Dialogue Layout override'), {
+      target: { value: 'vn' },
+    });
+    fireEvent.change(window.getByLabelText('Presentation mode'), { target: { value: 'nvl' } });
+    fireEvent.change(window.getByLabelText('Window policy'), { target: { value: 'append' } });
+    fireEvent.click(window.getByRole('switch', { name: 'Include choices in window' }));
+    fireEvent.change(window.getByLabelText('Maximum window entries'), { target: { value: '25' } });
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        layout: { $ref: { collection: 'layouts', id: 'vn' } },
+        presentationMode: 'nvl',
+        windowPolicy: 'append',
+        includeChoicesInWindow: true,
+        maxWindowEntries: 25,
+      }),
+    );
+    const lineMeta = screen.getAllByLabelText('Window metadata (JSON object)').at(-1)!;
+    fireEvent.change(lineMeta, { target: { value: '{"channel":"narration"}' } });
+    fireEvent.blur(lineMeta);
+    await waitFor(() => {
+      const block = current().blocks[0];
+      expect(block?.type === 'sequence' ? block.segments[0] : null).toMatchObject({
+        meta: { channel: 'narration' },
+      });
+    });
+    fireEvent.change(window.getByLabelText('Window policy'), { target: { value: '' } });
+    await waitFor(() => expect(current()).not.toHaveProperty('windowPolicy'));
+    expect(current()).toMatchObject({ presentationMode: 'nvl', maxWindowEntries: 25 });
+  });
+
   it('authors Dialogue line seen identity and window/rollback boundaries through native patches', async () => {
     loadDialogue();
     render(<DialogueEditor tab={tab} />);

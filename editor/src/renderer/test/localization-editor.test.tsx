@@ -64,6 +64,22 @@ function loadProject() {
 }
 
 describe('LocalizationEditor', () => {
+  it('declares voice-only locales without adding text locale or translation targets', async () => {
+    const source = loadProject();
+    const current = () => (useProjectStore.getState().document as typeof source).localization;
+    render(<LocalizationEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Languages' }));
+    fireEvent.change(screen.getByLabelText('Voice-only locale'), { target: { value: 'ja-JP' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add voice-only locale' }));
+    await waitFor(() => expect(current().audioLocales).toEqual(['ja-JP']));
+    expect(current().locales).not.toHaveProperty('ja-JP');
+    expect(current().translations).not.toHaveProperty('ja-JP');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove ja-JP' }));
+    await waitFor(() => expect(current().audioLocales).toBeUndefined());
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().audioLocales).toEqual(['ja-JP']));
+  });
+
   it('virtualizes a large translation queue and opens editing controls on demand', async () => {
     const user = userEvent.setup();
     const project = createAuthoringProject();

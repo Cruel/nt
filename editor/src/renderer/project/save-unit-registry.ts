@@ -21,6 +21,7 @@ export const PROJECT_SETTINGS_OWNED_PATHS: JsonPointer[] = [
   '/profiles',
   '/unlocks',
   '/profileProperties',
+  '/inputActions',
   '/export/assetMemoryPolicies',
 ];
 

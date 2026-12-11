@@ -17,7 +17,7 @@ is shown beside the active category on ordinary editor widths and becomes a hori
 selector on narrow panes. Only the selected category is rendered, so unrelated controls do not form
 one long settings page.
 
-The Project Settings categories are General, Runtime, Rollback, Asset Memory, Display, Audio, Cursors, Title Screen, App Identity, Distribution Notices,
+The Project Settings categories are General, Runtime, Profiles, Input Actions, Rollback, Asset Memory, Display, Audio, Cursors, Title Screen, App Identity, Distribution Notices,
 Integrations, Transitions, and Status. The active category is tab-scoped view state and is restored
 with the tab. Workbench targets and diagnostic links select the owning category before revealing,
 flashing, or focusing a section or field.
@@ -43,6 +43,20 @@ entry has a unique slot, standalone Stage, optional order and viewport bounds,
 visibility, input admission and modal-activity policy. Moving a row changes the
 equal-order tie break without changing its slot. Each list operation is a separate
 undoable Project Settings command and uses the same scoped autosave owner.
+
+Profiles edits the Project's Player Profile multiplicity, Unlock declarations and recursive
+Profile Property State Shapes with typed defaults. Unlocks select named Messages for their
+optional title and description and an optional Asset. Input Actions declares custom action IDs
+and up to two default keys per keyboard/gamepad device. Both use the Project Settings
+save owner and native validation; they do not change any live Player Profile or player
+input override. Runtime also owns the optional non-null object State Shape for Dialogue
+line metadata and the Dialogue System Layout selection.
+
+Audio links directly to voice-only locale declarations in Localization → Languages, because
+the Localization save unit owns `i18n/project.yaml`, not `project.yaml`. Voice-only locales
+are selectable in Localization → Assets, restricted to Audio Assets; they are never offered
+as text translation targets. A locale with mappings cannot be removed until those mappings
+are removed, and native validation requires at least one localized audio variant.
 
 Rollback edits the authored Runtime Session history policy at `/settings/rollback`: enablement,
 maximum steps, byte budget, and whether traversal may cross choices, Room transitions, or Stage

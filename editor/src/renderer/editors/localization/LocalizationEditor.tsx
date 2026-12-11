@@ -39,7 +39,8 @@ import {
   type WorkbenchTabStatePayload,
 } from '@/workbench/workbench-tab-state';
 import { ChevronDown, ChevronRight, Ellipsis, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { useTranslation } from 'react-i18next';
 import {
   findAuthoringDependencyUsages,
@@ -64,6 +65,7 @@ import {
 } from '../../../shared/authoring-localized-assets';
 import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import {
+  canonicalBcp47Locale,
   hasSubstantiveLocalizationWork,
   namedMessageKeySchema,
   type AuthoringMessage,
@@ -184,6 +186,9 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   const project = isAuthoringProjectView(document) ? document : null;
   const [surface, setSurface] = useState<Surface>('overview');
   const [newLocale, setNewLocale] = useState('');
+  const [newVoiceLocale, setNewVoiceLocale] = useState('');
+  const [voiceLocaleError, setVoiceLocaleError] = useState<string | null>(null);
+  const [voiceLocaleBusy, setVoiceLocaleBusy] = useState(false);
   const [localeError, setLocaleError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [creatingMessage, setCreatingMessage] = useState(false);
@@ -221,9 +226,14 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   const [showNumericOnly, setShowNumericOnly] = useState(false);
   const [expandedMessageId, setExpandedMessageId] = useState<string | null>(null);
   const [expandedNamedMessageId, setExpandedNamedMessageId] = useState<string | null>(null);
-  const effectiveTargetLocale = targetLocales.includes(targetLocale)
+  const assetTargetLocales = [
+    ...targetLocales,
+    ...(project?.localization.audioLocales ?? []),
+  ].sort();
+  const availableTargetLocales = surface === 'assets' ? assetTargetLocales : targetLocales;
+  const effectiveTargetLocale = availableTargetLocales.includes(targetLocale)
     ? targetLocale
-    : (targetLocales[0] ?? '');
+    : (availableTargetLocales[0] ?? '');
   const previewLocales = project
     ? Object.keys(project.localization.locales).sort((a, b) => a.localeCompare(b))
     : [];
@@ -342,6 +352,15 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     ),
   );
 
+  useEffect(
+    () =>
+      registerWorkbenchTargetHandler(tab.id, 'localization.audioLocales', () => {
+        setSurface('languages');
+        return true;
+      }),
+    [tab.id],
+  );
+
   if (!project)
     return (
       <div className="p-4 text-sm text-muted-foreground">
@@ -362,7 +381,12 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
       ? Object.entries(project.assets)
           .flatMap(([id, record]) => {
             const data = parseAssetData(record.data);
-            return data && isLocalizableAssetKind(data.kind) ? [{ id, record, data }] : [];
+            return data &&
+              isLocalizableAssetKind(data.kind) &&
+              (!(localization.audioLocales ?? []).includes(effectiveTargetLocale) ||
+                data.kind === 'audio')
+              ? [{ id, record, data }]
+              : [];
           })
           .sort((left, right) => left.record.label.localeCompare(right.record.label))
       : [];
@@ -402,7 +426,10 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
       setLocaleError(t('localizationEditor.errors.invalidLocale'));
       return;
     }
-    if (Object.hasOwn(localization.locales, locale)) {
+    if (
+      Object.hasOwn(localization.locales, locale) ||
+      (localization.audioLocales ?? []).includes(locale)
+    ) {
       setLocaleError(t('localizationEditor.errors.localeExists', { locale }));
       return;
     }
@@ -417,6 +444,86 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     if (!error) {
       setNewLocale('');
       setTargetLocale(locale);
+    }
+  }
+
+  async function addVoiceLocale() {
+    const locale = canonicalBcp47Locale(newVoiceLocale.trim());
+    if (
+      !locale ||
+      Object.hasOwn(localization.locales, locale) ||
+      (localization.audioLocales ?? []).includes(locale)
+    ) {
+      setVoiceLocaleError('Enter a unique BCP 47 locale that is not a text locale.');
+      return;
+    }
+    setVoiceLocaleBusy(true);
+    try {
+      const result = await executeCommand(() => {
+        const current = useProjectStore.getState().document;
+        if (!isAuthoringProjectView(current)) throw new Error('No Project is open.');
+        const config = current.localization;
+        if (Object.hasOwn(config.locales, locale) || config.audioLocales?.includes(locale))
+          throw new Error('The locale is already declared.');
+        return {
+          type: 'project.applyPatch',
+          label: 'Declare voice-only locale',
+          payload: [
+            {
+              op: config.audioLocales === undefined ? 'add' : 'replace',
+              path: '/localization/audioLocales',
+              value: [...(config.audioLocales ?? []), locale],
+            },
+          ],
+          originSaveUnitId: SAVE_UNIT_IDS.localization,
+          persistencePolicy: 'manual-save',
+        };
+      });
+      setVoiceLocaleError(
+        result.ok ? null : (result.diagnostics[0]?.message ?? 'Voice-only locale edit failed.'),
+      );
+      if (result.ok) setNewVoiceLocale('');
+    } finally {
+      setVoiceLocaleBusy(false);
+    }
+  }
+
+  async function removeVoiceLocale(locale: string) {
+    setVoiceLocaleBusy(true);
+    try {
+      const result = await executeCommand(() => {
+        const current = useProjectStore.getState().document;
+        if (!isAuthoringProjectView(current)) throw new Error('No Project is open.');
+        const config = current.localization;
+        if (!config.audioLocales?.includes(locale))
+          throw new Error('The locale is no longer declared.');
+        if (Object.keys(config.assets[locale] ?? {}).length > 0)
+          throw new Error('Remove localized Asset mappings first.');
+        const patches: unknown[] = [];
+        if (Object.hasOwn(config.assets, locale))
+          patches.push({
+            op: 'remove',
+            path: `/localization/assets/${escapeJsonPointerToken(locale)}`,
+          });
+        const next = config.audioLocales.filter((item) => item !== locale);
+        patches.push(
+          next.length
+            ? { op: 'replace', path: '/localization/audioLocales', value: next }
+            : { op: 'remove', path: '/localization/audioLocales' },
+        );
+        return {
+          type: 'project.applyPatch',
+          label: 'Remove voice-only locale',
+          payload: patches,
+          originSaveUnitId: SAVE_UNIT_IDS.localization,
+          persistencePolicy: 'manual-save',
+        };
+      });
+      setVoiceLocaleError(
+        result.ok ? null : (result.diagnostics[0]?.message ?? 'Voice-only locale edit failed.'),
+      );
+    } finally {
+      setVoiceLocaleBusy(false);
     }
   }
 
@@ -1274,7 +1381,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                 {t('localizationEditor.labels.targetLocale')}
               </Label>
               <Select
-                items={targetLocales.map((locale) => ({
+                items={assetTargetLocales.map((locale) => ({
                   value: locale,
                   label: `${locale} · ${displayLocale(locale)}`,
                 }))}
@@ -1282,7 +1389,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                 onValueChange={(value) => {
                   if (value) setTargetLocale(value);
                 }}
-                disabled={targetLocales.length === 0}
+                disabled={assetTargetLocales.length === 0}
               >
                 <SelectTrigger
                   id="asset-target-locale"
@@ -1291,7 +1398,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                   <SelectValue placeholder={t('localizationEditor.assets.addTargetFirst')} />
                 </SelectTrigger>
                 <SelectContent>
-                  {targetLocales.map((locale) => (
+                  {assetTargetLocales.map((locale) => (
                     <SelectItem key={locale} value={locale}>
                       {locale} · {displayLocale(locale)}
                     </SelectItem>
@@ -1655,6 +1762,69 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
 
         {surface === 'languages' && (
           <div className="space-y-5">
+            <section
+              className="space-y-2 rounded border p-4"
+              data-workbench-anchor="localization.audioLocales"
+            >
+              <h3 className="font-medium">Voice-only locales</h3>
+              <p className="text-xs text-muted-foreground">
+                Declare languages for localized audio without creating text translation targets.
+                Each requires an Audio Asset variant before validation can pass.
+              </p>
+              <div className="flex items-end gap-2">
+                <Label className="flex-1">
+                  Voice-only locale
+                  <Input
+                    value={newVoiceLocale}
+                    onChange={(event) => setNewVoiceLocale(event.target.value)}
+                    placeholder="ja-JP"
+                  />
+                </Label>
+                <Button
+                  disabled={voiceLocaleBusy || !newVoiceLocale.trim()}
+                  onClick={() => void addVoiceLocale()}
+                >
+                  Add voice-only locale
+                </Button>
+              </div>
+              {(localization.audioLocales ?? []).map((locale) => (
+                <div className="flex items-center justify-between" key={locale}>
+                  <span>{locale}</span>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setTargetLocale(locale);
+                        setSurface('assets');
+                      }}
+                    >
+                      Audio variants
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        voiceLocaleBusy || Object.keys(localization.assets[locale] ?? {}).length > 0
+                      }
+                      title={
+                        Object.keys(localization.assets[locale] ?? {}).length > 0
+                          ? 'Remove localized Asset mappings first'
+                          : undefined
+                      }
+                      onClick={() => void removeVoiceLocale(locale)}
+                    >
+                      Remove {locale}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              {voiceLocaleError && (
+                <p role="alert" className="text-xs text-destructive">
+                  {voiceLocaleError}
+                </p>
+              )}
+            </section>
             <section className="grid gap-4 rounded border p-4 @3xl:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="source-locale">{t('localizationEditor.labels.sourceLocale')}</Label>

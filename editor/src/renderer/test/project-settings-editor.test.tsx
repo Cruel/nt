@@ -160,6 +160,87 @@ beforeEach(() => {
 });
 
 describe('ProjectSettingsEditor', () => {
+  it('authors Profile declarations, typed defaults and custom input actions through native history', async () => {
+    const source = project();
+    source.localization.messages['message-ending'] = {
+      kind: 'named',
+      key: 'ui.ending',
+      source: 'Ending',
+    };
+    admitNativeRendererCommandFixture(source);
+    const current = () => useProjectStore.getState().document as typeof source;
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Profiles');
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow multiple Player Profiles' }));
+    fireEvent.change(screen.getByLabelText('Unlock ID'), { target: { value: 'ending-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Unlock' }));
+    await waitFor(() => expect(current().unlocks?.['ending-a']).toEqual({ kind: 'custom' }));
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'ending' } });
+    fireEvent.change(screen.getByLabelText('Title Message'), { target: { value: 'ui.ending' } });
+    fireEvent.change(screen.getByLabelText('Asset'), { target: { value: 'logo' } });
+    fireEvent.change(screen.getByLabelText('Property ID'), { target: { value: 'visits' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Property' }));
+    await waitFor(() =>
+      expect(current().profileProperties?.visits).toMatchObject({
+        type: 'boolean',
+        defaultValue: false,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('State Shape type'), { target: { value: 'integer' } });
+    await waitFor(() =>
+      expect(current().profileProperties?.visits).toMatchObject({
+        type: 'integer',
+        defaultValue: 0,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Default value (JSON)'), { target: { value: '7' } });
+    await waitFor(() => {
+      expect(current().profiles).toEqual({ allowMultiple: false });
+      expect(current().unlocks?.['ending-a']).toEqual({
+        kind: 'ending',
+        title: { $message: 'ui.ending' },
+        asset: { $ref: { collection: 'assets', id: 'logo' } },
+      });
+      expect(current().profileProperties?.visits).toMatchObject({
+        type: 'integer',
+        defaultValue: 7,
+      });
+    });
+    selectProjectSettingsCategory('Input Actions');
+    fireEvent.change(screen.getByLabelText('Action ID'), { target: { value: 'inspect' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Action' }));
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({}));
+    fireEvent.change(screen.getByLabelText('Keyboard binding 1'), { target: { value: 'i' } });
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({ keyboard: ['i'] }));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({}));
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    await waitFor(() => expect(current().inputActions?.inspect).toEqual({ keyboard: ['i'] }));
+  });
+
+  it('authors and clears an optional Dialogue metadata State Shape', async () => {
+    admitNativeRendererCommandFixture(project());
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Runtime');
+    const current = () =>
+      (useProjectStore.getState().document as ReturnType<typeof project>).settings
+        .dialogueLineMetaShape;
+    const toggle = screen.getByRole('switch', {
+      name: 'Declare Dialogue line metadata State Shape',
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(current()).toEqual({ type: 'object', nullable: false, fields: {} }));
+    fireEvent.change(screen.getByLabelText('Field ID'), { target: { value: 'speaker' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add field' }));
+    await waitFor(() =>
+      expect(current()).toMatchObject({
+        fields: { speaker: { required: true, shape: { type: 'string' } } },
+      }),
+    );
+    fireEvent.click(toggle);
+    await waitFor(() => expect(current()).toBeUndefined());
+  });
+
   it('authors Rollback policy from sparse settings through native history', async () => {
     admitNativeRendererCommandFixture(project());
     render(<ProjectSettingsEditor tab={tab} />);

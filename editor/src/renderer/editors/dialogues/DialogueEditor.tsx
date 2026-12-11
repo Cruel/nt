@@ -4,6 +4,9 @@ import {
   useDialogueEditorFields,
 } from '../scene-dialogue-fields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
+import { DialogueSettingsFields, DialogueWindowFields } from './DialogueWindowFields';
+import { buildJsonPointer } from '@/project/json-pointer';
+import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import { GameplayCommandListEditor } from '@/components/gameplay-commands/GameplayCommandEditor';
 import { SourceEditor } from '@/components/source/SourceEditor';
@@ -1098,6 +1101,12 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
 
       <div className="mt-4 grid gap-4 @7xl:grid-cols-[1fr_380px]">
         <div className="space-y-4">
+          <DialogueSettingsFields
+            project={project}
+            dialogueId={activeDialogueId}
+            tabId={tab.id}
+            data={data}
+          />
           <section
             className="grid gap-3 rounded border p-3 @3xl:grid-cols-2 @7xl:grid-cols-3"
             data-workbench-anchor="dialogue.summary"
@@ -1770,6 +1779,22 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                   ))}
                 </Select>
               </Label>
+              {(activeBlock.type === 'sequence' || activeBlock.type === 'choice') && (
+                <DialogueWindowFields
+                  key={activeBlock.id}
+                  value={activeBlock}
+                  owner={recordSaveUnitId('dialogues', activeDialogueId)}
+                  metaPath={buildJsonPointer([
+                    'dialogues',
+                    activeDialogueId,
+                    'data',
+                    'blocks',
+                    '@' + activeBlock.id,
+                    'meta',
+                  ])}
+                  onChange={(patch) => replaceBlock({ ...activeBlock, ...patch })}
+                />
+              )}
               {activeBlock.type === 'sequence' ? (
                 <>
                   <Label>
@@ -1915,6 +1940,24 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
               </Label>
               {activeSegment.type === 'line' ? (
                 <>
+                  <DialogueWindowFields
+                    key={activeSegment.id}
+                    value={activeSegment}
+                    owner={recordSaveUnitId('dialogues', activeDialogueId)}
+                    metaPath={buildJsonPointer([
+                      'dialogues',
+                      activeDialogueId,
+                      'data',
+                      'blocks',
+                      '@' + activeBlock.id,
+                      'segments',
+                      '@' + activeSegment.id,
+                      'meta',
+                    ])}
+                    onChange={(patch) =>
+                      replaceSegment(activeBlock, { ...activeSegment, ...patch })
+                    }
+                  />
                   <SeenTrackingFields
                     value={activeSegment}
                     onChange={(patch) =>

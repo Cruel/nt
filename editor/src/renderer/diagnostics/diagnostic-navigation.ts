@@ -5,6 +5,7 @@ import {
   buildLayoutDetailTabForRecord,
   buildMaterialDetailTabForRecord,
   buildProjectSettingsTab,
+  buildLocalizationTab,
   buildTypographyTab,
   buildInteractableDetailTabForRecord,
   buildInteractionDetailTabForRecord,
@@ -202,6 +203,12 @@ export function resolveProjectDiagnosticTarget(
   const [collection, id, scope, field] = segments;
   const settingsTab = buildProjectSettingsTab();
 
+  if (['profiles', 'unlocks', 'profileProperties', 'inputActions'].includes(collection ?? ''))
+    return target(settingsTab, `projectSettings.${collection}`);
+
+  if (collection === 'localization' && id === 'audioLocales')
+    return target(buildLocalizationTab(), 'localization.audioLocales');
+
   if (collection === 'sessionStages') return target(settingsTab, 'projectSettings.sessionStages');
 
   if (collection === 'entrypoint') {
@@ -218,6 +225,8 @@ export function resolveProjectDiagnosticTarget(
     return target(buildTypographyTab(), 'typography');
   }
   if (collection === 'settings') {
+    if (id === 'dialogueLineMetaShape')
+      return target(settingsTab, 'projectSettings.dialogueLineMetaShape');
     if (id === 'rollback')
       return target(
         settingsTab,

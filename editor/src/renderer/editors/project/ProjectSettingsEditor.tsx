@@ -1,4 +1,9 @@
 import { SessionStagesEditor } from './SessionStagesEditor';
+import {
+  PlayerProfileSettingsEditor,
+  InputActionSettingsEditor,
+  DialogueMetadataSettingsEditor,
+} from './PlayerLoopSettingsEditors';
 import { listComfyUiWorkflowLibrary } from '@/comfyui/comfyui-service';
 import { PackagedReactInputBaseline } from '@/benchmarks/PackagedReactInputBaseline';
 import { projectEdits } from '@/commands/project-editing';
@@ -39,6 +44,7 @@ import { PROJECT_SETTINGS_SAVE_UNIT_ID } from '@/project/save-unit-registry';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import {
   buildComfyUiWorkflowsTab,
+  buildLocalizationTab,
   buildTypographyTab,
   type WorkbenchEditorProps,
 } from '@/workbench/editor-registry';
@@ -150,6 +156,8 @@ type ProjectSettingsCategory =
   | 'general'
   | 'runtime'
   | 'rollback'
+  | 'profiles'
+  | 'input-actions'
   | 'asset-memory'
   | 'display'
   | 'audio'
@@ -173,6 +181,18 @@ const projectSettingsCategories: readonly CategorizedEditorCategory<ProjectSetti
     label: 'Runtime',
     description: 'Built-in layouts and default runtime resources.',
     icon: LayoutTemplate,
+  },
+  {
+    id: 'profiles',
+    label: 'Profiles',
+    description: 'Player Profile policy, Unlocks, and typed properties.',
+    icon: BadgeInfo,
+  },
+  {
+    id: 'input-actions',
+    label: 'Input Actions',
+    description: 'Custom actions and their default Controller bindings.',
+    icon: MousePointer2,
   },
   {
     id: 'rollback',
@@ -247,6 +267,15 @@ function isProjectSettingsCategory(value: unknown): value is ProjectSettingsCate
 }
 
 function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCategory {
+  if (
+    [
+      'projectSettings.profiles',
+      'projectSettings.unlocks',
+      'projectSettings.profileProperties',
+    ].some((prefix) => targetId.startsWith(prefix))
+  )
+    return 'profiles';
+  if (targetId.startsWith('projectSettings.inputActions')) return 'input-actions';
   if (targetId.startsWith('projectSettings.rollback')) return 'rollback';
   if (
     targetId.startsWith('projectSettings.distributionNotices') ||
@@ -264,6 +293,7 @@ function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCate
     return 'general';
   if (
     targetId.startsWith('projectSettings.runtime') ||
+    targetId.startsWith('projectSettings.dialogueLineMetaShape') ||
     targetId.startsWith('projectSettings.sessionStages') ||
     targetId.startsWith('projectSettings.field.systemLayout') ||
     targetId === PROJECT_SETTINGS_FIELD_ANCHORS['/typography/defaultFontFamily']
@@ -2156,6 +2186,18 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
         </>
       ) : null}
 
+      {activeCategory === 'runtime' ? (
+        <DialogueMetadataSettingsEditor project={project} tabId={tab.id} />
+      ) : null}
+
+      {activeCategory === 'profiles' ? (
+        <PlayerProfileSettingsEditor project={project} tabId={tab.id} />
+      ) : null}
+
+      {activeCategory === 'input-actions' ? (
+        <InputActionSettingsEditor project={project} tabId={tab.id} />
+      ) : null}
+
       {activeCategory === 'rollback' ? (
         <RollbackPolicyEditor project={project} tabId={tab.id} fieldInvalid={fieldInvalid} />
       ) : null}
@@ -2316,6 +2358,27 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 </div>
               );
             })}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {activeCategory === 'audio' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Voice-only locales</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Button
+              variant="outline"
+              onClick={() =>
+                navigateToWorkbenchTarget({
+                  tab: buildLocalizationTab(),
+                  target: { id: 'localization.audioLocales' },
+                })
+              }
+            >
+              Manage voice-only locales in Localization
+            </Button>
           </CardContent>
         </Card>
       ) : null}

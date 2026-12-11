@@ -237,7 +237,10 @@ through Dialogue, Block and Line; `meta` is shallow-merged in that order. The op
 `dialogueLineMetaShape` validates the merged object. `append` retains entries for cumulative
 layouts, and the built-in `nvl` mode displays those entries. `clearWindow` on a Line or a
 `clear-window` segment clears the retained window without clearing Text Log. Dialogue-level
-`includeChoicesInWindow` defaults to false; `maxWindowEntries` defaults to 100 (range 1–100000).
+`includeChoicesInWindow` defaults to false; `maxWindowEntries` defaults to 100 (range 1–100000). The Dialogue editor exposes the Layout override, window fields, choice
+inclusion and entry limit at Dialogue scope, and inherited presentation mode, window policy
+and JSON object metadata in the Block and Line inspectors. Native validation checks the
+merged metadata against the Project State Shape.
 
 Retained entries belong to the Dialogue frame. The Save V1 frame stores its window and next
 sequence; a replaced line used for a crossfade is transient. Localized entries store their
