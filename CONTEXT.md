@@ -367,6 +367,12 @@ The declared rule for whether an audio instance follows gameplay pause, follows 
 **Audio Pan Source**:
 An optional presentation occurrence or Room Anchor whose position relative to Camera View derives an audio instance's stereo pan. It is a lightweight VN presentation binding rather than a general three-dimensional spatial-audio model.
 
+**Audio Filter**:
+An owner-scoped Desired Presentation State audio DSP effect (such as high-pass, low-pass, or reverb) targeting an Audio Purpose bus or a specific desired audio instance. Its declared target parameters reconstruct across Save/Load and Rollback under owner precedence, while DSP delay lines, filter history, and parameter transition ramps remain strictly Disposable.
+
+**Speech Signal**:
+A strictly Disposable, speaker-attributed live presentation level derived from active Voice loudness (RMS), active ActiveText glyph delivery, or both (`auto`). It drives Character speaking animations and speech-reactive Stage Node Reactive Drivers without entering SessionState or shifting gameplay picking.
+
 **Ambience**:
 Environmental audio whose intended semantic purpose is to establish the sound of a place or situation.
 _Avoid_: Ambient
