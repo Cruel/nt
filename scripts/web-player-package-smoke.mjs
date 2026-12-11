@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { certifyProfilePersistence } from './web-player-profile-witness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -28,6 +29,8 @@ function parseArgs(argv) {
       options.startViaTitle = true;
     } else if (argv[index] === '--imgui') {
       options.imgui = true;
+    } else if (argv[index] === '--profile-persistence') {
+      options.profilePersistence = true;
     } else if (argv[index] === '--fixture-d-textures') {
       if (index + 1 >= argv.length) throw new Error('--fixture-d-textures requires an output directory');
       options.fixtureDTextures = path.resolve(argv[++index]);
@@ -38,6 +41,9 @@ function parseArgs(argv) {
   if (options.startViaTitle && !options.video) throw new Error('--start-via-title requires --video');
   if (options.alpha && !options.video) throw new Error('--alpha requires --video');
   if (options.imgui && options.video) throw new Error('--imgui and --video are separate smoke modes');
+  if (options.profilePersistence && (!options.packagePath || options.video || options.imgui ||
+      options.startViaTitle || options.fixtureDTextures))
+    throw new Error('--profile-persistence requires its authored fixture package and is a separate smoke mode');
   if (options.fixtureDTextures && (!options.packagePath || options.video || options.imgui || options.startViaTitle))
     throw new Error('--fixture-d-textures requires an explicit package and is a separate Debug player mode');
   options.buildDir = path.resolve(root, options.buildDir);
@@ -154,8 +160,12 @@ try {
     const pageErrors = [];
     const consoleErrors = [];
     page.on('pageerror', (error) => pageErrors.push(String(error)));
+    page.on('crash', () => pageErrors.push('Browser page crashed'));
     page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(message.text());
+      if (message.type() === 'error' ||
+          (options.profilePersistence &&
+            /(?:^|\n)(?:ERROR|CRITICAL|FATAL):|player\.web_storage_sync_failed/.test(message.text())))
+        consoleErrors.push(message.text());
     });
     await page.addInitScript(({ videoSmoke, startViaTitle, alphaSmoke, fixtureDTextures }) => {
       globalThis.__novelteaStartViaTitle = startViaTitle;
@@ -228,25 +238,35 @@ try {
     }, { videoSmoke: Boolean(options.video), startViaTitle: Boolean(options.startViaTitle), alphaSmoke: Boolean(options.alpha),
       fixtureDTextures: Boolean(options.fixtureDTextures) });
 
+    const waitForStartup = async () => {
+      try {
+        await page.waitForFunction(() =>
+          globalThis.__novelteaLoadingRecords.some((record) =>
+            record.phase === 'LoadingStartupContent' && record.state === 'Completed'),
+        undefined, { timeout: startupTimeoutMs });
+      } catch (error) {
+        const timeoutState = await page.evaluate(() => ({
+          records: globalThis.__novelteaLoadingRecords,
+          calledRun: Boolean(globalThis.Module && globalThis.Module.calledRun),
+          loadingTitle: document.getElementById('loading-title')?.textContent,
+          loadingPhase: document.getElementById('loading-phase')?.textContent,
+          loadingDetail: document.getElementById('loading-detail')?.textContent,
+        }));
+        throw new Error(
+          `startup timeout: ${JSON.stringify(timeoutState)}; page errors: ${pageErrors.join(' | ')}; ` +
+          `console errors: ${consoleErrors.join(' | ')}; requests: ${JSON.stringify([...requests])}`,
+          { cause: error },
+        );
+      }
+    };
     await page.goto(`http://127.0.0.1:${address.port}/player.html`, { waitUntil: 'load' });
-    try {
-      await page.waitForFunction(() =>
-        globalThis.__novelteaLoadingRecords.some((record) =>
-          record.phase === 'LoadingStartupContent' && record.state === 'Completed'),
-      undefined, { timeout: startupTimeoutMs });
-    } catch (error) {
-      const timeoutState = await page.evaluate(() => ({
-        records: globalThis.__novelteaLoadingRecords,
-        calledRun: Boolean(globalThis.Module && globalThis.Module.calledRun),
-        loadingTitle: document.getElementById('loading-title')?.textContent,
-        loadingPhase: document.getElementById('loading-phase')?.textContent,
-        loadingDetail: document.getElementById('loading-detail')?.textContent,
-      }));
-      throw new Error(
-        `startup timeout: ${JSON.stringify(timeoutState)}; page errors: ${pageErrors.join(' | ')}; ` +
-        `console errors: ${consoleErrors.join(' | ')}; requests: ${JSON.stringify([...requests])}`,
-        { cause: error },
-      );
+    await waitForStartup();
+
+    if (options.profilePersistence) {
+      const evidence = await certifyProfilePersistence(page, {
+        waitForStartup, timeoutMs: startupTimeoutMs,
+      });
+      console.log('[web-player-profile-witness] ' + JSON.stringify(evidence));
     }
 
     if (options.imgui) {
@@ -470,14 +490,15 @@ try {
     if (result.packageInVfs) throw new Error('game.ntpkg was written into Emscripten VFS');
     if (!result.configInVfs) throw new Error('player.json bootstrap metadata is missing from VFS');
     if (!result.loadingHidden) throw new Error('loading shell did not dismiss after startup');
-    if (requests.get('/game.ntpkg') !== 1) {
+    if (requests.get('/game.ntpkg') !== (options.profilePersistence ? 2 : 1)) {
       throw new Error(`game.ntpkg request count was ${requests.get('/game.ntpkg') || 0}`);
     }
     if (pageErrors.length > 0) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
     const relevantConsoleErrors = consoleErrors.filter((line) =>
       !line.includes('favicon.ico') &&
       !line.includes('AudioContext was not allowed') &&
-      /(?:Aborted|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed)/i.test(line));
+      (options.profilePersistence ||
+        /(?:Aborted|Uncaught|RuntimeError|player_bootstrap|startup failed|initialization failed)/i.test(line)));
     if (relevantConsoleErrors.length > 0) {
       throw new Error(`console errors: ${relevantConsoleErrors.join(' | ')}`);
     }
