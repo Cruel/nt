@@ -130,6 +130,69 @@ TEST_CASE("compiled audio loop metadata is optional, ordered and audio-only", "[
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE("compiled Scene audio timing fields decode strictly", "[audio]")
+{
+    auto document = fixture("scene-program");
+    auto& event = document["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    REQUIRE(event["kind"] == "audio-cue");
+    event["startMs"] = 125;
+    auto decoded = decode_shared_project(document, "cue-timing.json");
+    REQUIRE(decoded);
+    CHECK(
+        std::get<AudioCueInstruction>(decoded.value().scenes[1].program.instructions[6]).start_ms ==
+        125);
+    SECTION("loop range is rejected on one-shots")
+    {
+        event["loopRange"] = "full";
+        CHECK_FALSE(decode_shared_project(document, "cue-timing.json"));
+    }
+    SECTION("desired-loop range is accepted")
+    {
+        event["lifetime"] = "desired-loop";
+        event["purpose"] = "music";
+        event["instanceId"] = "theme";
+        event["waitForCompletion"] = false;
+        event["loopRange"] = {{"startMs", 500}, {"endMs", 1500}};
+        decoded = decode_shared_project(document, "cue-timing.json");
+        REQUIRE(decoded);
+        const auto& cue =
+            std::get<AudioCueInstruction>(decoded.value().scenes[1].program.instructions[6]);
+        CHECK((cue.loop_range == AudioLoopOverride{AudioLoopRange{500, 1500}}));
+        event["loopRange"]["endMs"] = 500;
+        CHECK_FALSE(decode_shared_project(document, "cue-timing.json"));
+    }
+    SECTION("fractional initial offset is rejected")
+    {
+        event["startMs"] = 1.5;
+        CHECK_FALSE(decode_shared_project(document, "cue-timing.json"));
+    }
+}
+
+TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[audio]")
+{
+    auto document = fixture("canonical-vocabulary");
+    auto& dialogue = document["definitions"]["dialogues"][0];
+    REQUIRE(dialogue["id"] == "cue-vocabulary");
+    auto& cues = dialogue["program"]["blocks"][0]["segments"][0]["cues"];
+    auto* voice = test_support::json_object_by_id(cues, "voice");
+    auto* sfx = test_support::json_object_by_id(cues, "sound");
+    REQUIRE(voice);
+    REQUIRE(sfx);
+    (*voice)["startMs"] = 125;
+    const auto decoded = decode_shared_project(document, "voice-start.json");
+    REQUIRE(decoded);
+    const auto& block =
+        std::get<DialogueSequenceBlock>(decoded.value().dialogues[0].program.blocks[0]);
+    const auto& line = std::get<DialogueLineSegment>(block.segments[0]);
+    const auto found = std::ranges::find_if(
+        line.cues, [](const auto& cue) { return std::holds_alternative<DialogueVoiceCue>(cue); });
+    REQUIRE(found != line.cues.end());
+    CHECK(std::get<DialogueVoiceCue>(*found).start_ms == 125);
+    SECTION("Sound Effect offset") { (*sfx)["startMs"] = 125; }
+    SECTION("negative Voice offset") { (*voice)["startMs"] = -1; }
+    CHECK_FALSE(decode_shared_project(document, "voice-start.json"));
+}
+
 TEST_CASE("compiled profile declarations validate typed defaults and references independently",
           "[profile]")
 {

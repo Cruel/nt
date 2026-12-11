@@ -358,7 +358,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // #769: authored filter parameters and kind change the owning Scene program.
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:filterKind|params)(?:\/|$)/, OWNER],
   [
-    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:pausePolicy|pan|panSource|causality|synchronized|skipBehavior|instanceId|replacementGroup)(?:\/|$)/,
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:pausePolicy|pan|panSource|causality|synchronized|skipBehavior|instanceId|replacementGroup|startMs|loopRange)(?:\/|$)/,
     OWNER,
   ],
   // #90 adds occurrence-local Material Parameters and bounded postprocess effects without changing
@@ -1895,7 +1895,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
     compositions: '4f39132b',
-    dialogues: '235cb5d4',
+    dialogues: 'b1c9b2f7',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     inputActions: '3b0ea2c1',
@@ -1913,7 +1913,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'f83ad39d',
-    scenes: 'bf9c44d7',
+    scenes: 'a1908dc1',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

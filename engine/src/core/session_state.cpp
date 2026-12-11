@@ -2402,7 +2402,8 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
         !std::isfinite(value.gain) || value.gain < 0.0 || value.gain > 1.0 ||
         !std::isfinite(value.pan) || value.pan < -1.0 || value.pan > 1.0 || !pan_source_valid ||
         value.pause_policy > compiled::AudioPausePolicy::Unscaled || value.fade_in.count() < 0 ||
-        value.fade_out.count() < 0)
+        value.fade_out.count() < 0 || !compiled::valid_audio_loop_override(value.loop_range) ||
+        (value.start_ms && *value.start_ms > compiled::max_audio_time_ms))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_desired_audio",
             "Desired audio requires an active owner, Music or Ambience Purpose, Audio Asset, valid "

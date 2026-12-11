@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
+import sceneGolden from './fixtures/compiled-project-golden/scene-program.json';
+import vocabularyGolden from './fixtures/compiled-project-golden/canonical-vocabulary.json';
 import {
   compiledDiagnosticSchema,
   compiledMaterialApplicationParameterOverrideSchema,
@@ -36,6 +38,51 @@ it('preserves absent Audio Asset loop metadata and hashes explicit markers', () 
     projectWith({ ...audio, kind: 'video', audioLoop: { startMs: 125, endMs: 1500 } }),
   ).toThrow();
   expect(() => projectWith({ ...audio, audioLoop: { startMs: 1500, endMs: 1500 } })).toThrow();
+});
+
+it('round-trips optional Scene audio timing and rejects mismatched policies', () => {
+  const wire = structuredClone(sceneGolden);
+  const event = wire.definitions.scenes[1]!.program.events[6]!.instruction;
+  expect(event.kind).toBe('audio-cue');
+  Object.assign(event, { startMs: 125 });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(true);
+  Object.assign(event, { loopRange: 'full' });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+  Object.assign(event, {
+    lifetime: 'desired-loop',
+    purpose: 'music',
+    instanceId: 'theme',
+    waitForCompletion: false,
+    loopRange: { startMs: 500, endMs: 1500 },
+  });
+  const parsed = parseCompiledProjectWire(wire);
+  expect(
+    JSON.parse(serializeCompiledProjectWire(parsed)).definitions.scenes[1].program.events[6]
+      .instruction,
+  ).toMatchObject({ startMs: 125, loopRange: { startMs: 500, endMs: 1500 } });
+  Object.assign(event, { loopRange: { startMs: 500, endMs: 500 } });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+});
+
+it('round-trips optional Dialogue Voice startMs without permitting it on Sound Effects', () => {
+  const wire = structuredClone(vocabularyGolden);
+  const cues = wire.definitions.dialogues.flatMap((dialogue) =>
+    dialogue.program.blocks.flatMap((block) =>
+      'segments' in block
+        ? (block.segments ?? []).flatMap((segment) =>
+            'cues' in segment ? (segment.cues ?? []) : [],
+          )
+        : [],
+    ),
+  );
+  const voice = cues.find((cue) => cue.kind === 'voice');
+  const sfx = cues.find((cue) => cue.kind === 'sound-effect');
+  expect(voice).toBeDefined();
+  expect(sfx).toBeDefined();
+  Object.assign(voice!, { startMs: 125 });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(true);
+  Object.assign(sfx!, { startMs: 125 });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
 });
 
 it('preserves the Save Contract when only rollback policy changes', () => {

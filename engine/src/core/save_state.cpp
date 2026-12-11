@@ -642,7 +642,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
             save.desired_audio.push_back(SavedDesiredAudio{
                 audio.instance, **owner.value_if(), audio.purpose, audio.pause_policy, audio.asset,
                 audio.gain, audio.pan, audio.pan_source, audio.fade_in, audio.fade_out,
-                audio.replacement_key});
+                audio.replacement_key, audio.loop_range});
     }
     for (const auto& filter : session.m_desired_audio_filters) {
         auto owner = save_presentation_owner(session, frame_ids, filter.owner);

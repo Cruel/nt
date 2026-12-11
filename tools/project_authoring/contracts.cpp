@@ -92,6 +92,8 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "lua.dependencies.empty",
                                                    "animation.loop-range",
                                                    "animation.source-range",
+                                                   "audio.loop-range",
+                                                   "audio.cue-timing",
                                                    "asset.attachment-path",
                                                    "asset.validate",
                                                    "hotspot.bounds",
@@ -600,6 +602,21 @@ class Validator {
                 value->at("endMs").as<std::int64_t>() <= value->at("startMs").as<std::int64_t>())
                 issue(errors, path + "/endMs", "semantic." + id,
                       "Video source range end must be after its start.");
+        } else if (id == "audio.loop-range") {
+            if (value && value->is_object() &&
+                value->at("endMs").as<double>() <= value->at("startMs").as<double>())
+                issue(errors, path + "/endMs", "semantic." + id,
+                      "Audio loop end must be after its start.");
+        } else if (id == "audio.cue-timing") {
+            if (value && value->is_object()) {
+                if (value->contains("loopRange") && value->at("lifetime") != "desired-loop")
+                    issue(errors, path + "/loopRange", "semantic." + id,
+                          "Only desired looping audio accepts loopRange.");
+                if (value->contains("startMs") && value->at("action") != "play" &&
+                    value->at("action") != "fade-in")
+                    issue(errors, path + "/startMs", "semantic." + id,
+                          "Audio startMs requires playback.");
+            }
         } else if (id == "asset.attachment-path") {
             if (value && value->is_string() && !safe_notice_path(value->as<std::string>()))
                 issue(errors, path, "semantic." + id,

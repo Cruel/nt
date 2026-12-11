@@ -497,7 +497,8 @@ public:
         core::compiled::AudioCausality causality = core::compiled::AudioCausality::Causal,
         core::compiled::AudioPausePolicy pause_policy = core::compiled::AudioPausePolicy::Gameplay,
         core::compiled::AudioSkipBehavior skip_behavior =
-            core::compiled::AudioSkipBehavior::Suppress) const;
+            core::compiled::AudioSkipBehavior::Suppress,
+        std::optional<std::uint64_t> start_ms = std::nullopt) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_desired_audio(core::DesiredAudioInstance value) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>

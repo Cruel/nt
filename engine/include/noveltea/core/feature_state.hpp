@@ -525,6 +525,8 @@ struct DesiredAudioInstance {
     std::chrono::milliseconds fade_in{0};
     std::chrono::milliseconds fade_out{0};
     std::optional<DesiredAudioReplacementKey> replacement_key;
+    compiled::AudioLoopOverride loop_range{};
+    std::optional<std::uint64_t> start_ms;
     bool operator==(const DesiredAudioInstance&) const = default;
 };
 

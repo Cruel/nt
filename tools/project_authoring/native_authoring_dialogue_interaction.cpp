@@ -160,7 +160,7 @@ Json semantic_cue(const Json& cue)
         result.update(fields(cue, {"slotId", "gestureId", "waitForCompletion", "skippable"}));
     } else if (kind == "voice" || kind == "sound-effect") {
         result.update(fields(cue, {"pausePolicy", "gain", "pan", "waitForCompletion",
-                                   "skipBehavior", "causality", "synchronized"}));
+                                   "skipBehavior", "causality", "synchronized", "startMs"}));
         result["asset"] = reference(cue.at("asset"), "asset");
     } else if (kind == "audio-filter") {
         result.update(lower_audio_filter_fields(cue));

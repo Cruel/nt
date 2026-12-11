@@ -589,7 +589,11 @@ Persistent looping Music and Ambience use `DesiredAudioInstanceId` records:
 - `audio.state(instance, options)` returns one desired record, or `nil, nil` when absent.
 
 Desired-audio options support `gain`, stereo `pan`, `pause_policy`, `fade_in_ms`, `fade_out_ms`,
-optional `replacement_key`, and the normal presentation Owner selection. The default Owner is
+optional `replacement_key`, and the normal presentation Owner selection. Desired-loop declarations
+accept `loop_range` (`"inherit"`, `"full"`, or `{ startMs = n, endMs = n }`). The `audio.state`
+query returns the declared override. Playback requests `play`, `play_and_wait`, `set_loop`, and
+`set_music` accept optional nonnegative integer `start_ms`; the initial offset is not save state.
+The default Owner is
 `session`; Scene, current-Room, and named-Room ownership are available through the same Owner options
 used by scoped presentation APIs. Multiple Ambience instances may coexist. Desired records save
 semantic identity, Owner, Purpose, Pause Policy, gain/pan configuration, and loop/replacement intent,

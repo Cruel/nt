@@ -141,7 +141,11 @@ defaults rebuild from `RoomDefinition` and are intentionally omitted from save b
 active choice are retained. Map component focus/open/pan/zoom/mode and arbitrary RmlUi DOM state are
 not retained; only an explicitly committed validated Layout State Slot can carry authored Map-view
 state across save/restore. Runtime-selected desired Music and Ambience records retain
-stable instance/owner identity, Asset, volume, semantic fade policy, and optional replacement key.
+stable instance/owner identity, Asset, volume, semantic fade policy, optional replacement key, and
+required `loopRange` in Save File V1 (`null` inherits the resolved physical Asset, `"full"` overrides
+to full-file looping, or `{ startMs, endMs }` specifies explicit millisecond markers).
+The initial-only `startMs` playback hint and live playback cursor are excluded from Save File V1;
+unknown `startMs` fields in desired-audio save records are rejected.
 Transient voice, sound-effect, and non-looping playback operations are not state and are omitted.
 Runtime Session-owned gameplay cursor intent, Mount-owned Layout Lua cursor intent, and native cursor
 realization are likewise transient host presentation state and are omitted; restored gameplay derives

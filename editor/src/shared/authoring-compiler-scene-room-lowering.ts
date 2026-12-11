@@ -520,6 +520,8 @@ function compileSceneStep(
         skipBehavior: step.skipBehavior,
         instanceId: step.instanceId,
         replacementGroup: step.replacementGroup,
+        ...(step.loopRange !== undefined ? { loopRange: step.loopRange } : {}),
+        ...(step.startMs !== undefined ? { startMs: step.startMs } : {}),
       };
     case 'audio-filter': {
       return {

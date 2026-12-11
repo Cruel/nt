@@ -926,7 +926,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             project, DesiredAudioInstance{saved.instance, *owner.value_if(), saved.purpose,
                                           saved.pause_policy, saved.asset, saved.gain, saved.pan,
                                           saved.pan_source, saved.fade_in, saved.fade_out,
-                                          saved.replacement_key});
+                                          saved.replacement_key, saved.loop_range});
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }

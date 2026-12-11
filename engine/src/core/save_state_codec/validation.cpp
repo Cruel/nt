@@ -1612,7 +1612,8 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
            asset->kind == compiled::AssetKind::Audio && std::isfinite(audio.gain) &&
            audio.gain >= 0.0 && audio.gain <= 1.0 && std::isfinite(audio.pan) &&
            audio.pan >= -1.0 && audio.pan <= 1.0 && pan_source_valid &&
-           audio.fade_in.count() >= 0 && audio.fade_out.count() >= 0;
+           audio.fade_in.count() >= 0 && audio.fade_out.count() >= 0 &&
+           compiled::valid_audio_loop_override(audio.loop_range);
 }
 
 bool valid_captured_message(const CompiledProject& project,

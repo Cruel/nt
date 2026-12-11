@@ -4901,6 +4901,17 @@ private:
                                           instruction_path + "/asset");
                             }
                             const bool desired = instruction.lifetime == AudioLifetime::DesiredLoop;
+                            if (!valid_audio_loop_override(instruction.loop_range) ||
+                                (!desired &&
+                                 !std::holds_alternative<std::monostate>(instruction.loop_range)))
+                                error("compiled_project.invalid_audio_cue",
+                                      "Only desired looping audio accepts a valid loop range.",
+                                      instruction_path + "/loopRange");
+                            if (instruction.start_ms &&
+                                (!playing || *instruction.start_ms > max_audio_time_ms))
+                                error("compiled_project.invalid_audio_cue",
+                                      "Audio startMs requires playback and a safe integer.",
+                                      instruction_path + "/startMs");
                             if (desired && !instruction.instance_id)
                                 error("compiled_project.invalid_audio_cue",
                                       "Desired looping audio requires a stable instance ID.",
@@ -5959,6 +5970,18 @@ private:
                                                                     "Dialogue audio cue mix values "
                                                                     "are invalid.",
                                                                     cue_path);
+                                                            if constexpr (std::is_same_v<
+                                                                              C,
+                                                                              DialogueVoiceCue>) {
+                                                                if (cue.start_ms &&
+                                                                    *cue.start_ms >
+                                                                        max_audio_time_ms)
+                                                                    error("compiled_project."
+                                                                          "invalid_dialogue_audio",
+                                                                          "Dialogue Voice startMs "
+                                                                          "must be a safe integer.",
+                                                                          cue_path + "/startMs");
+                                                            }
                                                             if constexpr (
                                                                 std::is_same_v<
                                                                     C, DialogueSoundEffectCue>) {

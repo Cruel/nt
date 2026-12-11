@@ -1250,6 +1250,69 @@ bool filter_fields(const sol::table& table, std::initializer_list<std::string_vi
     return true;
 }
 
+struct ParsedAudioTiming {
+    std::optional<std::uint64_t> start_ms;
+    core::compiled::AudioLoopOverride loop_range;
+};
+
+core::Result<ParsedAudioTiming, core::Diagnostics>
+parse_audio_timing(const sol::optional<sol::table>& options, bool desired)
+{
+    using Result = core::Result<ParsedAudioTiming, core::Diagnostics>;
+    ParsedAudioTiming result{};
+    if (!options)
+        return Result::success(result);
+    const auto time_ms = [](const sol::object& value) -> std::optional<std::uint64_t> {
+        if (value.get_type() != sol::type::number)
+            return std::nullopt;
+        const auto number = value.as<double>();
+        if (!std::isfinite(number) || number < 0 ||
+            number > static_cast<double>(core::compiled::max_audio_time_ms) ||
+            std::floor(number) != number)
+            return std::nullopt;
+        return static_cast<std::uint64_t>(number);
+    };
+    const auto start = options->raw_get<sol::object>("start_ms");
+    if (!filter_nil(start)) {
+        result.start_ms = time_ms(start);
+        if (!result.start_ms)
+            return Result::failure(invalid("runtime.invalid_audio_start",
+                                           "Audio start_ms must be a nonnegative safe integer"));
+    }
+    const auto range = options->raw_get<sol::object>("loop_range");
+    if (filter_nil(range))
+        return Result::success(result);
+    const auto fail = [] {
+        return Result::failure(
+            invalid("runtime.invalid_audio_loop_range",
+                    "loop_range requires desired looping audio and inherit, full, "
+                    "or ordered integer startMs/endMs markers"));
+    };
+    if (!desired)
+        return fail();
+    if (range.get_type() == sol::type::string) {
+        const auto name = range.as<std::string>();
+        if (name == "inherit")
+            return Result::success(result);
+        if (name == "full") {
+            result.loop_range = core::compiled::FullAudioLoop{};
+            return Result::success(result);
+        }
+        return fail();
+    }
+    if (range.get_type() != sol::type::table)
+        return fail();
+    const auto table = range.as<sol::table>();
+    if (!filter_fields(table, {"startMs", "endMs"}))
+        return fail();
+    const auto first = time_ms(table.raw_get<sol::object>("startMs"));
+    const auto last = time_ms(table.raw_get<sol::object>("endMs"));
+    if (!first || !last || *first >= *last)
+        return fail();
+    result.loop_range = core::compiled::AudioLoopRange{*first, *last};
+    return Result::success(result);
+}
+
 const char* filter_kind_name(core::AudioFilterKind kind)
 {
     switch (kind) {
@@ -3453,6 +3516,14 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!purpose_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(purpose.error()));
+            if (!filter_nil(raw_options) && !options)
+                return mutation(
+                    view, core::Result<void, core::Diagnostics>::failure(invalid(
+                              "runtime.invalid_audio_options", "Audio options must be a table")));
+            auto timing = parse_audio_timing(options, false);
+            if (!timing)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(timing.error()));
             const auto fade = option_fade(options);
             const auto action = fade.count() == 0 ? core::compiled::AudioAction::Play
                                                   : core::compiled::AudioAction::FadeIn;
@@ -3466,7 +3537,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                             : core::compiled::AudioCausality::Disposable,
                         option_audio_pause_policy(options,
                                                   core::compiled::AudioPausePolicy::Gameplay),
-                        option_audio_skip_behavior(options));
+                        option_audio_skip_behavior(options), timing.value_if()->start_ms);
                 }));
         });
     audio.set_function(
@@ -3542,6 +3613,10 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
+            auto timing = parse_audio_timing(options, true);
+            if (!timing)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(timing.error()));
             const double gain = option_gain(options);
             const double pan = option_pan(options);
             const auto pause_policy =
@@ -3571,7 +3646,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                               return caps.upsert_desired_audio(core::DesiredAudioInstance{
                                   std::move(*instance_value), std::move(resolved_owner),
                                   *purpose_value, pause_policy, std::move(*asset_value), gain, pan,
-                                  std::nullopt, fade_in, fade_out, std::move(replacement_key)});
+                                  std::nullopt, fade_in, fade_out, std::move(replacement_key),
+                                  timing.value_if()->loop_range, timing.value_if()->start_ms});
                           }));
         });
     audio.set_function(
@@ -3592,24 +3668,29 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!owner_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(owner.error()));
+            auto timing = parse_audio_timing(options, true);
+            if (!timing)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(timing.error()));
             const double gain = option_gain(options);
             const double pan = option_pan(options);
             const auto pause_policy =
                 option_audio_pause_policy(options, core::compiled::AudioPausePolicy::Gameplay);
             const auto fade_in = option_fade_in(options);
             const auto fade_out = option_fade_out(options);
-            return mutation(view,
-                            with_presentation_command(
-                                binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
-                                std::move(owner_value->room),
-                                [&](const runtime::RuntimeCapabilitySet& caps,
-                                    core::PresentationOwner resolved_owner) {
-                                    return caps.upsert_desired_audio(core::DesiredAudioInstance{
-                                        *instance.value_if(), std::move(resolved_owner),
-                                        core::compiled::AudioPurpose::Music, pause_policy,
-                                        std::move(*asset_value), gain, pan, std::nullopt, fade_in,
-                                        fade_out, *replacement.value_if()});
-                                }));
+            return mutation(
+                view, with_presentation_command(
+                          binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
+                          std::move(owner_value->room),
+                          [&](const runtime::RuntimeCapabilitySet& caps,
+                              core::PresentationOwner resolved_owner) {
+                              return caps.upsert_desired_audio(core::DesiredAudioInstance{
+                                  *instance.value_if(), std::move(resolved_owner),
+                                  core::compiled::AudioPurpose::Music, pause_policy,
+                                  std::move(*asset_value), gain, pan, std::nullopt, fade_in,
+                                  fade_out, *replacement.value_if(), timing.value_if()->loop_range,
+                                  timing.value_if()->start_ms});
+                          }));
         });
     audio.set_function(
         "clear_loop",
@@ -3662,43 +3743,53 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                                         *purpose_value, std::move(resolved_owner));
                                                 }));
         });
-    audio.set_function("state",
-                       [binding](std::string instance_name, sol::optional<sol::table> options,
-                                 sol::this_state state) -> ObjectResult {
-                           sol::state_view view(state);
-                           auto instance =
-                               parse_id<core::DesiredAudioInstanceId>(std::move(instance_name));
-                           auto owner = parse_presentation_owner_options(
-                               options, runtime::RuntimePresentationOwnerScope::Session);
-                           auto* instance_value = instance.value_if();
-                           auto* owner_value = owner.value_if();
-                           if (!instance_value)
-                               return failure(view, instance.error());
-                           if (!owner_value)
-                               return failure(view, owner.error());
-                           auto result = with_presentation_query(
-                               binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
-                               std::move(owner_value->room),
-                               [&](const runtime::RuntimeCapabilitySet& caps,
-                                   const core::PresentationOwner& resolved_owner) {
-                                   return caps.desired_audio(*instance_value, resolved_owner);
-                               });
-                           const auto* value = result.value_if();
-                           if (!value)
-                               return failure(view, result.error());
-                           if (!*value)
-                               return {nil(view), nil(view)};
-                           sol::table object = view.create_table();
-                           object["asset"] = (*value)->asset.text();
-                           object["purpose"] = audio_purpose_name((*value)->purpose);
-                           object["gain"] = (*value)->gain;
-                           object["pan"] = (*value)->pan;
-                           object["fade_in_ms"] = (*value)->fade_in.count();
-                           object["fade_out_ms"] = (*value)->fade_out.count();
-                           if ((*value)->replacement_key)
-                               object["replacement_key"] = (*value)->replacement_key->text();
-                           return {sol::make_object(view, object), nil(view)};
-                       });
+    audio.set_function(
+        "state",
+        [binding](std::string instance_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto instance = parse_id<core::DesiredAudioInstanceId>(std::move(instance_name));
+            auto owner = parse_presentation_owner_options(
+                options, runtime::RuntimePresentationOwnerScope::Session);
+            auto* instance_value = instance.value_if();
+            auto* owner_value = owner.value_if();
+            if (!instance_value)
+                return failure(view, instance.error());
+            if (!owner_value)
+                return failure(view, owner.error());
+            auto result = with_presentation_query(
+                binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
+                std::move(owner_value->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    const core::PresentationOwner& resolved_owner) {
+                    return caps.desired_audio(*instance_value, resolved_owner);
+                });
+            const auto* value = result.value_if();
+            if (!value)
+                return failure(view, result.error());
+            if (!*value)
+                return {nil(view), nil(view)};
+            sol::table object = view.create_table();
+            object["asset"] = (*value)->asset.text();
+            object["purpose"] = audio_purpose_name((*value)->purpose);
+            object["gain"] = (*value)->gain;
+            object["pan"] = (*value)->pan;
+            object["fade_in_ms"] = (*value)->fade_in.count();
+            object["fade_out_ms"] = (*value)->fade_out.count();
+            const auto& loop = (*value)->loop_range;
+            if (std::holds_alternative<core::compiled::FullAudioLoop>(loop))
+                object["loop_range"] = "full";
+            else if (const auto* range = std::get_if<core::compiled::AudioLoopRange>(&loop)) {
+                auto markers = view.create_table();
+                markers["startMs"] = range->start_ms;
+                markers["endMs"] = range->end_ms;
+                object["loop_range"] = markers;
+            } else
+                object["loop_range"] = "inherit";
+            if ((*value)->replacement_key)
+                object["replacement_key"] = (*value)->replacement_key->text();
+            return {sol::make_object(view, object), nil(view)};
+        });
     audio.set_function(
         "set_filter",
         [binding](sol::object raw_target, sol::object raw_filter, sol::object raw_options,

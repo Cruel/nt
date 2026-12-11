@@ -395,7 +395,8 @@ private:
                   std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain,
                   double pan, bool await_completion, core::compiled::AudioCausality causality,
                   core::compiled::AudioPausePolicy pause_policy,
-                  core::compiled::AudioSkipBehavior skip_behavior) override;
+                  core::compiled::AudioSkipBehavior skip_behavior,
+                  std::optional<std::uint64_t> start_ms) override;
     [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
     {
         return m_stage_occurrences.snapshot();

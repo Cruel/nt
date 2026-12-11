@@ -2413,7 +2413,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                 value.action == core::compiled::AudioAction::FadeIn
                                     ? std::chrono::milliseconds{value.fade_ms}
                                     : std::chrono::milliseconds{0},
-                                std::chrono::milliseconds{value.fade_ms}, std::move(replacement)});
+                                std::chrono::milliseconds{value.fade_ms}, std::move(replacement),
+                                value.loop_range, value.start_ms});
                         if (!changed)
                             return fault(changed.error());
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
@@ -2453,7 +2454,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         *resolved_pan.value_if(), value.pan_source, completion,
                         core::AudioOperationTarget{core::NewAudioPlaybackTarget{}}, value.causality,
                         value.synchronized, value.skip_behavior,
-                        PendingAudioOperation::SceneSource{frame->frame_id, frame->scene, step}});
+                        PendingAudioOperation::SceneSource{frame->frame_id, frame->scene, step},
+                        value.start_ms});
                     if (completion) {
                         auto marked =
                             m_flow.mark_scene_wait(frame->scene, step,

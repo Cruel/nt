@@ -1976,13 +1976,15 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_audio(
     core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
     std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,
     bool await_completion, core::compiled::AudioCausality causality,
-    core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior)
+    core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
+    std::optional<std::uint64_t> start_ms)
 {
     auto available = require_services("Audio command");
     if (!available)
         return available;
     return m_services->request_audio(action, purpose, std::move(asset), fade, gain, pan,
-                                     await_completion, causality, pause_policy, skip_behavior);
+                                     await_completion, causality, pause_policy, skip_behavior,
+                                     start_ms);
 }
 
 core::Result<void, core::Diagnostics>

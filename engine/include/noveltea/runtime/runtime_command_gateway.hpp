@@ -35,7 +35,8 @@ public:
                   std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain,
                   double pan, bool await_completion, core::compiled::AudioCausality causality,
                   core::compiled::AudioPausePolicy pause_policy,
-                  core::compiled::AudioSkipBehavior skip_behavior) = 0;
+                  core::compiled::AudioSkipBehavior skip_behavior,
+                  std::optional<std::uint64_t> start_ms) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
     [[nodiscard]] virtual const core::StageSnapshot& controller_stage_snapshot() const noexcept = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
@@ -364,7 +365,8 @@ public:
         core::compiled::AudioCausality causality = core::compiled::AudioCausality::Causal,
         core::compiled::AudioPausePolicy pause_policy = core::compiled::AudioPausePolicy::Gameplay,
         core::compiled::AudioSkipBehavior skip_behavior =
-            core::compiled::AudioSkipBehavior::Suppress);
+            core::compiled::AudioSkipBehavior::Suppress,
+        std::optional<std::uint64_t> start_ms = std::nullopt);
     [[nodiscard]] core::Result<void, core::Diagnostics> append_text_log(core::TextLogEntry entry);
     [[nodiscard]] core::Result<void, core::Diagnostics> clear_text_log();
 

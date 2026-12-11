@@ -37,7 +37,8 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
     core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
     std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,
     bool await_completion, core::compiled::AudioCausality causality,
-    core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior)
+    core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
+    std::optional<std::uint64_t> start_ms)
 {
     if (action > core::compiled::AudioAction::FadeOut ||
         purpose > core::compiled::AudioPurpose::UiSound ||
@@ -51,6 +52,9 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
     }
     const bool playing = action == core::compiled::AudioAction::Play ||
                          action == core::compiled::AudioAction::FadeIn;
+    if (start_ms && (!playing || *start_ms > core::compiled::max_audio_time_ms))
+        return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{diagnostic(
+            "runtime.invalid_audio_start", "Audio start_ms requires playback and a safe integer")});
     if ((playing && !asset) || (!playing && asset)) {
         return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{
             diagnostic("runtime.invalid_audio_request",
@@ -123,7 +127,8 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
                     : core::AudioOperationTarget{core::AudioPurposeOperationTarget{purpose, owner}},
         .causality = causality,
         .synchronized = false,
-        .skip_behavior = skip_behavior};
+        .skip_behavior = skip_behavior,
+        .start_ms = start_ms};
 
     auto accepted = accept_audio(operation);
     if (!accepted)

@@ -254,7 +254,8 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 .target = core::NewAudioPlaybackTarget{},
                 .causality = core::compiled::AudioCausality::Causal,
                 .synchronized = false,
-                .skip_behavior = voice->skip_behavior};
+                .skip_behavior = voice->skip_behavior,
+                .start_ms = voice->start_ms};
             auto accepted = accept_audio(operation);
             if (!accepted)
                 return std::move(accepted).error();

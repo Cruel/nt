@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../audio_loop_codec.hpp"
 #include "../motion_policy_codec.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
@@ -1670,26 +1671,10 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
                                : std::optional<std::uint32_t>{};
     std::optional<AudioLoopRange> audio_loop;
     if (*kind == AssetKind::Audio && value.contains("audioLoop")) {
-        const auto range_pointer = pointer_child(pointer, "audioLoop");
-        const auto& range = value.at("audioLoop");
-        if (!decoder.object(range, range_pointer, {"startMs", "endMs"}))
+        audio_loop = decode_audio_loop_range(decoder, value.at("audioLoop"),
+                                             pointer_child(pointer, "audioLoop"), k_code_type);
+        if (!audio_loop)
             return std::nullopt;
-        const auto* start_value = decoder.member(range, "startMs", range_pointer);
-        const auto* end_value = decoder.member(range, "endMs", range_pointer);
-        if (!start_value || !end_value)
-            return std::nullopt;
-        const auto start = decoder.unsigned_integer<std::uint64_t>(
-            *start_value, pointer_child(range_pointer, "startMs"));
-        const auto end = decoder.unsigned_integer<std::uint64_t>(
-            *end_value, pointer_child(range_pointer, "endMs"));
-        if (!start || !end)
-            return std::nullopt;
-        if (*start >= *end || *end > 9007199254740991ULL) {
-            decoder.error(k_code_type, "Audio loop requires ordered safe integer milliseconds.",
-                          range_pointer);
-            return std::nullopt;
-        }
-        audio_loop = AudioLoopRange{*start, *end};
     }
     if (!id || !path || !aliases || !localized ||
         (*kind == AssetKind::Image &&

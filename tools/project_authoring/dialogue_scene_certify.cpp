@@ -124,6 +124,39 @@ void certify(const std::filesystem::path& original)
         break;
     }
     require(tested_wait, "Feature Lab needs a tagged Scene wait variant");
+    auto fresh_audio_scene =
+        RoomSession::open_record(fixture.path, "scenes", "director-waits", error);
+    require(fresh_audio_scene && fresh_audio_scene->snapshot().valid,
+            "Audio cue source must normalize");
+    auto audio_scene = Json::parse(fresh_audio_scene->snapshot().normalized_json);
+    auto& audio_events = audio_scene.at("data").at("events");
+    bool tested_audio = false;
+    for (std::size_t i = 0; i < audio_events.size(); ++i) {
+        auto& event = audio_events.at(i);
+        if (event.at("type") != "audio-cue")
+            continue;
+        event["startMs"] = 125;
+        require(validate_record("ScenesRecord", audio_scene.to_string()).accepted,
+                "Native Scene schema accepts a one-shot initial offset");
+        event["loopRange"] = "full";
+        require(!validate_record("ScenesRecord", audio_scene.to_string()).accepted,
+                "Native Scene schema rejects a one-shot loop range");
+        event["lifetime"] = "desired-loop";
+        event["purpose"] = "music";
+        event["instanceId"] = "theme";
+        event["skipBehavior"] = "stop";
+        event["waitForCompletion"] = false;
+        event["loopRange"] = Json::parse(R"({"startMs":500,"endMs":1500})");
+        require(validate_record("ScenesRecord", audio_scene.to_string()).accepted,
+                "Native Scene schema accepts a custom desired loop range");
+        event["loopRange"]["endMs"] = 500;
+        require(!validate_record("ScenesRecord", audio_scene.to_string()).accepted,
+                "Native Scene schema rejects an empty desired loop range");
+        tested_audio = true;
+        break;
+    }
+    require(tested_audio, "Feature Lab needs an Audio Cue");
+
     auto project = ProjectSession::open(fixture.path, error);
     require(project != nullptr, error);
     for (const auto& record : {"dialogues/conversation-paths", "scenes/director-input-child",

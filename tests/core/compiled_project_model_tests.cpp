@@ -562,9 +562,13 @@ TEST_CASE("compiled project resolves audio by purpose without confusing source a
         .localized = {{"fr", compiled::LocalizedAssetRealizationState::Variant, french},
                       {"ja", compiled::LocalizedAssetRealizationState::Variant, japanese},
                       {"de", compiled::LocalizedAssetRealizationState::Source, std::nullopt}},
+        .audio_loop = compiled::AudioLoopRange{100, 900},
     });
-    input.assets.push_back(compiled::AssetResource{
-        .id = french, .kind = compiled::AssetKind::Audio, .path = "assets/localized-audio-fr.ogg"});
+    input.assets.push_back(
+        compiled::AssetResource{.id = french,
+                                .kind = compiled::AssetKind::Audio,
+                                .path = "assets/localized-audio-fr.ogg",
+                                .audio_loop = compiled::AudioLoopRange{200, 1400}});
     input.assets.push_back(compiled::AssetResource{.id = japanese,
                                                    .kind = compiled::AssetKind::Audio,
                                                    .path = "assets/localized-audio-ja.ogg"});
@@ -581,6 +585,16 @@ TEST_CASE("compiled project resolves audio by purpose without confusing source a
     CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "de")->id == base);
     CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr")->id == french);
     CHECK(project.resolve_audio_asset(base, Purpose::Voice, "en", "es")->id == base);
+    const auto* music = project.resolve_audio_asset(base, Purpose::Music, "fr", "ja");
+    REQUIRE(music);
+    CHECK(music->id == french);
+    CHECK((compiled::resolve_audio_loop_range(*music, {}) == compiled::AudioLoopRange{200, 1400}));
+    CHECK_FALSE(compiled::resolve_audio_loop_range(*music, compiled::FullAudioLoop{}));
+    CHECK((compiled::resolve_audio_loop_range(*music, compiled::AudioLoopRange{300, 600}) ==
+           compiled::AudioLoopRange{300, 600}));
+    const auto* source = project.resolve_audio_asset(base, Purpose::Music, "de", "ja");
+    REQUIRE(source);
+    CHECK((compiled::resolve_audio_loop_range(*source, {}) == compiled::AudioLoopRange{100, 900}));
 }
 
 TEST_CASE("compiled project rejects invalid voice-only locale declarations")

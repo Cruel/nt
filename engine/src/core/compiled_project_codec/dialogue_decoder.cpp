@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../audio_loop_codec.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -447,7 +448,7 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         if (*kind == "voice")
             decoder.object(value, pointer,
                            {"asset", "gain", "id", "kind", "pan", "pausePolicy", "position",
-                            "skipBehavior", "waitForCompletion"});
+                            "skipBehavior", "waitForCompletion", "startMs"});
         else
             decoder.object(value, pointer,
                            {"asset", "causality", "gain", "id", "kind", "pan", "pausePolicy",
@@ -483,9 +484,18 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                                : std::nullopt;
         if (!asset || !pause || !gain || !pan || !wait || !skip)
             return std::nullopt;
-        if (*kind == "voice")
-            return DialogueVoiceCue{
-                std::move(*id), *position, std::move(*asset), *pause, *gain, *pan, *wait, *skip};
+        if (*kind == "voice") {
+            std::optional<std::uint64_t> start_ms;
+            if (value.contains("startMs")) {
+                start_ms = decode_audio_time_ms(decoder, value.at("startMs"),
+                                                pointer_child(pointer, "startMs"), k_code_type);
+                if (!start_ms)
+                    return std::nullopt;
+            }
+            return DialogueVoiceCue{std::move(*id), *position, std::move(*asset),
+                                    *pause,         *gain,     *pan,
+                                    *wait,          *skip,     start_ms};
+        }
         const auto* causality_value = decoder.member(value, "causality", pointer);
         const auto* synchronized_value = decoder.member(value, "synchronized", pointer);
         auto causality = causality_value

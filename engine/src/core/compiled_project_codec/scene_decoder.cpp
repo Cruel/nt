@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../audio_loop_codec.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
@@ -943,7 +944,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
                      "owner", "pan", "panSource", "pausePolicy", "purpose", "replacementGroup",
-                     "skipBehavior", "synchronized", "waitForCompletion");
+                     "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* asset_value = decoder.member(value, "asset", pointer);
         const auto* purpose_value = decoder.member(value, "purpose", pointer);
@@ -1098,6 +1099,32 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
             !pan || !pan_source_ok || !fade || !waits || !causality || !synchronized || !skip ||
             !instance_ok || !replacement_ok)
             return std::nullopt;
+        AudioLoopOverride loop_range{};
+        if (value.contains("loopRange")) {
+            if (*lifetime != AudioLifetime::DesiredLoop) {
+                decoder.error(k_code_type, "Only desired looping audio accepts loopRange.",
+                              pointer_child(pointer, "loopRange"));
+                return std::nullopt;
+            }
+            auto decoded_range =
+                decode_audio_loop_override(decoder, value.at("loopRange"),
+                                           pointer_child(pointer, "loopRange"), k_code_type, false);
+            if (!decoded_range)
+                return std::nullopt;
+            loop_range = *decoded_range;
+        }
+        std::optional<std::uint64_t> start_ms;
+        if (value.contains("startMs")) {
+            if (*action != AudioAction::Play && *action != AudioAction::FadeIn) {
+                decoder.error(k_code_type, "Audio startMs requires playback.",
+                              pointer_child(pointer, "startMs"));
+                return std::nullopt;
+            }
+            start_ms = decode_audio_time_ms(decoder, value.at("startMs"),
+                                            pointer_child(pointer, "startMs"), k_code_type);
+            if (!start_ms)
+                return std::nullopt;
+        }
         AudioInstructionWait wait = *waits ? AudioInstructionWait{AudioCompletionWait{}}
                                            : AudioInstructionWait{ImmediateWait{}};
         return AudioCueInstruction{std::move(*id),
@@ -1117,7 +1144,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                                    *synchronized,
                                    *skip,
                                    std::move(instance_id),
-                                   std::move(replacement_group)};
+                                   std::move(replacement_group),
+                                   loop_range,
+                                   start_ms};
     }
     if (*kind == "gameplay-effect-batch") {
         SCENE_FIELDS("operations");

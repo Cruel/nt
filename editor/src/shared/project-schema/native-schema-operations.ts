@@ -9,6 +9,8 @@ export interface NativeOperationRegistration {
 export const nativeOperationCatalog = {
   'animation.loop-range': 'refinement',
   'animation.source-range': 'refinement',
+  'audio.loop-range': 'refinement',
+  'audio.cue-timing': 'refinement',
   'asset.attachment-path': 'refinement',
   'asset.validate': 'refinement',
   'editor.recovery-pointer': 'refinement',

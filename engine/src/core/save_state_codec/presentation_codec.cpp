@@ -1,6 +1,7 @@
 #include "internal.hpp"
 #include "../motion_policy_codec.hpp"
 #include "../audio_filter_codec.hpp"
+#include "../audio_loop_codec.hpp"
 
 #include <limits>
 #include <set>
@@ -2427,17 +2428,19 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
 
     nlohmann::json desired_audio = nlohmann::json::array();
     for (const auto& value : save.desired_audio)
-        desired_audio.push_back({{"instance", value.instance.text()},
-                                 {"owner", encode_presentation_owner(value.owner)},
-                                 {"purpose", encode_enum(value.purpose)},
-                                 {"pausePolicy", encode_enum(value.pause_policy)},
-                                 {"asset", value.asset.text()},
-                                 {"gain", value.gain},
-                                 {"pan", value.pan},
-                                 {"panSource", encode_audio_pan_source(value.pan_source)},
-                                 {"fadeInMs", value.fade_in.count()},
-                                 {"fadeOutMs", value.fade_out.count()},
-                                 {"replacementKey", encode_optional_id(value.replacement_key)}});
+        desired_audio.push_back(
+            {{"instance", value.instance.text()},
+             {"owner", encode_presentation_owner(value.owner)},
+             {"purpose", encode_enum(value.purpose)},
+             {"pausePolicy", encode_enum(value.pause_policy)},
+             {"asset", value.asset.text()},
+             {"gain", value.gain},
+             {"pan", value.pan},
+             {"panSource", encode_audio_pan_source(value.pan_source)},
+             {"fadeInMs", value.fade_in.count()},
+             {"fadeOutMs", value.fade_out.count()},
+             {"replacementKey", encode_optional_id(value.replacement_key)},
+             {"loopRange", encode_saved_audio_loop_override(value.loop_range)}});
 
     nlohmann::json desired_audio_filters = nlohmann::json::array();
     for (const auto& value : save.desired_audio_filters) {
@@ -2954,8 +2957,8 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                        const std::string& entry_pointer) -> std::optional<SavedDesiredAudio> {
                       if (!d.object(entry, entry_pointer,
                                     {"instance", "owner", "purpose", "pausePolicy", "asset", "gain",
-                                     "pan", "panSource", "fadeInMs", "fadeOutMs",
-                                     "replacementKey"}))
+                                     "pan", "panSource", "fadeInMs", "fadeOutMs", "replacementKey",
+                                     "loopRange"}))
                           return std::nullopt;
                       const auto* instance_value = d.member(entry, "instance", entry_pointer);
                       const auto* owner_value = d.member(entry, "owner", entry_pointer);
@@ -3012,8 +3015,15 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                               ? decode_optional_id_value<DesiredAudioReplacementKey>(
                                     d, *replacement_value, child(entry_pointer, "replacementKey"))
                               : std::nullopt;
-                      if (!instance || !owner || !purpose || !pause_policy || !asset || !gain ||
-                          !pan || !pan_source || !fade_in || !fade_out || !replacement ||
+                      const auto* range_value = d.member(entry, "loopRange", entry_pointer);
+                      auto loop_range = range_value
+                                            ? decode_audio_loop_override(
+                                                  d, *range_value,
+                                                  child(entry_pointer, "loopRange"), k_value, true)
+                                            : std::nullopt;
+                      if (!loop_range || !instance || !owner || !purpose || !pause_policy ||
+                          !asset || !gain || !pan || !pan_source || !fade_in || !fade_out ||
+                          !replacement ||
                           *fade_in > static_cast<std::uint64_t>(
                                          std::numeric_limits<std::int64_t>::max()) ||
                           *fade_out >
@@ -3030,7 +3040,8 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                           std::move(*pan_source),
                           std::chrono::milliseconds{static_cast<std::int64_t>(*fade_in)},
                           std::chrono::milliseconds{static_cast<std::int64_t>(*fade_out)},
-                          std::move(*replacement)};
+                          std::move(*replacement),
+                          std::move(*loop_range)};
                   })
             : std::nullopt;
 

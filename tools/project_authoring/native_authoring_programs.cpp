@@ -382,10 +382,10 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             fields(step, {"speaker", "wait", "autosaveSafePoint", "seenTracking", "seenKey"}));
         result["text"] = compiled_text(project, messages, step.at("text"), path + "/text");
     } else if (type == "audio-cue") {
-        result.update(
-            fields(step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain",
-                          "pan", "panSource", "fadeMs", "waitForCompletion", "causality",
-                          "synchronized", "skipBehavior", "instanceId", "replacementGroup"}));
+        result.update(fields(
+            step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain", "pan",
+                   "panSource", "fadeMs", "waitForCompletion", "causality", "synchronized",
+                   "skipBehavior", "instanceId", "replacementGroup", "startMs", "loopRange"}));
     } else if (type == "audio-filter") {
         result["owner"] = step.at("owner");
         result.update(lower_audio_filter_fields(step));

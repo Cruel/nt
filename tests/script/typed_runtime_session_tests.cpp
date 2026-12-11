@@ -8400,9 +8400,17 @@ TEST_CASE(
     REQUIRE(execute_session_lua(
         immediate,
         "local ok, err = audio.set_music('audio-voice', "
-        "{fade_in_ms=10, fade_out_ms=20, gain=0.6}); assert(ok and err == nil)\n"
+        "{fade_in_ms=10, fade_out_ms=20, gain=0.6, start_ms=120, "
+        "loop_range={startMs=200,endMs=900}}); assert(ok and err == nil)\n"
         "ok, err = audio.play('audio-voice', 'voice', "
-        "{fade_ms=25, gain=0.5}); assert(ok and err == nil)\n"
+        "{fade_ms=25, gain=0.5, start_ms=75}); assert(ok and err == nil)\n"
+        "assert(not audio.play('audio-voice', 'voice', {start_ms=-1}))\n"
+        "assert(not audio.play('audio-voice', 'voice', {start_ms=1.5}))\n"
+        "assert(not audio.play('audio-voice', 'voice', {start_ms=math.huge}))\n"
+        "assert(not audio.play('audio-voice', 'voice', {loop_range='full'}))\n"
+        "assert(not audio.set_music('audio-voice', {loop_range={startMs=900,endMs=200}}))\n"
+        "assert(not audio.set_music('audio-voice', "
+        "{loop_range={startMs=200,endMs=900,extra=true}}))\n"
         "ok, err = audio.play('missing', 'voice'); assert(not ok and err ~= nil)\n"
         "ok, err = audio.play('image-main', 'voice'); assert(not ok and err ~= nil)\n"
         "ok, err = audio.play_ui('audio-voice'); assert(ok and err == nil)",
@@ -8414,7 +8422,9 @@ TEST_CASE(
         immediate,
         "local state, err = audio.state('background-music'); assert(state and err == nil)\n"
         "assert(state.asset == 'audio-voice' and state.purpose == 'music' and "
-        "state.gain == 0.6 and state.fade_in_ms == 10 and state.fade_out_ms == 20)",
+        "state.gain == 0.6 and state.fade_in_ms == 10 and state.fade_out_ms == 20); "
+        "assert(state.loop_range.startMs == 200 and state.loop_range.endMs == 900 and "
+        "state.start_ms == nil)",
         "typed-audio-desired-state"));
     auto emitted = immediate.session->dispatch(core::RuntimeInputMessage{core::StopRuntimeInput{}});
     REQUIRE(emitted.diagnostics.empty());
@@ -8426,6 +8436,7 @@ TEST_CASE(
     REQUIRE(immediate_operation->audio_owner);
     CHECK(immediate_operation->causality == core::compiled::AudioCausality::Causal);
     CHECK(immediate_operation->pause_policy == core::compiled::AudioPausePolicy::Gameplay);
+    CHECK(immediate_operation->start_ms == 75);
     CHECK_FALSE(immediate_operation->completion_owner);
     CHECK_FALSE(immediate_operation->completion);
     CHECK(std::holds_alternative<core::NewAudioPlaybackTarget>(immediate_operation->target));
@@ -8447,10 +8458,11 @@ TEST_CASE(
           {"kind", "run-lua"},
           {"autosaveSafePoint", false},
           {"mayYield", true},
-          {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4}); "
-                     "assert(ok and err == nil); Game.set_prop('count', 50); "
-                     "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
-                     "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
+          {"source",
+           "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, start_ms=50}); "
+           "assert(ok and err == nil); Game.set_prop('count', 50); "
+           "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
+           "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
     auto project = decode_document(std::move(document), "typed-audio-await.json");
     test_support::MemoryScriptSource sources;
     ScriptRuntime runtime;
@@ -8467,6 +8479,7 @@ TEST_CASE(
     REQUIRE(blocked.diagnostics.empty());
     REQUIRE(presentation.audio_operations.size() == 1);
     const auto* awaited = &presentation.audio_operations.front();
+    CHECK(awaited->start_ms == 50);
     REQUIRE(awaited->completion_owner);
     REQUIRE(awaited->completion);
     REQUIRE(std::holds_alternative<core::ScriptInvocationHandle>(*awaited->completion));

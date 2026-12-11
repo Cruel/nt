@@ -674,9 +674,8 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
         if (!enum_at_most(asset.kind, compiled::AssetKind::Binary) || !sampling_matches_kind ||
             (asset.sampling && !enum_at_most(*asset.sampling, compiled::ImageSampling::Nearest)) ||
             asset.path.empty() || (!localizable_kind && !asset.localized.empty()) ||
-            (asset.audio_loop && (asset.kind != compiled::AssetKind::Audio ||
-                                  asset.audio_loop->start_ms >= asset.audio_loop->end_ms ||
-                                  asset.audio_loop->end_ms > 9007199254740991ULL)) ||
+            (asset.audio_loop &&
+             (asset.kind != compiled::AssetKind::Audio || !asset.audio_loop->valid())) ||
             std::any_of(asset.aliases.begin(), asset.aliases.end(),
                         [](const std::string& alias) { return alias.empty(); })) {
             diagnostics = invalid_model("Asset resource is invalid");

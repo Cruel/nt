@@ -25,6 +25,7 @@ import {
   audioFilterMutationSchemaFor,
   audioFilterTargetSchema,
   audioPausePolicyValues,
+  audioStartMsSchema,
   audioSkipBehaviorValues,
 } from './authoring-audio';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
@@ -194,6 +195,7 @@ const dialogueVoiceCueSchema = strict({
   pan: z.number().finite().min(-1).max(1),
   waitForCompletion: z.boolean(),
   skipBehavior: z.enum(audioSkipBehaviorValues),
+  startMs: audioStartMsSchema.optional(),
 });
 const dialogueSoundEffectCueSchema = strict({
   id: entityIdSchema,

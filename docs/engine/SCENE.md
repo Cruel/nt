@@ -211,7 +211,10 @@ Current presentation-changing Scene actions include:
 desired-loop versus one-shot lifetime, Pause Policy, gain and stereo pan, optional admitted Pan
 Source, causality/synchronization, and skip behavior. Desired Music/Ambience additionally declares a
 stable instance ID and optional replacement group; it becomes reconstructible Desired Presentation
-State and cannot wait for decoder completion. One-shot Voice and Sound Effect cues may be causal,
+State and cannot wait for decoder completion. The cue data contract accepts optional integer
+`startMs` on playback actions and optional `loopRange` on desired-loop cues: `inherit` (default),
+`full`, or explicit `{ startMs, endMs }`. Initial offset is not saved; the override is saved.
+One-shot Voice and Sound Effect cues may be causal,
 awaited/synchronized, disposable, or explicitly play-on-skip as admitted by validation. UI Sound is
 always disposable, unscaled, and cannot control gameplay. The retired `channel`, `loop`, and
 `volume` Scene audio representation is not accepted by the current authoring or compiled-project shape.

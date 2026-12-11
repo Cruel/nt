@@ -1061,31 +1061,39 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     auto state = make_state(project);
     const auto owner = state.session_presentation_owner();
     REQUIRE(state.upsert_desired_audio(
-        project, DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>("background-music"),
-                                      .owner = owner,
-                                      .purpose = compiled::AudioPurpose::Music,
-                                      .pause_policy = compiled::AudioPausePolicy::Gameplay,
-                                      .asset = id<AssetId>("audio-voice"),
-                                      .gain = 0.7,
-                                      .fade_in = std::chrono::milliseconds{125},
-                                      .fade_out = std::chrono::milliseconds{250},
-                                      .replacement_key =
-                                          id<DesiredAudioReplacementKey>("background-music")}));
+        project,
+        DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>("background-music"),
+                             .owner = owner,
+                             .purpose = compiled::AudioPurpose::Music,
+                             .pause_policy = compiled::AudioPausePolicy::Gameplay,
+                             .asset = id<AssetId>("audio-voice"),
+                             .gain = 0.7,
+                             .fade_in = std::chrono::milliseconds{125},
+                             .fade_out = std::chrono::milliseconds{250},
+                             .replacement_key = id<DesiredAudioReplacementKey>("background-music"),
+                             .loop_range = compiled::AudioLoopRange{125, 1500},
+                             .start_ms = 200}));
     REQUIRE(state.upsert_desired_audio(
         project, DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>("rain-near"),
                                       .owner = owner,
                                       .purpose = compiled::AudioPurpose::Ambience,
                                       .pause_policy = compiled::AudioPausePolicy::Gameplay,
                                       .asset = id<AssetId>("audio-voice"),
-                                      .gain = 0.35}));
+                                      .gain = 0.35,
+                                      .loop_range = compiled::FullAudioLoop{}}));
+    REQUIRE(state.upsert_desired_audio(
+        project, DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>("rain-inherit"),
+                                      .owner = owner,
+                                      .purpose = compiled::AudioPurpose::Ambience,
+                                      .asset = id<AssetId>("audio-voice")}));
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
-    REQUIRE(saved.value().desired_audio.size() == 2);
+    REQUIRE(saved.value().desired_audio.size() == 3);
     auto encoded = encode_save_state(project, saved.value());
     REQUIRE(encoded);
     const auto& records = encoded.value()["presentation"]["desiredAudio"];
-    REQUIRE(records.size() == 2);
+    REQUIRE(records.size() == 3);
     for (const auto& record : records) {
         CHECK(record.contains("instance"));
         CHECK(record.contains("owner"));
@@ -1098,7 +1106,15 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
         CHECK(record.contains("fadeInMs"));
         CHECK(record.contains("fadeOutMs"));
         CHECK(record.contains("replacementKey"));
-        CHECK(record.size() == 11);
+        CHECK(record.size() == 12);
+        REQUIRE(record.contains("loopRange"));
+        CHECK_FALSE(record.contains("startMs"));
+        if (record["instance"] == "background-music")
+            CHECK((record["loopRange"] == nlohmann::json{{"startMs", 125}, {"endMs", 1500}}));
+        else if (record["instance"] == "rain-near")
+            CHECK(record["loopRange"] == "full");
+        else
+            CHECK(record["loopRange"].is_null());
         CHECK_FALSE(record.contains("bus"));
         CHECK_FALSE(record.contains("volume"));
         CHECK_FALSE(record.contains("playing"));
@@ -1113,7 +1129,7 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     REQUIRE(decoded);
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
-    REQUIRE(restored.value().desired_audio().size() == 2);
+    REQUIRE(restored.value().desired_audio().size() == 3);
     const auto* music =
         restored.value().desired_audio(id<DesiredAudioInstanceId>("background-music"),
                                        restored.value().session_presentation_owner());
@@ -1124,6 +1140,28 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
     CHECK(music->pan == Catch::Approx(0.0));
     CHECK(music->fade_in == std::chrono::milliseconds{125});
     CHECK(music->fade_out == std::chrono::milliseconds{250});
+    CHECK((music->loop_range == compiled::AudioLoopOverride{compiled::AudioLoopRange{125, 1500}}));
+    CHECK_FALSE(music->start_ms);
+    const auto* full = restored.value().desired_audio(
+        id<DesiredAudioInstanceId>("rain-near"), restored.value().session_presentation_owner());
+    const auto* inherit = restored.value().desired_audio(
+        id<DesiredAudioInstanceId>("rain-inherit"), restored.value().session_presentation_owner());
+    REQUIRE(full);
+    REQUIRE(inherit);
+    CHECK(std::holds_alternative<compiled::FullAudioLoop>(full->loop_range));
+    CHECK(std::holds_alternative<std::monostate>(inherit->loop_range));
+
+    auto malformed = encoded.value();
+    auto& record = malformed["presentation"]["desiredAudio"][0];
+    SECTION("missing required loop range") { record.erase("loopRange"); }
+    SECTION("retired start offset in save") { record["startMs"] = 100; }
+    SECTION("noncanonical inherit spelling") { record["loopRange"] = "inherit"; }
+    SECTION("reversed range") { record["loopRange"] = {{"startMs", 1500}, {"endMs", 125}}; }
+    SECTION("unknown range field")
+    {
+        record["loopRange"] = {{"startMs", 125}, {"endMs", 1500}, {"extra", true}};
+    }
+    CHECK_FALSE(decode_save_state_wire(malformed, "invalid-audio-save.json"));
 }
 
 TEST_CASE("Audio Filter save V1 preserves declaring and target owners and rejects retired shapes")

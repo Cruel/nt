@@ -1,8 +1,41 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
 import { roomRefSchema } from './authoring-flow';
+import { audioLoopRangeSchema } from './authoring-assets';
+import { nativeOperation } from './native-schema-operations';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
+
+export const audioStartMsSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const audioLoopOverrideSchema = z.union([
+  z.literal('inherit'),
+  z.literal('full'),
+  nativeOperation(
+    'audio.loop-range',
+    audioLoopRangeSchema.refine((range) => range.startMs < range.endMs, {
+      path: ['endMs'],
+      message: 'Audio loop end must be after its start.',
+    }),
+  ),
+]);
+
+export function validateAudioCueTiming(
+  value: { action: string; lifetime: string; startMs?: number; loopRange?: unknown },
+  context: z.RefinementCtx,
+) {
+  if (value.loopRange !== undefined && value.lifetime !== 'desired-loop')
+    context.addIssue({
+      code: 'custom',
+      path: ['loopRange'],
+      message: 'Only desired looping audio accepts loopRange.',
+    });
+  if (value.startMs !== undefined && value.action !== 'play' && value.action !== 'fade-in')
+    context.addIssue({
+      code: 'custom',
+      path: ['startMs'],
+      message: 'Audio startMs requires playback.',
+    });
+}
 
 export const audioPurposeValues = [
   'music',

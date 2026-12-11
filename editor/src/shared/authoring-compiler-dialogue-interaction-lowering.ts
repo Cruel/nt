@@ -170,6 +170,7 @@ function compileDialogueSemanticCue(
       pan: cue.pan,
       waitForCompletion: cue.waitForCompletion,
       skipBehavior: cue.skipBehavior,
+      ...(cue.startMs !== undefined ? { startMs: cue.startMs } : {}),
     };
   if (cue.kind === 'sound-effect')
     return {
