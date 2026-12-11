@@ -3401,6 +3401,36 @@ void Engine::Impl::dispatch_input_actions(std::span<const host::HostInputActionE
     }
 }
 
+void Engine::Impl::cancel_routed_touch(const host::NormalizedHostEvent& touch)
+{
+    SDL_Event canceled{};
+    canceled.type = SDL_EVENT_FINGER_CANCELED;
+    canceled.tfinger.fingerID = static_cast<SDL_FingerID>(touch.touch_id);
+    const auto size = m_platform.surface().logical_size;
+    if (size.width > 0 && size.height > 0 && touch.has_host_position) {
+        canceled.tfinger.x = touch.host_position.x / static_cast<float>(size.width);
+        canceled.tfinger.y = touch.host_position.y / static_cast<float>(size.height);
+    }
+    (void)m_runtime_ui.process_event(canceled);
+    m_runtime_ui.cancel_mouse_input();
+    // Cancel the synthesized mouse press without clicking its old target.
+    SDL_Event mouse{};
+    mouse.type = SDL_EVENT_MOUSE_MOTION;
+    mouse.motion.which = SDL_TOUCH_MOUSEID;
+    mouse.motion.x = -1.0f;
+    mouse.motion.y = -1.0f;
+    (void)m_debug_ui.process_event(mouse, m_platform.surface());
+    mouse = {};
+    mouse.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    mouse.button.which = SDL_TOUCH_MOUSEID;
+    mouse.button.button = SDL_BUTTON_LEFT;
+    mouse.button.x = -1.0f;
+    mouse.button.y = -1.0f;
+    (void)m_debug_ui.process_event(mouse, m_platform.surface());
+    m_focused_stage_input.cancel();
+    m_stage_hotspots.cancel();
+}
+
 void Engine::Impl::handle_events()
 {
     dispatch_input_actions(m_input_router.synchronize_actions(input_action_context()));
@@ -3490,10 +3520,14 @@ void Engine::Impl::handle_events()
                          .wants_pointer = processed.wants_pointer,
                          .wants_keyboard = processed.wants_keyboard,
                          .scrollable_pointer_target = processed.scrollable_pointer_target,
+                         .active_text_pointer_target =
+                             m_runtime_ui.last_event_active_text_pointer_target(),
                          .runtime_inputs = std::move(processed.runtime_inputs),
                          .shell_commands = std::move(processed.shell_commands)};
                  }});
 
+        if (routed.canceled_touch)
+            cancel_routed_touch(*routed.canceled_touch);
         dispatch_input_actions(routed.input_actions);
         if (m_input_binding_capture && (routed.captured_binding || routed.cancel_binding_capture)) {
             const auto edit = std::exchange(m_input_binding_capture, std::nullopt);
@@ -3518,30 +3552,6 @@ void Engine::Impl::handle_events()
             }
             m_game_host.system_layouts().refresh(std::move(status));
         }
-        if (routed.canceled_touch) {
-            SDL_Event canceled = event;
-            canceled.type = SDL_EVENT_FINGER_CANCELED;
-            canceled.tfinger.fingerID = static_cast<SDL_FingerID>(routed.canceled_touch->touch_id);
-            (void)m_runtime_ui.process_event(canceled);
-            m_runtime_ui.cancel_mouse_input();
-            // Cancel the first finger's synthesized mouse press without clicking its old target.
-            SDL_Event mouse{};
-            mouse.type = SDL_EVENT_MOUSE_MOTION;
-            mouse.motion.which = SDL_TOUCH_MOUSEID;
-            mouse.motion.x = -1.0f;
-            mouse.motion.y = -1.0f;
-            (void)m_debug_ui.process_event(mouse, m_platform.surface());
-            mouse = {};
-            mouse.type = SDL_EVENT_MOUSE_BUTTON_UP;
-            mouse.button.which = SDL_TOUCH_MOUSEID;
-            mouse.button.button = SDL_BUTTON_LEFT;
-            mouse.button.x = -1.0f;
-            mouse.button.y = -1.0f;
-            (void)m_debug_ui.process_event(mouse, m_platform.surface());
-            m_focused_stage_input.cancel();
-            m_stage_hotspots.cancel();
-        }
-
         for (const auto& action : routed.lifecycle_actions) {
             std::visit(
                 [this](const auto& value) {
@@ -4851,9 +4861,13 @@ void Engine::Impl::settle_layout_surface_pointer()
                      .wants_pointer = result.wants_pointer,
                      .wants_keyboard = result.wants_keyboard,
                      .scrollable_pointer_target = result.scrollable_pointer_target,
+                     .active_text_pointer_target =
+                         m_runtime_ui.last_event_active_text_pointer_target(),
                      .runtime_inputs = std::move(result.runtime_inputs),
                      .shell_commands = std::move(result.shell_commands)};
              }});
+    if (routed.canceled_touch)
+        cancel_routed_touch(*routed.canceled_touch);
     dispatch_input_actions(routed.input_actions);
     const bool focused = m_focused_stage.frame() != nullptr;
     const bool admitted =

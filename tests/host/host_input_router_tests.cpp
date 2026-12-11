@@ -973,10 +973,14 @@ TEST_CASE("HostInputRouter defers VN touch actions until an unclaimed sequence e
     HostInputRouter router;
     bool ui_consumes = false;
     bool scrollable_target = false;
+    bool active_text_target = false;
+    int ui_calls = 0;
     auto consumers = passive_consumers();
     consumers.runtime_ui = [&] {
+        ++ui_calls;
         return RuntimeUiInputResult{.consumed = ui_consumes,
-                                    .scrollable_pointer_target = scrollable_target};
+                                    .scrollable_pointer_target = scrollable_target,
+                                    .active_text_pointer_target = active_text_target};
     };
     const auto send = [&](Kind kind, Vec2 position, std::uint64_t id = 1,
                           std::uint64_t timestamp = 100) {
@@ -1012,6 +1016,32 @@ TEST_CASE("HostInputRouter defers VN touch actions until an unclaimed sequence e
         CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
         ui_consumes = false;
         CHECK(send(Kind::TouchUp, {500, 500}).input_actions.empty());
+    }
+    SECTION("ActiveText retains taps but yields swipes without clicking")
+    {
+        ui_consumes = true;
+        active_text_target = true;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        CHECK(send(Kind::TouchUp, {500, 500}).input_actions.empty());
+        const int before = ui_calls;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        const auto motion = send(Kind::TouchMotion, {500, 470});
+        REQUIRE(motion.canceled_touch);
+        CHECK(motion.canceled_touch->touch_id == 1);
+        CHECK(motion.input_actions.empty());
+        const auto release = send(Kind::TouchUp, {500, 380});
+        CHECK(release.input_actions ==
+              std::vector<HostInputActionEvent>{{"hide_ui", true, HostActionMode::VN}});
+        CHECK_FALSE(release.canceled_touch);
+        CHECK(ui_calls == before + 1);
+    }
+    SECTION("A non-scrollable UI control does not turn a drag into a click or swipe")
+    {
+        ui_consumes = true;
+        const int before = ui_calls;
+        CHECK(send(Kind::TouchDown, {500, 500}).input_actions.empty());
+        CHECK(send(Kind::TouchUp, {500, 380}).canceled_touch);
+        CHECK(ui_calls == before + 1);
     }
     SECTION("two-finger DevTools capture cancels pending VN action")
     {
@@ -1076,8 +1106,12 @@ TEST_CASE("HostInputRouter prioritizes VN bindings before shared Controller acti
           std::vector<HostInputActionEvent>{{"move", true, HostActionMode::VN}});
     (void)send(Key::W, up);
     context.actions.mode = HostActionMode::ModalActivity;
-    CHECK(send(Key::Space, down).input_actions ==
+    const auto modal =
+        router.route({.kind = down, .controller_key = Key::Space}, context,
+                     {.runtime_ui = [] { return RuntimeUiInputResult{.consumed = true}; }});
+    CHECK(modal.input_actions ==
           std::vector<HostInputActionEvent>{{"move", true, HostActionMode::ModalActivity}});
+    CHECK_FALSE(modal.route_diagnostics.runtime_ui_processed);
     (void)send(Key::Space, up);
     context.actions.mode = HostActionMode::Exploration;
     CHECK(send(Key::Space, down).input_actions ==
@@ -1108,6 +1142,19 @@ TEST_CASE("HostInputRouter offers wheel bindings only after scrollable UI admiss
     CHECK(rollback.input_actions ==
           std::vector<HostInputActionEvent>{{"rollback", true, HostActionMode::VN}});
     CHECK_FALSE(rollback.route_diagnostics.controller_input_admitted);
+    const auto rebound = core::rebind_input_action(
+        settings, catalog, "ui_up",
+        {.keyboard = std::vector<core::DesktopInputBinding>{core::DesktopWheelBinding::Up}});
+    REQUIRE(rebound);
+    context.actions.settings = &rebound.value();
+    context.actions.mode = HostActionMode::Shell;
+    const auto shell = router.route(
+        wheel, context,
+        {.runtime_ui = [] { return RuntimeUiInputResult{.scrollable_pointer_target = true}; }});
+    CHECK(shell.input_actions ==
+          std::vector<HostInputActionEvent>{{"ui_up", true, HostActionMode::Shell},
+                                            {"ui_up", false, HostActionMode::Shell}});
+    CHECK_FALSE(shell.route_diagnostics.runtime_ui_processed);
 }
 
 } // namespace

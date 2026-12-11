@@ -42,7 +42,10 @@ press/release sequence across context changes; held actions are released once wh
 binding overrides, or generation changes, and cancellation does not create a fresh press in the
 new context. Synchronize at publication/frame boundaries even when no new input arrives.
 Touch actions are decided only on release after the entire single-finger sequence remains
-unclaimed; scroll ownership is determined at the initial RmlUi hit, and multi-touch Devtools
+unclaimed; scroll ownership is determined at the initial RmlUi hit. ActiveText owns a tap
+(including embedded interaction objects) but yields a swipe: crossing the tap radius cancels
+the RmlUi press before the eventual release, without synthesizing a click. Other non-scrollable
+UI controls retain tap ownership and do not become swipe targets. Multi-touch Devtools
 capture cancels the pending gesture. Touch-generated compatibility mouse events cannot emit a
 second gameplay action. Gesture classification uses logical host pixels (12-pixel tap radius,
 48-pixel minimum swipe, dominant axis at least 1.25 times the other axis).

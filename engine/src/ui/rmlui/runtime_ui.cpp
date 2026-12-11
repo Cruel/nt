@@ -2906,6 +2906,11 @@ bool RuntimeUI::activate_continue_action()
     return m_state && m_state->action_gateway && m_state->action_gateway->action_continue();
 }
 
+bool RuntimeUI::last_event_active_text_pointer_target() const noexcept
+{
+    return m_state && m_state->host && m_state->host->last_event_active_text_pointer_target();
+}
+
 RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
 {
     RuntimeUiEventResult result;

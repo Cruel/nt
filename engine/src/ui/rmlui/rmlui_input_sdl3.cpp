@@ -380,6 +380,9 @@ bool process_sdl_event(Rml::Context& context, SDL_Window* window, const SDL_Even
         return consumed(
             context.ProcessTouchEnd(touch_list_from_event(context, window, event), modifiers));
     case SDL_EVENT_FINGER_CANCELED:
+        // RmlUi implements touch cancellation as mouse-button release. Remove
+        // the hover chain first so a canceled gesture cannot click its target.
+        context.ProcessMouseLeave();
         return consumed(context.ProcessTouchCancel(touch_list_from_event(context, window, event)));
     case SDL_EVENT_FINGER_MOTION:
         return consumed(

@@ -50,6 +50,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void handle_events();
     [[nodiscard]] host::HostActionRoutingContext input_action_context();
     void dispatch_input_actions(std::span<const host::HostInputActionEvent> actions);
+    void cancel_routed_touch(const host::NormalizedHostEvent& touch);
     bool throttle_frame_start();
     void finish_frame_timing_sample();
     void record_frame_perf_sample(const std::array<uint64_t, 7>& checkpoints);

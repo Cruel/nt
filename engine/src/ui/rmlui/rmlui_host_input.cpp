@@ -131,6 +131,14 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
                 auto* target = it->context->GetElementAtPoint(position);
                 if (target && target->GetClosestScrollableContainer())
                     m_last_event_scrollable_pointer_target = true;
+                if (!debugger_active && transformed.type == SDL_EVENT_FINGER_DOWN &&
+                    !m_last_event_scrollable_pointer_target) {
+                    for (auto* element = target; element; element = element->GetParentNode())
+                        if (element->GetTagName() == "nt-active-text") {
+                            m_last_event_active_text_pointer_target = true;
+                            break;
+                        }
+                }
             }
             Rml::Context* previous_cursor_context = m_active_cursor_context;
             m_active_cursor_context = it->context;
@@ -179,6 +187,7 @@ bool RmlUiHost::process_event(const SDL_Event& event,
                               const LayoutEventDispatch& dispatch_layout_event)
 {
     m_last_event_scrollable_pointer_target = false;
+    m_last_event_active_text_pointer_target = false;
     if (m_contexts.empty())
         return false;
 

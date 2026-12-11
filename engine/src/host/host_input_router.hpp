@@ -101,6 +101,7 @@ struct RuntimeUiInputResult {
     bool wants_pointer = false;
     bool wants_keyboard = false;
     bool scrollable_pointer_target = false;
+    bool active_text_pointer_target = false;
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
 };
@@ -260,7 +261,9 @@ private:
                           bool new_press, bool priority, HostInputRouteResult& result);
     bool route_action_touch(const NormalizedHostEvent& event,
                             const HostActionRoutingContext& context, bool blocked,
-                            HostInputRouteResult& result);
+                            HostInputRouteResult& result, bool ui_tap = false,
+                            bool allow_swipe = true);
+    void cancel_action_touch(HostInputRouteResult* result = nullptr);
 
     struct PhysicalActionKey {
         core::StageControllerKey key;
@@ -273,8 +276,12 @@ private:
         std::optional<HostInputActionEvent> held;
     };
     struct ActionTouch {
-        Vec2 start;
+        NormalizedHostEvent down;
         float maximum_distance_squared = 0.0f;
+        bool ui_tap = false;
+        bool allow_swipe = true;
+        bool ui_observed = false;
+        bool ui_canceled = false;
     };
     HostActionMode m_action_mode = HostActionMode::Inactive;
     std::uint64_t m_action_generation = 0;
@@ -285,6 +292,8 @@ private:
     std::unordered_set<std::uint8_t> m_unhide_mouse_buttons;
     std::unordered_set<std::uint64_t> m_action_touches;
     std::optional<ActionTouch> m_action_touch;
+    std::optional<NormalizedHostEvent> m_pending_action_touch_cancel;
+    std::unordered_set<std::uint64_t> m_canceled_action_touches;
     bool m_action_touch_owned = false;
 
     struct GestureTouch {

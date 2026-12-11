@@ -1439,6 +1439,20 @@ TEST_CASE("Devtools gesture cancellation releases a captured RmlUi mouse press w
     event.type = SDL_EVENT_MOUSE_BUTTON_UP;
     (void)host.process_event(event, visible, {});
     CHECK(listener.clicks == 1);
+    SDL_Event touch{};
+    touch.type = SDL_EVENT_FINGER_DOWN;
+    touch.tfinger.fingerID = 101;
+    touch.tfinger.x = (position.x + 10.0f) / 1000.0f;
+    touch.tfinger.y = (position.y + 10.0f) / 700.0f;
+    (void)host.process_event(touch, visible, {});
+    touch.type = SDL_EVENT_FINGER_CANCELED;
+    (void)host.process_event(touch, visible, {});
+    CHECK(listener.clicks == 1);
+    touch.type = SDL_EVENT_FINGER_DOWN;
+    (void)host.process_event(touch, visible, {});
+    touch.type = SDL_EVENT_FINGER_UP;
+    (void)host.process_event(touch, visible, {});
+    CHECK(listener.clicks == 2);
     button->RemoveEventListener("click", &listener);
     document->Close();
 }

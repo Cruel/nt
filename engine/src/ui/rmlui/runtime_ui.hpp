@@ -87,6 +87,7 @@ public:
     void clear_gameplay_cursor() noexcept override;
     [[nodiscard]] RuntimeUiEventResult process_event(const SDL_Event& event);
     [[nodiscard]] bool activate_continue_action();
+    [[nodiscard]] bool last_event_active_text_pointer_target() const noexcept;
     [[nodiscard]] RuntimeUiEventResult
     process_layout_surface_pointer(const WorldPointerEvent& event,
                                    std::optional<std::string> document, std::optional<Vec2> uv);
