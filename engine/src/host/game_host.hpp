@@ -188,7 +188,7 @@ public:
     [[nodiscard]] bool flush_runtime_presentation(core::Diagnostics* diagnostics = nullptr);
     [[nodiscard]] bool mandatory_assets_pending() const noexcept
     {
-        return m_pending_rollback_replacement || m_runtime_presentation.mandatory_assets_pending();
+        return m_pending_runtime_replacement || m_runtime_presentation.mandatory_assets_pending();
     }
     [[nodiscard]] bool mandatory_assets_failed() const noexcept
     {
@@ -380,8 +380,8 @@ public:
 private:
     class RunningGamePresentationPort;
     class RuntimeUiInputAdapter;
-    struct PendingRollbackReplacement;
-    [[nodiscard]] std::optional<runtime::RuntimeDispatchResult> settle_rollback_replacement();
+    struct PendingRuntimeReplacement;
+    [[nodiscard]] std::optional<runtime::RuntimeDispatchResult> settle_runtime_replacement();
 
     void advance_session_generation() noexcept;
     void advance_backend_generation() noexcept;
@@ -401,18 +401,15 @@ private:
                                           RunningGamePresentationPort& candidate_presentation,
                                           const core::ProfileActivationTarget* profile = nullptr);
     [[nodiscard]] runtime::RuntimeDispatchResult
-    replace_runtime_session(const core::RuntimeInputMessage& input,
-                            std::vector<script::ScriptDebugMessage>& committed_debug_messages);
+    replace_runtime_session(const core::RuntimeInputMessage& input);
     [[nodiscard]] runtime::RuntimeDispatchResult
-    submit_generation_replacement(core::RuntimeInputMessage input, bool stopping);
+    submit_generation_replacement(core::RuntimeInputMessage input);
     [[nodiscard]] runtime::RuntimeDispatchResult
     submit_regular_runtime_input(core::RuntimeInputMessage input, bool stopping);
     void rollback_runtime_locale(const std::string& previous_locale,
                                  core::Diagnostics& application_diagnostics);
-    void finalize_runtime_dispatch(
-        runtime::RuntimeDispatchResult& result, const core::RuntimeInputMessage& input,
-        bool stopping, bool runtime_replaced, const core::RuntimeInputMessage* replacement_input,
-        std::span<const script::ScriptDebugMessage> replacement_debug_messages);
+    void finalize_runtime_dispatch(runtime::RuntimeDispatchResult& result,
+                                   const core::RuntimeInputMessage& input, bool stopping);
     [[nodiscard]] runtime::RuntimeDispatchResult
     stale_runtime_input_result(GameSessionGeneration generation);
     [[nodiscard]] runtime::RuntimeDispatchResult lifecycle_noop_result() const noexcept;
@@ -482,7 +479,7 @@ private:
     std::unique_ptr<script::ScriptRuntime> m_project_scripts;
     std::unique_ptr<RunningGamePresentationPort> m_running_game_presentation_port;
     std::unique_ptr<runtime::RunningGame> m_running_game;
-    std::unique_ptr<PendingRollbackReplacement> m_pending_rollback_replacement;
+    std::unique_ptr<PendingRuntimeReplacement> m_pending_runtime_replacement;
 };
 
 } // namespace host

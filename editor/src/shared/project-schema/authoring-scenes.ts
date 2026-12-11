@@ -325,6 +325,7 @@ const audioCueStepSchema = nativeOperation(
     speechSync: z.boolean().optional(),
     loopRange: audioLoopOverrideSchema.optional(),
     startMs: audioStartMsSchema.optional(),
+    duck: z.boolean().optional(),
   }).superRefine(validateAudioCueTiming),
 );
 const audioFilterStepSchema = audioFilterMutationSchemaFor(
@@ -1574,6 +1575,8 @@ export function validateSceneData(
     )
       requireRecord('rooms', step.target.instanceRoom.$ref.id, `${path}/target/instanceRoom`);
     if (step.type === 'audio-cue') {
+      if (step.duck !== undefined && step.purpose !== 'voice')
+        diagnostics.push(diagnostic(`${path}/duck`, 'Ducking is only supported on Voice cues.'));
       if (step.asset) requireRecord('assets', step.asset.$ref.id, `${path}/asset`);
       if (step.speaker) requireRecord('characters', step.speaker.$ref.id, `${path}/speaker`);
       const playing = step.action === 'play' || step.action === 'fade-in';

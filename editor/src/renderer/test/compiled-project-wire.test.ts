@@ -44,10 +44,29 @@ it('round-trips optional Scene audio timing and rejects mismatched policies', ()
   const wire = structuredClone(sceneGolden);
   const event = wire.definitions.scenes[1]!.program.events[6]!.instruction;
   expect(event.kind).toBe('audio-cue');
-  Object.assign(event, { startMs: 125 });
+  Object.assign(event, {
+    startMs: 125,
+    speaker: { kind: 'character', id: 'hero' },
+    speechSync: false,
+    duck: false,
+  });
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(true);
+  expect(
+    JSON.parse(serializeCompiledProjectWire(parseCompiledProjectWire(wire))).definitions.scenes[1]
+      .program.events[6].instruction,
+  ).toMatchObject({
+    startMs: 125,
+    speaker: { kind: 'character', id: 'hero' },
+    speechSync: false,
+    duck: false,
+  });
   Object.assign(event, { loopRange: 'full' });
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+  Object.assign(event, { purpose: 'music' });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+  Reflect.deleteProperty(event, 'speaker');
+  Reflect.deleteProperty(event, 'speechSync');
+  Reflect.deleteProperty(event, 'duck');
   Object.assign(event, {
     lifetime: 'desired-loop',
     purpose: 'music',
@@ -79,16 +98,63 @@ it('round-trips optional Dialogue Voice startMs without permitting it on Sound E
   const sfx = cues.find((cue) => cue.kind === 'sound-effect');
   expect(voice).toBeDefined();
   expect(sfx).toBeDefined();
-  Object.assign(voice!, { startMs: 125, speechSync: false });
+  Object.assign(voice!, { startMs: 125, speechSync: false, duck: false });
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(true);
   const serialized = JSON.parse(serializeCompiledProjectWire(parseCompiledProjectWire(wire)));
   const serializedVoice =
     serialized.definitions.dialogues[0].program.blocks[0].segments[0].cues.find(
       (cue: { kind: string }) => cue.kind === 'voice',
     );
-  expect(serializedVoice).toMatchObject({ startMs: 125, speechSync: false });
+  expect(serializedVoice).toMatchObject({ startMs: 125, speechSync: false, duck: false });
+  Object.assign(sfx!, { duck: false });
+  expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+  Reflect.deleteProperty(sfx!, 'duck');
   Object.assign(sfx!, { startMs: 125 });
   expect(compiledProjectWireSchema.safeParse(wire).success).toBe(false);
+});
+
+it('preserves default voice ducking timing identity and validates authored timing bounds', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  const withTiming = (timing: Partial<Record<'attackMs' | 'releaseMs' | 'holdMs', number>>) => ({
+    ...baseline,
+    settings: {
+      ...baseline.settings,
+      audio: {
+        ...baseline.settings.audio,
+        voiceDucking: { ...baseline.settings.audio.voiceDucking, ...timing },
+      },
+    },
+  });
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire(
+        withTiming({
+          attackMs: 80,
+          holdMs: 100,
+          releaseMs: 350,
+        }),
+      ),
+    ),
+  ).toBe(computeCompiledProjectSaveContract(baseline));
+  expect(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire(
+        withTiming({
+          attackMs: 0,
+          holdMs: 0,
+          releaseMs: 10000,
+        }),
+      ),
+    ),
+  ).not.toBe(computeCompiledProjectSaveContract(baseline));
+  for (const timing of [
+    { attackMs: -1 },
+    { holdMs: 5001 },
+    { releaseMs: 10001 },
+    { attackMs: 1.5 },
+  ]) {
+    expect(compiledProjectWireSchema.safeParse(withTiming(timing)).success).toBe(false);
+  }
 });
 
 it('preserves the Save Contract when only rollback policy changes', () => {

@@ -710,6 +710,9 @@ struct VoiceDuckingSettings {
     bool enabled = false;
     double music_gain = 0.5;
     double ambience_gain = 0.5;
+    std::uint32_t attack_ms = 80;
+    std::uint32_t release_ms = 350;
+    std::uint32_t hold_ms = 100;
 };
 struct AudioMixSettings {
     AudioPurposeMixSettings music;
@@ -1689,6 +1692,7 @@ struct AudioCueInstruction {
     std::optional<std::uint64_t> start_ms = std::nullopt;
     std::optional<CharacterId> speaker = std::nullopt;
     bool speech_sync = true;
+    bool duck = true;
 };
 enum class AudioFilterOwnerSelector : std::uint8_t {
     Declaring,
@@ -2277,6 +2281,7 @@ struct DialogueVoiceCue {
     AudioSkipBehavior skip_behavior = AudioSkipBehavior::Stop;
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool speech_sync = true;
+    bool duck = true;
 };
 struct DialogueSoundEffectCue {
     DialogueCueId id;

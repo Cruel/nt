@@ -267,8 +267,8 @@ TEST_CASE("Voice RMS observes dry PCM despite gain, filters, pause and retired g
     REQUIRE(backend->voice_rms(voice));
     CHECK(*backend->voice_rms(voice) == Catch::Approx(*dry).margin(.005));
 
-    const auto second =
-        backend->play(clip, {.bus = AudioBus::Voice, .start_ms = 75, .seekable = true});
+    const auto second = backend->play(
+        clip, {.bus = AudioBus::Voice, .start_ms = 75, .seekable = true, .duck = false});
     const auto bark = backend->play(
         clip, {.bus = AudioBus::Voice, .start_ms = 75, .seekable = true, .speech_sync = false});
     const auto sfx = backend->play(clip, {.bus = AudioBus::Sfx});
@@ -296,6 +296,109 @@ TEST_CASE("Voice RMS observes dry PCM despite gain, filters, pause and retired g
     for (int i = 0; i < 35; ++i)
         REQUIRE(backend->read_headless_pcm(pcm));
     CHECK_FALSE(backend->voice_rms(voice));
+    CHECK(backend->stats().backend_errors == 0);
+}
+
+TEST_CASE("miniaudio Voice ducking follows the audio clock independently of bus volume")
+{
+    auto assets = audio_assets();
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    auto audio = prepare_audio(*backend, assets,
+                               {.path = "project:/audio/oracle.wav",
+                                .mode = AudioLoadMode::Decode,
+                                .kind = AudioClipKind::Sfx});
+    REQUIRE(audio);
+    const auto clip = audio.value().asset.clip;
+    REQUIRE(backend->play(clip, {.bus = AudioBus::Music, .loop = true}));
+    backend->set_bus_volume(AudioBus::Voice, 0.0F);
+    auto render = [&](std::size_t ms) {
+        std::vector<float> pcm(ms * 48 * 2);
+        REQUIRE(backend->read_headless_pcm(pcm));
+        return rms(pcm);
+    };
+    (void)render(100);
+    const float dry = render(100);
+    REQUIRE(dry > 0.1F);
+    backend->set_voice_ducking(
+        {.enabled = true, .music_gain = 0.2F, .attack_ms = 100, .release_ms = 100, .hold_ms = 50});
+    const auto first =
+        backend->play(clip, {.bus = AudioBus::Voice, .loop = true, .speech_sync = false});
+    REQUIRE(first);
+    CHECK(render(20) / dry == Catch::Approx(0.92F).margin(0.04F));
+    const auto second = backend->play(clip, {.bus = AudioBus::Voice, .loop = true});
+    REQUIRE(second);
+    CHECK(render(20) / dry == Catch::Approx(0.76F).margin(0.04F));
+    backend->stop(first);
+    CHECK(render(20) / dry == Catch::Approx(0.60F).margin(0.04F));
+    backend->set_paused(second, true);
+    CHECK(backend->voice_active(second));
+    CHECK(render(20) / dry == Catch::Approx(0.52F).margin(0.04F));
+    backend->pause();
+    CHECK(render(200) == 0.0F);
+    backend->resume();
+    CHECK(render(30) / dry == Catch::Approx(0.52F).margin(0.04F));
+    CHECK(render(20) / dry == Catch::Approx(0.568F).margin(0.04F));
+    backend->set_paused(second, false);
+    (void)render(120);
+    CHECK(render(20) / dry == Catch::Approx(0.2F).margin(0.01F));
+    // Re-enter during hold, rather than waiting for the release to finish.
+    backend->set_paused(second, true);
+    CHECK(render(20) / dry == Catch::Approx(0.2F).margin(0.01F));
+    backend->set_paused(second, false);
+    CHECK(render(100) / dry == Catch::Approx(0.2F).margin(0.01F));
+    backend->set_bus_volume(AudioBus::Music, 0.5F);
+    CHECK(render(20) / dry == Catch::Approx(0.1F).margin(0.01F));
+    backend->retire_voice_ducking(second);
+    (void)render(160);
+    CHECK(render(20) / dry == Catch::Approx(0.5F).margin(0.01F));
+    REQUIRE(backend->play(clip, {.bus = AudioBus::Voice, .loop = true, .duck = false}));
+    CHECK(render(120) / dry == Catch::Approx(0.5F).margin(0.01F));
+    backend->set_bus_volume(AudioBus::Music, 1.0F);
+    backend->set_voice_ducking(
+        {.enabled = true, .music_gain = 0.2F, .attack_ms = 0, .release_ms = 0, .hold_ms = 0});
+    const auto zero = backend->play(clip, {.bus = AudioBus::Voice, .loop = true});
+    REQUIRE(zero);
+    const float attacking = render(2) / dry;
+    CHECK(attacking > 0.6F);
+    CHECK(attacking < 0.99F);
+    (void)render(5);
+    CHECK(render(20) / dry == Catch::Approx(0.2F).margin(0.01F));
+    backend->stop(zero);
+    const float releasing = render(2) / dry;
+    CHECK(releasing > 0.2F);
+    CHECK(releasing < 0.7F);
+    (void)render(5);
+    CHECK(render(20) / dry == Catch::Approx(1.0F).margin(0.01F));
+
+    // The decoder end callback must release the gate even if the owner has
+    // not collected finished voices yet. Exercise the independent Ambience gain.
+    REQUIRE(backend->play(clip, {.bus = AudioBus::Ambience, .loop = true}));
+    backend->set_bus_volume(AudioBus::Music, 0.0F);
+    (void)render(30);
+    const float ambience_dry = render(30);
+    REQUIRE(ambience_dry > 0.1F);
+    backend->set_voice_ducking({.enabled = true,
+                                .ambience_gain = 0.6F,
+                                .attack_ms = 50,
+                                .release_ms = 100,
+                                .hold_ms = 30});
+    const auto finite =
+        backend->play(clip, {.bus = AudioBus::Voice, .start_normalized_position = 0.9});
+    REQUIRE(finite);
+    (void)render(80);
+    CHECK(render(20) / ambience_dry == Catch::Approx(0.6F).margin(0.02F));
+    (void)render(400);
+    CHECK_FALSE(backend->voice_active(finite));
+    CHECK(render(20) / ambience_dry == Catch::Approx(1.0F).margin(0.02F));
+    const auto reset = backend->play(clip, {.bus = AudioBus::Voice, .loop = true});
+    REQUIRE(reset);
+    (void)render(80);
+    CHECK(render(20) / ambience_dry == Catch::Approx(0.6F).margin(0.02F));
+    backend->stop(reset);
+    backend->reset_voice_ducking();
+    CHECK(render(20) / ambience_dry == Catch::Approx(1.0F).margin(0.02F));
     CHECK(backend->stats().backend_errors == 0);
 }
 

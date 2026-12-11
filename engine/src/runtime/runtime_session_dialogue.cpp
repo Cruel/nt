@@ -257,7 +257,8 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 .skip_behavior = voice->skip_behavior,
                 .start_ms = voice->start_ms,
                 .speaker = speaker,
-                .speech_sync = voice->speech_sync};
+                .speech_sync = voice->speech_sync,
+                .duck = voice->duck};
             auto accepted = accept_audio(operation);
             if (!accepted)
                 return std::move(accepted).error();

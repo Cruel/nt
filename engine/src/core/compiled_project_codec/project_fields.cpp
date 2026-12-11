@@ -1046,8 +1046,9 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
         }
         std::optional<VoiceDuckingSettings> ducking;
         if (ducking_value &&
-            decoder.object(*ducking_value, pointer_child(audio_pointer, "voiceDucking"),
-                           {"ambienceGain", "enabled", "musicGain"})) {
+            decoder.object(
+                *ducking_value, pointer_child(audio_pointer, "voiceDucking"),
+                {"ambienceGain", "enabled", "musicGain", "attackMs", "releaseMs", "holdMs"})) {
             const auto ducking_pointer = pointer_child(audio_pointer, "voiceDucking");
             const auto* enabled_value = decoder.member(*ducking_value, "enabled", ducking_pointer);
             const auto* music_gain_value =
@@ -1080,8 +1081,25 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
                               pointer_child(ducking_pointer, "ambienceGain"));
                 ambience_gain.reset();
             }
-            if (enabled && music_gain && ambience_gain)
-                ducking = VoiceDuckingSettings{*enabled, *music_gain, *ambience_gain};
+            const auto timing = [&](std::string_view name, std::uint32_t fallback,
+                                    std::uint32_t maximum) -> std::optional<std::uint32_t> {
+                const auto* value = json_access::member(*ducking_value, name);
+                if (!value)
+                    return fallback;
+                const auto path = pointer_child(ducking_pointer, name);
+                auto result = decoder.unsigned_integer<std::uint32_t>(*value, path);
+                if (result && *result > maximum) {
+                    decoder.error(k_code_number, "Voice ducking timing exceeds its limit.", path);
+                    return std::nullopt;
+                }
+                return result;
+            };
+            const auto attack = timing("attackMs", 80, 5000);
+            const auto release = timing("releaseMs", 350, 10000);
+            const auto hold = timing("holdMs", 100, 5000);
+            if (enabled && music_gain && ambience_gain && attack && release && hold)
+                ducking = VoiceDuckingSettings{*enabled, *music_gain, *ambience_gain,
+                                               *attack,  *release,    *hold};
         }
         if (music && ambience && voice && sound_effect && ui_sound && ducking)
             audio = AudioMixSettings{*music, *ambience, *voice, *sound_effect, *ui_sound, *ducking};

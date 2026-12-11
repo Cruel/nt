@@ -114,6 +114,9 @@ public:
     pending_finite_delivery(PresentationOperationId operation) const;
     void mark_delivered(PresentationOperationId operation);
     void reset_backends(PresentationCancellationReason reason);
+    // Audio realizations survive a rejected session replacement; visual
+    // realizations were reset and must be reconciled without replaying audio.
+    void invalidate_visual_realizations() noexcept;
     void clear_session();
 
     [[nodiscard]] const std::vector<PresentationOperationLifecycle>& lifecycles() const noexcept;

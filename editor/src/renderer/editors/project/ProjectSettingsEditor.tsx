@@ -372,6 +372,9 @@ const PROJECT_SETTINGS_FIELD_ANCHORS: Record<string, string> = {
   '/settings/audio/voiceDucking/musicGain': 'projectSettings.field.audioVoiceDuckingMusicGain',
   '/settings/audio/voiceDucking/ambienceGain':
     'projectSettings.field.audioVoiceDuckingAmbienceGain',
+  '/settings/audio/voiceDucking/attackMs': 'projectSettings.field.audioVoiceDuckingAttackMs',
+  '/settings/audio/voiceDucking/releaseMs': 'projectSettings.field.audioVoiceDuckingReleaseMs',
+  '/settings/audio/voiceDucking/holdMs': 'projectSettings.field.audioVoiceDuckingHoldMs',
   '/settings/cursors': 'projectSettings.field.cursors',
   '/settings/titleScreen/titleImage': 'projectSettings.field.titleImage',
   '/settings/titleScreen/startLabel': 'projectSettings.field.startLabel',
@@ -2490,6 +2493,34 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                     onCommit={(ambienceGain) => setVoiceDucking({ ambienceGain })}
                   />
                 </div>
+              </div>
+              <div className="grid gap-3 @3xl:grid-cols-3">
+                {(
+                  [
+                    ['attackMs', 80, 5000],
+                    ['holdMs', 100, 5000],
+                    ['releaseMs', 350, 10000],
+                  ] as const
+                ).map(([key, defaultValue, max]) => {
+                  const path = `/settings/audio/voiceDucking/${key}`;
+                  const id = `audio-duck-${key}`;
+                  return (
+                    <div className="space-y-1" key={key}>
+                      <Label htmlFor={id}>{t(`projectSettings.voiceDucking.${key}`)}</Label>
+                      <PendingNumberInput
+                        id={id}
+                        path={path}
+                        value={settings.audio.voiceDucking[key] ?? defaultValue}
+                        invalid={fieldInvalid(path)}
+                        onCommit={(value) =>
+                          value !== undefined && value >= 0 && value <= max
+                            ? setVoiceDucking({ [key]: value })
+                            : false
+                        }
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </CardContent>

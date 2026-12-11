@@ -357,6 +357,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // runtime projection; purpose/lifetime/gain replace the retired channel/loop/volume leaves and
   // are path-mapped below so the pre-#89 reviewed sequence remains aligned.
   [/^\/settings\/audio\//, OWNER],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/duck$/, OWNER],
   // #769: authored filter parameters and kind change the owning Scene program.
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:filterKind|params)(?:\/|$)/, OWNER],
   [
@@ -1897,7 +1898,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: '3fffb3a5',
     compositions: '64692d00',
-    dialogues: '84303d6b',
+    dialogues: '15766587',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     inputActions: '3b0ea2c1',
@@ -1915,11 +1916,11 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '4473ca76',
-    scenes: '98c6d3b4',
+    scenes: '7115e4a1',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
-    settings: '0ab88051',
+    settings: 'e60a1a59',
     stages: '55e8be41',
     tests: '77ef0d14',
     traits: '371bbceb',

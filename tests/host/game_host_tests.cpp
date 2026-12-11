@@ -116,6 +116,7 @@ public:
     void stop(AudioVoiceHandle voice) override { active.erase(voice.id); }
     void set_volume(AudioVoiceHandle, float) override {}
     void set_bus_volume(AudioBus bus, float volume) override { volumes[bus] = volume; }
+    void reset_voice_ducking() override { ++ducking_resets; }
     bool can_filter_bus(AudioBus bus) const noexcept override { return bus != AudioBus::UiSound; }
     bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update) override
     {
@@ -131,6 +132,7 @@ public:
     void collect_finished_voices() override {}
 
     std::map<AudioBus, float> volumes;
+    unsigned ducking_resets = 0;
     std::vector<std::pair<AudioBus, AudioFilterUpdate>> filters;
     std::uint32_t next_clip = 1;
     std::uint32_t next_voice = 1;
@@ -4356,7 +4358,10 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
     core::TypedMemorySaveSlotStore saves;
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
-    AudioSystem audio;
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded_audio = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -4385,11 +4390,13 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
     REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{south.value()}).accepted());
     REQUIRE(host.submit_runtime_input(core::NavigateRoomInput{north.value()}).accepted());
     const auto generation = host.session_generation();
+    const auto ducking_resets = recorded_audio->ducking_resets;
     REQUIRE(
         host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
         3);
     system_layout_host.fail_next_mount = true;
     CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{2}).accepted());
+    CHECK(recorded_audio->ducking_resets == ducking_resets);
     CHECK(host.session_generation() == generation);
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
           3);
@@ -4399,6 +4406,7 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
     // its generation, even though its structured hydration was successful.
     runtime_ui.accept_gameplay_values = false;
     CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{2}).accepted());
+    CHECK(recorded_audio->ducking_resets == ducking_resets);
     runtime_ui.accept_gameplay_values = true;
     CHECK(&host.running_game()->session() == original_session);
     CHECK(host.project_script_runtime() == original_scripts);
@@ -4418,6 +4426,7 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
     host.enqueue_runtime_input(core::RollbackInput{});
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK(host.session_generation().number() == generation.number() + 1);
+    CHECK(recorded_audio->ducking_resets == ducking_resets + 1);
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().forward_depth() ==
           2);
     REQUIRE(host.runtime_publication()->gameplay_ui.room);
@@ -4440,8 +4449,21 @@ TEST_CASE("GameHost coalesces rollback hydration and keeps the rejected candidat
           0);
     REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
                 .accepted());
+    const auto before_load = host.session_generation();
+    const auto before_load_ducking_resets = recorded_audio->ducking_resets;
+    const auto* before_load_session = &host.running_game()->session();
+    runtime_ui.accept_gameplay_values = false;
+    CHECK_FALSE(
+        host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()})
+            .accepted());
+    CHECK_FALSE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    runtime_ui.accept_gameplay_values = true;
+    CHECK(host.session_generation() == before_load);
+    CHECK(&host.running_game()->session() == before_load_session);
+    CHECK(recorded_audio->ducking_resets == before_load_ducking_resets);
     REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{core::TypedSaveSlotId::quicksave()})
                 .accepted());
+    CHECK(recorded_audio->ducking_resets == before_load_ducking_resets + 1);
     CHECK(host.running_game()->session().checkpoint_service().rollback_history().backward_depth() ==
           0);
     REQUIRE(host.running_game()->session().checkpoint_service().rollback_history().find(1));

@@ -689,6 +689,28 @@ describe('ProjectSettingsEditor', () => {
           .voiceDucking,
       ).toMatchObject({ enabled: true, musicGain: 0.3 }),
     );
+    for (const [label, field, initial, value] of [
+      ['Attack (ms)', 'attackMs', '80', '125'],
+      ['Hold (ms)', 'holdMs', '100', '0'],
+      ['Release (ms)', 'releaseMs', '350', '750'],
+    ] as const) {
+      const input = screen.getByLabelText(label);
+      expect(input).toHaveValue(initial);
+      fireEvent.change(input, { target: { value } });
+      await waitFor(() =>
+        expect(
+          (useProjectStore.getState().document as ReturnType<typeof project>).settings.audio
+            .voiceDucking[field],
+        ).toBe(Number(value)),
+      );
+    }
+    const attack = screen.getByLabelText('Attack (ms)');
+    fireEvent.change(attack, { target: { value: '5001' } });
+    expect(attack).toHaveAttribute('aria-invalid', 'true');
+    expect(
+      (useProjectStore.getState().document as ReturnType<typeof project>).settings.audio
+        .voiceDucking.attackMs,
+    ).toBe(125);
   });
 
   it('preserves inactive room transition fields while showing only active controls', async () => {

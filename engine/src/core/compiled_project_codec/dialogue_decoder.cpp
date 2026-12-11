@@ -448,7 +448,7 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         if (*kind == "voice")
             decoder.object(value, pointer,
                            {"asset", "gain", "id", "kind", "pan", "pausePolicy", "position",
-                            "skipBehavior", "waitForCompletion", "startMs", "speechSync"});
+                            "skipBehavior", "waitForCompletion", "startMs", "speechSync", "duck"});
         else
             decoder.object(value, pointer,
                            {"asset", "causality", "gain", "id", "kind", "pan", "pausePolicy",
@@ -499,9 +499,14 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                     return std::nullopt;
                 speech_sync = *parsed;
             }
+            std::optional<bool> duck = true;
+            if (const auto* field = json_access::member(value, "duck"))
+                duck = decoder.boolean(*field, pointer_child(pointer, "duck"));
+            if (!duck)
+                return std::nullopt;
             return DialogueVoiceCue{
-                std::move(*id), *position, std::move(*asset), *pause,     *gain, *pan,
-                *wait,          *skip,     start_ms,          speech_sync};
+                std::move(*id), *position, std::move(*asset), *pause,      *gain, *pan,
+                *wait,          *skip,     start_ms,          speech_sync, *duck};
         }
         const auto* causality_value = decoder.member(value, "causality", pointer);
         const auto* synchronized_value = decoder.member(value, "synchronized", pointer);

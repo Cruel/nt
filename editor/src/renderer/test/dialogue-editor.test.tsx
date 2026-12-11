@@ -112,6 +112,38 @@ function loadDialogue() {
 }
 
 describe('DialogueEditor', () => {
+  it('authors Voice cue ducking opt-out and restores the implicit default', async () => {
+    const project = createAuthoringProject();
+    project.assets.bark = {
+      id: 'bark',
+      label: 'Bark',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/bark.ogg' },
+        aliases: [],
+        extension: '.ogg',
+        imageMetadata: null,
+      },
+    };
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };
+    admitNativeRendererCommandFixture(project);
+    render(<DialogueEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Voice' }));
+    const toggle = await screen.findByRole('switch', { name: 'Duck Music and Ambience' });
+    const cue = () => {
+      const block = (useProjectStore.getState().document as typeof project).dialogues.intro!.data
+        .blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues[0];
+    };
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(cue()).toMatchObject({ kind: 'voice', duck: false }));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(cue()).not.toHaveProperty('duck'));
+  });
+
   it('authors an Audio Filter cue and preserves it while editing Stage presentation', async () => {
     loadDialogue();
     render(<DialogueEditor tab={tab} />);

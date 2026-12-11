@@ -924,6 +924,19 @@ void PresentationCoordinator::clear_session()
     m_reconciled_revision.reset();
 }
 
+void PresentationCoordinator::invalidate_visual_realizations() noexcept
+{
+    m_reconciled_revision.reset();
+    for (auto& record : m_records) {
+        if (std::holds_alternative<AudioOperation>(record.operation) ||
+            terminal(record.lifecycle.state))
+            continue;
+        record.delivered = false;
+        if (std::holds_alternative<PresentationOperationRunning>(record.lifecycle.state))
+            record.running_reacknowledgement_allowed = true;
+    }
+}
+
 PresentationCoordinator::Record* PresentationCoordinator::find(PresentationOperationRef operation)
 {
     const auto found = std::find_if(m_records.begin(), m_records.end(), [&](const Record& record) {

@@ -3551,6 +3551,18 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             const auto fade = option_fade(options);
             const auto action = fade.count() == 0 ? core::compiled::AudioAction::Play
                                                   : core::compiled::AudioAction::FadeIn;
+            bool duck = true;
+            if (options) {
+                const sol::object value = (*options)["duck"];
+                if (value.valid() && value.get_type() != sol::type::nil) {
+                    if (!value.is<bool>() || *purpose_value != core::compiled::AudioPurpose::Voice)
+                        return mutation(
+                            view, core::Result<void, core::Diagnostics>::failure(
+                                      {{.code = "runtime.invalid_audio_duck",
+                                        .message = "duck must be a boolean on Voice playback"}}));
+                    duck = value.as<bool>();
+                }
+            }
             return mutation(
                 view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
                     return caps.request_audio(
@@ -3562,7 +3574,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         option_audio_pause_policy(options,
                                                   core::compiled::AudioPausePolicy::Gameplay),
                         option_audio_skip_behavior(options), timing.value_if()->start_ms,
-                        std::move(speaker), speech_sync);
+                        std::move(speaker), speech_sync, duck);
                 }));
         });
     audio.set_function(

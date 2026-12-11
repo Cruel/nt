@@ -156,6 +156,7 @@ struct PendingAudioOperation {
     std::optional<std::uint64_t> start_ms = std::nullopt;
     std::optional<core::CharacterId> speaker = std::nullopt;
     bool speech_sync = true;
+    bool duck = true;
 };
 
 using PendingPresentationOperation =

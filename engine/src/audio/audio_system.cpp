@@ -131,6 +131,18 @@ void AudioSystem::set_bus_volume(AudioBus bus, float volume)
     }
 }
 
+void AudioSystem::set_voice_ducking(const AudioVoiceDuckingSettings& settings)
+{
+    if (m_backend && m_initialized)
+        m_backend->set_voice_ducking(settings);
+}
+
+void AudioSystem::reset_voice_ducking()
+{
+    if (m_backend && m_initialized)
+        m_backend->reset_voice_ducking();
+}
+
 bool AudioSystem::can_filter_bus(AudioBus bus) const noexcept
 {
     return m_backend && m_initialized && m_backend->can_filter_bus(bus);
@@ -183,6 +195,7 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     playback.start_ms = desc.start_ms;
     playback.seekable = desc.seekable;
     playback.speech_sync = desc.speech_sync;
+    playback.duck = desc.duck;
     const AudioVoiceHandle voice = play(std::move(asset), playback);
     if (!voice)
         return {};
@@ -397,6 +410,8 @@ void AudioSystem::update(float dt)
 
 void AudioSystem::fade_voice(ManagedVoice& voice, float target, float seconds, bool stop_after_fade)
 {
+    if (stop_after_fade && m_backend)
+        m_backend->retire_voice_ducking(voice.voice);
     target = clamp_volume(target);
     if (seconds <= 0.0f) {
         voice.fade_duration = 0.0f;

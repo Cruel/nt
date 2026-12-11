@@ -398,6 +398,7 @@ struct ControllerAudioCommand {
     compiled::AudioCausality causality;
     compiled::AudioPausePolicy pause_policy;
     compiled::AudioSkipBehavior skip_behavior;
+    bool duck = true;
     bool operator==(const ControllerAudioCommand&) const = default;
 };
 using ControllerCommand =
@@ -674,6 +675,7 @@ struct AudioOperation {
     std::optional<std::uint64_t> start_ms = std::nullopt;
     std::optional<CharacterId> speaker = std::nullopt;
     bool speech_sync = true;
+    bool duck = true;
     bool operator==(const AudioOperation&) const = default;
 };
 

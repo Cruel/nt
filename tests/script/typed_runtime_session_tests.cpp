@@ -8518,7 +8518,8 @@ TEST_CASE(
         "{fade_in_ms=10, fade_out_ms=20, gain=0.6, start_ms=120, "
         "loop_range={startMs=200,endMs=900}}); assert(ok and err == nil)\n"
         "ok, err = audio.play('audio-voice', 'voice', "
-        "{fade_ms=25, gain=0.5, start_ms=75, speaker='hero', speech_sync=false}); assert(ok and "
+        "{fade_ms=25, gain=0.5, start_ms=75, speaker='hero', speech_sync=false, duck=false}); "
+        "assert(ok and "
         "err == nil)\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=-1}))\n"
         "assert(not audio.play('audio-voice', 'voice', {start_ms=1.5}))\n"
@@ -8535,6 +8536,9 @@ TEST_CASE(
         "err ~= nil)\n"
         "ok, err = audio.play('audio-voice', 'sound-effect', {speaker='hero'}); assert(not ok and "
         "err ~= nil)\n"
+        "ok, err = audio.play('audio-voice', 'voice', {duck=1}); assert(not ok and err ~= nil)\n"
+        "ok, err = audio.play('audio-voice', 'sound-effect', {duck=false}); assert(not ok and err "
+        "~= nil)\n"
         "ok, err = audio.play('missing', 'voice'); assert(not ok and err ~= nil)\n"
         "ok, err = audio.play('image-main', 'voice'); assert(not ok and err ~= nil)\n"
         "ok, err = audio.play_ui('audio-voice'); assert(ok and err == nil)",
@@ -8580,6 +8584,7 @@ TEST_CASE(
     const auto* immediate_operation = &immediate.presentation.audio_operations.front();
     CHECK(immediate_operation->action == core::compiled::AudioAction::FadeIn);
     CHECK(immediate_operation->purpose == core::compiled::AudioPurpose::Voice);
+    CHECK_FALSE(immediate_operation->duck);
     CHECK(immediate_operation->asset == make_id<core::AssetIdTag>("audio-voice"));
     REQUIRE(immediate_operation->audio_owner);
     CHECK(immediate_operation->causality == core::compiled::AudioCausality::Causal);
@@ -8609,7 +8614,7 @@ TEST_CASE(
           {"autosaveSafePoint", false},
           {"mayYield", true},
           {"source", "local ok, err = audio.play_and_wait('audio-voice', 'voice', {gain=0.4, "
-                     "start_ms=50, speaker='hero'}); "
+                     "start_ms=50, speaker='hero', duck=false}); "
                      "assert(ok and err == nil); Game.set_prop('count', 50); "
                      "ok, err = audio.stop_and_wait('voice', {fade_ms=5}); "
                      "assert(ok and err == nil); Game.set_prop('count', 77)"}}}));
@@ -8632,6 +8637,7 @@ TEST_CASE(
     CHECK(awaited->start_ms == 50);
     CHECK(awaited->speaker == make_id<core::CharacterIdTag>("hero"));
     CHECK(awaited->speech_sync);
+    CHECK_FALSE(awaited->duck);
     REQUIRE(awaited->completion_owner);
     REQUIRE(awaited->completion);
     REQUIRE(std::holds_alternative<core::ScriptInvocationHandle>(*awaited->completion));

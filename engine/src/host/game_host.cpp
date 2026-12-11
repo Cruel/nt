@@ -429,7 +429,7 @@ private:
         core::CheckpointStatusRevision::from_number(1), {}, std::nullopt};
 };
 
-struct GameHost::PendingRollbackReplacement {
+struct GameHost::PendingRuntimeReplacement {
     std::unique_ptr<script::ScriptRuntime> previous_scripts;
     std::unique_ptr<RunningGamePresentationPort> previous_presentation;
     std::unique_ptr<runtime::RuntimeSessionCandidate> previous_session;
@@ -439,6 +439,7 @@ struct GameHost::PendingRollbackReplacement {
     std::vector<PendingGameHostInput> previous_inputs;
     std::vector<core::RuntimeInputMessage> candidate_inputs;
     bool previous_show_title = false;
+    std::optional<LoadedGameLifecycleState> admitted_lifecycle;
     std::optional<core::PresentationOperationId> staged_operation;
 };
 
@@ -560,7 +561,8 @@ bool GameHost::discard_checkpoint_thumbnail_capture(
 
 void GameHost::replace_running_game(std::unique_ptr<runtime::RunningGame> running_game) noexcept
 {
-    m_pending_rollback_replacement.reset();
+    m_runtime_presentation.finish_replacement(false);
+    m_pending_runtime_replacement.reset();
     detach_runtime_bindings();
     m_runtime_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
     m_running_game.reset();
@@ -588,8 +590,9 @@ void GameHost::release_running_game() noexcept
     advance_session_generation();
     advance_backend_generation();
     detach_runtime_bindings();
+    m_runtime_presentation.finish_replacement(false);
     m_runtime_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
-    m_pending_rollback_replacement.reset();
+    m_pending_runtime_replacement.reset();
     m_running_game.reset();
     m_project_scripts.reset();
     m_running_game_presentation_port.reset();
@@ -617,7 +620,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
                                 std::shared_ptr<assets::ZipAssetSource> runtime_package_source,
                                 const GameHostLoadHooks& hooks)
 {
-    if (m_dispatch_active || m_pending_rollback_replacement) {
+    if (m_dispatch_active || m_pending_runtime_replacement) {
         return core::Result<void, core::Diagnostics>::failure(
             one({.code = "host.game_load_during_dispatch",
                  .message = "Project load cannot replace a running game during runtime dispatch"}));
@@ -1070,8 +1073,7 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
 }
 
 runtime::RuntimeDispatchResult
-GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
-                                  std::vector<script::ScriptDebugMessage>& committed_debug_messages)
+GameHost::replace_runtime_session(const core::RuntimeInputMessage& input)
 {
     if (!m_running_game) {
         return failed_runtime_replacement(
@@ -1104,13 +1106,12 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
     const auto cancellation_reason = std::holds_alternative<core::ResetRuntimeInput>(input)
                                          ? core::PresentationCancellationReason::RuntimeReset
                                          : core::PresentationCancellationReason::CheckpointLoad;
-    m_runtime_presentation.terminate(cancellation_reason);
+    m_runtime_presentation.begin_replacement(cancellation_reason);
 
     auto previous_scripts = std::move(m_project_scripts);
     // Controller samples are disposable, but a rejected restore must not
     // leave a controller bound to the candidate's transient session.
-    auto previous_controllers =
-        is_rollback_request(input) ? std::move(m_stage_controllers) : nullptr;
+    auto previous_controllers = std::move(m_stage_controllers);
     m_project_scripts = std::move(candidate_scripts);
     auto previous_session = m_running_game->commit_candidate(std::move(prepared_candidate));
     m_dependencies.runtime_ui.set_startup_context(m_running_game->startup_context());
@@ -1121,7 +1122,13 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
         [this]() { return m_running_game->session().allocate_audio_operation_id(); });
 
     const auto staged_operation = m_running_game_presentation_port->staged_snapshot_operation();
-    auto activated = m_running_game_presentation_port->activate(m_runtime_presentation);
+    auto primed = runtime_result.presentation_predecessor
+                      ? m_runtime_presentation.prime_snapshot_backend(
+                            *runtime_result.presentation_predecessor)
+                      : core::Result<void, core::Diagnostics>::success();
+    auto activated =
+        primed ? m_running_game_presentation_port->activate(m_runtime_presentation)
+               : core::Result<void, core::Diagnostics>::failure(std::move(primed).error());
     core::Result<void, core::Diagnostics> remounted =
         activated ? m_system_layouts.initialize(reset && reset->show_title)
                   : core::Result<void, core::Diagnostics>::failure({});
@@ -1131,14 +1138,14 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
         if (failed_presentation)
             failed_presentation->detach();
         m_runtime_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
+        m_runtime_presentation.finish_replacement(false);
 
         auto failed_scripts = std::move(m_project_scripts);
         auto failed_session = m_running_game->commit_candidate(std::move(previous_session));
         m_dependencies.runtime_ui.set_startup_context(previous_startup_context);
         m_project_scripts = std::move(previous_scripts);
         m_running_game_presentation_port = std::move(previous_presentation);
-        if (is_rollback_request(input))
-            m_stage_controllers = std::move(previous_controllers);
+        m_stage_controllers = std::move(previous_controllers);
         m_runtime_presentation.bind_presentation_id_allocator(
             [this]() { return m_running_game->session().allocate_presentation_operation_id(); });
         m_runtime_presentation.bind_audio_id_allocator(
@@ -1159,52 +1166,40 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input,
         return failed_runtime_replacement(std::move(diagnostics));
     }
 
-    if (is_rollback_request(input)) {
-        // A detached hydration can succeed before mandatory Stage/Layout/audio
-        // admission. Retain the entire predecessor (including its Lua VM and
-        // timeline) until the candidate is admitted, even across frame polls.
-        auto pending = std::make_unique<PendingRollbackReplacement>();
-        pending->previous_scripts = std::move(previous_scripts);
-        pending->previous_presentation = std::move(previous_presentation);
-        pending->previous_session = std::move(previous_session);
-        pending->previous_controllers = std::move(previous_controllers);
-        pending->previous_inputs = std::move(m_pending_runtime_inputs);
-        pending->previous_show_title = previous_show_title;
-        pending->staged_operation = staged_operation;
-        pending->result = std::move(runtime_result);
-        candidate_debug.release_to(pending->debug);
-        m_project_scripts->set_debug_sink(m_dependencies.candidate_script_debug_sink);
-        m_pending_rollback_replacement = std::move(pending);
-        if (auto settled = settle_rollback_replacement())
-            return std::move(*settled);
-        return lifecycle_noop_result();
-    }
-
-    m_pending_runtime_publication.reset();
-    m_pending_runtime_publication_events.clear();
-    if (staged_operation &&
-        !m_runtime_presentation.operation_publication_pending(*staged_operation)) {
-        (void)m_running_game->session().settle_presentation_publication(*staged_operation, true);
-    }
-    previous_session.reset();
-    previous_scripts.reset();
-    previous_presentation.reset();
-    m_running_game->session().bind_profile_host_admission();
-    m_project_scripts->set_debug_sink(m_dependencies.script_debug_sink);
-    candidate_debug.release_to(committed_debug_messages);
-    return runtime_result;
+    // Detached hydration can succeed before mandatory Stage/Layout/audio
+    // admission. Retain the predecessor until publication, even across polls.
+    auto pending = std::make_unique<PendingRuntimeReplacement>();
+    pending->previous_scripts = std::move(previous_scripts);
+    pending->previous_presentation = std::move(previous_presentation);
+    pending->previous_session = std::move(previous_session);
+    pending->previous_controllers = std::move(previous_controllers);
+    pending->previous_inputs = std::move(m_pending_runtime_inputs);
+    pending->previous_show_title = previous_show_title;
+    if (reset)
+        pending->admitted_lifecycle = reset->show_title ? LoadedGameLifecycleState::Stopped
+                                                        : LoadedGameLifecycleState::Running;
+    else if (std::holds_alternative<core::LoadRuntimeInput>(input))
+        pending->admitted_lifecycle = LoadedGameLifecycleState::Running;
+    pending->staged_operation = staged_operation;
+    pending->result = std::move(runtime_result);
+    candidate_debug.release_to(pending->debug);
+    m_project_scripts->set_debug_sink(m_dependencies.candidate_script_debug_sink);
+    m_pending_runtime_replacement = std::move(pending);
+    if (auto settled = settle_runtime_replacement())
+        return std::move(*settled);
+    return lifecycle_noop_result();
 }
 
-std::optional<runtime::RuntimeDispatchResult> GameHost::settle_rollback_replacement()
+std::optional<runtime::RuntimeDispatchResult> GameHost::settle_runtime_replacement()
 {
-    if (!m_pending_rollback_replacement)
+    if (!m_pending_runtime_replacement)
         return std::nullopt;
     struct DispatchGuard {
         bool& active;
         bool previous;
         ~DispatchGuard() { active = previous; }
     } guard{m_dispatch_active, std::exchange(m_dispatch_active, true)};
-    auto& pending = *m_pending_rollback_replacement;
+    auto& pending = *m_pending_runtime_replacement;
     auto flushed = m_runtime_presentation.flush();
     auto diagnostics = std::move(flushed.diagnostics);
     if (flushed.operation_publication) {
@@ -1212,12 +1207,12 @@ std::optional<runtime::RuntimeDispatchResult> GameHost::settle_rollback_replacem
         (void)m_running_game->session().settle_presentation_publication(publication.operation,
                                                                         publication.admitted);
         if (!publication.admitted && diagnostics.empty())
-            diagnostics = one({.code = "rollback.presentation_rejected",
-                               .message = "Rollback presentation admission failed."});
+            diagnostics = one({.code = "host.replacement_presentation_rejected",
+                               .message = "Runtime replacement presentation admission failed."});
     }
     if (m_runtime_presentation.mandatory_assets_failed() && diagnostics.empty())
-        diagnostics = one({.code = "rollback.mandatory_assets_failed",
-                           .message = "Rollback candidate mandatory resources failed to load."});
+        diagnostics = one({.code = "host.replacement_mandatory_assets_failed",
+                           .message = "Runtime replacement mandatory resources failed to load."});
     for (auto& input : flushed.inputs)
         pending.candidate_inputs.push_back(std::move(input));
     if (diagnostics.empty() && (m_runtime_presentation.mandatory_assets_pending() ||
@@ -1236,14 +1231,15 @@ std::optional<runtime::RuntimeDispatchResult> GameHost::settle_rollback_replacem
             !publish_runtime_publication(*pending.result.publication, pending.result.events,
                                          diagnostics, true)) {
             if (diagnostics.empty())
-                diagnostics = one({.code = "rollback.publication_rejected",
-                                   .message = "Rollback candidate UI publication was rejected."});
+                diagnostics = one({.code = "host.replacement_publication_rejected",
+                                   .message = "Runtime replacement UI publication was rejected."});
         }
     }
-    auto completed = std::move(m_pending_rollback_replacement);
+    auto completed = std::move(m_pending_runtime_replacement);
     if (!diagnostics.empty()) {
         m_running_game_presentation_port->detach();
         m_runtime_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
+        m_runtime_presentation.finish_replacement(false);
         auto failed_scripts = std::move(m_project_scripts);
         auto failed_presentation = std::move(m_running_game_presentation_port);
         auto failed_session =
@@ -1275,6 +1271,9 @@ std::optional<runtime::RuntimeDispatchResult> GameHost::settle_rollback_replacem
     m_pending_runtime_publication.reset();
     m_pending_runtime_publication_events.clear();
     m_pending_runtime_inputs.clear();
+    m_runtime_presentation.finish_replacement(true);
+    if (completed->admitted_lifecycle)
+        m_lifecycle_state = *completed->admitted_lifecycle;
     advance_session_generation();
     advance_backend_generation();
     m_running_game->session().bind_profile_host_admission();
@@ -1292,6 +1291,24 @@ std::optional<runtime::RuntimeDispatchResult> GameHost::settle_rollback_replacem
     deliver_runtime_ui_events(completed->result.events);
     m_system_layouts.refresh();
     refresh_profile_projection();
+    const bool game_completed =
+        completed->result.publication &&
+        std::ranges::any_of(
+            completed->result.publication->observations.values, [](const auto& observation) {
+                const auto* state = std::get_if<core::RuntimeStateObservation>(&observation);
+                return state != nullptr && state->game_completed;
+            });
+    if (completed->admitted_lifecycle && completed->result.accepted() && game_completed &&
+        m_system_layouts.game_active()) {
+        // Return-to-title dispatch is itself a replacement. The current
+        // candidate has already been admitted and its generation advanced.
+        m_dispatch_active = false;
+        auto returned = m_system_layouts.complete_game();
+        if (!returned) {
+            core::append_diagnostics(completed->result.diagnostics, std::move(returned).error());
+            completed->result.disposition = runtime::RuntimeInputDisposition::Failed;
+        }
+    }
     return std::move(completed->result);
 }
 
@@ -1439,7 +1456,7 @@ runtime::RuntimeDispatchResult GameHost::reconcile_committed_locale_cues()
 bool GameHost::submit_runtime_ui_shell_command(GameSessionGeneration generation,
                                                core::RuntimeShellCommand command)
 {
-    if (m_dispatch_active || m_pending_rollback_replacement)
+    if (m_dispatch_active || m_pending_runtime_replacement)
         return false;
     if (!accepts(generation)) {
         retain_runtime_diagnostics(
@@ -1610,7 +1627,7 @@ bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation
                             std::to_string(m_session_generation.number())}));
         return false;
     }
-    if (!m_running_game || m_backend_reset_active || m_pending_rollback_replacement) {
+    if (!m_running_game || m_backend_reset_active || m_pending_runtime_replacement) {
         retain_runtime_diagnostics(
             HostFrameStage::UpdateRuntimeUi,
             one({.code = "host.layout_event_runtime_unavailable",
@@ -1669,7 +1686,7 @@ runtime::RuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGenerat
 {
     if (!accepts(generation))
         return stale_runtime_input_result(generation);
-    if (m_pending_rollback_replacement)
+    if (m_pending_runtime_replacement)
         return failed_runtime_replacement(
             one({.code = "rollback.admission_pending",
                  .message = "Rollback restoration is still being admitted."}));
@@ -1716,28 +1733,21 @@ runtime::RuntimeDispatchResult GameHost::submit_runtime_input(GameSessionGenerat
 
     const bool replacing_generation = replaces_runtime_generation(input);
     const bool stopping = is_stop_input(input);
-    if ((replacing_generation && !is_rollback_request(input)) || stopping)
+    if (stopping)
         m_pending_runtime_inputs.clear();
 
     m_dispatch_active = true;
-    return replacing_generation ? submit_generation_replacement(std::move(input), stopping)
+    return replacing_generation ? submit_generation_replacement(std::move(input))
                                 : submit_regular_runtime_input(std::move(input), stopping);
 }
 
 runtime::RuntimeDispatchResult
-GameHost::submit_generation_replacement(core::RuntimeInputMessage input, bool stopping)
+GameHost::submit_generation_replacement(core::RuntimeInputMessage input)
 {
-    std::vector<script::ScriptDebugMessage> replacement_debug_messages;
-    auto result = replace_runtime_session(input, replacement_debug_messages);
-    if (is_rollback_request(input)) {
-        if (!result.diagnostics.empty())
-            retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, result.diagnostics);
-        m_dispatch_active = false;
-        return result;
-    }
-    const bool runtime_replaced = result.accepted();
-    finalize_runtime_dispatch(result, input, stopping, runtime_replaced,
-                              runtime_replaced ? &input : nullptr, replacement_debug_messages);
+    auto result = replace_runtime_session(input);
+    if (!result.diagnostics.empty())
+        retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, result.diagnostics);
+    m_dispatch_active = false;
     return result;
 }
 
@@ -1775,22 +1785,10 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
         m_stage_controllers.reset();
     if (runtime_result.session_replacement_request && runtime_result.diagnostics.empty()) {
         auto replacement_input = std::move(*runtime_result.session_replacement_request);
-        std::vector<script::ScriptDebugMessage> replacement_debug_messages;
-        auto replacement = replace_runtime_session(replacement_input, replacement_debug_messages);
-        if (is_rollback_request(replacement_input)) {
-            m_dispatch_active = false;
-            return replacement;
-        }
-        if (replacement.accepted()) {
-            finalize_runtime_dispatch(replacement, input, stopping, true, &replacement_input,
-                                      replacement_debug_messages);
-            return replacement;
-        }
-        core::append_diagnostics(runtime_result.diagnostics, std::move(replacement.diagnostics));
-        runtime_result.disposition = runtime::RuntimeInputDisposition::Failed;
+        return submit_generation_replacement(std::move(replacement_input));
     }
 
-    finalize_runtime_dispatch(runtime_result, input, stopping, false, nullptr, {});
+    finalize_runtime_dispatch(runtime_result, input, stopping);
     if (discard_controllers && m_runtime_publication && m_runtime_publication->stages &&
         !m_runtime_presentation.mandatory_assets_pending() &&
         m_dependencies.controller_transient_admission) {
@@ -1865,22 +1863,8 @@ bool GameHost::replay_smoke_dialogue_advance()
 __attribute__((noinline))
 #endif
 void GameHost::finalize_runtime_dispatch(
-    runtime::RuntimeDispatchResult& result, const core::RuntimeInputMessage& input, bool stopping,
-    bool runtime_replaced, const core::RuntimeInputMessage* replacement_input,
-    std::span<const script::ScriptDebugMessage> replacement_debug_messages)
+    runtime::RuntimeDispatchResult& result, const core::RuntimeInputMessage& input, bool stopping)
 {
-    if (runtime_replaced) {
-        m_dependencies.runtime_ui.clear_gameplay_ui_values();
-        advance_session_generation();
-        advance_backend_generation();
-        if (m_dependencies.runtime_session_replaced)
-            m_dependencies.runtime_session_replaced();
-        if (m_dependencies.script_debug_sink) {
-            for (const auto& message : replacement_debug_messages)
-                m_dependencies.script_debug_sink(message);
-        }
-    }
-
     if (!result.diagnostics.empty())
         retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, result.diagnostics);
 
@@ -1923,7 +1907,7 @@ void GameHost::finalize_runtime_dispatch(
         result.disposition = runtime::RuntimeInputDisposition::Failed;
 
     if (m_running_game) {
-        if (host_publication_failed || (runtime_replaced && !result.accepted())) {
+        if (host_publication_failed) {
             (void)m_running_game->session().settle_profile_host_transaction(false);
         } else if (result.accepted() && !m_runtime_presentation.mandatory_assets_pending() &&
                    !m_pending_runtime_publication) {
@@ -1935,7 +1919,7 @@ void GameHost::finalize_runtime_dispatch(
         }
     }
 
-    if (result.accepted() && !runtime_replaced) {
+    if (result.accepted()) {
         if (std::holds_alternative<core::ReplayPlaybackInput>(input)) {
             const bool replay_audio = m_running_game->session().audio_replay_active();
             std::erase_if(m_pending_runtime_inputs, [replay_audio](
@@ -1957,13 +1941,7 @@ void GameHost::finalize_runtime_dispatch(
             m_lifecycle_state = LoadedGameLifecycleState::Stopped;
             m_stage_controllers.reset();
         }
-    } else if (result.accepted() && runtime_replaced && replacement_input) {
-        if (const auto* reset_input = std::get_if<core::ResetRuntimeInput>(replacement_input))
-            m_lifecycle_state = reset_input->show_title ? LoadedGameLifecycleState::Stopped
-                                                        : LoadedGameLifecycleState::Running;
     }
-    if (runtime_replaced)
-        bind_runtime_ui_input_sink();
     refresh_profile_projection();
     const bool game_completed =
         result.publication &&
@@ -2010,7 +1988,7 @@ bool GameHost::advance(GameHostAdvanceInput input)
     const bool previous_defer_presentation_flush = m_defer_presentation_flush;
     m_defer_presentation_flush = true;
     const bool pending_accepted = dispatch_pending_runtime_inputs();
-    if (m_lifecycle_state != LoadedGameLifecycleState::Running || m_pending_rollback_replacement) {
+    if (m_lifecycle_state != LoadedGameLifecycleState::Running || m_pending_runtime_replacement) {
         m_defer_presentation_flush = previous_defer_presentation_flush;
         return pending_accepted;
     }
@@ -2227,7 +2205,7 @@ bool GameHost::dispatch_pending_runtime_inputs()
 {
     if (!m_running_game)
         return false;
-    if (m_pending_rollback_replacement)
+    if (m_pending_runtime_replacement)
         return true;
 
     bool accepted = true;
@@ -2314,8 +2292,8 @@ bool GameHost::dispatch_pending_runtime_inputs()
         auto result =
             submit_runtime_input(pending_input.session_generation, std::move(pending_input.input));
         accepted = result.accepted() && accepted;
-        if (m_pending_rollback_replacement) {
-            auto& retained = m_pending_rollback_replacement->previous_inputs;
+        if (m_pending_runtime_replacement) {
+            auto& retained = m_pending_runtime_replacement->previous_inputs;
             retained.insert(retained.end(), std::make_move_iterator(pending.begin() + index + 1),
                             std::make_move_iterator(pending.end()));
             break;
@@ -2331,8 +2309,8 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
 {
     if (!m_running_game)
         return true;
-    if (m_pending_rollback_replacement) {
-        auto settled = settle_rollback_replacement();
+    if (m_pending_runtime_replacement) {
+        auto settled = settle_runtime_replacement();
         if (settled && diagnostics)
             core::append_diagnostics(*diagnostics, settled->diagnostics);
         return !settled || settled->accepted();
@@ -2421,7 +2399,7 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
 
 void GameHost::poll_runtime_presentation()
 {
-    if (!m_running_game || m_pending_rollback_replacement)
+    if (!m_running_game || m_pending_runtime_replacement)
         return;
 
     auto presentation = m_runtime_presentation.poll_audio();
@@ -2482,7 +2460,7 @@ bool GameHost::resume_host() noexcept
 
 bool GameHost::begin_backend_reset() noexcept
 {
-    if (m_backend_reset_active || m_pending_rollback_replacement)
+    if (m_backend_reset_active || m_pending_runtime_replacement)
         return false;
     m_backend_reset_active = true;
     advance_backend_generation();
@@ -2542,10 +2520,11 @@ void GameHost::shutdown() noexcept
     advance_session_generation();
     advance_backend_generation();
     detach_runtime_bindings();
+    m_runtime_presentation.finish_replacement(false);
     m_runtime_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
     if (m_running_game_presentation_port)
         m_running_game_presentation_port->detach();
-    m_pending_rollback_replacement.reset();
+    m_pending_runtime_replacement.reset();
     m_running_game.reset();
     m_project_scripts.reset();
     m_running_game_presentation_port.reset();
@@ -2640,7 +2619,7 @@ void GameHost::detach_runtime_bindings() noexcept
 
 void GameHost::clear_loaded_game_state() noexcept
 {
-    m_pending_rollback_replacement.reset();
+    m_pending_runtime_replacement.reset();
     m_stage_controllers.reset();
 #if !defined(NDEBUG)
     m_smoke_capture_dialogue_advance = false;

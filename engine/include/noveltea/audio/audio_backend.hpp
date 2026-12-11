@@ -63,6 +63,9 @@ public:
         (void)pan;
     }
     virtual void set_bus_volume(AudioBus bus, float volume) = 0;
+    virtual void set_voice_ducking(const AudioVoiceDuckingSettings& settings) { (void)settings; }
+    virtual void reset_voice_ducking() {}
+    virtual void retire_voice_ducking(AudioVoiceHandle voice) { (void)voice; }
     [[nodiscard]] virtual bool can_filter_bus(AudioBus bus) const noexcept
     {
         (void)bus;

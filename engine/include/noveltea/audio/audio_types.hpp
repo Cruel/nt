@@ -73,6 +73,15 @@ enum class AudioLoadMode {
     Stream,
 };
 
+struct AudioVoiceDuckingSettings {
+    bool enabled = false;
+    float music_gain = 0.5F;
+    float ambience_gain = 0.5F;
+    std::uint32_t attack_ms = 80;
+    std::uint32_t release_ms = 350;
+    std::uint32_t hold_ms = 100;
+};
+
 struct AudioPlaybackDesc {
     AudioBus bus = AudioBus::Sfx;
     float volume = 1.0f;
@@ -85,6 +94,7 @@ struct AudioPlaybackDesc {
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool seekable = false;
     bool speech_sync = true;
+    bool duck = true;
 };
 
 struct AudioSfxDesc {
@@ -109,6 +119,7 @@ struct AudioTrackDesc {
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool seekable = false;
     bool speech_sync = true;
+    bool duck = true;
 };
 
 } // namespace noveltea

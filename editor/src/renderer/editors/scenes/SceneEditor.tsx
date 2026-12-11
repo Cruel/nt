@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { useTranslation } from 'react-i18next';
 import { useOptionalMaterialPreviewProjectResources } from '@/material-preview/material-preview-provider';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import { useProjectStore } from '@/project/project-store';
@@ -325,6 +326,7 @@ function parseUniformValue(
 }
 
 export function SceneEditor({ tab }: WorkbenchEditorProps) {
+  const { t } = useTranslation('workspace');
   const document = useProjectStore((state) => state.document);
   const project = isAuthoringProjectView(document) ? document : null;
   const materialPreviewResources = useOptionalMaterialPreviewProjectResources();
@@ -2016,13 +2018,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   Purpose
                   <Select
                     value={selected.purpose}
-                    onValueChange={(purpose) =>
-                      replaceStep({
-                        ...selected,
-                        purpose: purpose as typeof selected.purpose,
-                        ...(purpose !== 'voice' ? { speaker: null, speechSync: true } : {}),
-                      })
-                    }
+                    onValueChange={(purpose) => {
+                      const next = { ...selected, purpose: purpose as typeof selected.purpose };
+                      if (purpose !== 'voice') {
+                        delete next.duck;
+                        next.speaker = null;
+                        next.speechSync = true;
+                      }
+                      replaceStep(next);
+                    }}
                   >
                     {['music', 'ambience', 'voice', 'sound-effect', 'ui-sound'].map((value) => (
                       <SelectItem key={value} value={value}>
@@ -2031,6 +2035,18 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     ))}
                   </Select>
                 </Label>
+                {selected.purpose === 'voice' && (
+                  <Label className="flex items-center gap-2">
+                    <Switch
+                      checked={selected.duck !== false}
+                      onCheckedChange={(duck) => {
+                        const next = { ...selected, duck: duck ? undefined : false };
+                        replaceStep(next);
+                      }}
+                    />
+                    {t('projectSettings.voiceDucking.qualifies')}
+                  </Label>
+                )}
                 <Label>
                   Lifetime
                   <Select

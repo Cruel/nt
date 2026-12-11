@@ -579,7 +579,8 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
         !valid_audio_mix(audio.ui_sound) || !finite(audio.voice_ducking.music_gain) ||
         audio.voice_ducking.music_gain < 0.0 || audio.voice_ducking.music_gain > 1.0 ||
         !finite(audio.voice_ducking.ambience_gain) || audio.voice_ducking.ambience_gain < 0.0 ||
-        audio.voice_ducking.ambience_gain > 1.0) {
+        audio.voice_ducking.ambience_gain > 1.0 || audio.voice_ducking.attack_ms > 5000 ||
+        audio.voice_ducking.release_ms > 10000 || audio.voice_ducking.hold_ms > 5000) {
         diagnostics = invalid_model("Runtime audio settings are invalid");
         return false;
     }

@@ -39,7 +39,7 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
     bool await_completion, core::compiled::AudioCausality causality,
     core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
     std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
-    bool speech_sync)
+    bool speech_sync, bool duck)
 {
     if (action > core::compiled::AudioAction::FadeOut ||
         purpose > core::compiled::AudioPurpose::UiSound ||
@@ -137,7 +137,8 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
         .skip_behavior = skip_behavior,
         .start_ms = start_ms,
         .speaker = std::move(speaker),
-        .speech_sync = speech_sync};
+        .speech_sync = speech_sync,
+        .duck = duck};
 
     auto accepted = accept_audio(operation);
     if (!accepted)

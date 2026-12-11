@@ -38,6 +38,8 @@ public:
     void stop(AudioVoiceHandle voice);
     void set_volume(AudioVoiceHandle voice, float volume);
     void set_bus_volume(AudioBus bus, float volume);
+    void set_voice_ducking(const AudioVoiceDuckingSettings& settings);
+    void reset_voice_ducking();
     [[nodiscard]] bool can_filter_bus(AudioBus bus) const noexcept;
     [[nodiscard]] bool set_bus_filter(AudioBus bus, const AudioFilterUpdate& update);
     void pause();

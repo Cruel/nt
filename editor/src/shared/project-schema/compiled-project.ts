@@ -1801,6 +1801,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     startMs: audioStartMsSchema.optional(),
     speaker: characterReferenceSchema.nullable().optional(),
     speechSync: z.boolean().optional(),
+    duck: z.boolean().optional(),
   }).superRefine(validateAudioCueTiming),
   audioFilterMutationSchemaFor(
     {
@@ -2087,6 +2088,16 @@ const sceneEventSchema = strict({
   completionDependencies: z.array(id),
   instruction: sceneInstructionSchema,
 }).superRefine((event, context) => {
+  if (
+    event.instruction.kind === 'audio-cue' &&
+    event.instruction.purpose !== 'voice' &&
+    event.instruction.duck !== undefined
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['instruction', 'duck'],
+      message: 'Ducking is only supported on Voice cues.',
+    });
   if (event.id !== event.instruction.id)
     context.addIssue({
       code: 'custom',
@@ -2205,6 +2216,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     id,
     kind: z.literal('voice'),
     startMs: audioStartMsSchema.optional(),
+    duck: z.boolean().optional(),
     pan: finiteNumber.min(-1).max(1),
     pausePolicy: z.enum(['gameplay', 'owner', 'unscaled']),
     position: dialogueCuePositionSchema,
@@ -2792,6 +2804,9 @@ const runtimeSettingsSchema = strict({
       enabled: z.boolean(),
       musicGain: finiteNumber.min(0).max(1),
       ambienceGain: finiteNumber.min(0).max(1),
+      attackMs: z.number().int().min(0).max(5000).optional(),
+      releaseMs: z.number().int().min(0).max(10000).optional(),
+      holdMs: z.number().int().min(0).max(5000).optional(),
     }),
   }),
   inventory: strict({
@@ -3583,6 +3598,18 @@ export function computeCompiledProjectSaveContract(
       };
     }),
   });
+  const voiceDucking = project.settings.audio.voiceDucking;
+  const duckingTimings = {
+    ...(voiceDucking.attackMs !== undefined && voiceDucking.attackMs !== 80
+      ? { attackMs: voiceDucking.attackMs }
+      : {}),
+    ...(voiceDucking.releaseMs !== undefined && voiceDucking.releaseMs !== 350
+      ? { releaseMs: voiceDucking.releaseMs }
+      : {}),
+    ...(voiceDucking.holdMs !== undefined && voiceDucking.holdMs !== 100
+      ? { holdMs: voiceDucking.holdMs }
+      : {}),
+  };
   const projection: CanonicalJson = {
     bootstrapModule: project.bootstrapModule as CanonicalJson,
     archetypes: project.archetypes.map((archetype) =>
@@ -3627,6 +3654,7 @@ export function computeCompiledProjectSaveContract(
       scripts: project.resources.scripts as CanonicalJson,
     },
     traits: project.traits as CanonicalJson,
+    ...(Object.keys(duckingTimings).length ? { voiceDucking: duckingTimings } : {}),
     ...(project.sessionStages?.length
       ? { sessionStages: project.sessionStages as CanonicalJson }
       : {}),

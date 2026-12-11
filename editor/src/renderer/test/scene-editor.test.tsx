@@ -73,6 +73,41 @@ function loadTimelineScene() {
 }
 
 describe('SceneEditor', () => {
+  it('authors Voice ducking opt-out without adding duck to other purposes', async () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Opening');
+    project.assets.bark = {
+      id: 'bark',
+      label: 'Bark',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/bark.ogg' },
+        aliases: [],
+        extension: '.ogg',
+        imageMetadata: null,
+      },
+    };
+    data.events = [
+      {
+        ...defaultSceneStep('audio-cue', 'Bark'),
+        asset: { $ref: { collection: 'assets', id: 'bark' } },
+        purpose: 'voice',
+        causality: 'causal',
+      },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const cue = () =>
+      (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0];
+    const toggle = screen.getByRole('switch', { name: 'Duck Music and Ambience' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(cue()).toMatchObject({ duck: false }));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(cue()).not.toHaveProperty('duck'));
+  });
+
   it('edits Audio Filter parameters through the native Scene event field', async () => {
     const project = createAuthoringProject();
     const data = defaultSceneData('Opening');

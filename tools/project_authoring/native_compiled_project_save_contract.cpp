@@ -175,6 +175,16 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                     {"properties", compiled_project.at("properties")},
                     {"resources", resource_contract(compiled_project)},
                     {"traits", compiled_project.at("traits")}};
+    if (compiled_project.contains("settings")) {
+        const auto& ducking = compiled_project.at("settings").at("audio").at("voiceDucking");
+        Json timings = Json::object();
+        for (const auto& [field, default_value] : std::array<std::pair<const char*, int>, 3>{
+                 {{"attackMs", 80}, {"releaseMs", 350}, {"holdMs", 100}}})
+            if (ducking.contains(field) && ducking.at(field) != default_value)
+                timings[field] = ducking.at(field);
+        if (!timings.empty())
+            projection["voiceDucking"] = std::move(timings);
+    }
     for (const auto* field : {"stages", "compositions", "roomStageMounts", "roomDropSurfaces",
                               "roomArchetypeStageMounts", "roomArchetypeDropSurfaces"})
         if (compiled_project.contains(field))

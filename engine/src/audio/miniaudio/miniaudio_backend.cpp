@@ -609,6 +609,7 @@ public:
             }
         }
         m_voices.clear();
+        m_qualifying_voices.store(0);
 
         if (m_resource_manager_initialized) {
             for (auto& [_, clip] : m_clips)
@@ -738,9 +739,19 @@ public:
         voice->path = clip.path;
         voice->bus = desc.bus;
         voice->loop = desc.loop;
+        voice->duck = desc.bus == AudioBus::Voice && desc.duck;
+        voice->qualifying_count = &m_qualifying_voices;
+        if (voice->duck &&
+            ma_sound_set_end_callback(&voice->sound, &Voice::on_end, voice.get()) != MA_SUCCESS) {
+            ++m_stats.backend_errors;
+            cleanup_voice_source(*voice);
+            return {};
+        }
         ma_sound_set_volume(&voice->sound, desc.volume);
         ma_sound_set_pitch(&voice->sound, desc.pitch > 0.0f ? desc.pitch : 1.0f);
         ma_sound_set_looping(&voice->sound, desc.loop ? MA_TRUE : MA_FALSE);
+        if (!desc.start_paused && !voice->initial_eof)
+            voice->qualify();
         result =
             (desc.start_paused || voice->initial_eof) ? MA_SUCCESS : ma_sound_start(&voice->sound);
         if (result != MA_SUCCESS) {
@@ -771,6 +782,8 @@ public:
             ma_sound_stop(&it->second->sound);
             it->second->paused = false;
             it->second->seek_generation = 0;
+            it->second->duck = false;
+            it->second->disqualify();
         }
     }
 
@@ -788,12 +801,19 @@ public:
         if (it == m_voices.end() || !it->second || it->second->initial_eof ||
             it->second->paused == paused)
             return;
+        if (!paused)
+            it->second->qualify();
         const ma_result result =
             paused ? ma_sound_stop(&it->second->sound) : ma_sound_start(&it->second->sound);
-        if (result == MA_SUCCESS)
+        if (result == MA_SUCCESS) {
             it->second->paused = paused;
-        else
+            if (paused)
+                it->second->disqualify();
+        } else {
+            if (!paused)
+                it->second->disqualify();
             ++m_stats.backend_errors;
+        }
     }
 
     void set_pan(AudioVoiceHandle voice, float pan) override
@@ -816,6 +836,39 @@ public:
             (void)ma_node_set_output_bus_volume(group.filters->node(), 0, volume);
         else if (group.initialized)
             ma_sound_group_set_volume(&group.group, volume);
+    }
+
+    void set_voice_ducking(const AudioVoiceDuckingSettings& settings) override
+    {
+        if (!m_initialized)
+            return;
+        for (const auto bus : {AudioBus::Music, AudioBus::Ambience}) {
+            auto& chain = m_groups[index_for(bus)].filters;
+            const float gain =
+                bus == AudioBus::Music ? settings.music_gain : settings.ambience_gain;
+            if (chain)
+                chain->configure_ducking(
+                    {.target = std::isfinite(gain) ? std::clamp(gain, 0.0F, 1.0F) : 1.0F,
+                     .attack_ms = std::min(settings.attack_ms, 5000U),
+                     .release_ms = std::min(settings.release_ms, 10000U),
+                     .hold_ms = std::min(settings.hold_ms, 5000U),
+                     .enabled = settings.enabled});
+        }
+    }
+
+    void reset_voice_ducking() override
+    {
+        for (const auto bus : {AudioBus::Music, AudioBus::Ambience})
+            if (auto& chain = m_groups[index_for(bus)].filters)
+                chain->reset_ducking();
+    }
+
+    void retire_voice_ducking(AudioVoiceHandle handle) override
+    {
+        if (const auto it = m_voices.find(handle.id); it != m_voices.end() && it->second) {
+            it->second->duck = false;
+            it->second->disqualify();
+        }
     }
 
     bool can_filter_bus(AudioBus bus) const noexcept override
@@ -1183,6 +1236,38 @@ private:
     };
 
     struct Voice {
+        enum class Qualification : std::uint32_t {
+            Dormant,
+            Active,
+            Finished
+        };
+
+        void qualify() noexcept
+        {
+            if (!duck || qualification.load() != Qualification::Dormant)
+                return;
+            // Publish the count before admission so an audio-thread end callback
+            // can never subtract a contribution that has not been added.
+            qualifying_count->fetch_add(1);
+            auto expected = Qualification::Dormant;
+            if (!qualification.compare_exchange_strong(expected, Qualification::Active))
+                qualifying_count->fetch_sub(1);
+        }
+
+        void disqualify() noexcept
+        {
+            auto expected = Qualification::Active;
+            if (qualification.compare_exchange_strong(expected, Qualification::Dormant))
+                qualifying_count->fetch_sub(1);
+        }
+
+        static void on_end(void* user, ma_sound*) noexcept
+        {
+            auto& voice = *static_cast<Voice*>(user);
+            if (voice.qualification.exchange(Qualification::Finished) == Qualification::Active)
+                voice.qualifying_count->fetch_sub(1);
+        }
+
         ma_resource_manager_data_source data_source{};
         std::unique_ptr<miniaudio_detail::ContinuousAudioSource> continuous;
         VoiceRmsSource meter;
@@ -1199,6 +1284,9 @@ private:
         bool paused = false;
         bool initial_eof = false;
         std::uint64_t seek_generation = 0;
+        bool duck = false;
+        std::atomic<std::uint32_t>* qualifying_count = nullptr;
+        std::atomic<Qualification> qualification{Qualification::Dormant};
     };
 
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::AudioAsset>, core::Diagnostics>
@@ -1338,6 +1426,7 @@ private:
             ma_sound_uninit(&voice.sound);
             voice.sound_initialized = false;
         }
+        voice.disqualify();
         voice.filters.reset();
         if (voice.meter_initialized) {
             ma_data_source_uninit(&voice.meter);
@@ -1369,6 +1458,8 @@ private:
                                      "Unable to prepare a PCM page");
                 ma_sound_stop(&voice->sound);
                 voice->paused = false;
+                voice->duck = false;
+                voice->disqualify();
             }
             if (voice->paused)
                 voice->continuous->apply_while_paused();
@@ -1396,10 +1487,14 @@ private:
                 ma_sound_stop(&voice->sound);
                 voice->paused = false;
                 voice->initial_eof = true;
+                voice->duck = false;
+                voice->disqualify();
             } else if (result->status == AudioSeekStatus::Failed) {
                 if (!voice->loop) {
                     ma_sound_stop(&voice->sound);
                     voice->paused = false;
+                    voice->duck = false;
+                    voice->disqualify();
                 }
             }
         }
@@ -1444,7 +1539,12 @@ private:
         if (filterable_bus(bus)) {
             group.filters = std::unique_ptr<miniaudio_detail::AudioFilterChain>(
                 new (std::nothrow) miniaudio_detail::AudioFilterChain());
-            result = group.filters ? group.filters->initialize(m_engine) : MA_OUT_OF_MEMORY;
+            result = group.filters
+                         ? group.filters->initialize(m_engine, bus == AudioBus::Music ||
+                                                                       bus == AudioBus::Ambience
+                                                                   ? &m_qualifying_voices
+                                                                   : nullptr)
+                         : MA_OUT_OF_MEMORY;
             if (result == MA_SUCCESS) {
                 result = ma_node_attach_output_bus(
                     group.filters->node(), 0,
@@ -1511,6 +1611,7 @@ private:
     AudioBackendStats m_stats{};
     core::Diagnostics m_diagnostics;
     std::vector<AudioSeekOutcome> m_seek_outcomes;
+    std::atomic<std::uint32_t> m_qualifying_voices{0};
     std::unordered_map<uint32_t, Clip> m_clips;
     std::unordered_map<uint32_t, std::unique_ptr<Voice>> m_voices;
     Group m_groups[5]{};

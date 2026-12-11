@@ -211,6 +211,9 @@ export const voiceDuckingSchema = strict({
   enabled: z.boolean(),
   musicGain: z.number().finite().min(0).max(1),
   ambienceGain: z.number().finite().min(0).max(1),
+  attackMs: z.number().int().min(0).max(5000).optional(),
+  releaseMs: z.number().int().min(0).max(10000).optional(),
+  holdMs: z.number().int().min(0).max(5000).optional(),
 });
 
 export const projectAudioSettingsSchema = strict({

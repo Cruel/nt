@@ -1087,6 +1087,42 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
     m_pending_composition_markers.clear();
 }
 
+void RuntimePresentationBridge::begin_replacement(core::PresentationCancellationReason reason)
+{
+    if (m_retained_replacement)
+        return;
+    m_retained_replacement = std::make_unique<RetainedReplacement>(RetainedReplacement{
+        std::move(m_coordinator), std::move(m_backend_facts), m_audio_replay,
+        std::move(m_held_audio_replay_facts), m_active_text_operation, m_active_text_phase,
+        std::move(m_deferred_motion_markers), std::move(m_pending_composition_markers)});
+    m_coordinator = core::PresentationCoordinator(this, this);
+    m_audio.begin_replacement();
+    terminate(reason);
+}
+
+void RuntimePresentationBridge::finish_replacement(bool admitted) noexcept
+{
+    if (!m_retained_replacement)
+        return;
+    m_audio.finish_replacement(admitted);
+    if (!admitted) {
+        // Preserve exact completion targets, barrier revisions and delivery
+        // identity. Reconcile the visual snapshot on reactivation without
+        // delivering any already-realized predecessor audio a second time.
+        m_coordinator = std::move(m_retained_replacement->coordinator);
+        m_coordinator.invalidate_visual_realizations();
+        m_backend_facts = std::move(m_retained_replacement->facts);
+        m_audio_replay = m_retained_replacement->audio_replay;
+        m_held_audio_replay_facts = std::move(m_retained_replacement->held_audio_replay_facts);
+        m_active_text_operation = m_retained_replacement->active_text_operation;
+        m_active_text_phase = m_retained_replacement->active_text_phase;
+        m_deferred_motion_markers = std::move(m_retained_replacement->deferred_motion_markers);
+        m_pending_composition_markers =
+            std::move(m_retained_replacement->pending_composition_markers);
+    }
+    m_retained_replacement.reset();
+}
+
 void RuntimePresentationBridge::reset(core::PresentationCancellationReason reason)
 {
     m_group_layout_ids.clear();

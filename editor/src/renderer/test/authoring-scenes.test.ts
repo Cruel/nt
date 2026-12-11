@@ -55,6 +55,7 @@ describe('authoring scenes', () => {
       speaker: sceneCharacterRef('hero'),
       speechSync: false,
       startMs: 125,
+      duck: false,
     });
     data.events = [cue];
     project.scenes.speech = { id: 'speech', label: 'Speech', data };
@@ -73,11 +74,13 @@ describe('authoring scenes', () => {
       speaker: { kind: 'character', id: 'hero' },
       speechSync: false,
       startMs: 125,
+      duck: false,
     });
     record.data.events = [sceneStepDataSchema.parse({ ...cue, purpose: 'sound-effect' })];
     expect(validateSceneData(project, 'speech', record)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ message: 'Speech options require Voice playback.' }),
+        expect.objectContaining({ message: 'Ducking is only supported on Voice cues.' }),
       ]),
     );
   });

@@ -7,6 +7,7 @@
 #include "../../tools/project_authoring/native_compiled_project.hpp"
 #include "../../tools/project_authoring/native_compiled_project_save_contract.hpp"
 #include "../../tools/project_authoring/source_authority.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -82,6 +83,126 @@ struct Copy {
 constexpr std::string_view kMinimalProject =
     "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
 } // namespace
+
+TEST_CASE("Voice ducking default timings retain the native Save Contract")
+{
+    auto document =
+        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+    const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(baseline == "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
+    auto& ducking = document["settings"]["audio"]["voiceDucking"];
+    ducking["attackMs"] = 80;
+    ducking["releaseMs"] = 350;
+    ducking["holdMs"] = 100;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    ducking["attackMs"] = 0;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+}
+
+TEST_CASE("Voice ducking timing bounds are strict in native authoring and compiled decoding")
+{
+    auto document =
+        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+    const auto defaults = noveltea::core::decode_compiled_project(document);
+    REQUIRE(defaults);
+    const auto& policy = defaults.value().settings().audio.voice_ducking;
+    CHECK(policy.attack_ms == 80);
+    CHECK(policy.release_ms == 350);
+    CHECK(policy.hold_ms == 100);
+    auto& ducking = document["settings"]["audio"]["voiceDucking"];
+    ducking["attackMs"] = 5000;
+    ducking["releaseMs"] = 10000;
+    ducking["holdMs"] = 0;
+    const auto bounded = noveltea::core::decode_compiled_project(document);
+    REQUIRE(bounded);
+    CHECK(bounded.value().settings().audio.voice_ducking.attack_ms == 5000);
+    CHECK(bounded.value().settings().audio.voice_ducking.release_ms == 10000);
+    CHECK(bounded.value().settings().audio.voice_ducking.hold_ms == 0);
+
+    Copy project(kMinimalProject);
+    const auto manifest = project.root / "project.yaml";
+    const auto original = read(manifest);
+    const auto position = original.find("    voiceDucking:\n");
+    REQUIRE(position != std::string::npos);
+    const auto insert = position + std::string_view("    voiceDucking:\n").size();
+    auto valid = original;
+    valid.insert(insert, "      attackMs: 5000\n      releaseMs: 10000\n      holdMs: 0\n");
+    write(manifest, valid);
+    REQUIRE(disk_validate(project.root)["valid"] == true);
+    for (const auto& [field, invalid] :
+         std::vector<std::pair<std::string, Json>>{{"attackMs", -1},
+                                                   {"attackMs", 5001},
+                                                   {"releaseMs", 10001},
+                                                   {"holdMs", 5001},
+                                                   {"holdMs", 1.5},
+                                                   {"releaseMs", "350"}}) {
+        CAPTURE(field, invalid);
+        auto malformed = document;
+        malformed["settings"]["audio"]["voiceDucking"][field] = invalid;
+        CHECK_FALSE(noveltea::core::decode_compiled_project(malformed));
+        auto edited = original;
+        edited.insert(insert, "      " + field + ": " + invalid.dump() + "\n");
+        write(manifest, edited);
+        CHECK(disk_validate(project.root)["valid"] == false);
+    }
+}
+
+TEST_CASE("Voice cue ducking composes with timed and attributed speech fields")
+{
+    using namespace noveltea::core;
+    using namespace noveltea::core::compiled;
+    const auto golden = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                        "editor/src/renderer/test/fixtures/compiled-project-golden";
+    auto scene = Json::parse(read(golden / "scene-program.json"));
+    auto& instruction = scene["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    instruction.update({{"startMs", 125},
+                        {"speaker", {{"kind", "character"}, {"id", "hero"}}},
+                        {"speechSync", false},
+                        {"duck", false}});
+    const auto project = decode_compiled_project(scene);
+    REQUIRE(project);
+    const auto* opening = project.value().find_scene(SceneId::create("opening").value());
+    REQUIRE(opening);
+    const auto& cue = std::get<AudioCueInstruction>(opening->program.instructions[6]);
+    CHECK(cue.start_ms == 125);
+    CHECK(cue.speaker == CharacterId::create("hero").value());
+    CHECK_FALSE(cue.speech_sync);
+    CHECK_FALSE(cue.duck);
+    instruction.erase("speaker");
+    instruction.erase("speechSync");
+    instruction["purpose"] = "sound-effect";
+    CHECK_FALSE(decode_compiled_project(scene));
+
+    auto dialogue = Json::parse(read(golden / "canonical-vocabulary.json"));
+    auto& cues =
+        dialogue["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0]["cues"];
+    for (auto& value : cues)
+        if (value["kind"] == "voice")
+            value.update({{"startMs", 125}, {"speechSync", false}, {"duck", false}});
+    const auto decoded = decode_compiled_project(dialogue);
+    REQUIRE(decoded);
+    const auto* definition =
+        decoded.value().find_dialogue(DialogueId::create("cue-vocabulary").value());
+    REQUIRE(definition);
+    const auto& block = std::get<DialogueSequenceBlock>(definition->program.blocks[0]);
+    const auto& line = std::get<DialogueLineSegment>(block.segments[0]);
+    bool found = false;
+    for (const auto& value : line.cues) {
+        if (const auto* voice = std::get_if<DialogueVoiceCue>(&value)) {
+            CHECK(voice->start_ms == 125);
+            CHECK_FALSE(voice->speech_sync);
+            CHECK_FALSE(voice->duck);
+            found = true;
+        }
+    }
+    CHECK(found);
+    for (auto& value : cues)
+        if (value["kind"] == "sound-effect")
+            value["duck"] = false;
+    CHECK_FALSE(decode_compiled_project(dialogue));
+}
 
 TEST_CASE("Controller compilation closes literal imports against pinned sources",
           "[stage][controller]")

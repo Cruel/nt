@@ -350,6 +350,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/audio/audio_system.cpp
     engine/src/audio/miniaudio/audio_filter_chain.hpp
     engine/src/audio/miniaudio/continuous_audio_source.hpp
+    engine/src/audio/miniaudio/voice_ducking_envelope.hpp
     engine/src/audio/miniaudio/miniaudio_backend.cpp
     engine/src/boundary/running_game_loader.cpp
     engine/src/devtools/debug_ui.hpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/audio/audio_filter.hpp"
+#include "voice_ducking_envelope.hpp"
 
 #include <miniaudio.h>
 
@@ -470,10 +471,14 @@ public:
             ma_node_uninit(&m_node, nullptr);
     }
 
-    [[nodiscard]] ma_result initialize(ma_engine& engine) noexcept
+    [[nodiscard]] ma_result
+    initialize(ma_engine& engine,
+               const std::atomic<std::uint32_t>* qualifying_voices = nullptr) noexcept
     {
         m_channels = ma_engine_get_channels(&engine);
         const auto sample_rate = ma_engine_get_sample_rate(&engine);
+        m_sample_rate = sample_rate;
+        m_qualifying_voices = qualifying_voices;
         if (const auto result = m_high_pass.initialize(m_channels, sample_rate);
             result != MA_SUCCESS)
             return result;
@@ -494,6 +499,17 @@ public:
     }
 
     [[nodiscard]] ma_node* node() noexcept { return &m_node; }
+
+    void configure_ducking(VoiceDuckingEnvelope::Settings settings) noexcept
+    {
+        m_ducking_commands.publish(
+            {.values = {settings.target, static_cast<float>(settings.attack_ms),
+                        static_cast<float>(settings.release_ms),
+                        static_cast<float>(settings.hold_ms)},
+             .enabled = settings.enabled});
+    }
+
+    void reset_ducking() noexcept { m_ducking_reset.fetch_add(1); }
 
     [[nodiscard]] bool update(const AudioFilterUpdate& update) noexcept
     {
@@ -541,6 +557,27 @@ private:
         self.m_high_pass.process(samples, frames);
         self.m_low_pass.process(samples, frames);
         self.m_reverb.process(samples, frames);
+        if (self.m_qualifying_voices) {
+            if (self.m_ducking_commands.consume(command))
+                self.m_ducking.configure(
+                    {.target = command.values[0],
+                     .attack_ms = static_cast<std::uint32_t>(command.values[1]),
+                     .release_ms = static_cast<std::uint32_t>(command.values[2]),
+                     .hold_ms = static_cast<std::uint32_t>(command.values[3]),
+                     .enabled = command.enabled},
+                    self.m_sample_rate);
+            const auto reset = self.m_ducking_reset.load();
+            if (reset != self.m_seen_ducking_reset) {
+                self.m_ducking.reset();
+                self.m_seen_ducking_reset = reset;
+            }
+            self.m_ducking.observe(self.m_qualifying_voices->load() != 0);
+            for (ma_uint32 frame = 0; frame < frames; ++frame) {
+                const auto gain = self.m_ducking.advance();
+                for (ma_uint32 channel = 0; channel < self.m_channels; ++channel)
+                    samples[static_cast<std::size_t>(frame) * self.m_channels + channel] *= gain;
+            }
+        }
         *input_frames = input_count;
     }
 
@@ -555,6 +592,12 @@ private:
     PassFilterStage<true> m_high_pass;
     PassFilterStage<false> m_low_pass;
     ReverbFilterStage m_reverb;
+    const std::atomic<std::uint32_t>* m_qualifying_voices = nullptr;
+    ma_uint32 m_sample_rate = 0;
+    FilterMailbox m_ducking_commands;
+    VoiceDuckingEnvelope m_ducking;
+    std::atomic<std::uint32_t> m_ducking_reset{0};
+    std::uint32_t m_seen_ducking_reset = 0;
 };
 
 } // namespace noveltea::miniaudio_detail

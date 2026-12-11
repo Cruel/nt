@@ -350,7 +350,8 @@ explicit Audio Purpose; the mandatory readiness gate and structured Flow prefetc
 same physical Asset before generating their typed request/cache keys. A live voice-locale change
 rebuilds the dependency index and speculative plan at a settled publication boundary. It does not
 replace active tracks, discard the current mandatory leases, or invoke text/font realization.
-Player bus gains are applied separately from Project mix and voice-ducking track gains.
+Player bus gains are applied separately from Project mix and the transient Music/Ambience
+ducking envelope.
 The five player volume preferences control six AudioSystem buses: UiSound has a dedicated
 backend group but uses the same player volume preference as SoundEffect.
 Typed Shell preference commands change one validated preference at a
@@ -433,8 +434,20 @@ motion/policy and never replays a completed or in-flight temporary motion.
 
 Typed audio operations are consumed by `RuntimeAudioAdapter`. It resolves only compiled audio Asset
 IDs and realizes semantic Purpose, Owner, Pause Policy, gain, stereo pan, causality, and skip policy
-through `AudioSystem`. Project mix/mute settings and optional Voice ducking are applied independently
-from individual instance gain. Effective gameplay pause pauses gameplay/owner-policy voices without
+through `AudioSystem`. Project mix/mute settings and individual instance gains are independent of
+Voice ducking. The Music and Ambience buses apply a smoothed multiplier after DSP, before player bus
+and master gain. The Project's `voiceDucking` policy supports `attackMs` (default 80, range 0–5000),
+`releaseMs` (350, 0–10000), and `holdMs` (100, 0–5000). Qualifying unpaused Voice playback drives
+the shared gate; overlapping Voices do not restart the attack. A Scene or Dialogue Voice cue may
+set `duck: false`, as may the options passed to Lua `audio.play` or `audio.play_and_wait`.
+The last qualifying Voice leaving holds the current gain, then releases it. The envelope uses
+rendered audio time, not gameplay time; zero attack/release still de-click over 5 ms.
+Load, Reset, and Rollback admission keep predecessor audio live and stage candidate tracks paused, with a distinct
+playback generation even when semantic audio operation IDs repeat. The shared bus envelope is reset
+only after successful session publication; rejecting the candidate retires only its staged tracks
+and restores predecessor presentation operation registrations and causal completion targets without
+replaying live audio.
+Effective gameplay pause pauses gameplay/owner-policy voices without
 advancing them, while unscaled UI Sound continues. Ending a semantic Owner cancels its transient
 audio and removes its desired realization without transferring ownership. Backend failures return
 through the runtime diagnostic seam, and awaited operations produce exact completion inputs. Neither

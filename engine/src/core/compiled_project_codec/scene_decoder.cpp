@@ -945,7 +945,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
                      "owner", "pan", "panSource", "pausePolicy", "purpose", "replacementGroup",
                      "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs",
-                     "speaker", "speechSync");
+                     "speaker", "speechSync", "duck");
         const auto* action_value = decoder.member(value, "action", pointer);
         const auto* asset_value = decoder.member(value, "asset", pointer);
         const auto* purpose_value = decoder.member(value, "purpose", pointer);
@@ -1096,9 +1096,18 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                                                pointer_child(pointer, "replacementGroup"), true);
             replacement_ok = replacement_group.has_value();
         }
+        std::optional<bool> duck = true;
+        if (const auto* field = json_access::member(value, "duck")) {
+            duck = decoder.boolean(*field, pointer_child(pointer, "duck"));
+            if (purpose && *purpose != AudioPurpose::Voice) {
+                decoder.error(k_code_type, "Ducking is only supported on Voice cues.",
+                              pointer_child(pointer, "duck"));
+                duck.reset();
+            }
+        }
         if (!action || !asset_ok || !purpose || !lifetime || !owner || !pause_policy || !gain ||
             !pan || !pan_source_ok || !fade || !waits || !causality || !synchronized || !skip ||
-            !instance_ok || !replacement_ok)
+            !instance_ok || !replacement_ok || !duck)
             return std::nullopt;
         AudioLoopOverride loop_range{};
         if (const auto* range_value = json_access::member(value, "loopRange")) {
@@ -1162,7 +1171,8 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                                    loop_range,
                                    start_ms,
                                    std::move(speaker),
-                                   speech_sync};
+                                   speech_sync,
+                                   *duck};
     }
     if (*kind == "gameplay-effect-batch") {
         SCENE_FIELDS("operations");

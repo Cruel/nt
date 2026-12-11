@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { useTranslation } from 'react-i18next';
 import type { AuthoringEditorProject } from '@/editors/interactions/InteractionProgramEditor';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import { useProjectStore } from '@/project/project-store';
@@ -366,6 +367,7 @@ function EffectsEditor({
 }
 
 export function DialogueEditor({ tab }: WorkbenchEditorProps) {
+  const { t } = useTranslation('workspace');
   const projectDocument = useProjectStore((state) => state.document);
   const dialogueId = tab.resource?.entityId;
   const project = isAuthoringProjectView(projectDocument) ? projectDocument : null;
@@ -2600,6 +2602,20 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                               </Label>
                             </div>
                             <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-4">
+                              {cue.kind === 'voice' && (
+                                <Label className="flex items-center gap-2">
+                                  <Switch
+                                    checked={cue.duck !== false}
+                                    onCheckedChange={(duck) =>
+                                      replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                        ...cue,
+                                        duck: duck ? undefined : false,
+                                      })
+                                    }
+                                  />
+                                  {t('projectSettings.voiceDucking.qualifies')}
+                                </Label>
+                              )}
                               <Label>
                                 Skip Behavior
                                 <Select

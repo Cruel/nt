@@ -2455,7 +2455,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         core::AudioOperationTarget{core::NewAudioPlaybackTarget{}}, value.causality,
                         value.synchronized, value.skip_behavior,
                         PendingAudioOperation::SceneSource{frame->frame_id, frame->scene, step},
-                        value.start_ms, value.speaker, value.speech_sync});
+                        value.start_ms, value.speaker, value.speech_sync, value.duck});
                     if (completion) {
                         auto marked =
                             m_flow.mark_scene_wait(frame->scene, step,

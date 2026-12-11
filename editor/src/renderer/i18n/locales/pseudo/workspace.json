@@ -1499,6 +1499,12 @@
   },
   "projectSettings": {
     "autosaveFailed": "⟦Project settings could not be saved automatically⟧",
+    "voiceDucking": {
+      "attackMs": "⟦Attack (ms)⟧",
+      "holdMs": "⟦Hold (ms)⟧",
+      "releaseMs": "⟦Release (ms)⟧",
+      "qualifies": "⟦Duck Music and Ambience⟧"
+    },
     "distributionNotices": {
       "categoryLabel": "⟦Distribution Notices⟧",
       "categoryDescription": "⟦Plain-text notices included with every Runtime Package.⟧",

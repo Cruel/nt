@@ -197,6 +197,11 @@ public:
     std::vector<SeekRequest> seek_requests;
     std::vector<AudioSeekOutcome> seek_outcomes;
     void set_bus_volume(AudioBus, float) override {}
+    void set_voice_ducking(const AudioVoiceDuckingSettings& settings) override
+    {
+        ducking_settings = settings;
+    }
+    void reset_voice_ducking() override { ++ducking_resets; }
     bool can_filter_bus(AudioBus bus) const noexcept override
     {
         return initialized && bus != AudioBus::Master && bus != AudioBus::UiSound;
@@ -269,6 +274,8 @@ public:
     std::unordered_map<std::uint32_t, float> pans;
     std::optional<assets::AudioAssetRequest> last_request;
     std::optional<AudioPlaybackDesc> last_playback;
+    AudioVoiceDuckingSettings ducking_settings;
+    unsigned ducking_resets = 0;
     std::size_t max_active_voices = 0;
     bool fail_preparation = false;
     bool fail_filter_preparation = false;
@@ -714,7 +721,7 @@ TEST_CASE("runtime audio applies semantic gain pan pause mix and owner lifetime"
     CHECK(backend_ptr->active_voice_count() == 0);
 }
 
-TEST_CASE("Voice ducking releases when the active Voice terminates")
+TEST_CASE("Voice ducking policy reaches the backend without changing track gains")
 {
     const auto project = load_project();
     auto source = std::make_shared<assets::MemoryAssetSource>();
@@ -732,6 +739,9 @@ TEST_CASE("Voice ducking releases when the active Voice terminates")
     auto mix = project.settings().audio;
     mix.voice_ducking = {.enabled = true, .music_gain = 0.25, .ambience_gain = 0.5};
     adapter.set_mix_settings(mix);
+    CHECK(backend_ptr->ducking_settings.enabled);
+    CHECK(backend_ptr->ducking_settings.music_gain == Catch::Approx(0.25F));
+    CHECK(backend_ptr->ducking_settings.attack_ms == 80);
     const auto owner = session_audio_owner();
     const auto asset = core::AssetId::create("audio-voice").value();
     REQUIRE(adapter.reconcile_desired({
@@ -739,10 +749,12 @@ TEST_CASE("Voice ducking releases when the active Voice terminates")
          .owner = owner,
          .purpose = core::compiled::AudioPurpose::Music,
          .asset = asset,
-         .gain = 0.8},
+         .gain = 0.8,
+         .fade_in = std::chrono::milliseconds(1000)},
     }));
     const auto music_voice = backend_ptr->next_voice - 1;
-    CHECK(backend_ptr->volumes[music_voice] == Catch::Approx(0.8F));
+    audio.update(0.25F);
+    CHECK(backend_ptr->volumes[music_voice] == Catch::Approx(0.2F));
 
     REQUIRE(adapter.apply(core::AudioOperation{.id = core::AudioOperationId::from_number(32),
                                                .action = core::compiled::AudioAction::Play,
@@ -751,11 +763,93 @@ TEST_CASE("Voice ducking releases when the active Voice terminates")
                                                .asset = asset,
                                                .gain = 1.0}));
     const auto voice = backend_ptr->next_voice - 1;
+    REQUIRE(backend_ptr->last_playback);
+    CHECK(backend_ptr->last_playback->duck);
     CHECK(backend_ptr->volumes[music_voice] == Catch::Approx(0.2F));
+    audio.update(0.25F);
+    CHECK(backend_ptr->volumes[music_voice] == Catch::Approx(0.4F));
+    REQUIRE(adapter.apply(core::AudioOperation{.id = core::AudioOperationId::from_number(34),
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = owner,
+                                               .asset = asset}));
+    const auto overlapping = backend_ptr->next_voice - 1;
+    adapter.set_gameplay_paused(true);
+    CHECK(backend_ptr->paused_voices[voice]);
+    CHECK(backend_ptr->paused_voices[overlapping]);
+    CHECK(backend_ptr->active[voice]); // Causal liveness is distinct from the ducking gate.
+    adapter.set_gameplay_paused(false);
+    CHECK_FALSE(backend_ptr->paused_voices[voice]);
+    audio.update(0.25F);
+    CHECK(backend_ptr->volumes[music_voice] == Catch::Approx(0.6F));
 
     backend_ptr->active[voice] = false;
+    backend_ptr->active[overlapping] = false;
     (void)adapter.take_completions();
+    audio.update(0.25F);
     CHECK(backend_ptr->volumes[music_voice] == Catch::Approx(0.8F));
+    REQUIRE(adapter.apply(core::AudioOperation{.id = core::AudioOperationId::from_number(33),
+                                               .action = core::compiled::AudioAction::Play,
+                                               .purpose = core::compiled::AudioPurpose::Voice,
+                                               .audio_owner = owner,
+                                               .asset = asset,
+                                               .gain = 1.0,
+                                               .duck = false}));
+    REQUIRE(backend_ptr->last_playback);
+    CHECK_FALSE(backend_ptr->last_playback->duck);
+}
+
+TEST_CASE("runtime audio replacement retains the live Voice until candidate admission")
+{
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_ptr = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    MutableAudioAssetService resolver;
+    const auto asset = core::AssetId::create("audio-voice").value();
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    core::compiled::AudioMixSettings mix;
+    mix.voice_ducking.enabled = true;
+    adapter.set_mix_settings(mix);
+    const core::AudioOperation voice{.id = core::AudioOperationId::from_number(1),
+                                     .action = core::compiled::AudioAction::Play,
+                                     .purpose = core::compiled::AudioPurpose::Voice,
+                                     .audio_owner = session_audio_owner(),
+                                     .asset = asset};
+    REQUIRE(adapter.apply(voice));
+    const auto predecessor = backend_ptr->next_voice - 1;
+    REQUIRE_FALSE(backend_ptr->paused_voices[predecessor]);
+
+    adapter.begin_replacement();
+    adapter.reset(core::PresentationCancellationReason::CheckpointLoad);
+    REQUIRE(adapter.apply(voice)); // New session can reuse an operation ID.
+    const auto rejected = backend_ptr->next_voice - 1;
+    CHECK(backend_ptr->active[predecessor]);
+    CHECK_FALSE(backend_ptr->paused_voices[predecessor]);
+    CHECK(backend_ptr->paused_voices[rejected]);
+    CHECK(backend_ptr->ducking_resets == 0);
+    adapter.reset();
+    adapter.finish_replacement(false);
+    CHECK(backend_ptr->active[predecessor]);
+    CHECK_FALSE(backend_ptr->active[rejected]);
+    CHECK(backend_ptr->ducking_resets == 0);
+
+    adapter.begin_replacement();
+    adapter.reset(core::PresentationCancellationReason::CheckpointLoad);
+    REQUIRE(adapter.apply(voice));
+    const auto admitted = backend_ptr->next_voice - 1;
+    CHECK(backend_ptr->paused_voices[admitted]);
+    adapter.finish_replacement(true);
+    CHECK_FALSE(backend_ptr->active[predecessor]);
+    CHECK(backend_ptr->active[admitted]);
+    CHECK_FALSE(backend_ptr->paused_voices[admitted]);
+    CHECK(backend_ptr->ducking_resets == 1);
 }
 
 TEST_CASE("runtime audio adapter destruction releases active backend tracks")
@@ -1253,6 +1347,60 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
         REQUIRE(backend_ptr->seek_requests.size() == 1);
         const auto voice = backend_ptr->seek_requests.front().voice;
         backend_ptr->seek_outcomes.push_back({21, voice, AudioSeekStatus::Failed});
+        const auto failed = bridge.poll_audio();
+        CHECK(std::ranges::any_of(failed.diagnostics,
+                                  [](const auto& d) { return d.code == "audio.seek_failed"; }));
+        REQUIRE(failed.inputs.size() == 1);
+        const auto* input = std::get_if<core::CancelAudioInput>(&failed.inputs.front());
+        REQUIRE(input);
+        CHECK(*input == core::CancelAudioInput{operation.id, owner, completion});
+    }
+    SECTION("rejected replacement preserves exact completion")
+    {
+        // Candidate admission must not overwrite the live coordinator record,
+        // even when the candidate reuses exactly the same semantic operation ID.
+        const auto predecessor = backend_ptr->next_voice - 1;
+        const auto checkpoint = bridge.checkpoint_status();
+        REQUIRE(checkpoint.active_barriers.size() == 1);
+        bridge.begin_replacement(core::PresentationCancellationReason::CheckpointLoad);
+        REQUIRE(bridge.accept(operation));
+        REQUIRE(bridge.flush().diagnostics.empty());
+        const auto candidate = backend_ptr->next_voice - 1;
+        REQUIRE(candidate != predecessor);
+        CHECK(backend_ptr->active[predecessor]);
+        CHECK(backend_ptr->paused_voices[candidate]);
+        bridge.terminate(core::PresentationCancellationReason::OwnerEnded);
+        bridge.finish_replacement(false);
+        CHECK(bridge.checkpoint_status() == checkpoint);
+        CHECK(backend_ptr->active[predecessor]);
+        CHECK_FALSE(backend_ptr->active[candidate]);
+        REQUIRE(bridge.flush().diagnostics.empty());
+        CHECK(backend_ptr->next_voice - 1 == candidate);
+
+        backend_ptr->finish_all();
+        auto completed = bridge.poll_audio();
+        REQUIRE(completed.diagnostics.empty());
+        REQUIRE(completed.inputs.size() == 1);
+        const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+        REQUIRE(input != nullptr);
+        CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
+    }
+    SECTION("failed predecessor seek during candidate admission preserves cancellation")
+    {
+        const auto target =
+            core::AudioPurposeOperationTarget{operation.purpose, *operation.audio_owner};
+        REQUIRE(bridge.seek_audio({21, target, 50000}));
+        REQUIRE(backend_ptr->seek_requests.size() == 1);
+        const auto voice = backend_ptr->seek_requests.front().voice;
+        bridge.begin_replacement(core::PresentationCancellationReason::CheckpointLoad);
+        REQUIRE(bridge.accept(operation));
+        REQUIRE(bridge.flush().diagnostics.empty());
+        backend_ptr->seek_outcomes.push_back({21, voice, AudioSeekStatus::Failed});
+        const auto candidate_poll = bridge.poll_audio();
+        CHECK(candidate_poll.inputs.empty());
+        CHECK(candidate_poll.diagnostics.empty());
+        bridge.terminate(core::PresentationCancellationReason::OwnerEnded);
+        bridge.finish_replacement(false);
         const auto failed = bridge.poll_audio();
         CHECK(std::ranges::any_of(failed.diagnostics,
                                   [](const auto& d) { return d.code == "audio.seek_failed"; }));

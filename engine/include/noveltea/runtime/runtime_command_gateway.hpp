@@ -37,7 +37,7 @@ public:
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior,
                   std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
-                  bool speech_sync) = 0;
+                  bool speech_sync, bool duck) = 0;
     [[nodiscard]] virtual core::Result<std::size_t, core::Diagnostics>
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
@@ -370,7 +370,7 @@ public:
         core::compiled::AudioSkipBehavior skip_behavior =
             core::compiled::AudioSkipBehavior::Suppress,
         std::optional<std::uint64_t> start_ms = std::nullopt,
-        std::optional<core::CharacterId> speaker = {}, bool speech_sync = true);
+        std::optional<core::CharacterId> speaker = {}, bool speech_sync = true, bool duck = true);
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
     seek_audio(core::AudioSeekSelection selection, std::optional<core::PresentationOwner> owner,
                std::uint64_t time_ms);

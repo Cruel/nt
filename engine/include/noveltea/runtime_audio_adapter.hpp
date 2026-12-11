@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -100,6 +101,10 @@ public:
     [[nodiscard]] std::vector<core::AcknowledgeAudioTerminationInput> take_terminations();
     void snap_operation(core::AudioOperationId operation) noexcept;
     void retire_operation(core::AudioOperationId operation) noexcept;
+    // Rollback hydration can be rejected after backend admission. Keep predecessor
+    // tracks and their audio-thread envelope live until the candidate is published.
+    void begin_replacement();
+    void finish_replacement(bool admitted) noexcept;
     void reset(core::PresentationCancellationReason reason =
                    core::PresentationCancellationReason::OwnerEnded) noexcept;
 
@@ -128,6 +133,7 @@ private:
         bool stopping = false;
         std::optional<core::CharacterId> speaker;
         bool speech_sync = true;
+        bool duck = true;
     };
 
     struct RealizedDesiredTrack {
@@ -157,6 +163,7 @@ private:
         std::optional<core::AudioOperationId> operation;
     };
     void poll_seek_outcomes();
+    bool accept_seek_outcome(const AudioSeekOutcome& outcome);
     void cancel_live_seek(const AudioTrackId& track) noexcept;
     void fail_seek(const LiveSeek& seek);
     std::vector<LiveSeek> m_live_seeks;
@@ -202,6 +209,12 @@ private:
     [[nodiscard]] bool should_pause(core::compiled::AudioPausePolicy policy,
                                     const core::PresentationOwner& owner) const noexcept;
     void refresh_mix_and_pause() noexcept;
+    void swap_session_state(RuntimeAudioAdapter& other) noexcept;
+    [[nodiscard]] bool owns_shared_bus_state() const noexcept
+    {
+        return !m_retained_predecessor && !m_detached;
+    }
+    void reconstruct_bus_filters() noexcept;
 
     AudioSystem& m_audio;
     const RuntimeAudioAssetResolver& m_assets;
@@ -225,6 +238,9 @@ private:
     core::SpeechSignalFrame m_speech_resets;
     std::uint64_t m_locale_transition_generation = 0;
     std::uint64_t m_next_desired_track = 1;
+    std::uint64_t m_track_generation = 0;
+    bool m_detached = false;
+    std::unique_ptr<RuntimeAudioAdapter> m_retained_predecessor;
 };
 
 } // namespace noveltea

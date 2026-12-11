@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace noveltea {
@@ -122,6 +123,8 @@ public:
     [[nodiscard]] RuntimePresentationFastForwardResult fast_forward_one();
     void snap_audio_filters() noexcept override;
     void terminate(core::PresentationCancellationReason reason) override;
+    void begin_replacement(core::PresentationCancellationReason reason);
+    void finish_replacement(bool admitted) noexcept;
     void bind_presentation_id_allocator(std::function<core::PresentationOperationId()> allocator);
     void bind_audio_id_allocator(std::function<core::AudioOperationId()> allocator);
     using SnapshotAdmission = std::function<core::Result<void, core::Diagnostics>()>;
@@ -178,6 +181,19 @@ private:
     core::PresentationCoordinator m_coordinator;
     bool m_audio_replay = false;
     std::vector<core::BackendOperationAcknowledgement> m_held_audio_replay_facts;
+    struct RetainedReplacement {
+        core::PresentationCoordinator coordinator;
+        std::vector<core::BackendOperationAcknowledgement> facts;
+        bool audio_replay;
+        std::vector<core::BackendOperationAcknowledgement> held_audio_replay_facts;
+        std::optional<core::PresentationOperationId> active_text_operation;
+        core::ActiveTextPresentationPhase active_text_phase;
+        std::vector<RuntimeStageMotionMarker> deferred_motion_markers;
+        std::map<std::pair<core::PresentationOperationId, std::size_t>,
+                 core::MountedCompositionSignal>
+            pending_composition_markers;
+    };
+    std::unique_ptr<RetainedReplacement> m_retained_replacement;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
     std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;
     std::map<std::pair<core::PresentationOperationId, std::size_t>, core::MountedCompositionSignal>

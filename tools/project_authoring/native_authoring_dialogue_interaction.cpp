@@ -164,6 +164,8 @@ Json semantic_cue(const Json& cue)
         if (kind == "voice" && !cue.value("speechSync", true))
             result["speechSync"] = false;
         result["asset"] = reference(cue.at("asset"), "asset");
+        if (kind == "voice" && cue.contains("duck") && cue.at("duck") == false)
+            result["duck"] = false;
     } else if (kind == "audio-filter") {
         result.update(lower_audio_filter_fields(cue));
     } else if (kind == "camera") {

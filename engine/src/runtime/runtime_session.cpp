@@ -941,7 +941,8 @@ void RuntimeSession::collect_runtime_actions(core::Diagnostics& diagnostics)
             .skip_behavior = pending.skip_behavior,
             .start_ms = pending.start_ms,
             .speaker = std::move(pending.speaker),
-            .speech_sync = pending.speech_sync};
+            .speech_sync = pending.speech_sync,
+            .duck = pending.duck};
         auto accepted = accept_audio(operation);
         if (!accepted) {
             core::append_diagnostics(diagnostics, std::move(accepted).error());
@@ -2473,7 +2474,8 @@ void RuntimeSession::finish_controller_recording(bool accepted)
                                   .causality = command.causality,
                                   .synchronized = false,
                                   .skip_behavior = command.skip_behavior,
-                                  .scene_source = std::nullopt});
+                                  .scene_source = std::nullopt,
+                                  .duck = command.duck});
     }
     if (pending.input.replay_ordinal) {
         if (pending.replay_lineage)

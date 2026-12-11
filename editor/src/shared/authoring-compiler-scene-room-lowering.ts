@@ -526,6 +526,7 @@ function compileSceneStep(
           ? { speaker: { kind: 'character' as const, id: step.speaker.$ref.id } }
           : {}),
         ...(step.speechSync === false ? { speechSync: false } : {}),
+        ...(step.purpose === 'voice' && step.duck === false ? { duck: false } : {}),
       };
     case 'audio-filter': {
       return {

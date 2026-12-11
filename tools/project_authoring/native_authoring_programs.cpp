@@ -390,6 +390,12 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result.update(fields(step, {"speaker"}));
         if (!step.value("speechSync", true))
             result["speechSync"] = false;
+        if (step.contains("duck")) {
+            if (str(step, "purpose") != "voice")
+                throw std::runtime_error("Ducking is only supported on Voice cues.");
+            if (step.at("duck") == false)
+                result["duck"] = false;
+        }
     } else if (type == "audio-filter") {
         result["owner"] = step.at("owner");
         result.update(lower_audio_filter_fields(step));
