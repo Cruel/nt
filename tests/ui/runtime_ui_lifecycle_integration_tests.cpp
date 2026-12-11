@@ -3506,6 +3506,178 @@ TEST_CASE("RuntimeUI Hide UI suppresses gameplay documents without lifecycle eve
     CHECK(driver->element("shell", "hidden")->GetInnerRML() == "visible");
 }
 
+TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layout fallback")
+{
+    using namespace noveltea;
+    using Role = core::compiled::SystemLayoutRole;
+    test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(
+        make_host_surface_metrics(1920, 1080, 1920, 1080), {.reference = {.size = {1920, 1080}}});
+    REQUIRE(metrics);
+    ui.resize(metrics.value());
+    RecordingRuntimeUiInputSink sink;
+    ui.bind_input_sink(&sink);
+    const core::MountedLayoutPolicy policy{.plane = core::PresentationPlane::GameUi,
+                                           .clock = core::LayoutClockDomain::Gameplay,
+                                           .input = core::LayoutInputMode::Normal};
+    REQUIRE(ui.load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument::Dialogue, true,
+                                       policy, 0, core::MountedLayoutOwner::Gameplay));
+    REQUIRE(RuntimeUiFacadeAccess::load_document_from_memory(
+        ui, "custom-vn", "<rml><head></head><body><nt-active-text/></body></rml>",
+        "preview://custom-vn.rml", true));
+    ui.set_system_layout_documents({{Role::Dialogue, "runtime_dialogue"}});
+    RuntimeUiGameplayValues values;
+    values.revision = 1;
+    values.view.mode = "dialogue";
+    values.view.can_continue = true;
+    values.view.text_log.can_rollback = true;
+    values.view.text_log.can_rollforward = true;
+    values.view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("intro").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 1.0,
+        .line = core::PresentedTextState{std::nullopt, "Text", core::TextMarkup::Plain}};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    core::RuntimeShellViewState shell;
+    shell.slots.push_back({.slot = core::TypedSaveSlotId::quicksave(), .occupied = true});
+    ui.apply_runtime_shell_view(shell);
+    core::RuntimePlayerPreferences preferences;
+    host::VnPlaybackFrame playback{.context = host::VnPlaybackContext::Text,
+                                   .generation = 1,
+                                   .line = host::VnLineOccurrence{1, 1, "en"},
+                                   .seen = true};
+    const auto tick = [&] { ui.begin_frame({}, false, preferences, playback); };
+    tick();
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    constexpr auto builtin = "runtime_dialogue";
+    constexpr auto fallback = "runtime_vn_fallback_controls";
+    CHECK((!driver->document(fallback) || !driver->document(fallback)->IsVisible()));
+    const auto click = [&](const char* doc, const char* id) {
+        auto* button = driver->element(doc, id);
+        REQUIRE(button);
+        REQUIRE(button->DispatchEvent("click", Rml::Dictionary{}));
+    };
+    click(builtin, "vn-back");
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::holds_alternative<core::RollbackInput>(*sink.last_gameplay_input));
+    click(builtin, "vn-forward");
+    CHECK(std::holds_alternative<core::RollforwardInput>(*sink.last_gameplay_input));
+    click(builtin, "vn-log");
+    REQUIRE(sink.last_shell_command);
+    CHECK(std::holds_alternative<core::OpenTextLogShellCommand>(*sink.last_shell_command));
+    click(builtin, "vn-quicksave");
+    CHECK(std::holds_alternative<core::SaveRuntimeInput>(*sink.last_gameplay_input));
+    click(builtin, "vn-quickload");
+    CHECK(std::holds_alternative<core::LoadRuntimeInput>(*sink.last_gameplay_input));
+    const auto before = sink.gameplay_inputs;
+    click(builtin, "vn-auto");
+    tick();
+    CHECK(driver->element(builtin, "vn-auto")->IsClassSet("active"));
+    click(builtin, "vn-auto");
+    tick();
+    CHECK_FALSE(driver->element(builtin, "vn-auto")->IsClassSet("active"));
+    CHECK(sink.gameplay_inputs == before);
+    click(builtin, "vn-hide");
+    tick();
+    CHECK(ui.gameplay_ui_hidden());
+    CHECK_FALSE(driver->document(builtin)->IsVisible());
+    CHECK(sink.gameplay_inputs == before);
+    ui.set_gameplay_ui_hidden(false);
+    REQUIRE(ui.hide_document(builtin));
+    ui.set_system_layout_documents({{Role::Dialogue, "custom-vn"}});
+    tick();
+    tick();
+    REQUIRE(driver->document(fallback));
+    CHECK(driver->document(fallback)->IsVisible());
+    // A physical touch must be claimed by the fallback before the VN
+    // gesture router can interpret it as a generic Continue.
+    auto* back = driver->element(fallback, "vn-back");
+    REQUIRE(back);
+    const auto offset = back->GetAbsoluteOffset(Rml::BoxArea::Content);
+    const auto size = back->GetBox().GetSize(Rml::BoxArea::Content);
+    REQUIRE(size.x > 0);
+    REQUIRE(size.y > 0);
+    SDL_Event touch{};
+    touch.type = SDL_EVENT_FINGER_DOWN;
+    touch.tfinger.fingerID = 101;
+    touch.tfinger.x = (offset.x + size.x * 0.5f) / 1920.0f;
+    touch.tfinger.y = (offset.y + size.y * 0.5f) / 1080.0f;
+    const auto down = ui.process_event(touch);
+    touch.type = SDL_EVENT_FINGER_UP;
+    const auto up = ui.process_event(touch);
+    CHECK((down.consumed || up.consumed));
+    REQUIRE(up.runtime_inputs.size() == 1);
+    CHECK(std::holds_alternative<core::RollbackInput>(up.runtime_inputs.front()));
+    click(fallback, "vn-skip");
+    tick();
+    CHECK(driver->element(fallback, "vn-skip")->IsClassSet("active"));
+    click(fallback, "vn-skip");
+    tick();
+    CHECK_FALSE(driver->element(fallback, "vn-skip")->IsClassSet("active"));
+    click(fallback, "vn-hide");
+    tick();
+    CHECK_FALSE(driver->document(fallback)->IsVisible());
+    CHECK_FALSE(driver->document("custom-vn")->IsVisible());
+    ui.set_gameplay_ui_hidden(false);
+    tick();
+    CHECK(driver->document(fallback)->IsVisible());
+    // Scene Text gets the same host-owned controls.
+    REQUIRE(ui.load_builtin_for_layout(presentation::RuntimeLayoutBuiltinDocument::SceneText, true,
+                                       policy, 0, core::MountedLayoutOwner::Gameplay));
+    REQUIRE(ui.hide_document("custom-vn"));
+    ui.set_system_layout_documents({{Role::SceneText, "runtime_scene_text"}});
+    values.revision = 2;
+    values.view.mode = "scene";
+    values.view.dialogue.reset();
+    values.view.scene = core::SceneView{
+        .scene = core::SceneId::create("scene").value(),
+        .text_step = core::SceneStepId::create("text").value(),
+        .text = core::PresentedTextState{std::nullopt, "Scene text", core::TextMarkup::Plain}};
+    playback.line->wait = 2;
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    tick();
+    CHECK(driver->document(fallback)->IsVisible());
+    click(fallback, "vn-log");
+    CHECK(std::holds_alternative<core::OpenTextLogShellCommand>(*sink.last_shell_command));
+    // Auto must wait for the current cue and a fresh delay after its finish.
+    preferences.text_reveal_speed = core::InstantTextReveal{};
+    preferences.auto_advance_delay_ms = 500;
+    playback.voice_pending = true;
+    click(fallback, "vn-auto");
+    const auto auto_before = sink.gameplay_inputs;
+    using namespace std::chrono_literals;
+    const auto elapsed = [&](std::chrono::microseconds delta) {
+        ui.begin_frame({.gameplay_delta = delta}, false, preferences, playback);
+    };
+    elapsed(1s);
+    CHECK(sink.gameplay_inputs == auto_before);
+    preferences.voice_locale = "ja";
+    elapsed(1s);
+    CHECK(sink.gameplay_inputs == auto_before);
+    playback.voice_pending = false;
+    elapsed(1s);
+    CHECK(sink.gameplay_inputs == auto_before);
+    elapsed(499ms);
+    CHECK(sink.gameplay_inputs == auto_before);
+    // A rollback replacement invalidates the prior delay but preserves Auto.
+    REQUIRE(ui.replace_gameplay_ui_values(values));
+    playback.generation = playback.line->generation = 2;
+    elapsed(1ms);
+    CHECK(sink.gameplay_inputs == auto_before);
+    elapsed(500ms);
+    CHECK(sink.gameplay_inputs == auto_before + 1);
+    REQUIRE(sink.last_gameplay_input);
+    CHECK(std::holds_alternative<core::ContinueInput>(*sink.last_gameplay_input));
+    shell.screen = core::RuntimeShellScreen::Pause;
+    ui.apply_runtime_shell_view(shell);
+    CHECK_FALSE(driver->document(fallback)->IsVisible());
+    ui.bind_input_sink(nullptr);
+}
+
 TEST_CASE("RuntimeUI isolates ActiveText and provisional Map updates to supported system roles")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

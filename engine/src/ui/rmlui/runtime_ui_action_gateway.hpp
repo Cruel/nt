@@ -34,6 +34,7 @@ public:
     void bind_input_sink(RuntimeUiInputSink* sink) noexcept;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
     void bind_continue_handler(std::function<std::optional<bool>()> handler);
+    void bind_vn_control_handler(std::function<bool(std::string_view)> handler);
     void bind_static_initialization_failure(std::function<void(std::string)> failure);
 
     void set_startup_context(core::PersistableValue context) noexcept;
@@ -58,6 +59,7 @@ public:
     [[nodiscard]] bool action_restart(core::PersistableValue startup_context,
                                       bool show_title = false);
     [[nodiscard]] bool action_continue();
+    [[nodiscard]] bool action_vn_control(std::string_view action);
     [[nodiscard]] bool action_choose(std::string kind, std::string id);
     [[nodiscard]] bool action_navigate_room(std::string id);
     [[nodiscard]] bool action_toggle_subject(std::string kind, std::string id);
@@ -129,6 +131,7 @@ private:
     RuntimeUiInputSink* m_input_sink = nullptr;
     std::function<bool()> m_layout_gameplay_admission;
     std::function<std::optional<bool>()> m_continue_handler;
+    std::function<bool(std::string_view)> m_vn_control_handler;
     std::function<void(std::string)> m_static_initialization_failure;
     std::optional<RuntimeUiGameplayValues> m_values;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};

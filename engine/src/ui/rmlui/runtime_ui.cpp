@@ -53,6 +53,8 @@ namespace {
 
 std::string css_pixels(float value) { return std::to_string(value) + "px"; }
 
+constexpr char kVnFallbackDocumentId[] = "runtime_vn_fallback_controls";
+
 struct RoomLayoutGeometryStyleSnapshot {
     std::optional<Rml::Property> left;
     std::optional<Rml::Property> top;
@@ -786,6 +788,7 @@ struct RuntimeUI::State {
     void refresh_room_layout_geometries();
     void refresh_active_text_layout();
     void refresh_gameplay_ui_suppression();
+    void refresh_vn_fallback_controls(host::VnPlaybackContext context);
     void refresh_cursor_eligibility();
     void publish_cursor_image(host::CursorRequestSource source,
                               host::CursorAuthority::OwnerToken owner,
@@ -903,6 +906,7 @@ struct RuntimeUI::State {
     std::function<bool()> layout_gameplay_admission;
     bool system_layout_documents_authoritative = false;
     bool gameplay_ui_hidden = false;
+    bool pending_vn_hide = false;
     host::VnPlaybackController vn_playback;
     std::optional<host::VnLineOccurrence> presented_vn_line;
     std::string title_project;
@@ -1749,6 +1753,38 @@ void RuntimeUI::State::refresh_gameplay_ui_suppression()
         if (const auto id = system_document_id(role))
             document_registry->set_suppressed(*id, gameplay_ui_hidden);
     }
+    document_registry->set_suppressed(kVnFallbackDocumentId, gameplay_ui_hidden);
+}
+
+void RuntimeUI::State::refresh_vn_fallback_controls(host::VnPlaybackContext context)
+{
+    if (!document_registry)
+        return;
+    const bool vn =
+        context == host::VnPlaybackContext::Text || context == host::VnPlaybackContext::Choice;
+    auto* foreground = active_text_document();
+    if (!foreground && action_gateway && action_gateway->view() &&
+        action_gateway->view()->dialogue && !action_gateway->view()->scene)
+        foreground = system_document(core::compiled::SystemLayoutRole::Dialogue);
+    auto* strip = foreground ? foreground->GetElementById("nt-vn-controls") : nullptr;
+    const bool provided = foreground && foreground->IsVisible() && strip && strip->IsVisible();
+    const bool wanted = vn && !gameplay_ui_hidden && !provided;
+    auto* fallback = document_registry->document(kVnFallbackDocumentId);
+    if (!wanted) {
+        if (fallback && fallback->IsVisible())
+            (void)document_registry->hide(kVnFallbackDocumentId);
+        return;
+    }
+    if (!fallback) {
+        // Separate, host-owned GameUi context above authored gameplay contexts.
+        // MenuOverlay and Modal still take precedence in rendering and input.
+        auto key = ui::rmlui::RmlUiDocumentRegistry::default_context_key();
+        key.compatibility_group = std::numeric_limits<std::uint32_t>::max() - 1;
+        (void)document_registry->load_path(kVnFallbackDocumentId,
+                                           "system:/ui/runtime/vn-controls.rml", true, key);
+    } else if (!fallback->IsVisible()) {
+        (void)document_registry->show(kVnFallbackDocumentId);
+    }
 }
 
 void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
@@ -1873,15 +1909,32 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
         m_state->action_gateway =
             std::make_unique<ui::rmlui::RuntimeUiActionGateway>(m_state->typed_diagnostics);
     m_state->action_gateway->set_lua_state(m_state->lua_state);
+    m_state->action_gateway->bind_vn_control_handler([state = m_state](std::string_view action) {
+        const auto* view = state->action_gateway->view();
+        if (!view || (!view->scene && !view->dialogue) || state->gameplay_ui_hidden ||
+            (state->runtime_shell_view &&
+             state->runtime_shell_view->screen != core::RuntimeShellScreen::None))
+            return false;
+        if (action == "auto_advance")
+            state->vn_playback.toggle_auto();
+        else if (action == "skip_toggle")
+            state->vn_playback.toggle_skip();
+        else if (action == "hide_ui")
+            state->pending_vn_hide = true;
+        else
+            return false;
+        return true;
+    });
     m_state->action_gateway->bind_continue_handler([state = m_state]() -> std::optional<bool> {
         state->vn_playback.manual_continue();
         if (!state->active_text_presenter || !state->host)
             return std::nullopt;
         auto* doc = state->active_text_document();
-        if (!doc || !active_text_surface(*doc, *state->host))
+        const auto* view = state->action_gateway->view();
+        const bool vn_text = view && (view->scene || view->dialogue);
+        if (!vn_text && (!doc || !active_text_surface(*doc, *state->host)))
             return std::nullopt;
-        auto activation =
-            state->active_text_presenter->activate_continue(state->action_gateway->view());
+        auto activation = state->active_text_presenter->activate_continue(view);
         if (!activation.consumed)
             return std::nullopt;
         if (activation.local_state_changed) {
@@ -3012,6 +3065,10 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
         });
     if (m_state->action_gateway)
         result = m_state->action_gateway->finish_event_capture();
+    if (std::exchange(m_state->pending_vn_hide, false)) {
+        set_gameplay_ui_hidden(true);
+        m_last_event_consumed = true;
+    }
     result.consumed = m_last_event_consumed;
     result.wants_pointer = wants_pointer_input();
     result.wants_keyboard = wants_keyboard_input();
@@ -3040,6 +3097,8 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
                             const core::RuntimePlayerPreferences& preferences,
                             const host::VnPlaybackFrame& playback)
 {
+    if (m_state && std::exchange(m_state->pending_vn_hide, false))
+        set_gameplay_ui_hidden(true);
     if (m_state && m_state->cursor_authority) {
         if (m_state->pending_gameplay_cursor && m_state->pending_gameplay_cursor->request.state() !=
                                                     assets::AssetRequestState::Pending) {
@@ -3124,6 +3183,11 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
         }
         m_state->refresh_game_hud_map();
         m_state->host->update_contexts();
+        m_state->refresh_vn_fallback_controls(m_state->runtime_shell_view &&
+                                                      m_state->runtime_shell_view->screen !=
+                                                          core::RuntimeShellScreen::None
+                                                  ? host::VnPlaybackContext::Inactive
+                                                  : playback.context);
         // Message realization can replace an nt-tr child tree. Let newly loaded documents
         // complete their initial RmlUi update first so the realized text participates in layout
         // and rendering.
@@ -3911,6 +3975,8 @@ void RuntimeUI::clear_gameplay_ui_values()
     if (!m_state)
         return;
     set_gameplay_ui_hidden(false);
+    m_state->pending_vn_hide = false;
+    m_state->refresh_vn_fallback_controls(host::VnPlaybackContext::Inactive);
     m_state->presented_vn_line.reset();
     if (m_state->active_text_presenter)
         m_state->active_text_presenter->reset_playback();
@@ -3991,6 +4057,8 @@ void RuntimeUI::apply_runtime_shell_view(core::RuntimeShellViewState view)
     if (view.screen != core::RuntimeShellScreen::None) {
         m_state->vn_playback.cancel();
         set_gameplay_ui_hidden(false);
+        m_state->pending_vn_hide = false;
+        m_state->refresh_vn_fallback_controls(host::VnPlaybackContext::Inactive);
     }
     m_state->runtime_shell_view = std::move(view);
     m_state->refresh_action_gateway_shell_slots();

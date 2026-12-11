@@ -216,6 +216,7 @@ RmlUi data-expression callback names are flat identifiers. The exact callbacks a
 
 ```text
 ui_continue()
+ui_vn_control(action) # auto_advance, skip_toggle, hide_ui
 ui_choose(kind, id)
 ui_navigate_room(exit_id)
 ui_toggle_subject(subject_kind, subject_id)

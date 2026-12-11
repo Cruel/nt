@@ -5004,11 +5004,17 @@ void Engine::Impl::render()
     const float unscaled_time_seconds =
         std::chrono::duration<float>(clocks.unscaled_presentation_time).count();
     const auto* pointer_stage = using_stage() ? active_stage().frame() : nullptr;
+    const auto playback =
+        m_static_focused_preview ||
+                (m_preview_widget &&
+                 m_preview_host.focused_content_owner().kind != host::FocusedContentKind::None)
+            ? host::VnPlaybackFrame{}
+            : m_game_host.vn_playback_frame();
     m_runtime_ui.begin_frame(
         clocks,
         !m_static_focused_preview &&
             (!pointer_stage || pointer_stage->layout_surfaces.empty() || !m_panel_host_pointer),
-        m_game_host.runtime_user_settings().preferences(), m_game_host.vn_playback_frame());
+        m_game_host.runtime_user_settings().preferences(), playback);
     if (m_stage_resize_pending && !focused_stage_edit_active())
         resize_stage_presentation();
     // UI updates can enqueue presentation work before this frame chooses its render passes.

@@ -223,6 +223,11 @@ void RuntimeUiActionGateway::bind_continue_handler(std::function<std::optional<b
     m_continue_handler = std::move(handler);
 }
 
+void RuntimeUiActionGateway::bind_vn_control_handler(std::function<bool(std::string_view)> handler)
+{
+    m_vn_control_handler = std::move(handler);
+}
+
 void RuntimeUiActionGateway::bind_static_initialization_failure(
     std::function<void(std::string)> failure)
 {
@@ -487,6 +492,21 @@ bool RuntimeUiActionGateway::action_continue()
     if (!view()->can_continue)
         return invalid("runtime_ui.continue_unavailable", "Continue is not currently enabled");
     return dispatch_layout_input(core::RuntimeInputMessage{core::ContinueInput{}});
+}
+
+bool RuntimeUiActionGateway::action_vn_control(std::string_view action)
+{
+    if (!require_view())
+        return false;
+    if (!m_input_sink || !m_vn_control_handler)
+        return invalid("runtime_ui.vn_control_unavailable", "VN controls require an active host");
+    if (m_layout_gameplay_admission && !m_layout_gameplay_admission())
+        return invalid("runtime_ui.layout_input_blocked",
+                       "VN controls are blocked by the active Layout policy");
+    if (!m_vn_control_handler(action))
+        return invalid("runtime_ui.vn_control_invalid",
+                       "VN control is unknown or not available in the current context");
+    return true;
 }
 
 bool RuntimeUiActionGateway::action_choose(std::string kind, std::string text)
@@ -951,6 +971,7 @@ void RuntimeUiActionGateway::install_lua_api()
     sol::table ui = lua.create_table();
 
     ui.set_function("continue", [this]() { return action_continue(); });
+    ui.set_function("vn_control", [this](std::string action) { return action_vn_control(action); });
     ui.set_function("rollback", [this]() { return action_rollback(); });
     ui.set_function("rollforward", [this]() { return action_rollback(true); });
     ui.set_function("text_log_jump",

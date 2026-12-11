@@ -1419,6 +1419,10 @@ struct RuntimeUiDataModel::Impl {
         bool ok = true;
         ok &= c.BindEventCallback(
             "ui_continue", callback([this](const auto&) { return gateway.action_continue(); }));
+        ok &= c.BindEventCallback("ui_vn_control", callback([this](const auto& args) {
+                                      return gateway.action_vn_control(
+                                          event_arg<std::string>(args, 0));
+                                  }));
         ok &= c.BindEventCallback("ui_choose", callback([this](const auto& args) {
                                       return gateway.action_choose(event_arg<std::string>(args, 0),
                                                                    event_arg<std::string>(args, 1));

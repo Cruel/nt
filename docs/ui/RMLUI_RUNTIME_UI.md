@@ -229,6 +229,14 @@ only if the setting permits it and a choice selection was accepted. Opening a Sh
 or leaving VN gameplay cancels the controls; manual Continue cancels Auto. These controls
 do not serialize into checkpoints or change Rollforward availability merely by toggling.
 
+The built-in Dialogue Layout includes the `nt-vn-controls` strip. A host-owned GameUi
+fallback document supplies the same controls plus Next during Scene Text or when the
+foreground authored Layout lacks a visible `nt-vn-controls` element. Authored Layouts
+can provide their own complete strip using that ID and the existing RmlUi callbacks,
+including `ui_vn_control('auto_advance')`, `ui_vn_control('skip_toggle')`, and
+`ui_vn_control('hide_ui')`. The fallback is not a persisted Layout mount; Hide UI and
+Shell entry suppress it along with the normal gameplay controls.
+
 Licenses use the existing engine-owned AssetManager namespaces `system:/licenses/` and
 `project:/licenses/`, not Lua filesystem access. The indexes are schema-checked, entries are
 path-confined, and selected text is limited to one MiB and hash-verified before being published
