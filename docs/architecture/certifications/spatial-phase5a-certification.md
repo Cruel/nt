@@ -36,9 +36,9 @@ a substitute for the report itself.
 | Witness | Evidence so far | Status / outstanding work |
 | --- | --- | --- |
 | W1 Profile switch safety and flush recovery | Current Debug host witness exercises cancellation, failed flush/load, retained history and save checkpoint identity, stale input/thumbnail rejection and pending autosave isolation during an active Stage Activity. Repository tests cover registry recovery, deletion publication ordering and restart/retry. Shell confirmation and RuntimeUI Profile projection also pass. | Functional witness passed; clean final V2 consolidation remains outstanding. |
-| W2 Repeated-line Rollback × completed Activity × Profile | Existing typed-runtime Dialogue rollback, repeated Scene Text Log visit and rejected restore tests; new Lab witness exercises non-rewinding Profile across settled Room rewind/forward and Dialogue Quicksave. | Open: one combined repeated Dialogue occurrence, completed Stage Activity pre-entry hold, exact Text Log jump, failed restore, divergence and isolated deterministic replay witness. |
-| W3 Dialogue Window × purpose-aware Voice locale | Existing typed-runtime mixed Window/child Scene and RuntimeUI projection tests. Lab sets Voice locale and observes seen credit. | Open: combined locale changes, frozen Lua, selected choice, preserve/conceal, dual-purpose asset resolution across playback/readiness/prefetch/export and live seen projection. |
-| W4 Input arbitration × active Voice × playback | Existing host input router and ActiveText tests plus #764 host/UI playback coverage. | Open: current-binary combined voice/timer/locale, locked later-page, Skip policies, remap conflict and Android gesture arbitration witness. |
+| W2 Repeated-line Rollback × completed Activity × Profile | Combined typed-runtime witness passes 98 assertions: repeated Dialogue occurrences, failed restore, Activity hold, exact first-visit jump, durable Profile progression, forward-history divergence and isolated replay. Existing host rollback/coalescing and Lab player-loop checks pass. | Core functional witness passed; same combined scenario at host/headless boundary and final V2 consolidation remain outstanding. |
+| W3 Dialogue Window × purpose-aware Voice locale | Expanded mixed Window/child Scene witness passes 276 assertions including Save/Load and current-text-locale rewind/forward without reevaluating Lua; live seen projection and purpose-aware mid-cue Voice resolution pass in UI/host tests. | Partial: combined readiness/prefetch/export evidence, including explicit Source and missing Voice variant fallback, still needs consolidation. |
+| W4 Input arbitration × active Voice × playback | Tagged host router, audio-adapter/Auto timer, later-page lock, and UI strip tests pass; remap conflict resolution, focus release, Android Back/swipe/DevTools non-collision, seen/unseen Skip, and host generation replacement tested. | Functional layer witnesses passed; actual combined active-Voice host replacement through all locale/rollback/load/profile paths and final V2 consolidation remain outstanding. |
 | W5 Matched #653 parity and long-history budget | No new measured evidence. Existing coalescing and budget tests are component coverage, not the requested 100-entry benchmark. | Blocked: recover or reconstruct a valid pinned matched-host raw baseline, obtain clean candidate binaries, run both matched 300-frame × 3 trials and Release 100-entry/100-step history witness with peak bytes, eviction order, hydration count and capture/rewind p50/p95. |
 | W6 Feature Lab, Web and Editor | Editor checks and all enabled Vitest tests pass; current headless player-loop tests, native policies and CLI link closure pass. Identity-bound Debug CLI passes all 44 authored Feature Lab Tests. | Partial: relocated cold Lab/package qualification, full native CTest and Web/WASM browser reload/reopen persistence pending. |
 
@@ -141,10 +141,79 @@ Host repair; their results remain applicable at this revision.
 | `cmake -S . -B build/issue-762-debug -DNOVELTEA_NATIVE_CLI_BUILD_IDENTITY=<identity above>` | Configured; mandatory deferred graphics-free CLI link closure passed. `ldd` lists only standard system libraries. | `native-identity-configure.log` |
 | `NOVELTEA_FFMPEG=$PWD/build/cli/linux/tools/ffmpeg/bin/ffmpeg xvfb-run -a build/issue-762-debug/tools/editor_tool/native-cli/noveltea --no-daemon --json --project tests/projects/feature-lab test run` | 44/44 passed (including `vn-player-loop-flow`), zero failed/blocked/errors; existing hotspot informational diagnostic only. Cache stale due to compiler identity change, rebuilt and published. Not an independent relocated cold/package qualification run. | `lab-current-suite.json` |
 
-These results are focused evidence, not a full native CTest run. W2–W4
-combined witnesses, W5 Release timing and matched #653 parity, and the Web
+These results are focused evidence, not a full native CTest run. At this
+point, the W2–W4 combined witnesses, W5 Release timing and matched #653 parity, and the Web
 reload witness remain to be completed. The missing historical baseline remains
 a blocker; it was not replaced by an unmatched result.
+
+### Continued W2–W4 integration witnesses (2026-12-11)
+
+Test-only revision `799d5746c17a3fb24703809733f90747c3c6dea5` extends the
+existing native test fixtures; production code, authored Feature Lab fixtures,
+compiler inputs and Editor code are unchanged. The preceding Editor, native
+policy and 44-test Feature Lab results remain applicable to those inputs.
+The same Debug build directory and host were used as in the preceding section.
+
+W2 combines a looping Dialogue, two distinct line occurrences, two Profile
+increments and an unlock, a nested modal Stage Activity and a settled Scene
+Text after the outcome. It checks rejected hydration without timeline changes,
+pre-entry hold while time advances, first-occurrence Text Log jump, non-rewinding
+Profile state, Rollforward to the completed outcome, divergence and isolated
+replay using the recording's initial Profile. Early fixture failures were
+corrected: locate Dialogue by ID rather than array position, and use authored
+Scene Text for the post-Activity capture boundary (a generic wait-input does
+not capture a new Rollback entry). The final test passes without an engine fix.
+
+W3 extends the mixed localized/frozen Lua Window fixture to rewind and
+roll forward after switching the text locale, with both child Scene visibility
+policies. It checks live Profile seen identities and absence of Lua
+re-evaluation in the hydrated runtime. The host audio witness now drives the
+Auto controller from actual adapter voice-pending and completion state; a
+mid-cue voice locale change preserves the active cue and its completion, and
+new Voice/SoundEffect requests resolve separately. The existing live seen
+projection test is included in the tagged UI backend selection.
+
+W4 extends the later-page presenter test to check that unseen Skip honors
+the lock and seen Skip bypasses it, and extends the router's custom Controller
+action case to rebind an overlapping key, remove the conflicting binding,
+and preserve VN priority. Tagged cases include existing focus-loss release,
+Android Back, swipe-up, DevTools non-collision, Skip choice-resume and UI
+strip/fallback touch admission. The audio-adapter witness rejects a stale
+completed frame after generation replacement and requires a fresh Auto delay.
+The actual host replacement test covers rollback/load/profile timer identity;
+it does not yet exercise a real active Voice in all of those replacement paths.
+
+Commands below were run from the direct checkout, using the binaries in
+`build/issue-762-debug/tests/` and the indicated Catch2 filters with
+`--reporter compact`:
+
+| Command / selection | Result | Raw report |
+| --- | --- | --- |
+| `noveltea_script_lua_tests '[phase5a]'` | 374 assertions, 2 cases passed (W2 98, W3 276). | `w2-w3-final-test.log` |
+| `noveltea_host_tests '[phase5a][input]'` | 385 assertions, 8 cases passed. | `w4-host-input.log` |
+| `noveltea_host_tests '[phase5a][voice-locale]'` | 54 assertions, 1 case passed (also included in the previous row). | `w3-voice-locale.log` |
+| `noveltea_host_tests '*GameHost VN Auto and Skip*,*GameHost coalesces rollback*,*GameHost defers locale-positioned*'` | 336 assertions, 3 cases passed. | `w2-w4-host-generation.log` |
+| `noveltea_domain_tests '*resolves audio by purpose*'` | 10 assertions, 1 case passed; existing unchanged binary. | `w3-audio-purpose.log` |
+| `noveltea_ui_tests '[phase5a][playback]'` | 32 assertions, 1 case passed. | `w4-ui-playback.log` |
+| `noveltea_ui_backend_tests '[phase5a]'` | 123 assertions, 2 cases passed. | `w3-w4-ui-backend.log` |
+| `cmake -DSOURCE_ROOT=$PWD -DMODE=check -P cmake/RunClangFormat.cmake` | 862 files passed. | `w2-w4-format-check.log` |
+
+Test binary SHA-256 (Lua, host, UI, UI backend respectively):
+`4cbad22769f59f9c2ccd0d24186053352a0128d0b88168028400764e8e45cb5f`,
+`66828e5b42dcadb9b3c854c26ac0534ba18d634b578d87e3c168934aea726d21`,
+`1870b6a28c0903d9bfde111a6dff3ff5253239b52886d0f8713e6d64d5076a3d`,
+`994cfc6811cd674405bbac52c864089a6d1779d2938f25d572e61a296d417343`.
+
+The W2 semantic witness is green; the corresponding combined host/headless
+scenario remains to be added. W3 and W4 have passing focused layer witnesses,
+not complete end-to-end certification. W3 readiness/prefetch/export, W4
+actual active Voice across all replacement paths, W5 and W6 outstanding
+gates are not waived. Feature Lab remains covered by the existing 44-test
+suite; these test-only extensions introduce no new authorable behavior.
+Review: candidate runtimes and their ScriptInvocationPorts have independent
+lifetimes; the source timeline remains intact during rejected preparation;
+the router test refreshes its catalog span after extending the catalog.
+The new coverage does not change public APIs or production ownership.
 
 Use a freshly configured build directory (or restore the original verified
 dependency-cache environment); do not bypass the fingerprint check. Rebuild
