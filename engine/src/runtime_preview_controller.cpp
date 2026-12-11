@@ -521,10 +521,9 @@ bool RuntimePreviewController::dispatch(RuntimePreviewHandle handle,
 std::string RuntimePreviewController::player_request(std::string_view request_text)
 {
     auto decoded = core::editor::decode_preview_player_request_text(request_text);
-    auto result =
-        decoded
-            ? m_preview_host->player_request(*decoded.value_if())
-            : core::Result<nlohmann::json, core::Diagnostics>::failure(std::move(decoded).error());
+    auto result = decoded ? m_preview_host->player_request(*decoded.value_if())
+                          : core::Result<host::PreviewPlayerReply, core::Diagnostics>::failure(
+                                std::move(decoded).error());
     const auto handle = runtime_handle();
     nlohmann::json response{{"schema", core::editor::preview_player_response_schema},
                             {"version", core::editor::editor_runtime_protocol_version},
@@ -532,9 +531,17 @@ std::string RuntimePreviewController::player_request(std::string_view request_te
                             {"backendGeneration", handle.backend_generation},
                             {"ok", static_cast<bool>(result)},
                             {"diagnostics", nlohmann::json::array()}};
-    if (result)
-        response["result"] = std::move(*result.value_if());
-    else
+    if (result) {
+        response["result"] = nlohmann::json::object();
+        if (const auto& rollback = result.value().rollback)
+            response["result"] = {{"enabled", rollback->enabled},
+                                  {"canRollback", rollback->rollback_depth > 0},
+                                  {"canRollforward", rollback->rollforward_depth > 0},
+                                  {"rollbackDepth", rollback->rollback_depth},
+                                  {"rollforwardDepth", rollback->rollforward_depth},
+                                  {"retainedBytes", rollback->retained_bytes},
+                                  {"memoryBudgetBytes", rollback->memory_budget_bytes}};
+    } else
         for (const auto& diagnostic : result.error())
             response["diagnostics"].push_back({{"code", diagnostic.code},
                                                {"message", diagnostic.message},

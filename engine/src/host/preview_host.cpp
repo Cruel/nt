@@ -508,10 +508,10 @@ bool PreviewHost::accepts(PreviewRuntimeHandle handle) const noexcept
     return m_dependencies.game_host.accepts(handle.session_generation, handle.backend_generation);
 }
 
-core::Result<nlohmann::json, core::Diagnostics>
+core::Result<PreviewPlayerReply, core::Diagnostics>
 PreviewHost::player_request(const core::editor::PreviewPlayerRequest& request)
 {
-    using Reply = core::Result<nlohmann::json, core::Diagnostics>;
+    using Reply = core::Result<PreviewPlayerReply, core::Diagnostics>;
     auto& host = m_dependencies.game_host;
     const auto handle = runtime_handle();
     if (request.session_generation != handle.session_generation.number() ||
@@ -551,17 +551,15 @@ PreviewHost::player_request(const core::editor::PreviewPlayerRequest& request)
                 }
                 const auto& session = host.running_game()->session();
                 const auto& history = session.checkpoint_service().rollback_history();
-                return Reply::success(nlohmann::json{
-                    {"enabled", session.rollback_capture_enabled()},
-                    {"canRollback", session.rollback_depth(false) > 0},
-                    {"canRollforward", session.rollback_depth(true) > 0},
-                    {"rollbackDepth", session.rollback_depth(false)},
-                    {"rollforwardDepth", session.rollback_depth(true)},
-                    {"retainedBytes", history.retained_bytes()},
-                    {"memoryBudgetBytes",
-                     session.compiled_project().settings().rollback.memory_budget_bytes}});
+                return Reply::success({PreviewRollbackStatus{
+                    .enabled = session.rollback_capture_enabled(),
+                    .rollback_depth = session.rollback_depth(false),
+                    .rollforward_depth = session.rollback_depth(true),
+                    .retained_bytes = history.retained_bytes(),
+                    .memory_budget_bytes =
+                        session.compiled_project().settings().rollback.memory_budget_bytes}});
             }
-            return Reply::success(nlohmann::json::object());
+            return Reply::success({});
         },
         request.operation);
 }

@@ -211,6 +211,8 @@ public:
         view.settings = core::RuntimeUserSettings::defaults();
         view.confirmation = confirmation;
         view.game_active = game_active;
+        view.profiles_allow_multiple = profiles_enabled;
+        view.profiles = profiles;
         return view;
     }
 
@@ -223,6 +225,8 @@ public:
     void request_shell_quit() override {}
 
     bool fail_next_mount = false;
+    bool profiles_enabled = false;
+    std::vector<core::RuntimeShellProfileView> profiles;
     std::function<void()> on_mount;
     std::function<bool(core::RuntimeInputMessage)> dispatch_runtime_input;
 };
@@ -1708,18 +1712,21 @@ TEST_CASE("PreviewHost exact-exit navigation transitions the active Room")
         REQUIRE(host.persist_runtime_user_settings(changed.value()));
         auto inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
         REQUIRE(inspect);
-        CHECK(inspect.value()["enabled"] == true);
+        REQUIRE(inspect.value().rollback);
+        CHECK(inspect.value().rollback->enabled);
         const auto north = core::RoomExitId::create("north-exit");
         REQUIRE(north);
         REQUIRE(preview.navigate(north.value()));
         inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
         REQUIRE(inspect);
-        CHECK(inspect.value()["retainedBytes"].get<std::size_t>() > 0);
+        REQUIRE(inspect.value().rollback);
+        CHECK(inspect.value().rollback->retained_bytes > 0);
         REQUIRE(preview.player_request(request(core::editor::PreviewRollbackSetEnabled{false})));
         inspect = preview.player_request(request(core::editor::PreviewRollbackInspect{}));
         REQUIRE(inspect);
-        CHECK(inspect.value()["enabled"] == false);
-        CHECK(inspect.value()["retainedBytes"] == 0);
+        REQUIRE(inspect.value().rollback);
+        CHECK_FALSE(inspect.value().rollback->enabled);
+        CHECK(inspect.value().rollback->retained_bytes == 0);
         REQUIRE(preview.player_request(request(core::editor::PreviewProfileReset{})));
         CHECK(host.running_game()->session().profile_state().properties().at(property.value()) ==
               core::PersistableValue{std::int64_t{0}});
@@ -3228,12 +3235,15 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
 }
 
 TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
-          "[stage-activity]")
+          "[stage-activity][phase5a][profile]")
 {
     using Json = nlohmann::json;
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     auto project = Json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    project["profileProperties"] = {
+        {"visits",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
     project["properties"].push_back({{"id", "count"},
                                      {"label", "Count"},
                                      {"description", ""},
@@ -3357,6 +3367,37 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     core::RuntimeClock clock;
     GameHostHostValues values;
     FakeSystemLayoutHost layouts;
+    class FaultProfileStorage final : public core::MemoryPlayerProfileStorage {
+    public:
+        std::optional<core::ProfileStorageFile> reject_write;
+        std::optional<core::ProfileStorageFile> reject_read;
+
+        core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
+                                                    std::string_view bytes) override
+        {
+            if (reject_write == file)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.profile_write_failed", .message = "Injected write failure"}});
+            return MemoryPlayerProfileStorage::write(file, bytes);
+        }
+
+        core::Result<std::optional<std::string>, core::Diagnostics>
+        read(const core::ProfileStorageFile& file) const override
+        {
+            if (reject_read == file)
+                return core::Result<std::optional<std::string>, core::Diagnostics>::failure(
+                    {{.code = "test.profile_read_failed", .message = "Injected read failure"}});
+            return MemoryPlayerProfileStorage::read(file);
+        }
+
+        core::Result<void, core::Diagnostics> backup(const core::ProfileStorageFile& file) override
+        {
+            if (reject_read == file)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.profile_backup_failed", .message = "Injected backup failure"}});
+            return MemoryPlayerProfileStorage::backup(file);
+        }
+    } storage;
     GameHost host({.content_assets = assets,
                    .script_invocations = scripts,
                    .save_slots = saves,
@@ -3370,6 +3411,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
                    .controller_transient_admission = [](const core::StageSnapshot&) {
                        return core::Result<void, core::Diagnostics>::success();
                    }});
+    host.bind_profile_storage(&storage);
     GameHostLoadHooks hooks;
     hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
                                  const assets::AssetManager&) {
@@ -3429,51 +3471,151 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     }));
     const auto save_slot = core::TypedSaveSlotId::manual(71);
     REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{save_slot}).accepted());
-    // Restore directly while the Activity still owns a transient subtree.
-    // The retained pre-entry checkpoint must recreate the Activity, not
-    // preserve its live Lua environment or pending completion authority.
-    const auto prior_activity = *host.runtime_publication()->stages->activity;
-    REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
-    enter(0.016);
-    const auto restored_activity = *host.runtime_publication()->stages->activity;
-    CHECK(restored_activity.session != prior_activity.session);
-    CHECK(transient_count() == 1);
-    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
-          core::RuntimeValue{std::int64_t{7}});
-    REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
-    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
-    REQUIRE(host.dispatch_pending_runtime_inputs());
-    CHECK_FALSE(host.runtime_publication()->stages->activity);
-    CHECK(transient_count() == 0);
-    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
-          core::RuntimeValue{std::int64_t{9}});
-    const auto recorded = host.running_game()->session().recorded_stage_activity_outcomes();
-    REQUIRE(recorded.size() == 1);
-    const auto restore = [&](double delta) {
+    SECTION("Profile replacement retires blocked autosave and thumbnail work atomically")
+    {
+        REQUIRE(host.profile_repository());
+        const auto original = host.profile_repository()->registry().active;
+        const auto other = core::PlayerProfileId::create("other").value();
+        const auto visits = core::ProfilePropertyId::create("visits").value();
+        const auto autosave = core::TypedSaveSlotId::autosave();
+        REQUIRE(host.apply_confirmed_profile_command(
+            core::CreateProfileShellCommand{other, "Other"}, {}));
+        auto& session = host.running_game()->session();
+        const auto profile_generation = host.profile_repository()->generation();
+        const auto session_generation = host.session_generation();
+        const auto thumbnail = host.pending_checkpoint_thumbnail_capture();
+        REQUIRE(thumbnail);
+        REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{autosave}).accepted());
+        REQUIRE(session.checkpoint_service().pending_deferred_autosave());
+        const auto retained = session.checkpoint_service().latest_checkpoint();
+        REQUIRE(retained);
+        const auto& history = session.checkpoint_service().rollback_history();
+        const auto backward = history.backward_depth();
+        const auto forward = history.forward_depth();
+        const auto bytes = history.retained_bytes();
+        const auto* first_entry = history.find(1);
+        REQUIRE(first_entry);
+        const auto first_snapshot = first_entry->state;
+        const auto first_occurrence = first_entry->text_log_occurrence_id;
+        const auto old_slot = host.save_slots().read_checkpoint(save_slot);
+        REQUIRE(old_slot);
+
+        const auto assert_predecessor = [&] {
+            REQUIRE(&host.running_game()->session() == &session);
+            CHECK(host.session_generation() == session_generation);
+            CHECK(host.profile_repository()->generation() == profile_generation);
+            CHECK(host.profile_repository()->registry().active == original);
+            CHECK(session.checkpoint_service().latest_checkpoint() == retained);
+            CHECK(session.checkpoint_service().pending_deferred_autosave());
+            CHECK(history.backward_depth() == backward);
+            CHECK(history.forward_depth() == forward);
+            CHECK(history.retained_bytes() == bytes);
+            REQUIRE(history.find(1));
+            CHECK(history.find(1)->state == first_snapshot);
+            CHECK(history.find(1)->text_log_occurrence_id == first_occurrence);
+            CHECK(host.pending_checkpoint_thumbnail_capture() == thumbnail);
+            CHECK(host.runtime_publication()->stages->activity);
+        };
+        const core::RuntimeShellCommand change = core::SwitchProfileShellCommand{other};
+        layouts.profiles_enabled = true;
+        layouts.profiles = {{original, "Original", true}, {other, "Other", false}};
+        REQUIRE(host.submit_runtime_ui_shell_command(core::OpenPauseShellCommand{}));
+        REQUIRE(host.submit_runtime_ui_shell_command(change));
+        CHECK(host.system_layouts().current_screen() == core::RuntimeShellScreen::Confirmation);
+        REQUIRE(host.submit_runtime_ui_shell_command(core::CancelShellCommand{}));
+        CHECK(host.system_layouts().current_screen() == core::RuntimeShellScreen::Pause);
+        REQUIRE(host.submit_runtime_ui_shell_command(core::ResumeGameShellCommand{}));
+        assert_predecessor();
+        storage.reject_write = core::ProfileDataFile{original, core::ProfileFileKind::Progression};
+        const auto diagnostics = session.seed_profile_state(
+            {.properties = {{visits, core::PersistableValue{std::int64_t{2}}}}});
+        REQUIRE_FALSE(diagnostics.empty());
+        REQUIRE(host.profile_repository()->pending_durable_flush());
+        CHECK(host.profile_repository()->state().properties().at(visits) ==
+              core::PersistableValue{std::int64_t{2}});
+        CHECK_FALSE(host.apply_confirmed_profile_command(change, {}));
+        assert_predecessor();
+        storage.reject_write.reset();
+        storage.reject_read = core::ProfileDataFile{other, core::ProfileFileKind::Progression};
+        CHECK_FALSE(host.apply_confirmed_profile_command(change, {}));
+        assert_predecessor();
+        CHECK_FALSE(host.profile_repository()->pending_durable_flush());
+        storage.reject_read.reset();
+        REQUIRE(host.apply_confirmed_profile_command(change, {}));
+        CHECK(host.profile_repository()->generation() == profile_generation + 1);
+        CHECK(host.session_generation().number() == session_generation.number() + 1);
+        CHECK(host.profile_repository()->registry().active == other);
+        CHECK_FALSE(
+            host.running_game()->session().checkpoint_service().pending_deferred_autosave());
+        CHECK_FALSE(host.pending_checkpoint_thumbnail_capture());
+        CHECK_FALSE(host.save_slots().has_slot(save_slot).value());
+        CHECK_FALSE(host.save_slots().has_slot(autosave).value());
+        CHECK_FALSE(
+            host.submit_runtime_input(session_generation, core::ContinueInput{}).accepted());
+        CHECK_FALSE(host.attach_checkpoint_thumbnail(
+            *thumbnail, {.width = 320, .height = 180, .bytes = "\x89PNG\r\n\x1a\nstale"}));
+        CHECK_FALSE(host.save_slots().has_slot(save_slot).value());
+        const auto original_slot = storage.save_slots(original).read_checkpoint(save_slot);
+        REQUIRE(original_slot);
+        CHECK(original_slot.value().encoded_save == old_slot.value().encoded_save);
+        CHECK_FALSE(original_slot.value().thumbnail);
+        CHECK_FALSE(storage.save_slots(original).has_slot(autosave).value());
+        REQUIRE(
+            host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{original}, {}));
+        CHECK(host.profile_repository()->state().properties().at(visits) ==
+              core::PersistableValue{std::int64_t{2}});
+        host.shutdown();
+        return;
+    }
+    SECTION("Activity save, deterministic replay, cancellation and fault remain isolated")
+    {
+        // Restore directly while the Activity still owns a transient subtree.
+        // The retained pre-entry checkpoint must recreate the Activity, not
+        // preserve its live Lua environment or pending completion authority.
+        const auto prior_activity = *host.runtime_publication()->stages->activity;
         REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
-        enter(delta);
-    };
-    restore(0.025);
-    REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
-    REQUIRE(host.submit_runtime_input(recorded.front().input).accepted());
-    CHECK_FALSE(host.runtime_publication()->stages->activity);
-    CHECK(transient_count() == 0);
-    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
-          core::RuntimeValue{std::int64_t{9}});
-    restore(0.016);
-    CHECK(host.route_stage_controller_key(core::StageControllerKey::Escape, true, false, nullptr));
-    REQUIRE(host.dispatch_pending_runtime_inputs());
-    CHECK_FALSE(host.runtime_publication()->stages->activity);
-    CHECK(transient_count() == 0);
-    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
-          core::RuntimeValue{std::int64_t{7}});
-    restore(0.016);
-    (void)host.route_stage_controller_key(core::StageControllerKey::B, true, false, nullptr);
-    REQUIRE(host.dispatch_pending_runtime_inputs());
-    CHECK_FALSE(host.runtime_publication()->stages->activity);
-    CHECK(transient_count() == 0);
-    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
-          core::RuntimeValue{std::int64_t{7}});
+        enter(0.016);
+        const auto restored_activity = *host.runtime_publication()->stages->activity;
+        CHECK(restored_activity.session != prior_activity.session);
+        CHECK(transient_count() == 1);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
+        CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{9}});
+        const auto recorded = host.running_game()->session().recorded_stage_activity_outcomes();
+        REQUIRE(recorded.size() == 1);
+        const auto restore = [&](double delta) {
+            REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+            enter(delta);
+        };
+        restore(0.025);
+        REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
+        REQUIRE(host.submit_runtime_input(recorded.front().input).accepted());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{9}});
+        restore(0.016);
+        CHECK(host.route_stage_controller_key(core::StageControllerKey::Escape, true, false,
+                                              nullptr));
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        restore(0.016);
+        (void)host.route_stage_controller_key(core::StageControllerKey::B, true, false, nullptr);
+        REQUIRE(host.dispatch_pending_runtime_inputs());
+        CHECK_FALSE(host.runtime_publication()->stages->activity);
+        CHECK(transient_count() == 0);
+        CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+    }
 }
 
 TEST_CASE("Stage Controller cursor authority is disposable and subordinate to RuntimeUI")

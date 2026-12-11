@@ -216,7 +216,7 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
     STATIC_REQUIRE(std::variant_size_v<compiled::LayoutSource> == 2);
     STATIC_REQUIRE(std::variant_size_v<compiled::ScriptSource> == 2);
     STATIC_REQUIRE(std::variant_size_v<compiled::InteractableLocation> == 3);
-    STATIC_REQUIRE(std::variant_size_v<GameplayCommand::Value> == 26);
+    STATIC_REQUIRE(std::variant_size_v<GameplayCommand::Value> == 29);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::guard), Condition>);
     STATIC_REQUIRE(std::is_same_v<decltype(compiled::InteractionRule::priority), std::int64_t>);
     STATIC_REQUIRE(std::variant_size_v<compiled::SubjectSelector> == 7);
@@ -322,6 +322,12 @@ TEST_CASE("compiled project vocabulary exposes every closed wire family")
         std::is_same_v<std::variant_alternative_t<24, GameplayCommand::Value>, RunLuaCommand>);
     STATIC_REQUIRE(
         std::is_same_v<std::variant_alternative_t<25, GameplayCommand::Value>, IfGameplayCommand>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<26, GameplayCommand::Value>,
+                                  UnlockProfileEntryCommand>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<27, GameplayCommand::Value>,
+                                  SetProfilePropertyCommand>);
+    STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<28, GameplayCommand::Value>,
+                                  ClearProfilePropertyCommand>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<0, compiled::DialogueBlock>,
                                   compiled::DialogueSequenceBlock>);
     STATIC_REQUIRE(std::is_same_v<std::variant_alternative_t<1, compiled::DialogueBlock>,

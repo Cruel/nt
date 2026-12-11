@@ -13,6 +13,7 @@
 #include "noveltea/surface.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <compare>
 #include <functional>
@@ -56,6 +57,18 @@ struct PreviewPresentationFastForwardResult {
         core::PresentationFastForwardDisposition::Idle;
     std::vector<core::RuntimeInputMessage> inputs;
     core::Diagnostics diagnostics;
+};
+
+struct PreviewRollbackStatus {
+    bool enabled = false;
+    std::size_t rollback_depth = 0;
+    std::size_t rollforward_depth = 0;
+    std::size_t retained_bytes = 0;
+    std::size_t memory_budget_bytes = 0;
+};
+
+struct PreviewPlayerReply {
+    std::optional<PreviewRollbackStatus> rollback;
 };
 
 class PreviewHost final {
@@ -112,7 +125,7 @@ public:
     [[nodiscard]] PreviewRuntimeHandle runtime_handle() const noexcept;
     [[nodiscard]] bool accepts(PreviewRuntimeHandle handle) const noexcept;
     [[nodiscard]] bool dispatch(PreviewRuntimeHandle handle, core::RuntimeInputMessage input);
-    [[nodiscard]] core::Result<nlohmann::json, core::Diagnostics>
+    [[nodiscard]] core::Result<PreviewPlayerReply, core::Diagnostics>
     player_request(const core::editor::PreviewPlayerRequest& request);
     [[nodiscard]] bool dispatch(core::RuntimeInputMessage input);
 
