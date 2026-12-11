@@ -702,6 +702,20 @@ class Validator {
                 issue(errors, path + "/imageMetadata", "semantic." + id,
                       image ? "Image metadata is required."
                             : "Only image assets may have image metadata.");
+            if (data.contains("audioLoop")) {
+                const auto& range = data.at("audioLoop");
+                if (data.at("kind") != "audio")
+                    issue(errors, path + "/audioLoop", "semantic." + id,
+                          "Only audio Assets may have loop markers.");
+                if (range.at("startMs").as<double>() >= range.at("endMs").as<double>())
+                    issue(errors, path + "/audioLoop/endMs", "semantic." + id,
+                          "Audio loop end must be after its start.");
+                if (data.contains("preview") && data.at("preview").contains("durationSeconds") &&
+                    range.at("endMs").as<double>() >
+                        data.at("preview").at("durationSeconds").as<double>() * 1000.0)
+                    issue(errors, path + "/audioLoop/endMs", "semantic." + id,
+                          "Audio loop end exceeds cached duration.");
+            }
         } else if (id == "hotspot.bounds") {
             if (!value || !value->is_object())
                 return;

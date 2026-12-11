@@ -200,8 +200,10 @@ describe('asset operations', () => {
     ).not.toContain('ui.confirm');
   });
 
-  it('reimports asset metadata without changing aliases', () => {
-    const state = createInitialCommandBusState(toJsonValue(projectWithAsset()));
+  it('reimports asset metadata without changing aliases or authored audio loop markers', () => {
+    const project = projectWithAsset();
+    project.assets.click.data.audioLoop = { startMs: 100, endMs: 500 };
+    const state = createInitialCommandBusState(toJsonValue(project));
     const result = executeCommand(state, {
       type: 'asset.reimportFile',
       payload: { assetId: 'click', asset: metadata('click-new.mp3') },
@@ -212,6 +214,7 @@ describe('asset operations', () => {
     );
     expect(data?.source.path).toBe('assets/audio/click-new.mp3');
     expect(data?.aliases).toEqual(['ui.click']);
+    expect(data?.audioLoop).toEqual({ startMs: 100, endMs: 500 });
   });
 
   it('advances only the reimported Asset association revisions', () => {

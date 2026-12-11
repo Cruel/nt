@@ -18,6 +18,14 @@ export type AssetKind = (typeof assetKindValues)[number];
 export const imageSamplingValues = ['linear', 'nearest'] as const;
 export type ImageSampling = (typeof imageSamplingValues)[number];
 
+export const audioLoopRangeSchema = z
+  .object({
+    startMs: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    endMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type AudioLoopRange = z.infer<typeof audioLoopRangeSchema>;
+
 export const imageAssetMetadataSchema = z
   .object({
     width: z.number().int().positive().max(65535),
@@ -121,6 +129,7 @@ export const assetDataSchema = withSchemaDocumentation(
         originalName: z.string().optional(),
         originalPath: z.string().optional(),
         imageMetadata: imageAssetMetadataSchema.nullable(),
+        audioLoop: audioLoopRangeSchema.optional(),
         preview: z
           .object({
             thumbnailRevision: z.string().optional(),
@@ -154,12 +163,36 @@ export const assetDataSchema = withSchemaDocumentation(
             path: ['imageMetadata'],
             message: 'Only image assets may have image metadata.',
           });
+        if (asset.audioLoop) {
+          if (asset.kind !== 'audio')
+            context.addIssue({
+              code: 'custom',
+              path: ['audioLoop'],
+              message: 'Only audio Assets may have loop markers.',
+            });
+          if (asset.audioLoop.startMs >= asset.audioLoop.endMs)
+            context.addIssue({
+              code: 'custom',
+              path: ['audioLoop', 'endMs'],
+              message: 'Audio loop end must be after its start.',
+            });
+          if (
+            asset.preview?.durationSeconds !== undefined &&
+            asset.audioLoop.endMs > asset.preview.durationSeconds * 1000
+          )
+            context.addIssue({
+              code: 'custom',
+              path: ['audioLoop', 'endMs'],
+              message: 'Audio loop end exceeds cached duration.',
+            });
+        }
       }),
   ),
   {
     constraints: [
       'Image Assets require a non-null imageMetadata object.',
       'Every non-image Asset requires imageMetadata to be null.',
+      'Optional audioLoop is audio-only: integer milliseconds, 0 <= startMs < endMs, within cached preview.durationSeconds when present.',
       'attachments is an optional collection of explicit Project-relative file relationships, not registered Assets.',
       'Each attachment has one purpose: distribution-notice, authoring-source, reference, or other; displayName is optional.',
       'Each Asset may associate a physical attachment path only once; paths must exclude local, generated, and VCS directories.',

@@ -112,6 +112,31 @@ void certify(const std::filesystem::path& source)
     }());
     require(!structural.accepted && has(structural.diagnostics, "/data/imageMetadata"),
             "Native Asset refinement matches image metadata requirement");
+    auto audio = effective;
+    audio.at("data")["kind"] = "audio";
+    audio.at("data")["imageMetadata"] = Json::null();
+    audio.at("data")["audioLoop"] = Json::parse(R"({"startMs":125,"endMs":1500})");
+    audio.at("data")["preview"] = Json::parse(R"({"durationSeconds":1.5})");
+    require(validate_record("AssetsRecord", audio.to_string()).accepted,
+            "Audio loop markers normalize without media decoding");
+    require(validate_asset_local(audio.to_string(), fixture.root).accepted,
+            "Local validation does not decode the source even with audio loop markers");
+    auto invalid_loop = audio;
+    invalid_loop.at("data").at("audioLoop")["endMs"] = 1501;
+    require(!validate_record("AssetsRecord", invalid_loop.to_string()).accepted,
+            "Cached duration bounds reject an excessive loop end");
+    invalid_loop = audio;
+    invalid_loop.at("data").at("audioLoop")["startMs"] = 1500;
+    require(!validate_record("AssetsRecord", invalid_loop.to_string()).accepted,
+            "Empty loop interval is rejected");
+    invalid_loop = audio;
+    invalid_loop.at("data").at("audioLoop")["startMs"] = 1.25;
+    require(!validate_record("AssetsRecord", invalid_loop.to_string()).accepted,
+            "Fractional loop marker is rejected");
+    invalid_loop = audio;
+    invalid_loop.at("data")["kind"] = "video";
+    require(!validate_record("AssetsRecord", invalid_loop.to_string()).accepted,
+            "Non-audio Asset cannot carry loop markers");
     invalid_metadata = data;
     invalid_metadata["attachments"] =
         Json::parse(R"([{"path":"../private","purpose":"reference"}])");

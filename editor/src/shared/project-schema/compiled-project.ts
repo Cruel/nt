@@ -8,7 +8,7 @@ import {
   compositionSignalsSchema,
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
-import { imageSamplingValues } from './authoring-assets';
+import { audioLoopRangeSchema, imageSamplingValues } from './authoring-assets';
 import { dropSelectionSchema } from './authoring-flow';
 import {
   authoringTypographySchema,
@@ -2453,9 +2453,17 @@ const assetResourceSchema = z.discriminatedUnion('kind', [
   strict({
     aliases: z.array(z.string().min(1)),
     id,
-    kind: z.enum(['font', 'audio', 'video', 'text', 'data', 'binary']),
+    kind: z.enum(['font', 'video', 'text', 'data', 'binary']),
     path: z.string().min(1),
     localized: z.array(localizedAssetRealizationSchema).optional(),
+  }),
+  strict({
+    aliases: z.array(z.string().min(1)),
+    id,
+    kind: z.literal('audio'),
+    path: z.string().min(1),
+    localized: z.array(localizedAssetRealizationSchema).optional(),
+    audioLoop: audioLoopRangeSchema.refine((range) => range.startMs < range.endMs).optional(),
   }),
 ]);
 const animationResourceSchema = strict({
@@ -3556,7 +3564,11 @@ export function computeCompiledProjectSaveContract(
             })),
           }
         : {}),
-      assets: project.resources.assets.map((asset) => asset.id),
+      assets: project.resources.assets.map((asset) =>
+        asset.kind === 'audio' && asset.audioLoop
+          ? { id: asset.id, audioLoop: asset.audioLoop }
+          : asset.id,
+      ),
       layouts: project.resources.layouts.map((layout) =>
         layout.contract?.state
           ? {

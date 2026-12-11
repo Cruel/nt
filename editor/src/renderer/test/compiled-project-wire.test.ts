@@ -14,6 +14,30 @@ it('preserves the exact pre-Controller Save Contract for the unchanged golden', 
   expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
+it('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  const audio = { id: 'theme', kind: 'audio', path: 'assets/audio/theme.ogg', aliases: [] };
+  const projectWith = (asset: unknown) =>
+    parseCompiledProjectWire({
+      ...baseline,
+      resources: { ...baseline.resources, assets: [asset] },
+    });
+  const plain = projectWith(audio);
+  expect(plain.resources.assets[0]).toEqual(audio);
+  const marked = projectWith({ ...audio, audioLoop: { startMs: 125, endMs: 1500 } });
+  expect(marked.resources.assets[0]).toEqual({
+    ...audio,
+    audioLoop: { startMs: 125, endMs: 1500 },
+  });
+  expect(computeCompiledProjectSaveContract(marked)).not.toBe(
+    computeCompiledProjectSaveContract(plain),
+  );
+  expect(() =>
+    projectWith({ ...audio, kind: 'video', audioLoop: { startMs: 125, endMs: 1500 } }),
+  ).toThrow();
+  expect(() => projectWith({ ...audio, audioLoop: { startMs: 1500, endMs: 1500 } })).toThrow();
+});
+
 it('preserves the Save Contract when only rollback policy changes', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const rollback = { enabled: false, maxSteps: 20, allowAcrossChoices: false };

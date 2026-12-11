@@ -91,8 +91,13 @@ Json resource_contract(const Json& compiled)
         result["animations"] = std::move(animations);
     }
     result["assets"] = Json::array();
-    for (const auto& item : resources.at("assets"))
-        result["assets"].push_back(item.at("id"));
+    for (const auto& item : resources.at("assets")) {
+        if (item.contains("audioLoop"))
+            result["assets"].push_back(
+                {{"id", item.at("id")}, {"audioLoop", item.at("audioLoop")}});
+        else
+            result["assets"].push_back(item.at("id"));
+    }
     result["layouts"] = Json::array();
     for (const auto& item : resources.at("layouts")) {
         if (item.contains("contract") && item["contract"].is_object() &&

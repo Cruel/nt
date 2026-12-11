@@ -279,6 +279,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   ],
   [/^\/bootstrapModule\//, OWNER],
   [/^\/assets\/\*\/data\/imageMetadata\//, OWNER],
+  [/^\/assets\/\*\/data\/audioLoop\//, OWNER],
   [/\/inventor(?:y|ies)\//, OWNER],
   // #116 introduces the canonical project-level declared Interactable Instance registry. Every
   // registry field contributes directly to the runtime world projection; definition records remain
@@ -1890,7 +1891,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
   Object.freeze({
     animations: 'bd5627ba',
     archetypes: '20458452',
-    assets: '9fba5e0e',
+    assets: 'e0ad4ebb',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
     compositions: '4f39132b',

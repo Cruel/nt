@@ -266,6 +266,11 @@ struct LocalizedAssetRealization {
     std::optional<AssetId> asset;
     bool operator==(const LocalizedAssetRealization&) const = default;
 };
+struct AudioLoopRange {
+    std::uint64_t start_ms;
+    std::uint64_t end_ms;
+    bool operator==(const AudioLoopRange&) const = default;
+};
 struct AssetResource {
     AssetId id;
     AssetKind kind;
@@ -275,6 +280,7 @@ struct AssetResource {
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;
     std::vector<LocalizedAssetRealization> localized;
+    std::optional<AudioLoopRange> audio_loop;
 };
 struct InlineLayoutSource {
     std::string text;

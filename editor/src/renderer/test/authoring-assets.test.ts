@@ -9,6 +9,28 @@ import {
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 
 describe('authoring asset schema helpers', () => {
+  it('validates audio loop markers without inspecting media bytes', () => {
+    const audio = {
+      kind: 'audio',
+      source: { type: 'project-file', path: 'assets/audio/theme.ogg' },
+      aliases: [],
+      imageMetadata: null,
+      audioLoop: { startMs: 125, endMs: 1500 },
+    };
+    expect(parseAssetData(audio)?.audioLoop).toEqual(audio.audioLoop);
+    expect(parseAssetData({ ...audio, preview: { durationSeconds: 1.5 } })).not.toBeNull();
+    expect(parseAssetData({ ...audio, preview: { durationSeconds: 1.499 } })).toBeNull();
+    expect(parseAssetData({ ...audio, kind: 'video' })).toBeNull();
+    for (const audioLoop of [
+      { startMs: -1, endMs: 1500 },
+      { startMs: 1.25, endMs: 1500 },
+      { startMs: 125, endMs: 125 },
+      { startMs: 1500, endMs: 125 },
+      { startMs: 125, endMs: 1500, extra: true },
+      null,
+    ])
+      expect(parseAssetData({ ...audio, audioLoop })).toBeNull();
+  });
   it('infers common asset kinds deterministically', () => {
     expect(inferAssetKindFromExtension('cover.png')).toBe('image');
     expect(inferAssetKindFromExtension('body.ttf')).toBe('font');

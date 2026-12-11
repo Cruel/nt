@@ -51,6 +51,7 @@ interface AssetData {
   importedAt?: string;
   originalName?: string;
   originalPath?: string;
+  audioLoop?: { startMs: number; endMs: number };
   preview?: {
     thumbnailRevision?: string;
     width?: number;
@@ -59,6 +60,12 @@ interface AssetData {
   };
 }
 ```
+
+Audio Assets may carry optional `audioLoop` markers, expressed as whole milliseconds with
+`0 <= startMs < endMs`. Ordinary validation checks the metadata and, if available, the cached
+`preview.durationSeconds`; it does not decode the audio source to determine its length. The
+compiler preserves the markers only when present. Absence represents no custom Asset loop range.
+Reimporting an audio Asset preserves its authored markers.
 
 ## Identity Rules
 

@@ -55,6 +55,8 @@ Json assets(const Json& project)
             item["width"] = metadata.at("width");
             item["height"] = metadata.at("height");
         }
+        if (kind == "audio" && data.contains("audioLoop"))
+            item["audioLoop"] = data.at("audioLoop");
         Json localized = Json::array();
         const auto& locales = object(object(project, "localization"), "assets");
         for (const auto& [locale, targets] : locales.items()) {

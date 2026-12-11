@@ -1585,6 +1585,8 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
         decoder.object(
             value, pointer,
             {"aliases", "height", "id", "kind", "localized", "path", "sampling", "width"});
+    } else if (*kind == AssetKind::Audio) {
+        decoder.object(value, pointer, {"aliases", "audioLoop", "id", "kind", "localized", "path"});
     } else {
         decoder.object(value, pointer, {"aliases", "id", "kind", "localized", "path"});
     }
@@ -1666,14 +1668,38 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const nlohmann::json
     auto height = height_value ? decoder.unsigned_integer<std::uint32_t>(
                                      *height_value, pointer_child(pointer, "height"))
                                : std::optional<std::uint32_t>{};
+    std::optional<AudioLoopRange> audio_loop;
+    if (*kind == AssetKind::Audio && value.contains("audioLoop")) {
+        const auto range_pointer = pointer_child(pointer, "audioLoop");
+        const auto& range = value.at("audioLoop");
+        if (!decoder.object(range, range_pointer, {"startMs", "endMs"}))
+            return std::nullopt;
+        const auto* start_value = decoder.member(range, "startMs", range_pointer);
+        const auto* end_value = decoder.member(range, "endMs", range_pointer);
+        if (!start_value || !end_value)
+            return std::nullopt;
+        const auto start = decoder.unsigned_integer<std::uint64_t>(
+            *start_value, pointer_child(range_pointer, "startMs"));
+        const auto end = decoder.unsigned_integer<std::uint64_t>(
+            *end_value, pointer_child(range_pointer, "endMs"));
+        if (!start || !end)
+            return std::nullopt;
+        if (*start >= *end || *end > 9007199254740991ULL) {
+            decoder.error(k_code_type, "Audio loop requires ordered safe integer milliseconds.",
+                          range_pointer);
+            return std::nullopt;
+        }
+        audio_loop = AudioLoopRange{*start, *end};
+    }
     if (!id || !path || !aliases || !localized ||
         (*kind == AssetKind::Image &&
          (!sampling || !width || !height || *width == 0 || *height == 0)))
         return std::nullopt;
-    return AssetResource{std::move(*id),      *kind,
-                         std::move(*path),    std::move(*aliases),
-                         std::move(sampling), std::move(width),
-                         std::move(height),   std::move(*localized)};
+    return AssetResource{std::move(*id),       *kind,
+                         std::move(*path),     std::move(*aliases),
+                         std::move(sampling),  std::move(width),
+                         std::move(height),    std::move(*localized),
+                         std::move(audio_loop)};
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const nlohmann::json& value,

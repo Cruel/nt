@@ -334,6 +334,9 @@ export function reimportAssetPatches(
         : attachment,
     ),
     ...(current.kind === 'image' ? { sampling: current.sampling ?? 'linear' } : {}),
+    ...(current.kind === 'audio' && payload.asset.kind === 'audio' && current.audioLoop
+      ? { audioLoop: current.audioLoop }
+      : {}),
   };
   return {
     patches: [{ op: 'replace', path: assetDataPath(payload.assetId), value: toJsonValue(next) }],

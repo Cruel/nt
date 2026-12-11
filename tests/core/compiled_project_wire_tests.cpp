@@ -103,6 +103,33 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
     }
 }
 
+TEST_CASE("compiled audio loop metadata is optional, ordered and audio-only", "[audio]")
+{
+    auto document = fixture("minimal");
+    nlohmann::json audio = {{"id", "theme"},
+                            {"kind", "audio"},
+                            {"path", "assets/audio/theme.ogg"},
+                            {"aliases", nlohmann::json::array()}};
+    document["resources"]["assets"].push_back(audio);
+    const auto id = AssetId::create("theme").value();
+    const auto baseline = decode_compiled_project(document);
+    REQUIRE(baseline);
+    REQUIRE(baseline.value().find_asset(id));
+    CHECK_FALSE(baseline.value().find_asset(id)->audio_loop);
+    auto& record = document["resources"]["assets"].back();
+    record["audioLoop"] = {{"startMs", 125}, {"endMs", 1500}};
+    const auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().find_asset(id));
+    CHECK((decoded.value().find_asset(id)->audio_loop == AudioLoopRange{125, 1500}));
+    SECTION("empty interval") { record["audioLoop"]["endMs"] = 125; }
+    SECTION("fractional start") { record["audioLoop"]["startMs"] = 0.5; }
+    SECTION("unsafe integer") { record["audioLoop"]["endMs"] = 9007199254740992ULL; }
+    SECTION("non-audio") { record["kind"] = "video"; }
+    SECTION("unknown field") { record["audioLoop"]["extra"] = true; }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("compiled profile declarations validate typed defaults and references independently",
           "[profile]")
 {

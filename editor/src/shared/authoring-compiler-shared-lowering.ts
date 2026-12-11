@@ -1069,6 +1069,15 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
           height: data.imageMetadata.height,
           ...localizedFields,
         });
+      } else if (data.kind === 'audio') {
+        assets.push({
+          id,
+          kind: data.kind,
+          path: data.source.path,
+          aliases: [...data.aliases],
+          ...(data.audioLoop ? { audioLoop: data.audioLoop } : {}),
+          ...localizedFields,
+        });
       } else {
         assets.push({
           id,
