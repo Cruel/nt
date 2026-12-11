@@ -135,10 +135,12 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
     if (std::abs(cursor - std::round(cursor)) < 1e-5f)
         cursor = std::round(cursor);
     // A click at an existing hard stop is consumed by that stop, not by the following text.
-    bool snap = input.semantic_skip || (input.click && !next.locked && !next.inline_wait);
+    const bool bypass_lock = input.semantic_skip && input.line_seen;
+    bool snap = (input.semantic_skip && (!next.locked || bypass_lock)) ||
+                (input.click && !next.locked && !next.inline_wait);
     if (next.inline_wait && (input.click || input.semantic_skip))
         next.inline_wait = false;
-    if (input.semantic_skip || (snap && !next.locked)) {
+    if (bypass_lock || (snap && !next.locked)) {
         next.pause_remaining = 0.0f;
         next.locked = false;
     }
@@ -172,12 +174,12 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
                     next.pause_remaining = beat.seconds;
                 break;
             case core::RichTextBeat::LockedPause:
-                if (!input.semantic_skip) {
+                if (!bypass_lock) {
                     next.pause_remaining = beat.seconds;
                     next.locked = true;
                     snap = false;
                     // The reveal click cannot spend time in a newly encountered lock.
-                    if (input.click)
+                    if (input.click || input.semantic_skip)
                         remaining = 0.0f;
                 }
                 break;

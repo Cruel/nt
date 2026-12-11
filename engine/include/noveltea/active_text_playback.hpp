@@ -51,6 +51,7 @@ struct ActiveTextPlaybackInput {
     ActiveTextPacingPlan pacing{};
     bool click = false;
     bool semantic_skip = false;
+    bool line_seen = false;
     float initial_progress = 0.0f;
 };
 
