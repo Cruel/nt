@@ -245,7 +245,7 @@
       "onClick": 9
     },
     "dialogues/DialogueEditor.tsx": {
-      "onChange": 54,
+      "onChange": 55,
       "onCheckedChange": 23,
       "onClick": 30,
       "onCommit": 5,
@@ -481,11 +481,11 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 69,
+      "onChange": 71,
       "onCheckedChange": 18,
       "onClick": 22,
       "onCommit": 6,
-      "onValueChange": 69
+      "onValueChange": 71
     },
     "scenes/SceneStageFields.tsx": {
       "onClick": 1,
@@ -575,7 +575,7 @@
     "stages/StageEditor.tsx": {
       "onChange": 6,
       "onClick": 14,
-      "onCommit": 1,
+      "onCommit": 2,
       "onError": 6,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
@@ -593,6 +593,11 @@
     "stages/StageOwnershipPanel.tsx": {
       "onChange": 1,
       "onClick": 1
+    },
+    "stages/StageReactiveDriverInspector.tsx": {
+      "onClick": 2,
+      "onCommit": 1,
+      "onValueChange": 5
     },
     "stages/StageTextInspector.tsx": {
       "onBlur": 3,
@@ -614,9 +619,14 @@
       "onCheckedChange": 3,
       "onClick": 2
     },
+    "tests/AudioExpectationFields.tsx": {
+      "onBlur": 1,
+      "onChange": 16,
+      "onCheckedChange": 2
+    },
     "tests/ProfileTestFields.tsx": {
       "onBlur": 1,
-      "onChange": 14,
+      "onChange": 17,
       "onCheckedChange": 5,
       "onClick": 3
     },
