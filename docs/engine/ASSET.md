@@ -254,6 +254,9 @@ Host preparation bounds expanded animation keyframe data and total decoded
 RGBA8 texture data independently at 256 MiB each, including sources that
 reuse sparse accessors or highly compressed images. PNG and JPEG payloads
 must pass structural checks and decode successfully before import.
+Shared scene and animation metadata is also bounded: 4,194,304 aggregate
+scene/node memberships, 1,048,576 scene/clip pairs and 4,194,304 clip/root
+memberships; aggregate sparse-index validation is limited to 64 MiB.
 
 Optional `modelBindings` entries carry a unique `bindingKey`, a `kind` of
 `node`, `clip`, or `texture`, and an explicit source selector. Node selectors use

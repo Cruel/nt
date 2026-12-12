@@ -25,6 +25,12 @@ namespace {
 using namespace core;
 namespace fs = std::filesystem;
 
+// Bound work/storage that can be amplified by shared source objects, rather
+// than by the encoded file size alone. These are host metadata budgets.
+constexpr std::size_t max_scene_memberships = 4 * 1024 * 1024;
+constexpr std::size_t max_scene_clip_pairs = 1024 * 1024;
+constexpr std::size_t max_clip_root_memberships = 4 * 1024 * 1024;
+
 struct Failure {
     Diagnostic diagnostic;
 };
@@ -254,6 +260,7 @@ std::uint32_t unsigned_at(std::span<const std::byte> bytes, std::size_t offset,
 
 void validate_accessors(const cgltf_data& data)
 {
+    std::size_t remaining_sparse_index_bytes = model_limits::source_bytes;
     for (std::size_t i = 0; i < data.buffer_views_count; ++i) {
         const auto& view = data.buffer_views[i];
         require(!view.has_meshopt_compression, "EXT_meshopt_compression is unsupported.");
@@ -292,6 +299,9 @@ void validate_accessors(const cgltf_data& data)
                                sparse.count, element, element),
                 "Invalid sparse model accessor range.");
             const auto indices = view_bytes(*sparse.indices_buffer_view);
+            budget(sparse.count <= remaining_sparse_index_bytes / index_size,
+                   "Aggregate sparse index validation exceeds 64 MiB.");
+            remaining_sparse_index_bytes -= sparse.count * index_size;
             std::uint32_t previous = 0;
             for (std::size_t j = 0; j < sparse.count; ++j) {
                 const auto index =
@@ -374,6 +384,12 @@ std::vector<std::uint32_t> unpack_indices(const cgltf_accessor* accessor, std::s
 
 void warn(ModelPreparation& prepared, std::string code, std::string message)
 {
+    // Repeated attributes/materials need not produce one identical warning
+    // each. Bound the number of distinct warnings in the inspection response.
+    if (prepared.diagnostics.size() >= 256 ||
+        std::any_of(prepared.diagnostics.begin(), prepared.diagnostics.end(),
+                    [&](const auto& item) { return item.code == code && item.message == message; }))
+        return;
     prepared.diagnostics.push_back({std::move(code), std::move(message), ErrorSeverity::Warning});
 }
 
@@ -688,6 +704,8 @@ bool decomposable(const Mat4& matrix)
 void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 {
     require(data.scenes_count, "Model must contain at least one glTF scene.");
+    budget(data.scenes_count <= max_scene_memberships, "Model scene metadata budget exceeded.");
+    std::size_t remaining_memberships = max_scene_memberships;
     std::vector<std::optional<PreparedModelBounds>> bounds;
     bounds.reserve(output.model.meshes.size());
     for (const auto& mesh : output.model.meshes)
@@ -750,6 +768,8 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
             require(visited.insert(index_of(data.nodes, node)).second,
                     "Model scene repeats a node or contains a cycle.");
             budget(visited.size() <= model_limits::scene_nodes, "Model scene exceeds 512 nodes.");
+            budget(remaining_memberships != 0, "Aggregate Model scene membership budget exceeded.");
+            --remaining_memberships;
             for (std::size_t j = 0; j < node->children_count; ++j)
                 pending.push_back(node->children[j]);
         }
@@ -761,6 +781,17 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 void prepare_clips(const cgltf_data& data, ModelPreparation& output)
 {
     budget(data.animations_count <= model_limits::clips, "Model clip budget exceeded.");
+    if (!data.animations_count)
+        return;
+    budget(data.scenes_count <= max_scene_clip_pairs / data.animations_count,
+           "Aggregate Model scene/clip metadata budget exceeded.");
+    // Build the inverse incidence once, and visit each written root once per
+    // clip, instead of scanning all scenes for every animation channel.
+    std::map<std::uint32_t, std::vector<std::uint32_t>> root_scenes;
+    for (std::uint32_t scene = 0; scene < output.model.scenes.size(); ++scene)
+        for (const auto root : output.model.scenes[scene].roots)
+            root_scenes[root].push_back(scene);
+    std::size_t remaining_root_memberships = max_clip_root_memberships;
     // Shared/sparse accessors can amplify a small input many times. Bound the
     // expanded host keyframe storage independently of the encoded source size.
     std::size_t remaining_key_bytes = model_limits::source_bytes * 4;
@@ -770,6 +801,7 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
         clip.name = name(animation.name);
         clip.scene_roots.resize(data.scenes_count);
         std::set<std::pair<std::uint32_t, ModelChannelPath>> written;
+        std::set<std::uint32_t> written_roots;
         for (std::size_t j = 0; j < animation.channels_count; ++j) {
             const auto& channel = animation.channels[j];
             require(channel.target_node && channel.sampler && channel.sampler->input &&
@@ -843,12 +875,14 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
             while (root->parent)
                 root = root->parent;
             const auto root_index = index_of(data.nodes, root);
-            for (std::size_t scene = 0; scene < output.model.scenes.size(); ++scene) {
-                const auto& roots = output.model.scenes[scene].roots;
-                auto& coupled = clip.scene_roots[scene];
-                if (std::find(roots.begin(), roots.end(), root_index) != roots.end() &&
-                    std::find(coupled.begin(), coupled.end(), root_index) == coupled.end())
-                    coupled.push_back(root_index);
+            if (written_roots.insert(root_index).second) {
+                if (const auto found = root_scenes.find(root_index); found != root_scenes.end()) {
+                    budget(found->second.size() <= remaining_root_memberships,
+                           "Aggregate Model clip root coupling budget exceeded.");
+                    remaining_root_memberships -= found->second.size();
+                    for (const auto scene : found->second)
+                        clip.scene_roots[scene].push_back(root_index);
+                }
             }
             clip.channels.push_back(std::move(prepared));
         }
@@ -967,6 +1001,16 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     prepare_cameras(*data, output);
     prepare_images(*data, reader, output);
     prepare_materials(*data, output);
+    std::vector<std::vector<std::uint32_t>> mesh_slots;
+    mesh_slots.reserve(output.model.meshes.size());
+    for (const auto& mesh : output.model.meshes) {
+        std::set<std::uint32_t> slots;
+        for (const auto& primitive : mesh.primitives)
+            if (primitive.material &&
+                output.binding_source.material_has_texture[*primitive.material])
+                slots.insert(*primitive.material);
+        mesh_slots.emplace_back(slots.begin(), slots.end());
+    }
     for (auto& scene : output.binding_source.scenes) {
         std::set<std::uint32_t> slots;
         auto pending = scene.roots;
@@ -975,10 +1019,7 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
             pending.pop_back();
             const auto& node = output.model.nodes[index];
             if (node.mesh)
-                for (const auto& primitive : output.model.meshes[*node.mesh].primitives)
-                    if (primitive.material &&
-                        output.binding_source.material_has_texture[*primitive.material])
-                        slots.insert(*primitive.material);
+                slots.insert(mesh_slots[*node.mesh].begin(), mesh_slots[*node.mesh].end());
             pending.insert(pending.end(), node.children.begin(), node.children.end());
         }
         scene.texture_materials.assign(slots.begin(), slots.end());

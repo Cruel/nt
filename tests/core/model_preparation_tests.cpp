@@ -171,3 +171,126 @@ TEST_CASE("Swapped duplicate Open clips invalidate ordinal bindings from actual 
               .value()
               .index == 0);
 }
+
+TEST_CASE("Model geometry limits accept the boundary and reject the next primitive", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["mesh"] = 0;
+    source["accessors"] = Json::parse(R"([
+        {"componentType":5126,"count":65536,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+        {"componentType":5125,"count":196608,"type":"SCALAR"}])");
+    const Json primitive = Json::parse(R"({"attributes":{"POSITION":0},"indices":1})");
+    source["meshes"] =
+        Json::array({{{"primitives", Json::array({primitive, primitive, primitive, primitive})}}});
+    {
+        const auto accepted = fixture.prepare(source);
+        REQUIRE(accepted);
+        CHECK(accepted.value().model.meshes[0].primitives.size() == 4);
+        CHECK(accepted.value().model.meshes[0].primitives[0].vertices.size() ==
+              model_limits::primitive_vertices);
+        CHECK(accepted.value().model.meshes[0].primitives[0].indices.size() ==
+              model_limits::indices / 4);
+    }
+    source["accessors"][0]["count"] = model_limits::primitive_vertices + 1;
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+    source["accessors"][0]["count"] = model_limits::primitive_vertices;
+    source["accessors"][1]["count"] = model_limits::indices / 4 + 3;
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+    source["accessors"][1]["count"] = model_limits::indices / 4;
+    source["meshes"][0]["primitives"].push_back(primitive);
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+}
+
+TEST_CASE("Model scene and hierarchy budgets reject over-limit valid trees", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"] = Json::array();
+    source["scenes"] = Json::array({{{"nodes", Json::array()}}});
+    for (std::uint32_t i = 0; i < model_limits::scene_nodes; ++i) {
+        source["nodes"].push_back(Json::object());
+        source["scenes"][0]["nodes"].push_back(i);
+    }
+    REQUIRE(fixture.prepare(source));
+    source["scenes"][0]["nodes"].push_back(model_limits::scene_nodes);
+    source["nodes"].push_back(Json::object());
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+
+    source["scenes"][0]["nodes"] = Json::array({0});
+    source["nodes"] = Json::array();
+    for (std::uint32_t i = 0; i < model_limits::hierarchy_depth; ++i) {
+        Json node = Json::object();
+        if (i + 1 < model_limits::hierarchy_depth)
+            node["children"] = Json::array({i + 1});
+        source["nodes"].push_back(node);
+    }
+    REQUIRE(fixture.prepare(source));
+    source["nodes"].back()["children"] = Json::array({model_limits::hierarchy_depth});
+    source["nodes"].push_back(Json::object());
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+}
+
+TEST_CASE("Model clip count and keyframe budgets are independent", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    std::string times;
+    for (std::uint32_t i = 0; i <= model_limits::channel_keys; ++i)
+        append_u32(times, std::bit_cast<std::uint32_t>(static_cast<float>(i)));
+    fixture.write("times.bin", times);
+    source["buffers"] = Json::array({{{"uri", "times.bin"}, {"byteLength", times.size()}}});
+    source["bufferViews"] = Json::array({{{"buffer", 0}, {"byteLength", times.size()}}});
+    source["accessors"] = Json::parse(R"([
+        {"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+        {"componentType":5126,"count":2,"type":"VEC3"}])");
+    const auto clip = Json::parse(R"({"name":"Move","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]})");
+    source["animations"] = Json::array();
+    for (std::uint32_t i = 0; i < model_limits::clips; ++i)
+        source["animations"].push_back(clip);
+    REQUIRE(fixture.prepare(source));
+    source["animations"].push_back(clip);
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+    source["animations"].erase(source["animations"].size() - 1);
+    // 8193 scenes x 128 clips exceeds the independent scene/clip metadata cap.
+    source["scenes"] = Json::array();
+    for (std::size_t i = 0; i < 8193; ++i)
+        source["scenes"].push_back({{"nodes", Json::array({0})}});
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+    source["scenes"] = basic()["scenes"];
+    source["animations"] = Json::array({clip});
+    for (auto& accessor : source["accessors"])
+        accessor["count"] = model_limits::channel_keys;
+    source["accessors"][0]["max"] = Json::array({model_limits::channel_keys - 1});
+    REQUIRE(fixture.prepare(source));
+    for (auto& accessor : source["accessors"])
+        accessor["count"] = model_limits::channel_keys + 1;
+    source["accessors"][0]["max"] = Json::array({model_limits::channel_keys});
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+}
+
+TEST_CASE("Model texture slot and source byte budgets fail closed", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["images"] = Json::array(
+        {{{"uri",
+           "data:image/"
+           "png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/"
+           "iZk9HQAAAABJRU5ErkJggg=="}}});
+    source["textures"] = Json::array({{{"source", 0}}});
+    const auto material =
+        Json::parse(R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})");
+    source["materials"] = Json::array();
+    for (std::uint32_t i = 0; i < model_limits::texture_slots; ++i)
+        source["materials"].push_back(material);
+    REQUIRE(fixture.prepare(source));
+    source["materials"].push_back(material);
+    CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
+    fixture.write("oversize.gltf", "{}");
+    fs::resize_file(fixture.root / "oversize.gltf", model_limits::source_bytes + 1);
+    const auto oversized = prepare_model_source(fixture.root / "oversize.gltf", fixture.root);
+    REQUIRE_FALSE(oversized);
+    CHECK(oversized.error().code == "model.budget_exceeded");
+}
