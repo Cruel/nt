@@ -109,6 +109,20 @@ An unavailable dynamic icon is omitted from mandatory texture requests; the
 asset gate reports a nonblocking, bounded advisory once per missing Asset ID
 and package binding. The presentation bridge delivers these advisories separately
 from publication errors so the host can report them without rejecting a candidate.
+
+For live ActiveText, the presenter resolves each page's Image Assets against the active text
+locale. Compiled dimensions determine the advance before a texture is available. Each icon has
+its own styled span, so SheenBidi orders it with the surrounding text and line breaking treats it
+as one cluster. The text engine bypasses font shaping and fallback for that span. Its height is
+the span font size times the authored scale. The bottom edge sits on the baseline or at the font
+descender, or the center sits halfway up the cap height. Faces without an OS/2 cap height use
+70% of the ascender. The line grows above and below the baseline to contain the image.
+
+The presenter retains the page's texture leases. The renderer submits the straight RGBA image
+through the regular textured quad program, in visual order with glyphs, after shadows and before
+decorations. Clip bounds, tint alpha and fractional reveal apply. Text Materials do not deform
+the image. A missing texture leaves the measured space intact and produces a bounded warning.
+
 Focused Stage and Text Style preparation pins authored
 icon image sources (including localized realizations) through the same
 authoring dependency graph used for other presentation resources.

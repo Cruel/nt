@@ -5,6 +5,7 @@
 #include "ui/rmlui/runtime_license_catalog.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 
 #include <noveltea/active_text.hpp>
 
@@ -249,8 +250,30 @@ std::string glyph_rml(const ActiveTextGlyph& glyph, const core::compiled::Resolv
     return out.str();
 }
 
+using HistoryIcons = std::map<core::AssetId, assets::TextureAssetRequest>;
+
+std::string icon_em(float value)
+{
+    // Icon scales and uint32 image dimensions bound these positive values. Use
+    // integer formatting to keep RCSS decimals independent of the host locale.
+    constexpr std::uint64_t units = 1'000'000'000'000;
+    const auto whole = static_cast<std::uint64_t>(value);
+    const auto fraction = static_cast<std::uint64_t>(
+        std::round((static_cast<double>(value) - static_cast<double>(whole)) * units));
+    auto result = std::to_string(whole + fraction / units);
+    if (fraction % units != 0) {
+        auto digits = std::to_string(units + fraction % units).substr(1);
+        while (digits.back() == '0')
+            digits.pop_back();
+        result += '.' + digits;
+    }
+    return result + "em";
+}
+
 std::string static_text_body_rml(core::TextMarkup markup, const std::string& text,
-                                 const assets::AssetManager* asset_manager)
+                                 const assets::AssetManager* asset_manager,
+                                 const core::CompiledProject* project, std::string_view locale,
+                                 HistoryIcons& icons)
 {
     if (markup != core::TextMarkup::ActiveText)
         return paragraph_rml(text);
@@ -291,6 +314,24 @@ std::string static_text_body_rml(core::TextMarkup markup, const std::string& tex
         const auto& run = document.runs[run_frame.run_index];
         if (run.start_on_new_line)
             close_paragraph();
+        if (run.icon) {
+            const auto& icon = *run.icon;
+            const auto source = resolve_text_icon(project, locale, icon.asset_id);
+            if (!source)
+                continue;
+            icons.try_emplace(icon.asset_id, source->request);
+            const auto* align = icon.align == "bottom"     ? "text-bottom"
+                                : icon.align == "baseline" ? "baseline"
+                                                           : "middle";
+            open_paragraph();
+            out << "<img src=\"" << escape_rml(source->request.path)
+                << "\" style=\"height: " << icon_em(icon.scale)
+                << "; width: " << icon_em(icon.scale * source->dimensions.x / source->dimensions.y)
+                << "; vertical-align: " << align
+                << "; image-color: " << color_attr(core::icon_tint(icon, run.style.color))
+                << ";\" />";
+            continue;
+        }
         for (const auto& glyph : run_frame.glyphs) {
             if (glyph.text == "\n")
                 close_paragraph();
@@ -1106,7 +1147,50 @@ struct RuntimeUiDataModel::Impl {
     Projection projection;
     std::set<core::SeenContentId> seen_content;
     std::vector<HandleRecord> handles;
-    const assets::AssetManager* license_assets = nullptr;
+    const assets::AssetManager* asset_manager = nullptr;
+    struct HistoryBinding {
+        std::optional<assets::AssetRequestHandle<assets::TextureAsset>> pending;
+        std::optional<assets::AssetLease<assets::TextureAsset>> lease;
+    };
+    HistoryIcons dialogue_icons;
+    HistoryIcons log_icons;
+    bool log_visible = false;
+    std::set<std::string> visible_log_paths;
+    std::map<assets::AssetCacheKey, HistoryBinding> history;
+
+    void reconcile_history()
+    {
+        if (!asset_manager)
+            return;
+        const auto generation = asset_manager->source_generation_on_owner();
+        decltype(history) next;
+        const auto retain = [&](const HistoryIcons& icons, bool visible_only) {
+            for (const auto& [id, request] : icons) {
+                if (visible_only && !visible_log_paths.contains(request.path))
+                    continue;
+                const auto key = assets::make_texture_cache_key(request, generation);
+                if (next.contains(key))
+                    continue;
+                if (auto existing = history.extract(key);
+                    existing && (existing.mapped().pending || existing.mapped().lease)) {
+                    next.insert(std::move(existing));
+                    continue;
+                }
+                auto& binding = next[key];
+                if (const auto* resident = asset_manager->leased_texture_on_owner(request))
+                    binding.lease = *resident;
+                else if (auto demand = asset_manager->request_texture(
+                             request, assets::AssetRequestReason::Demand,
+                             assets::AssetRequestUrgency::Background))
+                    binding.pending = std::move(demand).value();
+            }
+        };
+        retain(dialogue_icons, false);
+        if (log_visible)
+            retain(log_icons, true);
+        history = std::move(next);
+    }
+
     RuntimeLicenseCatalog license_catalog;
     bool licenses_open = false;
     std::size_t selected_license = 0;
@@ -1135,9 +1219,9 @@ struct RuntimeUiDataModel::Impl {
             auto& entries = source.group == "engine" ? out.engine : out.project;
             entries.push_back({source.label, static_cast<std::uint64_t>(i), i == selected_license});
         }
-        if (license_assets && !out.empty && selected_license < license_catalog.notices.size()) {
+        if (asset_manager && !out.empty && selected_license < license_catalog.notices.size()) {
             out.selected_title = license_catalog.notices[selected_license].label;
-            auto text = license_catalog.read_notice(*license_assets, selected_license);
+            auto text = license_catalog.read_notice(*asset_manager, selected_license);
             if (text)
                 out.selected_text = std::move(*text);
             else
@@ -1820,17 +1904,58 @@ void RuntimeUiDataModel::set_project(std::string title, std::string subtitle,
     m_impl->dirty_all();
 }
 
-void RuntimeUiDataModel::set_license_assets(const assets::AssetManager* assets)
+void RuntimeUiDataModel::set_asset_manager(const assets::AssetManager* assets)
 {
-    m_impl->license_assets = assets;
+    m_impl->asset_manager = assets;
     m_impl->licenses_open = false;
 }
 
-void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
-                                      const std::string& typed_notification)
+void RuntimeUiDataModel::update_history_icons(Rml::ElementDocument* log)
 {
+    std::set<std::string> visible;
+    if (m_impl->log_visible && !m_impl->log_icons.empty() && log && log->IsVisible()) {
+        const auto viewport = Rml::Rectanglei::FromSize(log->GetContext()->GetDimensions());
+        Rml::ElementList images;
+        log->GetElementsByTagName(images, "img");
+        for (auto* image : images) {
+            Rml::Rectanglei region;
+            // Include the image box itself and every scrolling ancestor after layout.
+            if (!image->IsVisible(true) ||
+                !Rml::ElementUtilities::GetClippingRegion(image, region, nullptr, true))
+                continue;
+            const auto clipped = region.Intersect(viewport);
+            if (clipped.Width() > 0 && clipped.Height() > 0)
+                visible.insert(image->GetAttribute<Rml::String>("src", ""));
+        }
+    }
+    if (visible != m_impl->visible_log_paths) {
+        m_impl->visible_log_paths = std::move(visible);
+        m_impl->reconcile_history();
+    }
+    for (auto& [key, binding] : m_impl->history) {
+        if (binding.pending && binding.pending->state() != assets::AssetRequestState::Pending) {
+            if (binding.pending->state() == assets::AssetRequestState::Ready)
+                binding.lease = std::move(*binding.pending).take_ready();
+            binding.pending.reset();
+        }
+        if (binding.lease)
+            binding.lease->mark_used_on_owner();
+    }
+}
+
+void RuntimeUiDataModel::refresh_gameplay(const std::string& typed_notification,
+                                          const core::CompiledProject* project,
+                                          std::string_view locale)
+{
+    const auto* current = m_impl->gateway.view();
+    if (!current) {
+        clear_gameplay();
+        return;
+    }
+    m_impl->dialogue_icons.clear();
+    m_impl->log_icons.clear();
     auto& out = m_impl->projection.gameplay;
-    const auto& view = values.view;
+    const auto& view = *current;
     const bool ui_hidden = out.ui_hidden;
     const bool auto_active = out.auto_advance_active;
     const bool skip_active = out.skip_active;
@@ -1840,11 +1965,7 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
     out.auto_advance_active = auto_active;
     out.skip_active = skip_active;
     out.current_line_seen = line_seen;
-    out.available = values.revision != 0;
-    if (!out.available) {
-        m_impl->dirty_all();
-        return;
-    }
+    out.available = true;
     out.mode = view.mode;
     out.title.clear();
     out.notification =
@@ -1925,7 +2046,8 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
             projected.meta = core::PersistableValue{entry.meta};
             if (!value.is_current)
                 projected.body_rml =
-                    static_text_body_rml(entry.markup, value.text, m_impl->license_assets);
+                    static_text_body_rml(entry.markup, value.text, m_impl->asset_manager, project,
+                                         locale, m_impl->dialogue_icons);
             return projected;
         };
         for (const auto& entry : view.dialogue->window_entries)
@@ -2128,16 +2250,22 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
         out.text_log.entries.push_back(
             {static_cast<std::uint64_t>(i), text_log_kind(entry.kind), entry.speaker.has_value(),
              entry.speaker ? entry.speaker->text() : std::string{}, entry.text,
-             static_text_body_rml(entry.markup, entry.text, m_impl->license_assets),
+             static_text_body_rml(entry.markup, entry.text, m_impl->asset_manager, project, locale,
+                                  m_impl->log_icons),
              std::to_string(entry.occurrence_id),
              std::ranges::find(view.text_log.jumpable_occurrences, entry.occurrence_id) !=
                  view.text_log.jumpable_occurrences.end()});
     }
+    m_impl->reconcile_history();
     m_impl->dirty_all();
 }
 
 void RuntimeUiDataModel::clear_gameplay()
 {
+    m_impl->dialogue_icons.clear();
+    m_impl->log_icons.clear();
+    m_impl->visible_log_paths.clear();
+    m_impl->history.clear();
     m_impl->projection.gameplay = {};
     m_impl->dirty_all();
 }
@@ -2251,10 +2379,16 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     out = {};
     out.available = true;
     out.screen = shell_screen_name(view.screen);
+    const bool log_visible = view.screen == core::RuntimeShellScreen::TextLog;
+    if (log_visible != m_impl->log_visible) {
+        m_impl->log_visible = log_visible;
+        m_impl->visible_log_paths.clear();
+        m_impl->reconcile_history();
+    }
     const bool opening_licenses = view.screen == core::RuntimeShellScreen::Licenses;
     if (opening_licenses && !m_impl->licenses_open) {
-        m_impl->license_catalog = m_impl->license_assets
-                                      ? RuntimeLicenseCatalog::load(*m_impl->license_assets)
+        m_impl->license_catalog = m_impl->asset_manager
+                                      ? RuntimeLicenseCatalog::load(*m_impl->asset_manager)
                                       : RuntimeLicenseCatalog{};
         m_impl->selected_license = 0;
     }
@@ -2402,6 +2536,9 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
 
 void RuntimeUiDataModel::clear_shell()
 {
+    m_impl->log_visible = false;
+    m_impl->visible_log_paths.clear();
+    m_impl->reconcile_history();
     m_impl->licenses_open = false;
     m_impl->projection.shell = {};
     m_impl->projection.shell.settings.ui_scale.value = core::RuntimeUserSettings::default_ui_scale;

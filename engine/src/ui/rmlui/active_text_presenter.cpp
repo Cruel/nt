@@ -1,6 +1,7 @@
 #include "ui/rmlui/active_text_presenter.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 #include "text/text_breaks.hpp"
 #include "ui/rmlui/rmlui_custom_components.hpp"
 
@@ -213,6 +214,7 @@ void ActiveTextPresenter::reset_playback() noexcept
     m_page_index = 0;
     m_page_count = 1;
     m_layout = {};
+    m_icon_leases.clear();
     m_content_key.clear();
     m_realization_key.clear();
     m_overall_reveal_progress = 0.0;
@@ -241,9 +243,10 @@ void ActiveTextPresenter::ensure_font_requests_current(const core::RichTextDocum
         return;
 
     const std::uint64_t current_generation = m_assets->source_generation_on_owner().value;
-    if (m_font_generation.value != current_generation) {
+    if (m_asset_generation.value != current_generation) {
         m_fonts.clear();
-        m_font_generation.value = current_generation;
+        m_reported_icons.clear();
+        m_asset_generation.value = current_generation;
     }
 
     std::vector<std::string> aliases;
@@ -446,9 +449,12 @@ void ActiveTextPresenter::append_speech_signal(core::SpeechSignalFrame& frame,
 }
 
 void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* view,
-                                         const std::optional<ActiveTextPresenterSurface>& surface)
+                                         const std::optional<ActiveTextPresenterSurface>& surface,
+                                         const core::CompiledProject* project,
+                                         std::string_view locale)
 {
     if (!surface) {
+        m_icon_leases.clear();
         m_layout = {};
         return;
     }
@@ -460,6 +466,28 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
     m_page_index = std::min(m_page_index, m_page_count - 1u);
 
     ActiveTextLayoutOptions options;
+    // Shape the full page even before the first icon is revealed. Retain its published
+    // texture across unrelated changes to the mandatory asset set.
+    std::map<core::AssetId, Vec2> dimensions;
+    decltype(m_icon_leases) next_leases;
+    options.icon_dimensions = [&](const core::AssetId& id) {
+        auto [it, inserted] = dimensions.try_emplace(id);
+        if (!inserted)
+            return it->second;
+        const auto source = resolve_text_icon(project, locale, id);
+        if (!source)
+            return Vec2{};
+        it->second = source->dimensions;
+        if (m_assets) {
+            const auto key = assets::make_texture_cache_key(source->request, m_asset_generation);
+            const auto held = m_icon_leases.find(id);
+            if (held != m_icon_leases.end() && held->second.cache_key() == key)
+                next_leases.insert(m_icon_leases.extract(held));
+            else if (const auto* lease = m_assets->leased_texture_on_owner(source->request))
+                next_leases.emplace(id, *lease);
+        }
+        return it->second;
+    };
     options.bounds = surface->bounds;
     options.default_font_alias =
         m_assets ? m_assets->default_font_alias() : std::string(kSystemFontAlias);
@@ -508,6 +536,23 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
             });
     } else {
         m_layout = build_active_text_layout(document, options);
+    }
+    m_icon_leases = std::move(next_leases);
+    for (const auto& [id, lease] : m_icon_leases)
+        lease.mark_used_on_owner();
+    for (auto& glyph : m_layout.glyphs) {
+        if (!glyph.icon)
+            continue;
+        const auto& id = glyph.icon->asset_id;
+        if (const auto lease = m_icon_leases.find(id); lease != m_icon_leases.end()) {
+            glyph.icon->texture.handle = lease->second->handle;
+            glyph.icon->sampler = lease->second->sampler;
+        } else if (m_reported_icons.size() < 256 && m_reported_icons.insert(id).second) {
+            m_diagnostics.push_back(
+                {.code = "ui.active_text_icon_unavailable",
+                 .message = "No resident texture for inline icon '" + id.text() + "'.",
+                 .severity = core::ErrorSeverity::Warning});
+        }
     }
     m_layout.awaiting_continue = (view && view->can_continue) || m_layout.awaiting_continue;
     m_page_count = m_layout.page_count;

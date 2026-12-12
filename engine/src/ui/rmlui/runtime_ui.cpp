@@ -812,6 +812,11 @@ struct RuntimeUI::State {
     void refresh_message_elements();
     void queue_message_refresh() noexcept { message_refresh_pending = true; }
     void refresh_data_model_shell();
+    void refresh_gameplay_model()
+    {
+        if (data_model)
+            data_model->refresh_gameplay(typed_notification, text_project, message_locale);
+    }
     void refresh_action_gateway_shell_slots();
     [[nodiscard]] std::optional<std::string>
     system_document_id(core::compiled::SystemLayoutRole role) const;
@@ -915,6 +920,7 @@ struct RuntimeUI::State {
     core::Diagnostics typed_diagnostics;
     lua_State* lua_state = nullptr;
     script::ScriptRuntime* scripts = nullptr;
+    const core::CompiledProject* text_project = nullptr;
     const core::compiled::Localization* message_localization = nullptr;
     std::string message_locale;
     bool message_refresh_pending = false;
@@ -1737,8 +1743,9 @@ void RuntimeUI::State::refresh_active_text_layout()
             active_text->set_snapshot(ui::rmlui::make_active_text_snapshot(*view));
         }
     }
-    active_text_presenter->refresh_layout(view, doc && host ? active_text_surface(*doc, *host)
-                                                            : std::nullopt);
+    active_text_presenter->refresh_layout(
+        view, doc && host ? active_text_surface(*doc, *host) : std::nullopt, text_project,
+        message_locale);
 }
 
 void RuntimeUI::State::refresh_gameplay_ui_suppression()
@@ -1959,16 +1966,10 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
                 }
                 return std::nullopt;
             });
-        m_state->data_model->set_license_assets(assets);
+        m_state->data_model->set_asset_manager(assets);
         m_state->data_model->set_project(m_state->title_project, m_state->title_subtitle,
                                          m_state->title_start_label);
-        if (const auto* view = m_state->action_gateway->view()) {
-            m_state->data_model->set_gameplay(
-                RuntimeUiGameplayValues{m_state->action_gateway->revision(), *view},
-                m_state->typed_notification);
-        } else {
-            m_state->data_model->clear_gameplay();
-        }
+        m_state->refresh_gameplay_model();
         m_state->refresh_data_model_shell();
         m_state->data_model->set_profile(m_state->profile_values);
         m_state->data_model->set_gameplay_ui_hidden(m_state->gameplay_ui_hidden);
@@ -3202,6 +3203,9 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
             m_state->message_refresh_pending = false;
             m_state->host->update_contexts();
         }
+        if (m_state->data_model)
+            m_state->data_model->update_history_icons(
+                m_state->system_document(core::compiled::SystemLayoutRole::TextLog));
         if (refresh_screen_pointer)
             m_state->host->refresh_pointer_cursor(
                 [this](Rml::Context* context) {
@@ -3919,8 +3923,7 @@ bool RuntimeUI::apply_gameplay_ui_values(const RuntimeUiGameplayValues& values)
     m_state->refresh_action_gateway_shell_slots();
     if (!m_state->action_gateway->apply(values))
         return false;
-    if (m_state->data_model)
-        m_state->data_model->set_gameplay(values, m_state->typed_notification);
+    m_state->refresh_gameplay_model();
     m_state->refresh_game_hud_map();
     m_state->refresh_text_log_map();
     m_state->refresh_active_text_layout();
@@ -3971,8 +3974,7 @@ void RuntimeUI::commit_gameplay_ui_values(RuntimeUiGameplayValues values) noexce
     }
     m_state->refresh_action_gateway_shell_slots();
     m_state->action_gateway->commit(values);
-    if (m_state->data_model)
-        m_state->data_model->set_gameplay(values, m_state->typed_notification);
+    m_state->refresh_gameplay_model();
     m_state->refresh_game_hud_map();
     m_state->refresh_text_log_map();
     m_state->refresh_active_text_layout();
@@ -4133,23 +4135,31 @@ void RuntimeUI::append_speech_signal(core::SpeechSignalFrame& frame, bool gamepl
 }
 
 void RuntimeUI::bind_message_localization(const core::compiled::Localization& localization,
-                                          std::string runtime_locale)
+                                          std::string runtime_locale,
+                                          const core::CompiledProject* project)
 {
     if (!m_state)
         return;
+    m_state->text_project = project;
     m_state->message_localization = &localization;
     m_state->message_locale =
         runtime_locale.empty() ? localization.default_locale : std::move(runtime_locale);
     m_state->queue_message_refresh();
+    m_state->refresh_gameplay_model();
+    m_state->refresh_active_text_layout();
 }
 
 void RuntimeUI::clear_message_localization() noexcept
 {
     if (!m_state)
         return;
+    m_state->text_project = nullptr;
     m_state->message_localization = nullptr;
     m_state->message_locale.clear();
     m_state->message_refresh_pending = false;
+    m_state->refresh_gameplay_model();
+    if (m_state->active_text_presenter)
+        m_state->active_text_presenter->refresh_layout(nullptr, std::nullopt);
 }
 
 void RuntimeUI::bind_layout_gameplay_admission(std::function<bool()> admission)

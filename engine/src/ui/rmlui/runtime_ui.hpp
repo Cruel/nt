@@ -205,7 +205,8 @@ public:
                              const std::string& start_label) override;
     void bind_layout_gameplay_admission(std::function<bool()> admission);
     void bind_message_localization(const core::compiled::Localization& localization,
-                                   std::string runtime_locale);
+                                   std::string runtime_locale,
+                                   const core::CompiledProject* project = nullptr);
     void clear_message_localization() noexcept;
 
     void enable_render_perf_logging(bool enabled = true);

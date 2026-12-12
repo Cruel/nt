@@ -46,6 +46,7 @@ struct PositionedGlyph {
     uint32_t synthetic_font_style = TextFontRegular;
     float logical_pixel_size = 0.0f;
     float raster_pixel_size = 0.0f;
+    bool is_icon = false;
 };
 
 struct ShapedRun {
@@ -62,6 +63,7 @@ struct TextLine {
     float width = 0.0f;
     float baseline = 0.0f;
     std::vector<ShapedRun> visual_runs;
+    float height = 0;
 };
 
 struct TextLayout {

@@ -1418,3 +1418,62 @@ TEST_CASE("ShelfAtlasPacker creates non-overlapping pages")
     CHECK(c.page > 0);
     CHECK(packer.page_count() > 1);
 }
+
+TEST_CASE("Inline images keep one visual cluster and expand the line around its baseline")
+{
+    auto assets = make_assets();
+    text::TextEngine engine(assets);
+    REQUIRE(register_liberation_regular(engine));
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    REQUIRE(engine.register_font_family(
+        FontFamilyDesc{.alias = "hebrew", .regular = FontDesc{"lab:/DejaVuSans.ttf"}}));
+    StyledText text;
+    text.fallback_font_aliases = {"hebrew"};
+    text.value = "A א\uFFFCב Z";
+    const auto begin = static_cast<uint32_t>(text.value.find("\uFFFC"));
+    TextSpan image;
+    image.source_byte_begin = begin;
+    image.source_byte_end = begin + 3;
+    image.size = 20;
+    image.icon = TextIcon{.size = {80, 40}, .align = TextIconAlign::Baseline};
+    text.spans.push_back(image);
+    const auto layout = engine.layout_text(text, 2);
+    const auto glyphs = glyphs_for(layout);
+    REQUIRE(glyphs.size() == 7);
+    CHECK(glyphs[2].source_byte_begin == begin + 3);
+    CHECK(glyphs[3].is_icon);
+    CHECK(glyphs[3].source_byte_begin == begin);
+    CHECK(glyphs[3].source_byte_end == begin + 3);
+    CHECK(glyphs[3].advance.x == 80);
+    CHECK(glyphs[3].offset.y == -40);
+    CHECK(glyphs[4].source_byte_begin == begin - 2);
+    CHECK(layout.lines.front().baseline == 40);
+    CHECK(engine.unresolved_clusters(text).empty());
+
+    text.value = "\uFFFC\uFFFC";
+    text.spans[0].source_byte_begin = 0;
+    text.spans[0].source_byte_end = 3;
+    text.spans[0].icon->align = TextIconAlign::Center;
+    text.spans.push_back(text.spans.front());
+    text.spans[1].source_byte_begin = 3;
+    text.spans[1].source_byte_end = 6;
+    text.spans[1].icon->align = TextIconAlign::Bottom;
+    text.bounds.width = 81;
+    const auto wrapped = engine.layout_text(text);
+    const auto icons = glyphs_for(wrapped);
+    REQUIRE(wrapped.lines.size() == 2);
+    REQUIRE(icons.size() == 2);
+    const auto metrics = engine.metrics(icons.front().font, 20);
+    CHECK(icons[0].offset.y == Catch::Approx(-20 - metrics.cap_height * 0.5f));
+    CHECK(icons[1].offset.y == Catch::Approx(-40 - metrics.descender));
+    CHECK(icons[1].position.y + icons[1].offset.y >=
+          icons[0].position.y + icons[0].offset.y + 40 - 0.001f);
+    CHECK(wrapped.metrics.height == Catch::Approx(80));
+
+    text.value.insert(3, "\n");
+    ++text.spans[1].source_byte_begin;
+    ++text.spans[1].source_byte_end;
+    const auto explicit_lines = engine.layout_text(text);
+    REQUIRE(glyphs_for(explicit_lines).size() == 2);
+    CHECK(explicit_lines.metrics.height == Catch::Approx(80));
+}

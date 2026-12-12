@@ -1,3 +1,4 @@
+#include "ui/text_icon_fixture.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
@@ -339,4 +340,134 @@ TEST_CASE("Data model projects seen state on Dialogue and Scene choices and refr
     doc->GetContext()->Update();
     check_seen("dchoice", {false, false});
     check_seen("schoice", {false});
+}
+
+TEST_CASE("History icons use the active text locale and sanitized RmlUi image properties")
+{
+    using namespace noveltea;
+    const auto project = test::text_icon_project();
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    ui.bind_message_localization(project.localization(), "en", &project);
+    const auto dialogue = core::DialogueId::create("intro").value();
+    const std::string body = "[obj=key][font=body][size=42][fx=wave][color=#123456]"
+                             "[icon=flag scale=1.5 tint=current align=bottom][/color][/fx][/size]"
+                             "[/font][/obj][wait]<unsafe>[icon=absent]";
+    RuntimeUiGameplayValues values{.revision = 1};
+    values.view.text_log.entries = {{.kind = core::TextLogEntryKind::Line,
+                                     .origin = core::SystemTextLogOrigin{},
+                                     .text = body,
+                                     .markup = core::TextMarkup::ActiveText}};
+    const core::DialogueWindowEntry prior{.sequence = 1,
+                                          .record_id = dialogue,
+                                          .item_id = "first",
+                                          .markup = core::TextMarkup::ActiveText,
+                                          .raw_text = body};
+    values.view.dialogue =
+        core::DialogueView{.frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+                           .dialogue = dialogue,
+                           .window_entries = {{prior, body, false}}};
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    constexpr auto document = R"RML(<rml><head></head><body data-model="noveltea">
+        <div data-rml="gameplay.text_log.entries[0].body_rml"></div>
+        <div data-rml="gameplay.dialogue.window_entries[0].body_rml"></div>
+        </body></rml>)RML";
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "icon-history", document, "preview://history.rml", true,
+        policy(core::PresentationPlane::GameUi, core::LayoutClockDomain::Gameplay,
+               core::LayoutInputMode::Normal),
+        1, core::MountedLayoutOwner::Gameplay));
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* doc = driver->document("icon-history");
+    REQUIRE(doc);
+    for (const auto* locale : {"en", "fr"}) {
+        ui.bind_message_localization(project.localization(), locale, &project);
+        doc->GetContext()->Update();
+        Rml::ElementList images;
+        doc->GetElementsByTagName(images, "img");
+        REQUIRE(images.size() == 2);
+        for (auto* image : images) {
+            CHECK(image->GetAttribute<Rml::String>("src", "") ==
+                  (std::string_view(locale) == "fr" ? "project:/assets/flag-fr.png"
+                                                    : "project:/assets/flag.png"));
+            const auto style = image->GetAttribute<Rml::String>("style", "");
+            CHECK(style.find("height: 1.5em") != std::string::npos);
+            CHECK(style.find(std::string_view(locale) == "fr" ? "width: 0.75em" : "width: 3em") !=
+                  std::string::npos);
+            CHECK(style.find("vertical-align: text-bottom") != std::string::npos);
+            CHECK(style.find("image-color: #123456ff") != std::string::npos);
+            CHECK(image->GetLocalProperty("image-color"));
+            CHECK(image->GetLocalProperty("vertical-align"));
+            CHECK(image->GetLocalProperty("height"));
+            CHECK(image->GetLocalProperty("width"));
+        }
+        Rml::ElementList unsafe;
+        doc->GetElementsByTagName(unsafe, "unsafe");
+        CHECK(unsafe.empty());
+    }
+}
+
+TEST_CASE("TextLog texture residency is limited to the open log and its current entries")
+{
+    using namespace noveltea;
+    const auto project = test::text_icon_project();
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    ui.bind_message_localization(project.localization(), "en", &project);
+    const auto image = test::publish_icon(fixture.assets());
+    RuntimeUiGameplayValues values{.revision = 1};
+    constexpr auto markup = R"RML(<rml><head></head><body data-model="noveltea">
+        <div id="history" style="height: 80px; width: 240px; overflow: auto;">
+            <div data-for="entry : gameplay.text_log.entries" style="height: 100px;" data-rml="entry.body_rml"></div>
+        </div>
+    </body></rml>)RML";
+    REQUIRE(ui.load_document_from_memory_for_layout(
+        "log-icons", markup, "preview://log.rml", true,
+        policy(core::PresentationPlane::MenuOverlay, core::LayoutClockDomain::UnscaledPresentation,
+               core::LayoutInputMode::Modal),
+        3, core::MountedLayoutOwner::Shell));
+    ui.set_system_layout_documents(
+        {{.role = core::compiled::SystemLayoutRole::TextLog, .document_id = "log-icons"}});
+    values.view.text_log.entries = {{.kind = core::TextLogEntryKind::Line,
+                                     .origin = core::SystemTextLogOrigin{},
+                                     .text = "[icon=flag][icon=flag]",
+                                     .markup = core::TextMarkup::ActiveText}};
+    for (int i = 0; i < 20; ++i)
+        values.view.text_log.entries.push_back({.kind = core::TextLogEntryKind::Line,
+                                                .origin = core::SystemTextLogOrigin{},
+                                                .text = "offscreen"});
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    CHECK(image->pins == 1);
+    core::RuntimeShellViewState shell;
+    shell.screen = core::RuntimeShellScreen::TextLog;
+    ui.apply_runtime_shell_view(shell);
+    ui.begin_frame({});
+    CHECK(image->pins == 2);
+    auto* driver = ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    auto* history = driver->element("log-icons", "history");
+    REQUIRE(history);
+    history->SetScrollTop(300);
+    ui.begin_frame({});
+    CHECK(image->pins == 1);
+    history->SetScrollTop(0);
+    ui.begin_frame({});
+    CHECK(image->pins == 2);
+    ui.clear_runtime_shell_view();
+    CHECK(image->pins == 1);
+    ui.apply_runtime_shell_view(shell);
+    ui.begin_frame({});
+    CHECK(image->pins == 2);
+    ui.bind_message_localization(project.localization(), "fr", &project);
+    CHECK(image->pins == 1);
+    ui.bind_message_localization(project.localization(), "en", &project);
+    ui.begin_frame({});
+    CHECK(image->pins == 2);
+    values.view.text_log.entries.clear();
+    ++values.revision;
+    REQUIRE(ui.apply_gameplay_ui_values(values));
+    CHECK(image->pins == 1);
 }

@@ -1,5 +1,6 @@
 #include "noveltea/renderer.hpp"
 #include "render/bgfx/render_host.hpp"
+#include "render/bgfx/bgfx_geometry_submission.hpp"
 
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/render/shader_manifest.hpp"
@@ -118,6 +119,7 @@ bool has_sdf_style(const ActiveTextStyleVisual& style)
 
 struct ActiveTextDrawBatch {
     ActiveTextBatchKey key;
+    std::unique_ptr<QuadCommand> icon;
     std::vector<TextVertex> vertices;
     std::vector<uint16_t> indices;
 };
@@ -185,7 +187,8 @@ public:
     void draw_text(const TextLayout& layout, bool viewport_local_target);
     std::optional<PreparedStageTextDraw> prepare_active_text(
         const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
-        bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
+        bgfx_backend::BgfxMaterialBinder* material_binder,
+        const bgfx_backend::GeometrySubmission& geometry, bool viewport_local_target,
         const StageTextPaint* stage = nullptr, bool validation_only = false,
         bgfx_backend::DirectCanvasArena* reserved = nullptr,
         std::optional<StageTextRasterTarget> target = std::nullopt);
@@ -342,6 +345,8 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
     for (const auto& line : layout.lines) {
         for (const auto& run : line.visual_runs) {
             for (const auto& positioned : run.glyphs) {
+                if (positioned.is_icon)
+                    continue;
                 const auto placement = glyph_origin(
                     positioned.position.x + positioned.offset.x + layout.transform.position.x,
                     positioned.logical_pixel_size, transformed, viewport_local_target);
@@ -444,7 +449,8 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
 
 std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
-    bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
+    bgfx_backend::BgfxMaterialBinder* material_binder,
+    const bgfx_backend::GeometrySubmission& geometry, bool viewport_local_target,
     const StageTextPaint* stage, bool validation_only, bgfx_backend::DirectCanvasArena* reserved,
     std::optional<StageTextRasterTarget> target)
 {
@@ -457,6 +463,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
 
     std::vector<ActiveTextDrawBatch> batches;
     std::vector<ActiveTextDrawBatch> shadow_batches;
+    std::vector<ActiveTextDrawBatch> decorations;
     bool missing_glyph = false;
 
     const auto binding_key_for = [&](const ActiveTextGlyphVisual& glyph, uint16_t page,
@@ -483,9 +490,12 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
 
     const auto batch_for = [&](const ActiveTextGlyphVisual& visual, uint16_t page,
                                bool shadow = false) -> ActiveTextDrawBatch& {
-        auto& target_batches = shadow ? shadow_batches : batches;
+        auto& target_batches = shadow                    ? shadow_batches
+                               : page == kDecorationPage ? decorations
+                                                         : batches;
         const ActiveTextBatchKey key = binding_key_for(visual, page, shadow);
-        if (!target_batches.empty() && target_batches.back().key == key &&
+        if (!target_batches.empty() && !target_batches.back().icon &&
+            target_batches.back().key == key &&
             target_batches.back().vertices.size() <= std::numeric_limits<uint16_t>::max() - 4u) {
             return target_batches.back();
         }
@@ -670,6 +680,21 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         }
         if (glyph.glyph_reveal_progress <= 0.0f)
             continue;
+        if (glyph.icon) {
+            Color tint = glyph.icon->tint;
+            tint.a *= glyph.alpha * glyph.glyph_reveal_progress;
+            if (glyph.icon->texture.valid() && tint.a > 0) {
+                auto& command = batches.emplace_back().icon;
+                command = std::make_unique<QuadCommand>();
+                command->rect = glyph.bounds;
+                command->color = tint;
+                command->texture = glyph.icon->texture;
+                command->texture_sampler = glyph.icon->sampler;
+            }
+            if (glyph.has_shaped_glyph)
+                append_decorations(glyph, glyph.shaped_glyph);
+            continue;
+        }
         if (glyph.has_shaped_glyph) {
             append_positioned_glyph(glyph, glyph.shaped_glyph);
             append_decorations(glyph, glyph.shaped_glyph);
@@ -815,6 +840,19 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     std::vector<Draw> draws;
     const auto prepare_batches = [&](const std::vector<ActiveTextDrawBatch>& ordered_batches) {
         for (const auto& batch : ordered_batches) {
+            if (batch.icon) {
+                if (validation_only)
+                    continue;
+                bgfx_backend::PreparedQuadGeometry quad;
+                bgfx_backend::PreparedMaterialBindings bindings;
+                bgfx::ProgramHandle program;
+                if (geometry.prepare_straight_quad(*batch.icon, quad, program, bindings))
+                    draws.push_back(
+                        {quad.vertices, quad.indices, program, std::move(bindings), 0, 1});
+                else if (stage)
+                    return false;
+                continue;
+            }
             const auto& vertices = batch.vertices;
             const auto& indices = batch.indices;
             const size_t page_index = batch.key.page;
@@ -878,7 +916,8 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         }
         return true;
     };
-    if (!prepare_batches(shadow_batches) || !prepare_batches(batches))
+    if (!prepare_batches(shadow_batches) || !prepare_batches(batches) ||
+        !prepare_batches(decorations))
         return std::nullopt;
     const auto transform = stage ? stage->transform : core::identity_matrix;
     const auto state =
@@ -1027,7 +1066,7 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
         text->set_standard_inputs(inputs);
         auto prepared = text->prepare_active_text(
             layout, FontHandle{m_default_text_font}, m_shader_materials,
-            m_render_host->material_binder.get(),
+            m_render_host->material_binder.get(), *m_geometry,
             active_postprocess_scope() == PostprocessScope::FullGameViewport);
         if (prepared)
             (*prepared)(bgfx_backend::ViewActiveText, std::nullopt);
@@ -1049,7 +1088,7 @@ Renderer::prepare_stage_text_draw(const StageTextPaint& paint, bool validation_o
     text->set_standard_inputs(inputs);
     return text->prepare_active_text(
         *paint.layout, FontHandle{m_default_text_font}, m_shader_materials,
-        m_render_host->material_binder.get(), false, &paint, validation_only,
+        m_render_host->material_binder.get(), *m_geometry, false, &paint, validation_only,
         direct_canvas ? &m_render_host->direct_stage_text : nullptr, target);
 }
 

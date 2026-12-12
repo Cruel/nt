@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -47,7 +48,9 @@ public:
     advance(const core::TypedRuntimeUIViewState* view, float delta_seconds,
             bool semantic_skip = false, bool line_seen = false);
     void refresh_layout(const core::TypedRuntimeUIViewState* view,
-                        const std::optional<ActiveTextPresenterSurface>& surface);
+                        const std::optional<ActiveTextPresenterSurface>& surface,
+                        const core::CompiledProject* project = nullptr,
+                        std::string_view locale = {});
     void reset_playback() noexcept;
     void set_reveal_speed(const core::TextRevealSpeed& speed) noexcept;
 
@@ -88,7 +91,9 @@ private:
     std::size_t m_page_count = 1;
     ActiveTextPresenterShaper m_shape_text;
     std::vector<FontBinding> m_fonts;
-    assets::AssetSourceGeneration m_font_generation;
+    std::map<core::AssetId, assets::AssetLease<assets::TextureAsset>> m_icon_leases;
+    std::set<core::AssetId> m_reported_icons;
+    assets::AssetSourceGeneration m_asset_generation;
     ActiveTextLayout m_layout;
     std::string m_content_key;
     std::string m_realization_key;

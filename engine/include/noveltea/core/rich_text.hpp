@@ -87,6 +87,8 @@ struct RichTextIcon {
     bool operator==(const RichTextIcon&) const = default;
 };
 
+[[nodiscard]] RichTextColor icon_tint(const RichTextIcon& icon, RichTextColor current);
+
 inline constexpr std::string_view kRichTextIconPlaceholder = "\xef\xbf\xbc";
 
 struct RichTextRun {

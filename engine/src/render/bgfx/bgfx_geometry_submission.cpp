@@ -569,16 +569,37 @@ void GeometrySubmission::submit_editor_grid(std::uint16_t view, Rect viewport, R
 }
 #endif
 
-bool GeometrySubmission::prepare_promotion(const QuadCommand& command,
-                                           PreparedQuadGeometry& geometry)
+static bool prepare_quad_geometry(const QuadCommand& command, PreparedQuadGeometry& geometry)
 {
-    if (!bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) ||
-        !RenderPassContext::allocate_transient(quad_vertex_layout(), 4, 6, geometry.vertices,
+    if (!RenderPassContext::allocate_transient(quad_vertex_layout(), 4, 6, geometry.vertices,
                                                geometry.indices))
         return false;
     write_quad_vertices(command, 1.0f, reinterpret_cast<QuadVertex*>(geometry.vertices.data));
     constexpr std::uint16_t indices[]{0, 1, 2, 0, 2, 3};
     std::memcpy(geometry.indices.data, indices, sizeof(indices));
+    return true;
+}
+
+bool GeometrySubmission::prepare_promotion(const QuadCommand& command,
+                                           PreparedQuadGeometry& geometry)
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}) &&
+           prepare_quad_geometry(command, geometry);
+}
+
+bool GeometrySubmission::prepare_straight_quad(const QuadCommand& command,
+                                               PreparedQuadGeometry& geometry,
+                                               bgfx::ProgramHandle& program,
+                                               PreparedMaterialBindings& bindings) const
+{
+    program = bgfx::ProgramHandle{m_quad_program};
+    const bgfx::UniformHandle sampler{m_sampler};
+    if (!bgfx::isValid(program) || !bgfx::isValid(sampler) || !command.texture.valid() ||
+        !prepare_quad_geometry(command, geometry))
+        return false;
+    bindings.samplers.push_back(
+        {0, sampler, bgfx::TextureHandle{command.texture.handle},
+         static_cast<std::uint32_t>(bgfx_sampler_flags(command.texture_sampler))});
     return true;
 }
 

@@ -70,6 +70,21 @@ RMLUI_RTTI_Define(NtTrElement) RMLUI_RTTI_Define(NtActiveTextElement)
 
 } // namespace
 
+std::optional<TextIconSource> resolve_text_icon(const core::CompiledProject* project,
+                                                std::string_view locale, const core::AssetId& id)
+{
+    const auto* asset = project ? project->resolve_asset(id, locale) : nullptr;
+    if (!asset || asset->kind != core::compiled::AssetKind::Image || !asset->sampling ||
+        !asset->width.value_or(0) || !asset->height.value_or(0))
+        return std::nullopt;
+    return TextIconSource{
+        .request = {.path = "project:/" + asset->path,
+                    .sampler = *asset->sampling == core::compiled::ImageSampling::Nearest
+                                   ? MaterialTextureSampler::ClampNearest
+                                   : MaterialTextureSampler::ClampLinear},
+        .dimensions = {static_cast<float>(*asset->width), static_cast<float>(*asset->height)}};
+}
+
 std::string escape_rml(std::string_view value)
 {
     std::string escaped;

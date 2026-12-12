@@ -11,6 +11,7 @@
 
 namespace Rml {
 class Context;
+class ElementDocument;
 class Event;
 } // namespace Rml
 
@@ -39,8 +40,10 @@ public:
     void detach_all();
 
     void set_project(std::string title, std::string subtitle, std::string start_label);
-    void set_license_assets(const assets::AssetManager* assets);
-    void set_gameplay(const RuntimeUiGameplayValues& values, const std::string& typed_notification);
+    void set_asset_manager(const assets::AssetManager* assets);
+    void refresh_gameplay(const std::string& typed_notification,
+                          const core::CompiledProject* project, std::string_view locale);
+    void update_history_icons(Rml::ElementDocument* log);
     void clear_gameplay();
     void set_gameplay_ui_hidden(bool hidden);
     void set_vn_playback_state(bool auto_active, bool skip_active, bool seen);

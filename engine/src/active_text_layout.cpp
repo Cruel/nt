@@ -99,6 +99,7 @@ struct VisibleGlyphMetadata {
     uint32_t source_byte_begin = 0;
     uint32_t source_byte_end = 0;
     ActiveTextGlyph glyph;
+    const core::RichTextIcon* icon = nullptr;
 };
 
 struct VisibleTextPlan {
@@ -203,6 +204,8 @@ VisibleTextPlan build_visible_text_plan(const core::RichTextDocument& document,
             plan.text += glyph.text;
             metadata.source_byte_end = static_cast<uint32_t>(plan.text.size());
             metadata.glyph = glyph;
+            if (const auto& icon = document.runs[glyph.run_index].icon)
+                metadata.icon = &*icon;
             plan.glyphs.push_back(std::move(metadata));
         }
     }
@@ -343,6 +346,27 @@ void apply_layout_alpha(ActiveTextLayout& layout, float alpha)
     }
 }
 
+TextIcon size_icon(const core::RichTextIcon& icon, float size,
+                   const ActiveTextLayoutOptions& options)
+{
+    const Vec2 natural = options.icon_dimensions ? options.icon_dimensions(icon.asset_id) : Vec2{};
+    const float height = natural.x > 0 && natural.y > 0 ? size * icon.scale : 0;
+    return {.size = {height > 0 ? height * natural.x / natural.y : 0, height},
+            .align = icon.align == "baseline" ? TextIconAlign::Baseline
+                     : icon.align == "bottom" ? TextIconAlign::Bottom
+                                              : TextIconAlign::Center};
+}
+
+void set_icon(ActiveTextGlyphVisual& visual, const core::RichTextIcon& icon)
+{
+    const Color tint = icon.tint == "current" ? visual.color : to_color(core::icon_tint(icon, {}));
+    visual.icon = ActiveTextIconVisual{icon.asset_id, tint};
+    // Current tint already includes the run's color alpha. Playback opacity is applied later.
+    if (icon.tint == "current")
+        visual.alpha = 1;
+    visual.scale = 1;
+}
+
 StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutOptions& options)
 {
     StyledText text;
@@ -368,6 +392,8 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
                               : metadata.glyph.style.font_alias;
         span.font_style = active_text_style_bits(metadata.glyph.style.font_style);
         span.size = resolved_glyph_size(metadata.glyph, options);
+        if (metadata.icon)
+            span.icon = size_icon(*metadata.icon, span.size, options);
         span.letter_spacing = named ? named->letter_spacing : options.letter_spacing;
         span.open_type_features = named ? named->open_type_features : options.open_type_features;
         span.line_height = named ? named->line_spacing : options.line_spacing;
@@ -378,7 +404,7 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
         span.alpha = std::clamp(metadata.glyph.alpha, 0.0f, 1.0f);
         // A ligature may not consume text across an authored formatting or
         // pacing boundary: its single glyph cannot represent both metadata sets.
-        if (!text.spans.empty()) {
+        if (!span.icon && !text.spans.empty()) {
             auto& previous = text.spans.back();
             if (previous.source_byte_end == span.source_byte_begin &&
                 previous_run == metadata.glyph.run_index &&
@@ -484,8 +510,11 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
     for (const auto& metadata : plan.glyphs) {
         const auto& glyph = metadata.glyph;
         const float size = resolved_glyph_size(glyph, options);
-        const float advance = glyph.text == "\t" ? size : size * 0.55f;
-        const float line_height = std::max(size * options.line_spacing, 1.0f);
+        const auto icon = metadata.icon ? size_icon(*metadata.icon, size, options) : TextIcon{};
+        const float advance = metadata.icon        ? icon.size.x
+                              : glyph.text == "\t" ? size
+                                                   : size * 0.55f;
+        const float line_height = std::max({size * options.line_spacing, 1.0f, icon.size.y});
         current_line_height = std::max(current_line_height, line_height);
 
         if (glyph.text == "\n") {
@@ -504,7 +533,9 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
         auto visual = make_visual(glyph, options);
         visual.source_byte_begin = metadata.source_byte_begin;
         visual.source_byte_end = metadata.source_byte_end;
-        visual.bounds = {x, y, advance, line_height};
+        visual.bounds = {x, y, advance, metadata.icon ? icon.size.y : line_height};
+        if (metadata.icon)
+            set_icon(visual, *metadata.icon);
         add_object_span_rect(layout, object_indices, visual);
 
         layout.glyphs.push_back(std::move(visual));
@@ -604,9 +635,15 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                 visual.has_shaped_glyph = true;
 
                 const float advance_width = std::max(positioned.advance.x, 1.0f);
-                const float height = line_height;
-                visual.bounds = {positioned.position.x, line.baseline - line_height, advance_width,
+                const float height = line.height > 0 ? line.height : line_height;
+                visual.bounds = {positioned.position.x, line.baseline - height, advance_width,
                                  height};
+                if (metadata->icon) {
+                    set_icon(visual, *metadata->icon);
+                    visual.bounds = {positioned.position.x, line.baseline + positioned.offset.y,
+                                     positioned.advance.x,
+                                     positioned.logical_pixel_size * metadata->icon->scale};
+                }
                 add_object_span_rect(layout, object_indices, visual);
                 layout.glyphs.push_back(std::move(visual));
             }
@@ -690,7 +727,11 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
         const float size = resolved_glyph_size(glyph, options);
         shaped_glyph.line_height = std::max(size * options.line_spacing, 1.0f);
 
-        if (!is_hard_break(glyph)) {
+        if (metadata.icon) {
+            const auto icon = size_icon(*metadata.icon, size, options);
+            shaped_glyph.advance = icon.size.x;
+            shaped_glyph.line_height = std::max(shaped_glyph.line_height, icon.size.y);
+        } else if (!is_hard_break(glyph)) {
             Text text;
             text.value = glyph.text;
             text.font = font;
@@ -742,6 +783,11 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                 visual.source_byte_begin = metadata.source_byte_begin;
                 visual.source_byte_end = metadata.source_byte_end;
                 visual.bounds = {x, y, shaped_glyph.advance, line_height};
+                if (metadata.icon) {
+                    set_icon(visual, *metadata.icon);
+                    visual.bounds.height =
+                        resolved_glyph_size(glyph, options) * metadata.icon->scale;
+                }
                 if (shaped_glyph.has_positioned) {
                     auto positioned = shaped_glyph.positioned;
                     positioned.source_byte_begin = metadata.source_byte_begin;

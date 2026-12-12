@@ -33,6 +33,7 @@ struct FontMetrics {
     float underline_thickness = 0.0f;
     float strike_position = 0.0f;
     float strike_thickness = 0.0f;
+    float cap_height = 0.0f;
 };
 
 struct TextCoverageGap {

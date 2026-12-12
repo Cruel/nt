@@ -246,6 +246,13 @@ RichTextRun make_run(std::string text, const std::vector<Span>& stack,
 
 } // namespace
 
+RichTextColor icon_tint(const RichTextIcon& icon, RichTextColor current)
+{
+    if (icon.tint == "current")
+        return current;
+    return color(icon.tint).value_or(RichTextColor{255, 255, 255, 255});
+}
+
 RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOptions& options)
 {
     RichTextDocument document;

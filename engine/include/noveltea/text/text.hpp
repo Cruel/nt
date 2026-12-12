@@ -6,6 +6,7 @@
 #include "noveltea/text/text_style.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,17 @@ struct Text {
     Transform2D transform{};
 };
 
+enum class TextIconAlign {
+    Center,
+    Baseline,
+    Bottom
+};
+
+struct TextIcon {
+    Vec2 size{};
+    TextIconAlign align = TextIconAlign::Center;
+};
+
 struct TextSpan {
     uint32_t source_byte_begin = 0;
     uint32_t source_byte_end = 0;
@@ -34,6 +46,8 @@ struct TextSpan {
     float letter_spacing = 0.0f;
     std::vector<OpenTypeFeature> open_type_features{};
     float line_height = 0.0f;
+    // A dedicated object replacement span, already sized in logical coordinates.
+    std::optional<TextIcon> icon = std::nullopt;
 };
 
 struct StyledText {

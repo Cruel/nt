@@ -217,8 +217,11 @@ FontMetrics metrics_for(FontResource& font, float pixel_size)
     result.underline_thickness = std::max(1.0f, scale_y(font.ft_face->underline_thickness));
     result.strike_position = result.ascender * 0.35f;
     result.strike_thickness = result.underline_thickness;
+    result.cap_height = 0.7f * result.ascender;
     if (const auto* os2 =
             static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(font.ft_face.get(), ft_sfnt_os2))) {
+        if (os2->version >= 2 && os2->version != 0xffff && os2->sCapHeight > 0)
+            result.cap_height = scale_y(os2->sCapHeight);
         result.strike_position = scale_y(os2->yStrikeoutPosition);
         result.strike_thickness = std::max(1.0f, scale_y(os2->yStrikeoutSize));
     }
@@ -1073,6 +1076,10 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
             continue;
         if (auto* font = m_impl->find(out.fonts.front().face))
             out.metrics = metrics_for(*font, out.physical_size);
+        out.metrics.ascender *= out.inverse_scale;
+        out.metrics.descender *= out.inverse_scale;
+        out.metrics.cap_height *= out.inverse_scale;
+        out.metrics.line_height *= out.inverse_scale;
         if (out.metrics.line_height <= 0.0f) {
             out.metrics.line_height = std::max(span.size, 1.0f);
             out.metrics.ascender = out.metrics.line_height;
@@ -1115,6 +1122,18 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
     };
     const auto shape_span_range = [&](const ResolvedSpan& span, uint32_t begin, uint32_t end,
                                       TextDirection direction) {
+        if (const auto& icon = span.span.icon) {
+            float top = -icon->size.y;
+            if (icon->align == TextIconAlign::Bottom)
+                top -= span.metrics.descender;
+            else if (icon->align == TextIconAlign::Center)
+                top = -0.5f * (span.metrics.cap_height + icon->size.y);
+            return ShapedData{{ShapedGlyphData{.cluster = begin,
+                                               .advance = {icon->size.x, 0},
+                                               .offset = {0, top},
+                                               .font = span.fonts.front().face}},
+                              icon->size.x};
+        }
         auto shaped = shape_with_font(span, span.fonts.front(), begin, end, direction);
         if (span.fonts.size() <= 1 || shaped.glyphs.empty() ||
             std::none_of(shaped.glyphs.begin(), shaped.glyphs.end(),
@@ -1186,7 +1205,7 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
         return layout;
     }
 
-    const TextDirection paragraph_direction =
+    TextDirection paragraph_direction =
         direction_from_level(SBParagraphGetBaseLevel(paragraph.get()));
     layout.direction = paragraph_direction;
     const float wrap_width = styled_text.wrap != TextWrap::NoWrap && styled_text.bounds.width > 0.0f
@@ -1210,6 +1229,16 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
     float max_line_height = 0.0f;
     uint32_t line_begin = 0;
     while (line_begin < styled_text.value.size()) {
+        // SheenBidi limits each paragraph to its first paragraph separator.
+        if (line_begin >=
+            SBParagraphGetOffset(paragraph.get()) + SBParagraphGetLength(paragraph.get())) {
+            paragraph.reset(SBAlgorithmCreateParagraph(algorithm.get(), line_begin,
+                                                       byte_size - line_begin,
+                                                       base_level(styled_text.direction)));
+            if (!paragraph)
+                break;
+            paragraph_direction = direction_from_level(SBParagraphGetBaseLevel(paragraph.get()));
+        }
         uint32_t mandatory_end = byte_size;
         for (uint32_t i = line_begin; i < styled_text.value.size(); ++i) {
             if (styled_text.value[i] == '\n') {
@@ -1247,6 +1276,8 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
         line.source_byte_begin = line_begin;
         line.source_byte_end = line_end;
         float line_ascent = 0.0f;
+        float line_descent = 0.0f;
+        bool has_icon = false;
         float line_height = 0.0f;
 
         if (bidi_line) {
@@ -1257,7 +1288,10 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
                 const uint32_t run_begin = checked_u32(run.offset);
                 const uint32_t run_end = checked_u32(run.offset + run.length);
                 const TextDirection run_direction = direction_from_level(run.level);
-                for (const auto* span : spans_intersecting(run_begin, run_end)) {
+                auto segments = spans_intersecting(run_begin, run_end);
+                if (run_direction == TextDirection::RightToLeft)
+                    std::reverse(segments.begin(), segments.end());
+                for (const auto* span : segments) {
                     const uint32_t segment_begin =
                         std::max(run_begin, span->span.source_byte_begin);
                     const uint32_t segment_end = std::min(run_end, span->span.source_byte_end);
@@ -1287,11 +1321,18 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
                         positioned.synthetic_font_style = glyph.synthetic_style;
                         positioned.logical_pixel_size = span->span.size;
                         positioned.raster_pixel_size = span->physical_size;
+                        if (const auto& icon = span->span.icon) {
+                            positioned.is_icon = true;
+                            has_icon = true;
+                            line_ascent = std::max(line_ascent, -glyph.offset.y);
+                            line_descent = std::max(line_descent, glyph.offset.y + icon->size.y);
+                        }
                         visual_run.glyphs.push_back(positioned);
                         pen_x += glyph.advance.x;
                     }
                     line.width += shaped.width;
                     line_ascent = std::max(line_ascent, span->metrics.ascender);
+                    line_descent = std::max(line_descent, -span->metrics.descender);
                     line_height = std::max(line_height, span->metrics.line_height);
                     line.visual_runs.push_back(std::move(visual_run));
                 }
@@ -1301,6 +1342,9 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
             line_height = resolved_spans.front().metrics.line_height;
             line_ascent = resolved_spans.front().metrics.ascender;
         }
+        if (has_icon)
+            line_height = std::max(line_height, line_ascent + line_descent);
+        line.height = line_height;
         line.baseline = styled_text.bounds.y + y + line_ascent;
         for (auto& run : line.visual_runs) {
             for (auto& glyph : run.glyphs) {
@@ -1390,7 +1434,7 @@ std::vector<TextCoverageGap> TextEngine::unresolved_clusters(const StyledText& t
     for (const auto& line : layout.lines) {
         for (const auto& run : line.visual_runs) {
             for (const auto& glyph : run.glyphs) {
-                if (glyph.glyph_id != 0)
+                if (glyph.is_icon || glyph.glyph_id != 0)
                     continue;
                 const auto range = std::pair{glyph.source_byte_begin, glyph.source_byte_end};
                 if (!seen.insert(range).second)

@@ -558,3 +558,58 @@ TEST_CASE("ActiveTextLayout preserves page break and awaiting continue state")
     CHECK(layout.page_break);
     CHECK(layout.awaiting_continue);
 }
+
+TEST_CASE("ActiveText icons share reveal, hit testing and decorations with adjacent text")
+{
+    auto assets = make_assets();
+    text::TextEngine engine(assets);
+    REQUIRE(engine.register_font_family(
+        FontFamilyDesc{.alias = "body", .regular = FontDesc{std::string(kSystemFontAsset)}}));
+    const auto document = parse_rich_text(
+        "[obj=key][u][s]A[fx=wave][icon=flag scale=1.5 tint=#fc08aa80][/fx]B[/s][/u][/obj]");
+    REQUIRE(document.diagnostics.empty());
+    ActiveTextLayoutOptions options{.bounds = {0, 0, 400, 100},
+                                    .default_font_alias = "body",
+                                    .default_text_size = 20,
+                                    .reveal_progress = 0.5f,
+                                    .source_range_reveal = true};
+    options.icon_dimensions = [](const AssetId&) { return Vec2{96, 48}; };
+    const auto shape = [&](const StyledText& text) { return engine.layout_text(text); };
+    const auto layout = build_active_text_layout(document, options, shape);
+    CHECK(layout.source_grapheme_count == 3);
+    REQUIRE(layout.glyphs.size() == 2);
+    const auto& image = layout.glyphs.back();
+    REQUIRE(image.icon);
+    CHECK(image.icon->asset_id.text() == "flag");
+    CHECK(image.icon->tint == Color::from_rgba8(252, 8, 170, 128));
+    CHECK(image.glyph_reveal_progress == Catch::Approx(0.5f));
+    CHECK(image.bounds.width == 60);
+    CHECK(image.bounds.height == 30);
+    CHECK(layout.object_at({image.bounds.x + 59, image.bounds.y + 29}) == "key");
+    CHECK(image.font_style == (FontUnderlined | FontStrikeThrough));
+    options.reveal_progress = 1;
+    const auto full = build_active_text_layout(document, options, shape);
+    REQUIRE(full.glyphs.size() == 3);
+    CHECK(full.glyphs.back().bounds.x == Catch::Approx(image.bounds.x + 60));
+    CHECK(full.metrics.height == layout.metrics.height);
+}
+
+TEST_CASE("Inline icon tint applies the current fill alpha exactly once")
+{
+    ActiveTextLayoutOptions options;
+    options.icon_dimensions = [](const AssetId&) { return Vec2{1, 1}; };
+    options.alpha = 0.5f;
+    const auto layout = build_active_text_layout(
+        parse_rich_text("[color=#ff000080][icon=flag tint=current][/color][icon=flag]"
+                        "[icon=flag tint=#abc][icon=flag tint=#001122]"),
+        options);
+    REQUIRE(layout.glyphs.size() == 4);
+    for (const auto& glyph : layout.glyphs)
+        REQUIRE(glyph.icon);
+    const auto& current = layout.glyphs[0];
+    CHECK(current.icon->tint == Color::from_rgba8(255, 0, 0, 128));
+    CHECK(current.alpha == Catch::Approx(0.5f));
+    CHECK(layout.glyphs[1].icon->tint == Color::from_rgba8(255, 255, 255));
+    CHECK(layout.glyphs[2].icon->tint == Color::from_rgba8(170, 187, 204));
+    CHECK(layout.glyphs[3].icon->tint == Color::from_rgba8(0, 17, 34));
+}

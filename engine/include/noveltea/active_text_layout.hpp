@@ -73,6 +73,14 @@ struct ActiveTextLayoutOptions {
     TextWrap wrap = TextWrap::Word;
     // Live playback advances through authored graphemes, not shaped clusters.
     bool source_range_reveal = false;
+    std::function<Vec2(const core::AssetId&)> icon_dimensions{};
+};
+
+struct ActiveTextIconVisual {
+    core::AssetId asset_id;
+    Color tint;
+    Texture texture{};
+    MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
 };
 
 struct ActiveTextGlyphVisual {
@@ -102,6 +110,7 @@ struct ActiveTextGlyphVisual {
     ActiveTextStyleVisual text_style{};
     std::size_t source_grapheme_begin = 0;
     std::size_t source_grapheme_end = 0;
+    std::optional<ActiveTextIconVisual> icon = std::nullopt;
 };
 
 struct ActiveTextObjectSpan {

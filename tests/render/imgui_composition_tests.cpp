@@ -1476,20 +1476,10 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     fixture.renderer.set_shader_material_project(nullptr);
 }
 
-TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admission fails",
-          "[gpu][active-text]")
+namespace {
+void initialize_text_renderer(DebugCompositionFixture& fixture, std::uint16_t size)
 {
     using namespace noveltea;
-    constexpr std::uint16_t size = 128;
-    jobs::InlineJobExecutor executor;
-    DebugCompositionFixture fixture;
-    const auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
-        .source_bytes = 64 * 1024 * 1024,
-        .prepared_cpu_bytes = 64 * 1024 * 1024,
-        .gpu_bytes = 64 * 1024 * 1024,
-        .temporary_bytes = 64 * 1024 * 1024,
-    });
-    REQUIRE(fixture.assets.configure_async_requests(executor, residency));
     fixture.assets.mount_directory("system",
                                    std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
     REQUIRE(fixture.platform.initialize(
@@ -1504,6 +1494,94 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
                                          .presentation = presentation.value(),
                                          .vsync = false,
                                          .assets = &fixture.assets}));
+}
+
+noveltea::RendererScreenshotCapture
+capture_active_text(DebugCompositionFixture& fixture, const noveltea::ActiveTextLayout& live_layout,
+                    std::uint16_t size, std::uint64_t request)
+{
+    using namespace noveltea;
+    REQUIRE(fixture.renderer.request_screenshot_capture({request, size, size}));
+    std::optional<RendererScreenshotCapture> capture;
+    for (unsigned frame = 0; frame < 32 && !capture; ++frame) {
+        fixture.renderer.begin_frame();
+        fixture.renderer.composite_ordinary_world_surface();
+        fixture.renderer.draw_active_text(live_layout);
+        fixture.renderer.finalize_screenshot_capture();
+        fixture.renderer.end_frame();
+        capture = fixture.renderer.take_screenshot_capture();
+    }
+    REQUIRE(capture);
+    return std::move(*capture);
+}
+} // namespace
+
+TEST_CASE("ActiveText icons blend straight RGBA beneath decorations and respect the text clip",
+          "[gpu][active-text][inline-icon]")
+{
+    using namespace noveltea;
+    constexpr std::uint16_t size = 128;
+    DebugCompositionFixture fixture;
+    initialize_text_renderer(fixture, size);
+    const std::uint8_t texel[] = {200, 128, 255, 128};
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy(texel, sizeof(texel)));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    ActiveTextLayoutOptions options;
+    options.bounds = {16, 16, 40, 96};
+    options.default_font_alias = "sys";
+    options.default_text_size = 40;
+    options.icon_dimensions = [](const auto&) { return Vec2{2, 1}; };
+    auto layout = build_active_text_layout(
+        core::parse_rich_text("[s][icon=flag tint=#f00][/s]"), options,
+        [&](const StyledText& text) { return fixture.renderer.layout_text(text); });
+    REQUIRE(layout.glyphs.size() == 1);
+    auto& glyph = layout.glyphs.front();
+    REQUIRE(glyph.icon);
+    glyph.icon->texture.handle = fixture.sprite_texture.idx;
+    const auto capture = [&](float reveal, std::uint64_t id) {
+        glyph.glyph_reveal_progress = reveal;
+        return capture_active_text(fixture, layout, size, id);
+    };
+    const auto blank = capture(0, 1);
+    const auto half = capture(0.5f, 2);
+    const auto full = capture(1, 3);
+    const auto pixel = [&](const RendererScreenshotCapture& frame, unsigned x, unsigned y) {
+        const auto offset = (frame.yflip ? size - y - 1 : y) * frame.pitch + x * 4;
+        const bool rgba = frame.format == RendererScreenshotPixelFormat::Rgba8;
+        return std::array<int, 3>{frame.pixels.at(offset + (rgba ? 0 : 2)),
+                                  frame.pixels.at(offset + 1),
+                                  frame.pixels.at(offset + (rgba ? 2 : 0))};
+    };
+    const auto y = static_cast<unsigned>(glyph.bounds.y + 5);
+    const auto bg = pixel(blank, 24, y);
+    const auto result = pixel(full, 24, y);
+    CHECK(std::abs(result[0] - (200 + bg[0]) / 2) <= 2);
+    CHECK(std::abs(result[1] - bg[1] / 2) <= 2);
+    CHECK(std::abs(result[2] - bg[2] / 2) <= 2);
+    CHECK(std::abs(pixel(half, 24, y)[0] - (result[0] + bg[0]) / 2) <= 2);
+    CHECK(pixel(full, 60, y) == pixel(blank, 60, y));
+    bool strike = false;
+    for (unsigned row = y; row < y + 35; ++row)
+        strike |= pixel(full, 24, row)[1] > 180;
+    CHECK(strike);
+}
+
+TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admission fails",
+          "[gpu][active-text]")
+{
+    using namespace noveltea;
+    constexpr std::uint16_t size = 128;
+    jobs::InlineJobExecutor executor;
+    DebugCompositionFixture fixture;
+    const auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(fixture.assets.configure_async_requests(executor, residency));
+    initialize_text_renderer(fixture, size);
     struct AsyncShutdown {
         jobs::InlineJobExecutor& executor;
         ~AsyncShutdown()
@@ -1598,18 +1676,7 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
     const assets::FontAssetRequest font{.alias = "sys", .source_path = std::nullopt};
     REQUIRE(fixture.assets.leased_font_on_owner(font));
     const auto read_pixels = [&](std::uint64_t request) {
-        REQUIRE(fixture.renderer.request_screenshot_capture({request, size, size}));
-        std::optional<RendererScreenshotCapture> capture;
-        for (unsigned frame = 0; frame < 32 && !capture; ++frame) {
-            fixture.renderer.begin_frame();
-            fixture.renderer.composite_ordinary_world_surface();
-            fixture.renderer.draw_active_text(live_layout);
-            fixture.renderer.finalize_screenshot_capture();
-            fixture.renderer.end_frame();
-            capture = fixture.renderer.take_screenshot_capture();
-        }
-        REQUIRE(capture);
-        return capture->pixels;
+        return capture_active_text(fixture, live_layout, size, request).pixels;
     };
     const auto before = read_pixels(1);
     REQUIRE_FALSE(before.empty());

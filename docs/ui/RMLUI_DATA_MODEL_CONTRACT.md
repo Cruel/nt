@@ -149,6 +149,15 @@ Collection members are exact:
   `has_speaker`, `speaker_id`, `text`, `body_rml`. `body_rml` is engine-generated sanitized rich RML
   and, like Dialogue Window body RML, is intended for `data-rml`.
 
+Static Dialogue Window and TextLog bodies resolve inline icons through the compiled Project
+and the active text locale. Only the resolved, escaped `project:/` path, em dimensions, vertical
+alignment and image tint reach the generated `img` element. The projection maps center to
+`middle` and bottom to `text-bottom`. It strips object links, font and size tags, shader
+effects and pacing controls. RuntimeUI retains texture leases for the active Dialogue Window
+and for TextLog images that intersect the viewport and their ancestors’ clip regions after
+layout. Scrolling, replacing entries or changing text locale updates the retained set.
+Closing the log releases any log-only leases.
+
 Clearing gameplay resets all gameplay scalars and arrays rather than leaving the prior declarative
 state visible.
 

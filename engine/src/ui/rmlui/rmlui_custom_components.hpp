@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include <noveltea/assets/typed_assets.hpp>
 #include <noveltea/core/feature_view.hpp>
 #include <noveltea/core/message_realization.hpp>
 #include <noveltea/core/rich_text.hpp>
@@ -17,6 +18,15 @@ class Event;
 }
 
 namespace noveltea::ui::rmlui {
+
+struct TextIconSource {
+    assets::TextureAssetRequest request;
+    Vec2 dimensions;
+};
+
+[[nodiscard]] std::optional<TextIconSource> resolve_text_icon(const core::CompiledProject* project,
+                                                              std::string_view locale,
+                                                              const core::AssetId& id);
 
 struct ActiveTextComponentSnapshot {
     std::string title;

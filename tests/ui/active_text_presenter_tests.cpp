@@ -1,3 +1,4 @@
+#include "ui/text_icon_fixture.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
@@ -581,4 +582,63 @@ TEST_CASE("ActiveTextPresenter reacquires its font after project font generation
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
     REQUIRE(executor.shutdown_complete());
+}
+
+TEST_CASE("ActiveTextPresenter reserves localized icon geometry without a texture and warns once")
+{
+    using namespace noveltea;
+    const auto project = test::text_icon_project();
+    core::Diagnostics diagnostics;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("[icon=flag][icon=flag]");
+    (void)presenter.advance(&view, 0.0f);
+    (void)presenter.advance(&view, 2.0f);
+    for (const auto* locale : {"en", "en", "fr"}) {
+        presenter.refresh_layout(&view, surface(), &project, locale);
+        const auto& snapshot = presenter.render_snapshot();
+        REQUIRE(snapshot.glyphs.size() == 2);
+        const auto& icon = snapshot.glyphs.front();
+        REQUIRE(icon.icon);
+        CHECK_FALSE(icon.icon->texture.valid());
+        CHECK(icon.bounds.width ==
+              Catch::Approx(icon.bounds.height * (std::string_view(locale) == "fr" ? 0.5 : 2.0)));
+    }
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().severity == core::ErrorSeverity::Warning);
+}
+
+TEST_CASE("ActiveTextPresenter pins each image through reveal and releases on page replacement")
+{
+    using namespace noveltea;
+    const auto project = test::text_icon_project();
+    jobs::InlineJobExecutor executor;
+    assets::AssetManager assets;
+    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    REQUIRE(assets.configure_async_requests(
+        executor, std::make_shared<assets::AssetResidencyManager>(font_test_budget())));
+    text::TextEngine text_engine(assets);
+    text::TextFontAssetLoader loader(assets, text_engine);
+    assets.bind_font_loader(&loader);
+    const auto image = test::publish_icon(assets);
+    core::Diagnostics diagnostics;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    presenter.initialize(assets, [&](const StyledText& text, float scale) {
+        return text_engine.layout_text(text, scale);
+    });
+    REQUIRE(executor.run_until_idle(64));
+    auto view = make_room_view("[icon=flag][icon=flag]");
+    (void)presenter.advance(&view, 0.0f);
+    presenter.refresh_layout(&view, surface(), &project, "en");
+    CHECK(image->pins == 2);
+    assets.clear_supplemental_leases_on_owner();
+    (void)presenter.advance(&view, 2.0f);
+    presenter.refresh_layout(&view, surface(), &project, "en");
+    REQUIRE(presenter.render_snapshot().glyphs.size() == 2);
+    REQUIRE(presenter.render_snapshot().glyphs.front().icon);
+    CHECK(presenter.render_snapshot().glyphs.front().icon->texture.handle == 123);
+    CHECK(image->pins == 1);
+    presenter.refresh_layout(&view, std::nullopt);
+    CHECK(image->pins == 0);
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(64);
 }

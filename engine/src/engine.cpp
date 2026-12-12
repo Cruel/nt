@@ -1380,7 +1380,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
             return core::Result<void, core::Diagnostics>::failure(std::move(bound).error());
         m_runtime_ui.configure_project_cursors(project);
         m_runtime_ui.bind_message_localization(project.localization(),
-                                               std::string(game.runtime_locale()));
+                                               std::string(game.runtime_locale()), &project);
         m_presentation_layouts.bind_project(project);
         // Binding the backend can prime an initial operation predecessor.
         // Install the package's gate first so that realization is deferred
@@ -2027,7 +2027,7 @@ Engine::Impl::apply_profile_shell_command(const core::RuntimeShellCommand& comma
                 m_world_presentation_resources.bind_package(game.package(), locale);
                 m_stage_presentation.invalidate_resources();
                 m_runtime_ui.bind_message_localization(game.package().project().localization(),
-                                                       locale);
+                                                       locale, &game.package().project());
             }
             m_runtime_ui.commit_environment(std::move(*environment));
             m_runtime_locale_change_result.reset();
@@ -2929,7 +2929,8 @@ bool Engine::Impl::publish_pending_runtime_locale_resources(
 void Engine::Impl::finish_pending_runtime_locale_change(runtime::RunningGame& running_game,
                                                         const std::string& target)
 {
-    m_runtime_ui.bind_message_localization(running_game.package().project().localization(), target);
+    m_runtime_ui.bind_message_localization(running_game.package().project().localization(), target,
+                                           &running_game.package().project());
     // Locale-positioned Dialogue Cues are semantic post-commit work. Reconcile them only after
     // every commit-critical locale surface has published successfully, so a failed locale switch
     // cannot consume a Cue or emit its effect before the old locale is restored.
