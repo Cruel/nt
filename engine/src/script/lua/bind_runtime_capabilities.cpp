@@ -3554,7 +3554,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             bool duck = true;
             if (options) {
                 const sol::object value = (*options)["duck"];
-                if (value.valid() && value.get_type() != sol::type::nil) {
+                if (!filter_nil(value)) {
                     if (!value.is<bool>() || *purpose_value != core::compiled::AudioPurpose::Voice)
                         return mutation(
                             view, core::Result<void, core::Diagnostics>::failure(
@@ -3598,8 +3598,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 time > static_cast<double>(core::compiled::max_audio_time_ms))
                 return invalid_seek();
             std::optional<core::AudioSeekSelection> selection;
-            sol::object target_owner = sol::make_object(view, sol::nil);
-            sol::object target_room = sol::make_object(view, sol::nil);
+            sol::object target_owner = nil(view);
+            sol::object target_room = nil(view);
             if (raw_target.get_type() == sol::type::string) {
                 const auto name = raw_target.as<std::string>();
                 // Canonical purpose names address transient scopes. Other
