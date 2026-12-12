@@ -1,4 +1,5 @@
 #include "model_preparation.hpp"
+#include "model_stage_import.hpp"
 #if NOVELTEA_TEST_OZZ
 #include "model_ozz_conversion.hpp"
 #endif
@@ -6,6 +7,7 @@
 #include <noveltea/core/prepared_model_paths.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <nlohmann/json.hpp>
 
 #include <bit>
@@ -77,6 +79,82 @@ TEST_CASE("Host model preparation accepts multiple scenes without default", "[mo
     source.erase("scene");
     source["scenes"] = Json::array();
     CHECK_FALSE(fixture.prepare(source));
+}
+
+TEST_CASE("Stage import preserves Model-owned animation and exact nested rest frames", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["scenes"][0]["nodes"] = {0, 1, 2};
+    source["scenes"][1]["nodes"] = {4};
+    source["nodes"][0]["translation"] = {10, 0, 0};
+    source["nodes"].push_back(
+        {{"name", "Parent"}, {"translation", {2, 3, 4}}, {"scale", {2, 2, 2}}, {"children", {3}}});
+    source["nodes"].push_back({{"name", "Nested"}, {"translation", {1, 2, 3}}});
+    source["nodes"].push_back({{"name", "Second"}});
+    fixture.write("clip.bin", float_bytes({0, 1, 10, 0, 0, 12, 0, 0}));
+    source["buffers"] = Json::parse(R"([{"uri":"clip.bin","byteLength":32}])");
+    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":24}])");
+    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
+        "type":"SCALAR","min":[0],"max":[1]},
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])");
+    source["animations"] = Json::parse(R"([{"name":"Coupled","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}},
+                    {"sampler":0,"target":{"node":1,"path":"translation"}}]}])");
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    ModelStageImportRequest request;
+    request.scene = "One";
+    auto plan = plan_model_stage_import(prepared.value(), request);
+    REQUIRE(plan);
+    REQUIRE(plan.value().objects.size() == 2);
+    const auto& coupled = plan.value().objects[0];
+    CHECK(coupled.roots == std::vector<std::uint32_t>{0, 1});
+    CHECK(coupled.mode == ModelRootTransformMode::ModelOwned);
+    PreparedModelStaticOccurrence occurrence{0, coupled.roots, false, {}};
+    std::vector<TransformOverride> poses(prepared.value().model.nodes.size());
+    poses[0].position = noveltea::Vec3{12, 0, 0};
+    const auto evaluated = evaluate_model_pose(
+        prepared.value().model, prepared_model_geometry_bounds(prepared.value().model), occurrence,
+        *local_matrix(coupled.transform), poses);
+    REQUIRE(evaluated);
+    REQUIRE(evaluated.value().nodes.size() == 2);
+    CHECK(evaluated.value().nodes[0].world[12] == Catch::Approx(12));
+    request.mode = ModelStageImportMode::Selected;
+    request.selected_nodes = {3};
+    plan = plan_model_stage_import(prepared.value(), request);
+    REQUIRE(plan);
+    REQUIRE(plan.value().objects.size() == 1);
+    const auto& nested = plan.value().objects.front();
+    CHECK(nested.mode == ModelRootTransformMode::StageOwned);
+    CHECK(*local_matrix(nested.transform) ==
+          multiply(prepared.value().model.nodes[2].local, prepared.value().model.nodes[3].local));
+}
+
+TEST_CASE("Stage import orthographic camera preserves glTF vertical projection", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["camera"] = 0;
+    source["cameras"] = Json::parse(R"([{"type":"orthographic","orthographic":
+        {"xmag":3,"ymag":2,"znear":0.1,"zfar":100}}])");
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    ModelStageImportRequest request;
+    request.scene = "One";
+    request.aspect = 1.5f;
+    const auto imported = plan_model_stage_import(prepared.value(), request);
+    REQUIRE(imported);
+    REQUIRE(imported.value().cameras.size() == 1);
+    const auto& camera = imported.value().cameras.front();
+    const auto projection = std::get<Orthographic3D>(camera.projection);
+    CHECK(projection.vertical_size == 4);
+    const auto matrices =
+        camera_matrices(camera.projection, *local_matrix(camera.transform), {0, 0, 600, 400});
+    REQUIRE(matrices);
+    CHECK(matrices->projection[0] == Catch::Approx(1.0f / 3.0f));
+    CHECK(matrices->projection[5] == Catch::Approx(1.0f / 2.0f));
 }
 
 TEST_CASE("Static Model occurrence admission locks only the promoted root", "[model]")

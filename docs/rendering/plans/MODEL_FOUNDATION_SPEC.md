@@ -198,6 +198,18 @@ Graphics-free native import via CLI (`#783`) and Editor (`#784`) consuming `#778
   - Persist accepted split-clip omissions via `excludedClips` (enforced uniformly across initial playback, scripts, controllers, and Editor audition; surfaced as an explicit omit-or-cancel choice in `#784`).
 - **Camera lowering:** Infinite perspective `zfar` → `1000.0 m` with warning; orthographic half-height `ymag` → full `Orthographic3D::vertical_size = 2.0f * ymag` with aspect diagnostics; wire first/selected Camera to primary Stage viewport output (or generate framing `Perspective3D` Camera fitting scene AABB if none exist); animated camera ancestors emit an explicit warning and import at rest pose as a still Camera (or skip when rejected).
 
+The host planner is `tools/project_authoring/model_stage_import.hpp`. The native
+`gltf-stage-import` Project command accepts an existing Model Asset ID, a new
+Stage ID, mode, optional scene name, source node/clip indices and camera
+selection. Dry runs return the proposed sparse Stage and Model Binding list
+without writes; committing ordinal selections requires the inspected Model
+`sourceRevision`. The CLI exposes this as `noveltea stage import-gltf` (see
+[CLI](../../editor/CLI.md)). New bindings and the new Stage are published in
+one native YAML transaction. Existing Stage IDs are never overwritten.
+If individually decomposable ancestor and selected-root transforms compose
+to a sheared matrix, the importer retains the selected root model-owned so
+the two exact factors remain representable instead of losing shear.
+
 ---
 
 ## 7. Feature Gating & `model-3d-ozz` Reachability

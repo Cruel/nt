@@ -2459,6 +2459,65 @@ int project_mutation(const Arguments& args)
                           root_text, project_diagnostics(response));
 }
 
+int gltf_stage_import(const Arguments& args)
+{
+    const auto& c = args.command;
+    if (c.size() < 4 || c[2].starts_with("--") || c[3].starts_with("--"))
+        throw std::invalid_argument(
+            "Usage: noveltea stage import-gltf <asset-id> <stage-id> [options]");
+    Json request{{"action", "gltf-stage-import"},
+                 {"assetId", c[2]},
+                 {"stageId", c[3]},
+                 {"dryRun", false},
+                 {"selectedNodes", Json::array()},
+                 {"excludedClips", Json::array()}};
+    std::set<std::string> seen;
+    for (std::size_t i = 4; i < c.size(); ++i) {
+        const auto& flag = c[i];
+        const bool repeated = flag == "--node" || flag == "--exclude-clip";
+        if (!repeated && !seen.insert(flag).second)
+            throw std::invalid_argument("Duplicate option: " + flag);
+        if (flag == "--dry-run" || flag == "--no-cameras") {
+            request[flag == "--dry-run" ? "dryRun" : "importCameras"] = flag == "--dry-run";
+            continue;
+        }
+        if (flag != "--mode" && flag != "--scene" && flag != "--node" && flag != "--exclude-clip" &&
+            flag != "--source-revision" && flag != "--camera")
+            throw std::invalid_argument("Unknown Stage import option: " + flag);
+        if (++i == c.size() || c[i].starts_with("--"))
+            throw std::invalid_argument("Missing value for " + flag);
+        if (flag == "--mode" || flag == "--scene" || flag == "--source-revision") {
+            request[flag == "--mode"    ? "mode"
+                    : flag == "--scene" ? "scene"
+                                        : "sourceRevision"] = c[i];
+            continue;
+        }
+        if (c[i].empty() || c[i].size() > 10 ||
+            c[i].find_first_not_of("0123456789") != std::string::npos)
+            throw std::invalid_argument("Expected a nonnegative index for " + flag);
+        const auto index = std::stoull(c[i]);
+        if (index > UINT32_MAX)
+            throw std::invalid_argument("Index is outside the supported range.");
+        if (flag == "--camera")
+            request["primaryCameraNode"] = index;
+        else
+            request[flag == "--node" ? "selectedNodes" : "excludedClips"].push_back(index);
+    }
+    const auto root = project_root(args.project);
+    if (root.empty())
+        return missing_project(args);
+    const auto root_text = path_text(root);
+    request["projectRoot"] = root_text;
+    const auto response = native_request(request);
+    if (!response.value("ok", false))
+        return native_failure(args, response, "model.stage_import", "/stages/" + c[3], 4,
+                              "Model Stage import failed.", root_text);
+    return native_success(args, response.at("fields"),
+                          request.at("dryRun") == true ? "Model Stage import planned."
+                                                       : "Model Stage imported.",
+                          root_text, project_diagnostics(response));
+}
+
 int localization(const Arguments& args)
 {
     const auto& c = args.command;
@@ -2747,6 +2806,7 @@ int run(const std::vector<std::string>& argv)
         const bool mutation =
             (family == "entity" && operation != "inspect") ||
             (family == "asset" && operation == "import") ||
+            (family == "stage" && operation == "import-gltf") ||
             (family == "localization" && operation != "view") ||
             (family == "fmt" && std::find(args.command.begin(), args.command.end(), "--check") ==
                                     args.command.end()) ||
@@ -2759,6 +2819,7 @@ int run(const std::vector<std::string>& argv)
                                     operation == "rename" || operation == "delete")) ||
             (family == "asset" &&
              (operation == "audit" || operation == "import" || operation == "inspect")) ||
+            (family == "stage" && operation == "import-gltf") ||
             (family == "localization" &&
              (operation == "view" || operation == "sync" || operation == "reconcile" ||
               operation == "accept" || operation == "review")) ||
@@ -3719,6 +3780,8 @@ int run(const std::vector<std::string>& argv)
             return project_mutation(args);
         if (family == "asset" && operation == "import")
             return project_mutation(args);
+        if (family == "stage" && operation == "import-gltf")
+            return gltf_stage_import(args);
         if (family == "localization" && (operation == "sync" || operation == "reconcile" ||
                                          operation == "accept" || operation == "review"))
             return localization(args);

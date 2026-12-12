@@ -128,7 +128,8 @@ bool mutating_request(const Json& request)
                    : default_value;
     };
     return action == "project-create" || action == "project-import" || action == "project-export" ||
-           ((action == "asset-import" || action == "comfyui-assets") &&
+           ((action == "asset-import" || action == "comfyui-assets" ||
+             action == "gltf-stage-import") &&
             !boolean_flag("dryRun", true)) ||
            (action == "scoped-edit" && !boolean_flag("dryRun", true)) ||
            ((action == "fmt-strip-defaults" || action == "fmt") && !boolean_flag("check", true)) ||
@@ -719,6 +720,8 @@ Json operate(const Json& request)
         return with_diagnostics(native_project_localization_reconcile(request, *session, root));
     if (action == "entity-create" || action == "entity-rename" || action == "entity-delete")
         return with_diagnostics(native_project_entity(request, *session, root));
+    if (action == "gltf-stage-import")
+        return native_project_gltf_stage_import(request, *session, root);
     if (action == "entity-usages")
         return with_diagnostics(native_project_entity_usages(request, *session, root, true));
     if (action == "project-export" || action == "export-preparation" ||

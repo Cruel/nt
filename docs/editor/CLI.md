@@ -250,6 +250,7 @@ noveltea localization review <locale> <message-id>... [--dry-run]
 noveltea usages <collection> <id>
 noveltea asset audit
 noveltea asset import <path>... [--dry-run]
+noveltea stage import-gltf <asset-id> <stage-id> [--mode top-level|whole-scene|selected] [--scene <name>] [--node <index>]... [--exclude-clip <index>]... [--source-revision <hash>] [--camera <node-index>] [--no-cameras] [--dry-run]
 noveltea entity create <collection> <id> [--dry-run]
 noveltea entity rename <collection> <old-id> <new-id> [--dry-run] [--allow-possible-source-references]
 noveltea entity delete <collection> <id> [--dry-run] [--force] [--allow-possible-source-references]
@@ -299,6 +300,20 @@ not work until the user repairs/migrates the source. Neither `agent sync` nor
 `localization view` joins canonical source and one target locale into a work queue suitable for humans or agents. Each row reports source/guidance/usages, target content, Current/Outdated/Missing freshness, Human/AI/Imported/Unknown origin, Needs review/Reviewed state, optional provider/model provenance, and derived presentation/guidance attention. `--status` filters the joined view without changing canonical storage. `localization accept` advances the stored semantic source fingerprint for selected existing targets without changing their text, origin, or review state. `localization review` marks selected Current, structurally valid targets human-reviewed; Missing, Outdated, and invalid targets are rejected, and a failed bulk review writes nothing. Both mutations support `--dry-run` and use the normal Project Workspace transaction boundary.
 
 `asset import` accepts one or more files. Files already under the Project `assets/` directory are registered in place; other files are copied into the normal kind-specific Asset directory. Re-importing an already registered Project Asset path returns the existing Asset instead of creating a duplicate. Font imports are validated through the same native FreeType face/glyph inspector used by the editor; invalid fonts fail before the Project transaction, including with `--dry-run`. `--json` returns the Asset ID and source path plus image metadata when applicable. `asset audit` lists files under `assets/` that do not have Asset records. It uses the CLI's scoped read-only Project-preparation contract: only the current Project identity, Asset records and declared source routing, and the `assets/` filesystem inventory are loaded and validated. Malformed unrelated authoring domains therefore do not block an Asset audit, while current workspace identity, pending-transaction safety, Asset schema/path validity, and filesystem containment remain enforced. The inventory root must resolve inside the Project, directory cycles are rejected, and declared Asset source paths are checked for Project containment even outside the conventional `assets/` tree.
+
+`stage import-gltf` creates an ordinary editable 3D World Stage referencing an
+existing Model Asset. Use `asset import` first, then `asset inspect` to inspect
+scene names, node and clip indices (zero-based positions in the metadata
+arrays), and the Model's `sourceRevision`. Top-level objects are the default;
+`--mode whole-scene` creates a single Model occurrence and `--mode selected`
+takes one or more `--node` values. A multi-scene asset without a default needs
+an explicit `--scene`. If a selected subtree splits an animation, explicitly
+accept the omission with `--exclude-clip`. Commit requests with node, clip, or
+camera indices require `--source-revision` from inspection. The first imported
+camera is primary unless `--camera` selects another; `--no-cameras` generates
+a framing camera. `--dry-run --json` returns the proposed Stage, bindings,
+revision and warnings without writing records. The operation refuses existing
+Stage IDs and does not regenerate Stages on later Model re-exports.
 
 CLI audio/video imports also validate via the private FFmpeg binary already distributed alongside
 the standalone CLI. Both normal imports and `--dry-run` require one successfully decoded audio

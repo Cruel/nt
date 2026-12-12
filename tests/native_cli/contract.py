@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     project_commands = {
         'validate', 'fmt', 'project create', 'project import', 'project export',
         'entity inspect', 'entity create', 'entity rename', 'entity delete',
-        'usages', 'asset audit', 'asset inspect', 'asset import', 'localization sync',
+        'usages', 'asset audit', 'asset inspect', 'asset import', 'stage import-gltf', 'localization sync',
         'localization view', 'localization reconcile', 'localization accept',
         'localization review', 'shaders compile', 'shaderc', 'texturec',
         'test run', 'test run-spec', 'test run-ui-spec', 'package export',

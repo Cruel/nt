@@ -62,6 +62,7 @@ add_library(noveltea_tooling_native STATIC
     tooling_native_project_commands.cpp
     tooling_native_project_asset.cpp
     tooling_native_project_model.cpp
+    tooling_native_project_model_stage_import.cpp
     tooling_native_asset_media.cpp
     tooling_native_project_create.cpp
     tooling_native_project_fmt.cpp
@@ -625,6 +626,18 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_preparation.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
     set_tests_properties(native_cli_stage_preparation PROPERTIES TIMEOUT 180)
+    set(_gltf_stage_import_options)
+    if(NOVELTEA_BUILD_PLAYER AND NOVELTEA_ENABLE_MODEL_3D AND NOVELTEA_ENABLE_OZZ_ANIMATION AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND _gltf_stage_import_options --render)
+    endif()
+    if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY AND NOVELTEA_ENABLE_OZZ_ANIMATION)
+        list(APPEND _gltf_stage_import_options --package)
+    endif()
+    add_test(NAME native_cli_gltf_stage_import
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/gltf_stage_import.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_gltf_stage_import_options})
+    set_tests_properties(native_cli_gltf_stage_import PROPERTIES TIMEOUT 300)
+    unset(_gltf_stage_import_options)
     add_test(NAME native_cli_stage_controller
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_controller.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
