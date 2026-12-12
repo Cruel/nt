@@ -18,6 +18,7 @@ receive the policy directly on their CMake targets.
 | RmlUi Core / Lua / Debugger | Cruel/RmlUi `feature-calc` commit `c6744d15bda5e9df7ad9c1f8eae937157e7ed309` (6.3 development line); presentation revision `6a-feature-calc-presentation-1` (`95c2fdee763da0b2d87cf13e0ee9aac690d09d13e62069ccf0b0ecf87732cbc8`), font-raster revision `6b-feature-calc-font-raster-1` (`2e259f79b14f78ff37c868f23fca0c59a33dac0d35744c4e0eba2c96e7ac4f50`), Lua-listener revision `6c-feature-calc-lua-listener-state-1` (`b519e72f0dfe1666445dccfddedf9ebf884f48ecb61ecd2ce5cddeb71327ff27`), dynamic-fallback revision `6d-dynamic-fallback-fonts-1` (`eabc10c8b95f8287f27a4979b4aac28da31e83c1143786f14fb79f47d2be19f3`), Lua pointer-ownership revision `6e-lua-pointer-ownership-1` (`d2218173bbde8be648c24be0f8b2cd844e75b17f4fdc3cfe06f149e66c87d4e8`), and final Lua error-severity revision `6f-lua-error-severity-1` (`915b7a49e69adc8a3523e1f0e6fec6b748ed5db10be11c17111db66f405978a8`) | Built statically with CSS math expressions from the same six-stage patched FetchContent source on Linux, Web, and Android. The entire family and every consumer define `RMLUI_CUSTOM_RTTI` and `ITLIB_FLAT_MAP_NO_THROW`, and compile without exceptions/RTTI. The vcpkg manifest contains no RmlUi dependency or override. The desktop installed-package fallback must report the exact final marker revision and expose the complete extension API, including dynamic fallback-family ordering. | Invalid authored resources use RmlUi return/logging paths. Failed checked casts return null. `itlib::flat_map::at()` invariant failures assert instead of throwing. Lua inline listeners retain and release callbacks against their creation state and listener table. Dynamic fallback ordering only reorders already-loaded face pointers. Lua userdata ownership uses light-userdata pointer keys, independent of CRT pointer formatting. Uncaught RmlUi Lua callback/load-string failures log at error severity; native playback captures these as diagnostics rather than interpreting pointer dispatch as Lua success. |
 | rmlui-bgfx | configured Git ref/local checkout | Built from source without exceptions/RTTI under the same RmlUi custom-RTTI ABI. | Recoverable renderer/resource failures are returned or logged; renderer assertions and impossible-state failures remain fatal. |
 | bgfx / bx / bimg | fetched `bgfx.cmake` bundle `1.161.9495-578` on desktop, Web, and Android, with bimg pinned to `ddbeeae05779f84f97694553eb41605a60f86f0a`; an externally installed bgfx package is only an opt-in fallback when source fetching is disabled | Runtime libraries compile without exceptions/RTTI. | Assertions and fatal callbacks remain intentional process-fatal boundaries. NovelTea handles recoverable shader, texture, and asset failures before reaching those boundaries. |
+| Ozz Animation (admission pending) | 0.17.0, pinned source in `NovelTeaOzz.cmake` | Isolated runtime and native offline targets under the runtime compiler policy. See the first-link evidence below. | Checked Prepared Model framing and inner archive validation precede reads. Invalid input fails closed. |
 | Twink | v0.2.2, commit `63db875f21eae5373c6fdc9c6fe0d13705bcebc4` (MIT) | FetchContent source build; apply the runtime compiler policy to all three compiled targets (`twink_math`, `twink_evaluation`, `twink`). The engine privately links `twink::evaluation` for scalar tweens; the domain privately links `twink::math` for Reactive Drivers and `twink::evaluation` for prepared Motion Tracks. Full playback is not linked. | Invalid scalar track specifications and unrepresentable canonical durations return `animation.tween_spec_invalid` from the typed adapter. Invalid reactive solver state/steps reset to neutral. Motion Track preparation and evaluation report domain diagnostics. Twink allocation exhaustion and violated internal contracts are fatal. |
 | Dear ImGui | 1.92.8 desktop; fetched source on Web/Android | When enabled, compiles without exceptions/RTTI. | Debug-only UI. Assertions and allocation exhaustion are fatal; it is not used as a recoverable authored-data boundary. |
 | HarfBuzz | 14.2.1 | Desktop archives use policy triplets. Web and Android use the source CMake build with both compiler features disabled. | Shaping APIs report status/empty results; allocation exhaustion and internal assertions are fatal. |
@@ -28,6 +29,46 @@ receive the policy directly on their CMake targets.
 | libunibreak | 7.0 | C/status-code integration. | Break computation is non-throwing; allocation exhaustion is fatal. |
 | miniz | 3.1.1 | C/status-code integration. | ZIP/package errors are recoverable and translated into NovelTea diagnostics. |
 | libpng | 1.6.58; vcpkg on desktop, Emscripten `-sUSE_LIBPNG=1` port on Web, pinned upstream archive on Android; `libpng-2.0` license | C-only runtime dependency with zlib 1.3.2 as its only runtime library dependency. It introduces no C++ objects, exception ABI, or compiler RTTI. `noveltea_engine` links `PNG::PNG` privately and remains compiled under the normal no-exceptions/no-RTTI policy. | Screenshot requests reject invalid dimensions/compression levels before encoding. libpng allocation/setup failures and libpng error callbacks become failed screenshot jobs; the adapter uses libpng's `setjmp`/`longjmp` error boundary and never exposes it outside the encoder. Allocation exhaustion in NovelTea/libpng storage remains process-fatal. |
+
+## Ozz first-link admission in progress (#780)
+
+**Production linkage is blocked.** The opt-in `NOVELTEA_ENABLE_OZZ_ANIMATION` requires
+`NOVELTEA_ENABLE_MODEL_3D`. It builds isolated admission targets. No player, editor or production
+host compiler advertises or links this evaluator. Keep that boundary until the Android debug build,
+platform evidence and first-link review are complete.
+
+[NovelTeaOzz.cmake](../../cmake/NovelTeaOzz.cmake) pins the MIT-licensed 0.17.0 archive to SHA-256
+`22b4401c77a2be68acb0a8aa2e857f94dbaccfed3ab25e304a1ddea4c546e86b`. The explicit source lists
+are the object inventory. The CMake 3.24 build skips the upstream 3.30 project. The 13 runtime
+animation objects depend only on the 12 base objects and the platform C/C++ runtime. The five
+offline builder objects are native host only. All three targets use
+`noveltea_apply_runtime_dependency_policy` and the dependency checker audits the object targets,
+including source overrides. GCC and Clang use `-fno-exceptions -fno-rtti` and forced
+`compiler_policy.hpp`. MSVC uses `/EHs-c- /GR-` and `_HAS_EXCEPTIONS=0`. No custom RTTI is needed.
+
+The Prepared Model codec bounds each clip section and validates its little-endian framing, masks,
+padding, flat identity skeleton, versions, counts, normalized time table, compressed values, key
+predecessor chains and exact consumption. The offline builder emits no names or compressed seek
+tables. The validator rejects those extensions. The adapter checks both complete sections before
+constructing either Ozz input archive. Malformed data and failed sampling return failure. Internal
+Ozz assertions and allocation exhaustion remain fatal. The native `[model-ozz]` presentation cases
+cover truncation, invalid inner archives inside intact outer framing, sparse output and conversion
+fidelity. Conversion uses the existing cgltf-resolved channel indices and glTF interpolation on the
+host, then samples the serialized evaluator output and refines failing continuous spans. Curves
+outside the representable precision or sampling budget fail preparation.
+
+Build `noveltea_ozz_size_baseline` and `noveltea_ozz_size_evaluator` from the same preset to
+compare linked debug executables. Both read the same clip section from stdin, accept a node count
+and run structural validation. The evaluator additionally reads and samples the clip. This measures
+the linked runtime adapter and Ozz objects in isolation. Player and package deltas remain pending.
+
+Linux Debug probes measured 50,784 → 259,528 bytes on disk (+208,744) and
+25,494 → 150,166 bytes of text (+124,672). Web Debug measured 609,039 → 3,164,765 bytes
+of WASM (+2,555,726) and 191,452 → 196,314 bytes of JavaScript (+4,862).
+The Linux evaluator and the Web evaluator under Node both accepted the same native-produced
+one-joint translation clip. Web rejected a truncated copy. When running the generated Web probe
+under Node, use a CommonJS scope and supply a byte-returning `Module.stdin` callback because
+the default terminal input transcodes binary bytes as UTF-8. Android verification is pending.
 
 ## Native video dependency admission (#419)
 

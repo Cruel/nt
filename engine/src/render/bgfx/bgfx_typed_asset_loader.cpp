@@ -1450,6 +1450,9 @@ jobs::JobStepOutcome ModelPreparationTask::step(jobs::JobContext& context) noexc
         auto model = core::decode_prepared_model(std::as_bytes(std::span(state.read.bytes())));
         if (!model)
             return {.status = Status::Failed, .diagnostics = {model.error()}};
+        if (!model.value().clips.empty())
+            return {.status = Status::Failed,
+                    .diagnostics = {{"model.evaluator_unavailable", "Player lacks model-3d-ozz."}}};
         auto& upload = state.prepared.emplace();
         auto& asset = upload.asset;
         asset.path = state.request.path;

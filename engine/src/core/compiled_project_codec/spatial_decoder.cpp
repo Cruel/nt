@@ -103,7 +103,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
 {
     if (!decoder.object(value, path,
                         {"asset", "scene", "roots", "rootTransformMode", "nodeOverrides",
-                         "textures", "excludedClips"}))
+                         "textures", "excludedClips", "ozzClipCount", "structureHash"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* scene_value = decoder.member(value, "scene", path);
@@ -113,6 +113,19 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
     if (!asset || !scene)
         return std::nullopt;
     Model result{*asset, {*scene, std::nullopt, false, {}}, {}, {}};
+    if (const auto* count = decoder.member(value, "ozzClipCount", path))
+        result.ozz_clip_count =
+            decoder.unsigned_integer<std::uint32_t>(*count, pointer_child(path, "ozzClipCount"))
+                .value_or(0);
+    if (const auto* hash = decoder.member(value, "structureHash", path)) {
+        auto text = decoder.string(*hash, pointer_child(path, "structureHash"));
+        if (!text || text->size() != 64 ||
+            text->find_first_not_of("0123456789abcdef") != std::string::npos)
+            decoder.error(k_code_type, "Expected Model structure SHA-256.",
+                          pointer_child(path, "structureHash"));
+        else
+            result.structure_hash = *text;
+    }
     if (const auto* mode = field(value, "rootTransformMode"))
         result.occurrence.stage_owned_root =
             decoder

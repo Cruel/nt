@@ -125,6 +125,8 @@ struct Model {
     PreparedModelStaticOccurrence occurrence;
     std::map<std::uint32_t, AssetId> textures;
     std::vector<std::uint32_t> excluded_clips;
+    std::uint32_t ozz_clip_count = 0;
+    std::string structure_hash{};
     bool operator==(const Model&) const = default;
 };
 

@@ -110,6 +110,10 @@ option(NOVELTEA_BUILD_SANDBOX "Build the sandbox application" ON)
 option(NOVELTEA_BUILD_EDITOR_PREVIEW "Build the Web-only editor preview application" OFF)
 option(NOVELTEA_BUILD_PLAYER "Build the release-facing player application" ON)
 option(NOVELTEA_ENABLE_MODEL_3D "Enable static 3D Model rendering" ON)
+option(NOVELTEA_ENABLE_OZZ_ANIMATION "Build isolated Ozz Model animation admission targets" OFF)
+if(NOVELTEA_ENABLE_OZZ_ANIMATION AND NOT NOVELTEA_ENABLE_MODEL_3D)
+    message(FATAL_ERROR "Ozz animation requires NOVELTEA_ENABLE_MODEL_3D")
+endif()
 option(NOVELTEA_ENABLE_EDITOR_VIEWPORT
     "Build the application-owned native editor viewport overlay"
     ${NOVELTEA_BUILD_EDITOR_PREVIEW})
@@ -511,6 +515,10 @@ else()
 endif()
 if(NOT TARGET FastFloat::fast_float)
     message(FATAL_ERROR "FastFloat::fast_float is required for NovelTea floating-point parsing")
+endif()
+
+if(NOVELTEA_ENABLE_OZZ_ANIMATION)
+    include(NovelTeaOzz)
 endif()
 
 # --- Twink: mandatory backend-local interpolation dependency ---

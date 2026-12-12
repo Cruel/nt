@@ -1,4 +1,7 @@
 #include "model_preparation.hpp"
+#if NOVELTEA_TEST_OZZ
+#include "model_ozz_conversion.hpp"
+#endif
 #include <noveltea/core/prepared_model_codec.hpp>
 #include <noveltea/core/prepared_model_paths.hpp>
 
@@ -243,6 +246,21 @@ TEST_CASE("Swapped duplicate Open clips invalidate ordinal bindings from actual 
         "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}])");
     const auto first = fixture.prepare(source);
     REQUIRE(first);
+    CHECK_FALSE(prepare_model_files("doors", first.value()));
+#if NOVELTEA_TEST_OZZ
+    auto prepared = first.value();
+    REQUIRE(convert_model_clips(prepared));
+    auto files = prepare_model_files("doors", prepared);
+    REQUIRE(files);
+    auto artifact = decode_prepared_model(files.value().front().bytes);
+    REQUIRE(artifact);
+    REQUIRE(artifact.value().clips.size() == 2);
+    auto pose = sample_model_clip(artifact.value().clips[1], 2, .5f);
+    REQUIRE(pose);
+    CHECK_FALSE((*pose)[0].position);
+    REQUIRE((*pose)[1].position);
+    CHECK(std::abs((*pose)[1].position->x - .5f) < .001f);
+#endif
     const auto& old = first.value().binding_source;
     const ModelBinding binding{"door-open", ModelClipSelector{{"Open", 0}}, old.source_revision};
     CHECK(resolve_model_binding(old, binding).value().index == 0);

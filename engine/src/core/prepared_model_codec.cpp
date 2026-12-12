@@ -233,6 +233,11 @@ bool valid_model(const PreparedModel& model)
         model.meshes.size() >= absent || model.materials.size() >= absent ||
         model.images.size() >= absent)
         return false;
+    if (model.clips.size() > model_limits::clips)
+        return false;
+    for (const auto& clip : model.clips)
+        if (!inspect_model_clip(clip, model.nodes.size()))
+            return false;
     std::size_t vertices = 0, indices = 0, slots = 0;
     std::size_t raster_bytes = model_decoded_image_bytes;
     for (const auto& mesh : model.meshes) {
@@ -479,6 +484,9 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
         writer.word(image.width);
         writer.word(image.height);
     }
+    writer.size(model.clips.size());
+    for (const auto& clip : model.clips)
+        writer.blob(clip);
     if (writer.overflow || writer.bytes.size() > max_artifact_bytes)
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
     return Output::success(std::move(writer.bytes));
@@ -577,6 +585,13 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
         image.height = reader.word();
         if (!reader.ok)
             break;
+    }
+    const auto clips = reader.count(4, model_limits::clips);
+    for (size_t i = 0; i < clips && reader.ok; ++i) {
+        auto clip = reader.blob(model_limits::source_bytes);
+        if (!reader.ok || clip.empty())
+            return Output::failure(malformed("Missing Model clip data."));
+        model.clips.emplace_back(clip.begin(), clip.end());
     }
     if (!reader.done() || !valid_model(model))
         return Output::failure(malformed("Malformed, truncated or over-budget prepared model."));

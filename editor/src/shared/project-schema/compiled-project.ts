@@ -2939,7 +2939,9 @@ const modelMatrix = z.tuple([
   finiteNumber,
   finiteNumber,
 ]);
-const staticModelWireSchema = strict({
+const modelWireSchema = strict({
+  ozzClipCount: modelIndex.max(128),
+  structureHash: z.string().regex(/^[a-f0-9]{64}$/u),
   asset: assetReferenceSchema,
   scene: modelIndex,
   roots: z.array(modelIndex).min(1).max(512).optional(),
@@ -2953,7 +2955,12 @@ const staticModelWireSchema = strict({
     .max(64)
     .optional(),
   excludedClips: z.array(modelIndex).max(128).optional(),
-});
+}).refine(
+  ({ excludedClips = [], ozzClipCount }) =>
+    new Set(excludedClips).size === excludedClips.length &&
+    excludedClips.every((clip) => clip < ozzClipCount),
+  'Invalid excluded Model clip',
+);
 const stageNodeWireFields = strict({
   id,
   transform: spatialTransformSchema.optional(),
@@ -2990,7 +2997,7 @@ const stageNodeWireFields = strict({
     materialApplication: spatialMaterialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
   }).optional(),
-  model: staticModelWireSchema.optional(),
+  model: modelWireSchema.optional(),
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
@@ -3394,6 +3401,26 @@ export const compiledProjectWireSchema = strict({
   }
   const realizedVoiceLocales = new Set<string>();
   const assetKinds = new Map(project.resources.assets.map((asset) => [asset.id, asset.kind]));
+  const modelMetadata = new Map<string, string>();
+  const pendingNodes = [...(project.stages ?? []), ...(project.compositions ?? [])].flatMap(
+    (record) => record.nodes,
+  );
+  while (pendingNodes.length) {
+    const node = pendingNodes.pop()!;
+    if (node.children) pendingNodes.push(...node.children);
+    if (!node.model) continue;
+    const { asset, structureHash, ozzClipCount } = node.model;
+    const metadata = structureHash + '/' + ozzClipCount;
+    if (
+      assetKinds.get(asset.id) !== 'model' ||
+      (modelMetadata.has(asset.id) && modelMetadata.get(asset.id) !== metadata)
+    )
+      context.addIssue({
+        code: 'custom',
+        message: `Invalid or inconsistent Model metadata for ${asset.id}.`,
+      });
+    modelMetadata.set(asset.id, metadata);
+  }
   project.resources.assets.forEach((asset, index) => {
     for (const mapping of asset.localized ?? []) {
       if (!voiceLocales.has(mapping.locale)) continue;

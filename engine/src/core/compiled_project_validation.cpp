@@ -1161,6 +1161,7 @@ private:
     {
         if (!m_input.spatial)
             return;
+        std::map<AssetId, std::pair<std::uint32_t, std::string>> model_metadata;
         const auto image = [&](const AssetId& id, const std::string& path) {
             require(m_assets, id, "asset", path);
             if (const auto* source = asset(id); source && source->kind != AssetKind::Image)
@@ -1239,6 +1240,12 @@ private:
                             image(*mesh->texture, location + "/mesh/texture");
                         material(mesh->material, location + "/mesh/materialApplication");
                     } else if (const auto* model = std::get_if<Model>(&attachment)) {
+                        auto metadata = std::pair{model->ozz_clip_count, model->structure_hash};
+                        auto [entry, inserted] = model_metadata.emplace(model->asset, metadata);
+                        if (!inserted && entry->second != metadata)
+                            error("model.inconsistent_metadata",
+                                  "Conflicting metadata for the same Model Asset.",
+                                  location + "/model");
                         const auto* resource = asset(model->asset);
                         if (!resource || resource->kind != AssetKind::Model)
                             error("model.asset_kind", "Model must reference a Model Asset.",

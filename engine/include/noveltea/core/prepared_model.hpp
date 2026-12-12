@@ -122,6 +122,7 @@ struct PreparedModel {
     std::vector<PreparedModelMesh> meshes;
     std::vector<PreparedModelMaterial> materials;
     std::vector<PreparedModelImage> images;
+    std::vector<std::vector<std::byte>> clips;
     bool operator==(const PreparedModel&) const = default;
 };
 

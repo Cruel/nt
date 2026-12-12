@@ -1170,6 +1170,9 @@ prepare_model_files(std::string_view asset_id, const ModelPreparation& prepared)
 {
     const auto& model = prepared.model;
     using Output = core::DiagnosticResult<std::vector<PreparedModelFile>>;
+    if (model.clips.size() != prepared.clips.size())
+        return Output::failure({"model.evaluator_unavailable",
+                                "Animated Model preparation requires the Ozz converter."});
     auto encoded = core::encode_prepared_model(model);
     if (!encoded)
         return Output::failure(encoded.error());

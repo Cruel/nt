@@ -1172,7 +1172,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("model.roots_invalid", "Invalid resolved Model roots.");
             if (selection.local_overrides.size() > model_limits::scene_nodes ||
                 model->textures.size() > model_limits::texture_slots ||
-                model->excluded_clips.size() > model_limits::clips ||
+                model->ozz_clip_count > model_limits::clips ||
+                model->excluded_clips.size() > model->ozz_clip_count ||
+                std::ranges::any_of(model->excluded_clips,
+                                    [&](auto clip) { return clip >= model->ozz_clip_count; }) ||
                 !unique(model->excluded_clips))
                 return fail<void>("model.selection_invalid", "Invalid resolved Model selection.");
             std::set<std::uint32_t> overridden;

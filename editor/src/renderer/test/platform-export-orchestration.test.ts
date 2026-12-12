@@ -11,6 +11,7 @@ import {
   templateRootForToken,
 } from '../../main/services/template-registry-service';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { computeCompiledProjectSaveContract } from '../../shared/project-schema/compiled-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { runtimeExportProfileForPlatform } from '../../shared/project-schema/authoring-export';
 import { derivedPlatformCapabilities } from '../../shared/project-schema/platform-deployment';
@@ -115,7 +116,17 @@ it('uses the pinned Model projection for Play and rechecks its geometry and imag
     ...rendererRuntimeArtifactPaths,
     async prepareModels(request) {
       expect(request.attachments).toEqual([model]);
-      return { files: prepared, attachments: [{ asset: { kind: 'asset', id: 'prop' }, scene: 0 }] };
+      return {
+        files: prepared,
+        attachments: [
+          {
+            asset: { kind: 'asset', id: 'prop' },
+            scene: 0,
+            ozzClipCount: 0,
+            structureHash: 'a'.repeat(64),
+          },
+        ],
+      };
     },
   };
   const profile = parseProjectPlatformExportSettings({ profiles: project.export.profiles })
@@ -136,6 +147,11 @@ it('uses the pinned Model projection for Play and rechecks its geometry and imag
   if (result.status !== 'prepared') throw new Error(JSON.stringify(result.diagnostics));
   expect(result.artifact.fileEntries.filter((entry) => entry.assetId === 'prop')).toEqual(prepared);
   expect(result.artifact.compiledProject.stages?.[0]?.nodes[1]?.model?.scene).toBe(0);
+  const changed = structuredClone(result.artifact.compiledProject);
+  changed.stages![0]!.nodes[1]!.model!.structureHash = 'b'.repeat(64);
+  expect(computeCompiledProjectSaveContract(changed)).not.toBe(
+    computeCompiledProjectSaveContract(result.artifact.compiledProject),
+  );
   const verified = await verifyPreparedRuntimeArtifact(result.artifact, options);
   expect(verified.status).toBe('verified');
   const bad = structuredClone(result.artifact);

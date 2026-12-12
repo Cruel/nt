@@ -19,7 +19,15 @@ Android templates advertise Model support when built with `NOVELTEA_ENABLE_MODEL
 
 Focused preview, Play and package export use the same pinned source revisions.
 The compiled Model path is `assets/.prepared-models/<asset-id>/model.ntpm`.
-The current NTPM v1 format contains geometry, hierarchy, materials and image metadata.
+NTPM v1 contains geometry, hierarchy, materials, image metadata and a required trailing clip
+count followed by length-prefixed clip sections. Static Models write zero. Regenerate earlier
+development artifacts that lack the count. Compiled Model attachments carry an Asset-wide
+`ozzClipCount` and a `structureHash` over bindings, scenes, rest hierarchy and clip curves.
+Both fields participate in the existing Stage and Composition Save Contract projection.
+Any declared attachment with a positive count requires `model-3d-ozz`, even if the Stage is
+unmounted or the occurrence excludes every clip. A template must provide all three features
+including `model-3d` and `spatial-3d`. Until [Ozz admission](../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-in-progress-780)
+completes, production preparation rejects animated Models and templates advertise only static support.
 Encoded raster bytes live separately as `image-<index>.png` or `image-<index>.jpg`
 in that directory. The package inventory includes those files and excludes the raw
 glTF container and mesh dependencies. A linked Image Asset retains its ordinary path.

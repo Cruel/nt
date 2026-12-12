@@ -33,7 +33,7 @@ are:
 | Player Template Format | 1 | Installable/downloadable player-template package and descriptor. |
 | Player Runtime API | 1 | Editor-generated bootstrap/package metadata consumed by the player. |
 | Prepared Media Manifest | 1 | Private normalized video representations consumed below Animation semantics. |
-| Prepared Model | 1 | Static geometry, hierarchy, materials and separate texture metadata. |
+| Prepared Model | 1 | Geometry, hierarchy, materials, separate texture metadata and validated clip sections. |
 | NovelTea User Config Format | 1 | Shared `~/.noveltea/config.json` for editor and CLI. |
 | ComfyUI Workflow Manifest | 1 | Importable/shareable ComfyUI workflow package manifest. |
 | Editor Runtime Protocol | 1 | Editor/runtime preview, playback, profiling, and related IPC. |

@@ -1889,6 +1889,30 @@ authoring::ModelPreparation prepare_pinned_model_asset(const Json& data,
     return std::move(prepared).value();
 }
 
+// Stage and Composition nodes already participate in both sc2 projections.
+// Hash resolved structure once per Asset, excluding geometry and image bytes.
+static std::string model_structure_hash(const authoring::ModelPreparation& prepared,
+                                        const Json& bindings)
+{
+    Json structure{{"bindings", bindings},
+                   {"defaultScene", prepared.model.default_scene.value_or(UINT32_MAX)}};
+    for (const auto& scene : prepared.model.scenes)
+        structure["scenes"].push_back(Json::array({scene.name, scene.roots}));
+    for (const auto& node : prepared.model.nodes)
+        structure["nodes"].push_back(Json::array({node.name, node.local, node.children}));
+    for (const auto& clip : prepared.clips) {
+        Json channels = Json::array();
+        for (const auto& channel : clip.channels)
+            channels.push_back(
+                Json::array({channel.node, channel.path, channel.interpolation,
+                             core::sha256_hex(std::as_bytes(std::span(channel.times))),
+                             core::sha256_hex(std::as_bytes(std::span(channel.values)))}));
+        structure["clips"].push_back(Json::array({clip.name, clip.duration, channels}));
+    }
+    const auto canonical = structure.dump();
+    return core::sha256_hex(std::as_bytes(std::span(canonical)));
+}
+
 ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
                                                        const std::filesystem::path& root,
                                                        const Json& revisions)
@@ -1900,6 +1924,7 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
         ModelPreparation prepared;
         std::vector<ModelBinding> bindings;
         std::map<std::uint32_t, Json> images;
+        std::string structure_hash;
     };
     return [&project, root, &revisions, cache = std::map<std::string, PreparedAsset>{}](
                const Json& authored, const std::string& path) mutable -> Json {
@@ -1921,7 +1946,8 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
         auto found = cache.find(id);
         if (found == cache.end()) {
             const auto& data = assets.at(id).at("data");
-            PreparedAsset record{prepare_pinned_model_asset(data, root, revisions, path), {}, {}};
+            PreparedAsset record{
+                prepare_pinned_model_asset(data, root, revisions, path), {}, {}, {}};
             std::set<std::string> keys;
             for (const auto& raw : array(data, "modelBindings")) {
                 auto binding = decode_authoring_model_binding(raw);
@@ -1939,6 +1965,8 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
                     fail("model.texture_binding_conflict", "Duplicate Model texture binding.");
                 record.bindings.push_back(std::move(binding));
             }
+            record.structure_hash =
+                model_structure_hash(record.prepared, array(data, "modelBindings"));
             found = cache.emplace(id, std::move(record)).first;
         }
         const auto& record = found->second;
@@ -1977,7 +2005,10 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
         if (!lowered)
             fail(lowered.error().code, lowered.error().message);
         const auto& occurrence = lowered.value();
-        Json result{{"asset", asset}, {"scene", occurrence.scene}};
+        Json result{{"asset", asset},
+                    {"scene", occurrence.scene},
+                    {"ozzClipCount", record.prepared.clips.size()},
+                    {"structureHash", record.structure_hash}};
         if (occurrence.roots)
             result["roots"] = *occurrence.roots;
         if (occurrence.stage_owned_root)

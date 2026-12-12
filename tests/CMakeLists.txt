@@ -209,6 +209,7 @@ endif()
 catch_discover_tests(noveltea_content_tests)
 
 add_executable(noveltea_runtime_tests
+    core/model_playback_tests.cpp
     core/player_profile_repository_tests.cpp
     core/gameplay_pause_tests.cpp
     core/runtime_clock_tests.cpp
@@ -270,6 +271,17 @@ target_link_libraries(noveltea_presentation_tests PRIVATE
     nlohmann_json::nlohmann_json
     Catch2::Catch2WithMain
 )
+if(TARGET ozz_offline AND TARGET noveltea_model_preparation)
+    add_library(noveltea_ozz_conversion STATIC
+        "${CMAKE_SOURCE_DIR}/tools/project_authoring/model_ozz_conversion.cpp")
+    target_include_directories(noveltea_ozz_conversion PUBLIC "${CMAKE_SOURCE_DIR}/tools/project_authoring")
+    target_link_libraries(noveltea_ozz_conversion PUBLIC noveltea_model_ozz PRIVATE ozz_offline)
+    noveltea_apply_runtime_compiler_policy(noveltea_ozz_conversion)
+    target_sources(noveltea_presentation_tests PRIVATE core/model_ozz_tests.cpp)
+    target_link_libraries(noveltea_presentation_tests PRIVATE noveltea_ozz_conversion miniz::miniz)
+    target_link_libraries(noveltea_content_tests PRIVATE noveltea_ozz_conversion)
+    target_compile_definitions(noveltea_content_tests PRIVATE NOVELTEA_TEST_OZZ=1)
+endif()
 catch_discover_tests(noveltea_presentation_tests)
 
 add_executable(noveltea_script_lua_tests

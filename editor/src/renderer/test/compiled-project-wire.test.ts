@@ -16,6 +16,40 @@ it('preserves the exact pre-Controller Save Contract for the unchanged golden', 
   expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
+it('requires consistent Asset-wide Model metadata in every compiled placement', () => {
+  const model = {
+    asset: { kind: 'asset', id: 'prop' },
+    scene: 0,
+    structureHash: 'a'.repeat(64),
+    ozzClipCount: 1,
+  };
+  const wire = (second: unknown) => ({
+    ...minimalGolden,
+    resources: {
+      ...minimalGolden.resources,
+      assets: [
+        { id: 'prop', kind: 'model', aliases: [], path: 'assets/.prepared-models/prop/model.ntpm' },
+      ],
+    },
+    stages: [
+      {
+        id: 'world',
+        space: 'world-3d',
+        nodes: [
+          { id: 'door', model },
+          { id: 'other', model: second },
+          { id: 'camera', camera: { projection: 'perspective-3d' } },
+        ],
+      },
+    ],
+    roomStageMounts: { start: [] },
+  });
+  expect(() => parseCompiledProjectWire(wire({ ...model, excludedClips: [0] }))).not.toThrow();
+  expect(() => parseCompiledProjectWire(wire({ ...model, excludedClips: [1] }))).toThrow();
+  expect(() => parseCompiledProjectWire(wire({ ...model, ozzClipCount: 0 }))).toThrow();
+  expect(() => parseCompiledProjectWire(wire({ ...model, structureHash: undefined }))).toThrow();
+});
+
 it('preserves absent Audio Asset loop metadata and hashes explicit markers', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const audio = { id: 'theme', kind: 'audio', path: 'assets/audio/theme.ogg', aliases: [] };

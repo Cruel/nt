@@ -120,6 +120,12 @@ foreach(index RANGE 0 ${last_command})
     endif()
 
     set(is_required FALSE)
+    if(output MATCHES "CMakeFiles[/\\\\](ozz_base|ozz_animation|ozz_offline)\\.dir[/\\\\]")
+        set(is_required TRUE)
+        if(NOT command MATCHES "${required_policy_include}[^ ]*compiler_policy\\.hpp")
+            message(FATAL_ERROR "Ozz compile command lacks forced compiler_policy.hpp: ${source}")
+        endif()
+    endif()
     # Match the actual component object target, also when FetchContent uses a
     # developer-provided source override outside the conventional _deps path.
     if(output MATCHES "CMakeFiles[/\\\\](twink_math|twink_evaluation|twink)\\.dir[/\\\\]")

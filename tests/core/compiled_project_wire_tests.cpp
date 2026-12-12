@@ -877,7 +877,7 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
 }
 
 TEST_CASE("Compiled Model attachments validate references and declare only reachable features",
-          "[model]")
+          "[model][model-ozz]")
 {
     auto document = fixture("minimal");
     document["resources"]["assets"].push_back(
@@ -902,7 +902,8 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"world","space":"world-3d","nodes":[
         {"id":"prop","model":{"asset":{"kind":"asset","id":"model-prop"},"scene":1,
-          "roots":[2],"rootTransformMode":"stage-owned","excludedClips":[0],
+          "roots":[2],"rootTransformMode":"stage-owned","ozzClipCount":0,
+          "structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "nodeOverrides":[{"node":3,"local":[1,0,0,0,0,1,0,0,0,0,1,0,4,5,6,1]}],
           "textures":[{"slot":0,"image":{"kind":"asset","id":"model-image"}}]},
          "inputRegion":{"shape":"box","minimum":[0,0,0],"maximum":[1,1,1]}},
@@ -929,8 +930,33 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     CHECK(model.occurrence.roots == std::vector<std::uint32_t>{2});
     CHECK(model.occurrence.stage_owned_root);
     CHECK(model.occurrence.local_overrides[0].local[12] == 4);
-    CHECK(model.excluded_clips == std::vector<std::uint32_t>{0});
+    CHECK(model.excluded_clips.empty());
     auto& raw = document["stages"][0]["nodes"][0];
+    SECTION("An unmounted static subtree requires every evaluator in its Asset")
+    {
+        document["roomStageMounts"]["start"] = nlohmann::json::array();
+        raw["model"]["ozzClipCount"] = 1;
+        raw["model"]["excludedClips"] = {0};
+        auto mixed = decode_compiled_project(document);
+        REQUIRE(mixed);
+        CHECK(mixed.value().required_features() ==
+              std::set<std::string>{"model-3d", "model-3d-ozz", "spatial-3d"});
+        CHECK(mixed.value().feature_contract()->missing_compiled_features(
+                  {"model-3d", "spatial-3d"}) == std::set<std::string>{"model-3d-ozz"});
+        raw["model"]["excludedClips"] = {1};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Reject missing and inconsistent Asset metadata")
+    {
+        auto copy = raw;
+        copy["id"] = "other";
+        copy["model"]["ozzClipCount"] = 1;
+        document["stages"][0]["nodes"].push_back(copy);
+        CHECK_FALSE(decode_compiled_project(document));
+        document["stages"][0]["nodes"].erase(2);
+        document["stages"][0]["nodes"][0]["model"].erase("ozzClipCount");
+        CHECK_FALSE(decode_compiled_project(document));
+    }
     SECTION("Conflicting drawable")
     {
         raw["mesh"] = {{"primitive", "box"}};
