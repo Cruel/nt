@@ -240,6 +240,7 @@ public:
     [[nodiscard]] MandatoryAssetGateResult
     poll_on_owner(MandatoryAssetRequestGroup::Clock::time_point now =
                       MandatoryAssetRequestGroup::Clock::now()) noexcept;
+    [[nodiscard]] core::Diagnostics take_text_icon_advisories_on_owner() noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     include_audio_operation_on_owner(const core::AudioOperation& operation,
                                      MandatoryAssetRequestGroup::Clock::time_point now =

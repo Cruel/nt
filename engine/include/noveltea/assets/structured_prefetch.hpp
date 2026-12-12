@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -54,6 +55,8 @@ model_texture_requests(const ModelAsset& asset, const ModelTextureDemand& demand
 struct MandatoryAssetDependencyClosure {
     std::vector<StructuredAssetRequestDescriptor> requests;
     core::Diagnostics diagnostics;
+    // Unavailable dynamic icons are advisory, not a failed publication.
+    std::set<core::AssetId> unavailable_text_icons = {};
 };
 
 struct MandatoryAssetDependencyContext {

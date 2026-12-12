@@ -1356,6 +1356,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                         impl.append_asset(current, run.icon->asset_id,
                                           core::compiled::AssetKind::Image, current_diagnostics,
                                           "ActiveText icon");
+                    else
+                        result.unavailable_text_icons.insert(run.icon->asset_id);
                 }
                 if (!run.style.font_alias.empty())
                     fonts.insert(run.style.font_alias);

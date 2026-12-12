@@ -242,6 +242,9 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
 {
     RuntimePresentationDispatchResult result;
     result.diagnostics = poll_audio_preparations();
+    if (m_mandatory_asset_gate)
+        core::append_diagnostics(result.diagnostics,
+                                 m_mandatory_asset_gate->take_text_icon_advisories_on_owner());
     append_dispatch_result(result, drain_backend_facts());
     if (m_audio.causal_preparation_pending())
         return result;

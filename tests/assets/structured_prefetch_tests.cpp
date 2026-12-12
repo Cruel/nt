@@ -1983,6 +1983,45 @@ TEST_CASE("Text Style sampler residency and projection resolve the same localize
         }));
 }
 
+TEST_CASE(
+    "Inline icon residency resolves localized textures and reports missing dynamic icons once",
+    "[assets][structured-prefetch][mandatory-assets][active-text][localization]")
+{
+    auto package = collector_package();
+    PlannerFixture fixture;
+    const auto generation = fixture.manager.source_generation_on_owner();
+    const auto index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, "fr");
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    snapshot.text_and_choice.active_text_body = "[icon=image-current][icon=missing][icon=missing]";
+    const auto collected = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(collected.diagnostics.empty());
+    CHECK(collected.unavailable_text_icons == std::set{id<core::AssetId>("missing")});
+    CHECK(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/current-fr.png";
+    }));
+    CHECK_FALSE(
+        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+            return request.path == "project:/assets/images/current.png";
+        }));
+
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation, "fr"));
+    CHECK(gate.begin_on_owner(snapshot).disposition !=
+          assets::MandatoryAssetGateDisposition::Failed);
+    auto advisories = gate.take_text_icon_advisories_on_owner();
+    REQUIRE(advisories.size() == 1);
+    CHECK(advisories.front().code == "assets.active_text_icon_unavailable");
+    CHECK(advisories.front().severity == core::ErrorSeverity::Warning);
+    gate.rollback_candidate_on_owner();
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    CHECK(gate.begin_on_owner(snapshot).disposition !=
+          assets::MandatoryAssetGateDisposition::Failed);
+    CHECK(gate.take_text_icon_advisories_on_owner().empty());
+}
+
 TEST_CASE("Model textures resolve occurrence and asset bindings before slot sampling", "[model]")
 {
     auto package = collector_package(true);

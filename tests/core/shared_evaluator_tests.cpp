@@ -1,5 +1,6 @@
 #include <noveltea/core/message_realization.hpp>
 #include <noveltea/core/property_resolver.hpp>
+#include <noveltea/core/rich_text.hpp>
 #include <noveltea/core/shared_evaluator.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -298,6 +299,17 @@ TEST_CASE("Message realization validates typed arguments and formats values for 
          TextMarkup::ActiveText});
     REQUIRE(escaped);
     CHECK(escaped->text.starts_with("[[wait]]:"));
+    const auto escaped_icon = realizer.realize(
+        {7,
+         "en",
+         {{"name", std::string{"[icon=coin]"}}, {"count", std::int64_t{1}}, {"score", 2.0}},
+         TextMarkup::ActiveText});
+    REQUIRE(escaped_icon);
+    const auto parsed_icon = parse_rich_text(escaped_icon->text);
+    REQUIRE(parsed_icon.diagnostics.empty());
+    CHECK(parsed_icon.plain_text.starts_with("[icon=coin]:"));
+    REQUIRE(parsed_icon.runs.size() == 1);
+    CHECK_FALSE(parsed_icon.runs.front().icon);
     const auto realized = realizer.realize(
         {7,
          "de",

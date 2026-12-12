@@ -1368,6 +1368,23 @@ struct MandatoryAssetGate::Impl {
     AssetSourceGeneration dependency_generation;
     std::optional<MandatoryAssetRequestGroup> group;
     MandatoryAssetDependencyClosure dependencies;
+    // Bound diagnostics even if a dynamic expression emits arbitrarily many IDs.
+    std::set<core::AssetId> reported_unavailable_text_icons;
+    core::Diagnostics text_icon_advisories;
+    void note_unavailable_text_icons(const MandatoryAssetDependencyClosure& closure)
+    {
+        for (const auto& id : closure.unavailable_text_icons) {
+            if (reported_unavailable_text_icons.size() >= 256)
+                break;
+            if (reported_unavailable_text_icons.insert(id).second)
+                text_icon_advisories.push_back(
+                    {.code = "assets.active_text_icon_unavailable",
+                     .message = "Inline icon '" + id.text() +
+                                "' is not a packaged Image Asset; declare dynamic icon Assets "
+                                "in additionalDependencies.",
+                     .severity = core::ErrorSeverity::Warning});
+        }
+    }
     PrefetchPlan adjacent_prediction_plan;
     std::optional<core::PresentationSnapshotRevision> snapshot_revision;
     std::shared_ptr<const core::StageSnapshot> published_stages;
@@ -1404,6 +1421,8 @@ core::DiagnosticResult<void> MandatoryAssetGate::bind_package_on_owner(
     std::optional<std::string_view> voice_locale)
 {
     rollback_candidate_on_owner();
+    m_impl->reported_unavailable_text_icons.clear();
+    m_impl->text_icon_advisories.clear();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     const auto released_generation = m_impl->prefetch.active_generation_on_owner();
 #endif
@@ -1558,6 +1577,8 @@ MandatoryAssetGate::set_voice_locale_on_owner(std::optional<std::string_view> lo
 void MandatoryAssetGate::clear_package_on_owner() noexcept
 {
     rollback_candidate_on_owner();
+    m_impl->reported_unavailable_text_icons.clear();
+    m_impl->text_icon_advisories.clear();
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
     const auto released_generation = m_impl->prefetch.active_generation_on_owner();
 #endif
@@ -1635,11 +1656,13 @@ MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
     rollback_candidate_on_owner();
     m_impl->latest_snapshot = snapshot;
     m_impl->dependencies = m_impl->collector->collect(m_impl->context_for(snapshot));
+    m_impl->note_unavailable_text_icons(m_impl->dependencies);
     if (cold_predecessor) {
         // Startup can reach an operation before any predecessor has been
         // rendered. Both exact revisions must be resident in the same
         // candidate transaction, including source-only attachments.
         auto source = m_impl->collector->collect(m_impl->context_for(*cold_predecessor));
+        m_impl->note_unavailable_text_icons(source);
         core::append_diagnostics(m_impl->dependencies.diagnostics, std::move(source.diagnostics));
         for (auto& descriptor : source.requests) {
             const auto existing =
@@ -1682,6 +1705,11 @@ MandatoryAssetGateResult MandatoryAssetGate::begin_on_owner(
         now);
     m_impl->group->poll_on_owner(now);
     return gate_result(&*m_impl->group);
+}
+
+core::Diagnostics MandatoryAssetGate::take_text_icon_advisories_on_owner() noexcept
+{
+    return std::exchange(m_impl->text_icon_advisories, {});
 }
 
 MandatoryAssetGateResult
