@@ -12,11 +12,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Child Scene owns Continue. Acknowledge this caption to return.
-        markup: plain
+      text: Child Scene owns Continue. Acknowledge this caption to return.
       speaker: null
       wait: input
   terminal:

@@ -4,6 +4,7 @@
 #include "character_archetype_semantics.hpp"
 #include "room_session.hpp"
 #include "yaml_codec.hpp"
+#include "yaml_text_projection.hpp"
 #include "source_authority.hpp"
 
 #include <jsoncons/json.hpp>
@@ -211,15 +212,8 @@ void collect_structured_sources(const Json& value, const std::string& path,
     if (value.is_object()) {
         if (named_references && value.contains("$message") && value.at("$message").is_string())
             named_references->emplace(path + "/$message", value.at("$message").as<std::string>());
-        // The sparse Room schema defaults description markup to plain. The
-        // source collector must recognize that same canonical TextContent,
-        // not silently omit an authored description from localization checks.
-        const bool sparse_room_description = path.starts_with("/rooms/") &&
-                                             path.ends_with("/data/description") &&
-                                             !value.contains("markup");
-        if ((sparse_room_description ||
-             (value.contains("markup") &&
-              (value.at("markup") == "plain" || value.at("markup") == "active-text"))) &&
+        if (value.contains("markup") &&
+            (value.at("markup") == "plain" || value.at("markup") == "active-text") &&
             value.contains("source") && value.at("source").is_object()) {
             const auto& source = value.at("source");
             if (source.contains("kind") && source.at("kind") == "inline" &&
@@ -642,6 +636,7 @@ structured_sources(const std::filesystem::path& root,
             std::map<std::string, std::string> contributions;
             std::map<std::string, std::string> references;
             if (record && record->contains("data") && record->at("data").is_object()) {
+                expand_yaml_text_fields(*record, family);
                 const auto base = "/" + std::string(family) + "/" + escape(id) + "/data";
                 const bool counts_structured = std::string_view(family) != "variables" &&
                                                std::string_view(family) != "archetypes";
@@ -714,12 +709,12 @@ bool only_room_localization_text_changed(const Json& old_record, const Json& new
     const auto remove_text = [](Json record) {
         auto& data = record["data"];
         data.erase("displayName");
-        if (data.contains("description") && data.at("description").is_object() &&
-            data.at("description").contains("source") &&
-            data.at("description").at("source").is_object() &&
-            data.at("description").at("source").contains("kind") &&
-            data.at("description").at("source").at("kind") == "inline")
-            data["description"]["source"].erase("text");
+        if (data.contains("description")) {
+            if (data.at("description").is_string())
+                data["description"] = "";
+            else if (data.at("description").is_object() && data.at("description").contains("text"))
+                data["description"].erase("text");
+        }
         return record;
     };
     return remove_text(old_record) == remove_text(new_record);
@@ -1079,9 +1074,10 @@ dialogue_cue_contracts(const std::filesystem::path& root, const Json& localizati
                    : std::to_string(index);
     };
     const auto process = [&](const std::string& id) {
-        const auto record = working_record(root, record_overlays, "dialogues", id);
+        auto record = working_record(root, record_overlays, "dialogues", id);
         if (!record || !record->contains("data"))
             return;
+        expand_yaml_text_fields(*record, "dialogues");
         const auto& data = record->at("data");
         if (!data.contains("blocks") || !data.at("blocks").is_array())
             return;
@@ -1331,9 +1327,10 @@ native_localization_record_structured_sources(const std::filesystem::path& root,
                                               std::string_view family, std::string_view id)
 {
     std::map<std::string, std::string> sources;
-    const auto authored = working_record(root, {}, family, id);
+    auto authored = working_record(root, {}, family, id);
     if (!authored || !authored->contains("data") || !authored->at("data").is_object())
         return sources;
+    expand_yaml_text_fields(*authored, family);
     const auto base = "/" + std::string(family) + "/" + escape(id) + "/data";
     collect_top_level_strings(authored->at("data"), base, sources);
     collect_structured_sources(authored->at("data"), base, sources);

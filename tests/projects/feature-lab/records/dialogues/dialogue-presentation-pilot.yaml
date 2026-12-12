@@ -31,19 +31,11 @@ data:
         - id: ready-line
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: Ready when you are. Continue to begin the presentation checks.
-            markup: plain
+          text: Ready when you are. Continue to begin the presentation checks.
         - id: presentation-line
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: You did it. Watch closely while I change expression. Keep watching until the attention cue sounds and the brief flash appears. Then continue to the choice.
-            markup: plain
+          text: You did it. Watch closely while I change expression. Keep watching until the attention cue sounds and the brief flash appears. Then continue to the choice.
           cues:
             - id: dialogue-voice
               kind: voice
@@ -96,11 +88,7 @@ data:
         - id: accepted-line
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: Signal accepted.
-            markup: plain
+          text: Signal accepted.
   edges:
     - id: intro-to-decision
       kind: next
@@ -110,11 +98,7 @@ data:
       kind: choice
       fromBlockId: decision
       toBlockId: accepted
-      label:
-        source:
-          kind: inline
-          text: Accept the signal
-        markup: plain
+      label: Accept the signal
       effects:
         - id: record-acceptance
           kind: set-global-property

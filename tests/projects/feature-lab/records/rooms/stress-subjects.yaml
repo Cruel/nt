@@ -1048,900 +1048,388 @@ data:
       slotClaims:
         - node: [cell-001]
           placementId: cell-001
-          label:
-            source:
-              kind: inline
-              text: '1'
-            markup: plain
+          label: '1'
         - node: [cell-002]
           placementId: cell-002
-          label:
-            source:
-              kind: inline
-              text: '2'
-            markup: plain
+          label: '2'
         - node: [cell-003]
           placementId: cell-003
-          label:
-            source:
-              kind: inline
-              text: '3'
-            markup: plain
+          label: '3'
         - node: [cell-004]
           placementId: cell-004
-          label:
-            source:
-              kind: inline
-              text: '4'
-            markup: plain
+          label: '4'
         - node: [cell-005]
           placementId: cell-005
-          label:
-            source:
-              kind: inline
-              text: '5'
-            markup: plain
+          label: '5'
         - node: [cell-006]
           placementId: cell-006
-          label:
-            source:
-              kind: inline
-              text: '6'
-            markup: plain
+          label: '6'
         - node: [cell-007]
           placementId: cell-007
-          label:
-            source:
-              kind: inline
-              text: '7'
-            markup: plain
+          label: '7'
         - node: [cell-008]
           placementId: cell-008
-          label:
-            source:
-              kind: inline
-              text: '8'
-            markup: plain
+          label: '8'
         - node: [cell-009]
           placementId: cell-009
-          label:
-            source:
-              kind: inline
-              text: '9'
-            markup: plain
+          label: '9'
         - node: [cell-010]
           placementId: cell-010
-          label:
-            source:
-              kind: inline
-              text: '10'
-            markup: plain
+          label: '10'
         - node: [cell-011]
           placementId: cell-011
-          label:
-            source:
-              kind: inline
-              text: '11'
-            markup: plain
+          label: '11'
         - node: [cell-012]
           placementId: cell-012
-          label:
-            source:
-              kind: inline
-              text: '12'
-            markup: plain
+          label: '12'
         - node: [cell-013]
           placementId: cell-013
-          label:
-            source:
-              kind: inline
-              text: '13'
-            markup: plain
+          label: '13'
         - node: [cell-014]
           placementId: cell-014
-          label:
-            source:
-              kind: inline
-              text: '14'
-            markup: plain
+          label: '14'
         - node: [cell-015]
           placementId: cell-015
-          label:
-            source:
-              kind: inline
-              text: '15'
-            markup: plain
+          label: '15'
         - node: [cell-016]
           placementId: cell-016
-          label:
-            source:
-              kind: inline
-              text: '16'
-            markup: plain
+          label: '16'
         - node: [cell-017]
           placementId: cell-017
-          label:
-            source:
-              kind: inline
-              text: '17'
-            markup: plain
+          label: '17'
         - node: [cell-018]
           placementId: cell-018
-          label:
-            source:
-              kind: inline
-              text: '18'
-            markup: plain
+          label: '18'
         - node: [cell-019]
           placementId: cell-019
-          label:
-            source:
-              kind: inline
-              text: '19'
-            markup: plain
+          label: '19'
         - node: [cell-020]
           placementId: cell-020
-          label:
-            source:
-              kind: inline
-              text: '20'
-            markup: plain
+          label: '20'
         - node: [cell-021]
           placementId: cell-021
-          label:
-            source:
-              kind: inline
-              text: '21'
-            markup: plain
+          label: '21'
         - node: [cell-022]
           placementId: cell-022
-          label:
-            source:
-              kind: inline
-              text: '22'
-            markup: plain
+          label: '22'
         - node: [cell-023]
           placementId: cell-023
-          label:
-            source:
-              kind: inline
-              text: '23'
-            markup: plain
+          label: '23'
         - node: [cell-024]
           placementId: cell-024
-          label:
-            source:
-              kind: inline
-              text: '24'
-            markup: plain
+          label: '24'
         - node: [cell-025]
           placementId: cell-025
-          label:
-            source:
-              kind: inline
-              text: '25'
-            markup: plain
+          label: '25'
         - node: [cell-026]
           placementId: cell-026
-          label:
-            source:
-              kind: inline
-              text: '26'
-            markup: plain
+          label: '26'
         - node: [cell-027]
           placementId: cell-027
-          label:
-            source:
-              kind: inline
-              text: '27'
-            markup: plain
+          label: '27'
         - node: [cell-028]
           placementId: cell-028
-          label:
-            source:
-              kind: inline
-              text: '28'
-            markup: plain
+          label: '28'
         - node: [cell-029]
           placementId: cell-029
-          label:
-            source:
-              kind: inline
-              text: '29'
-            markup: plain
+          label: '29'
         - node: [cell-030]
           placementId: cell-030
-          label:
-            source:
-              kind: inline
-              text: '30'
-            markup: plain
+          label: '30'
         - node: [cell-031]
           placementId: cell-031
-          label:
-            source:
-              kind: inline
-              text: '31'
-            markup: plain
+          label: '31'
         - node: [cell-032]
           placementId: cell-032
-          label:
-            source:
-              kind: inline
-              text: '32'
-            markup: plain
+          label: '32'
         - node: [cell-033]
           placementId: cell-033
-          label:
-            source:
-              kind: inline
-              text: '33'
-            markup: plain
+          label: '33'
         - node: [cell-034]
           placementId: cell-034
-          label:
-            source:
-              kind: inline
-              text: '34'
-            markup: plain
+          label: '34'
         - node: [cell-035]
           placementId: cell-035
-          label:
-            source:
-              kind: inline
-              text: '35'
-            markup: plain
+          label: '35'
         - node: [cell-036]
           placementId: cell-036
-          label:
-            source:
-              kind: inline
-              text: '36'
-            markup: plain
+          label: '36'
         - node: [cell-037]
           placementId: cell-037
-          label:
-            source:
-              kind: inline
-              text: '37'
-            markup: plain
+          label: '37'
         - node: [cell-038]
           placementId: cell-038
-          label:
-            source:
-              kind: inline
-              text: '38'
-            markup: plain
+          label: '38'
         - node: [cell-039]
           placementId: cell-039
-          label:
-            source:
-              kind: inline
-              text: '39'
-            markup: plain
+          label: '39'
         - node: [cell-040]
           placementId: cell-040
-          label:
-            source:
-              kind: inline
-              text: '40'
-            markup: plain
+          label: '40'
         - node: [cell-041]
           placementId: cell-041
-          label:
-            source:
-              kind: inline
-              text: '41'
-            markup: plain
+          label: '41'
         - node: [cell-042]
           placementId: cell-042
-          label:
-            source:
-              kind: inline
-              text: '42'
-            markup: plain
+          label: '42'
         - node: [cell-043]
           placementId: cell-043
-          label:
-            source:
-              kind: inline
-              text: '43'
-            markup: plain
+          label: '43'
         - node: [cell-044]
           placementId: cell-044
-          label:
-            source:
-              kind: inline
-              text: '44'
-            markup: plain
+          label: '44'
         - node: [cell-045]
           placementId: cell-045
-          label:
-            source:
-              kind: inline
-              text: '45'
-            markup: plain
+          label: '45'
         - node: [cell-046]
           placementId: cell-046
-          label:
-            source:
-              kind: inline
-              text: '46'
-            markup: plain
+          label: '46'
         - node: [cell-047]
           placementId: cell-047
-          label:
-            source:
-              kind: inline
-              text: '47'
-            markup: plain
+          label: '47'
         - node: [cell-048]
           placementId: cell-048
-          label:
-            source:
-              kind: inline
-              text: '48'
-            markup: plain
+          label: '48'
         - node: [cell-049]
           placementId: cell-049
-          label:
-            source:
-              kind: inline
-              text: '49'
-            markup: plain
+          label: '49'
         - node: [cell-050]
           placementId: cell-050
-          label:
-            source:
-              kind: inline
-              text: '50'
-            markup: plain
+          label: '50'
         - node: [cell-051]
           placementId: cell-051
-          label:
-            source:
-              kind: inline
-              text: '51'
-            markup: plain
+          label: '51'
         - node: [cell-052]
           placementId: cell-052
-          label:
-            source:
-              kind: inline
-              text: '52'
-            markup: plain
+          label: '52'
         - node: [cell-053]
           placementId: cell-053
-          label:
-            source:
-              kind: inline
-              text: '53'
-            markup: plain
+          label: '53'
         - node: [cell-054]
           placementId: cell-054
-          label:
-            source:
-              kind: inline
-              text: '54'
-            markup: plain
+          label: '54'
         - node: [cell-055]
           placementId: cell-055
-          label:
-            source:
-              kind: inline
-              text: '55'
-            markup: plain
+          label: '55'
         - node: [cell-056]
           placementId: cell-056
-          label:
-            source:
-              kind: inline
-              text: '56'
-            markup: plain
+          label: '56'
         - node: [cell-057]
           placementId: cell-057
-          label:
-            source:
-              kind: inline
-              text: '57'
-            markup: plain
+          label: '57'
         - node: [cell-058]
           placementId: cell-058
-          label:
-            source:
-              kind: inline
-              text: '58'
-            markup: plain
+          label: '58'
         - node: [cell-059]
           placementId: cell-059
-          label:
-            source:
-              kind: inline
-              text: '59'
-            markup: plain
+          label: '59'
         - node: [cell-060]
           placementId: cell-060
-          label:
-            source:
-              kind: inline
-              text: '60'
-            markup: plain
+          label: '60'
         - node: [cell-061]
           placementId: cell-061
-          label:
-            source:
-              kind: inline
-              text: '61'
-            markup: plain
+          label: '61'
         - node: [cell-062]
           placementId: cell-062
-          label:
-            source:
-              kind: inline
-              text: '62'
-            markup: plain
+          label: '62'
         - node: [cell-063]
           placementId: cell-063
-          label:
-            source:
-              kind: inline
-              text: '63'
-            markup: plain
+          label: '63'
         - node: [cell-064]
           placementId: cell-064
-          label:
-            source:
-              kind: inline
-              text: '64'
-            markup: plain
+          label: '64'
         - node: [cell-065]
           placementId: cell-065
-          label:
-            source:
-              kind: inline
-              text: '65'
-            markup: plain
+          label: '65'
         - node: [cell-066]
           placementId: cell-066
-          label:
-            source:
-              kind: inline
-              text: '66'
-            markup: plain
+          label: '66'
         - node: [cell-067]
           placementId: cell-067
-          label:
-            source:
-              kind: inline
-              text: '67'
-            markup: plain
+          label: '67'
         - node: [cell-068]
           placementId: cell-068
-          label:
-            source:
-              kind: inline
-              text: '68'
-            markup: plain
+          label: '68'
         - node: [cell-069]
           placementId: cell-069
-          label:
-            source:
-              kind: inline
-              text: '69'
-            markup: plain
+          label: '69'
         - node: [cell-070]
           placementId: cell-070
-          label:
-            source:
-              kind: inline
-              text: '70'
-            markup: plain
+          label: '70'
         - node: [cell-071]
           placementId: cell-071
-          label:
-            source:
-              kind: inline
-              text: '71'
-            markup: plain
+          label: '71'
         - node: [cell-072]
           placementId: cell-072
-          label:
-            source:
-              kind: inline
-              text: '72'
-            markup: plain
+          label: '72'
         - node: [cell-073]
           placementId: cell-073
-          label:
-            source:
-              kind: inline
-              text: '73'
-            markup: plain
+          label: '73'
         - node: [cell-074]
           placementId: cell-074
-          label:
-            source:
-              kind: inline
-              text: '74'
-            markup: plain
+          label: '74'
         - node: [cell-075]
           placementId: cell-075
-          label:
-            source:
-              kind: inline
-              text: '75'
-            markup: plain
+          label: '75'
         - node: [cell-076]
           placementId: cell-076
-          label:
-            source:
-              kind: inline
-              text: '76'
-            markup: plain
+          label: '76'
         - node: [cell-077]
           placementId: cell-077
-          label:
-            source:
-              kind: inline
-              text: '77'
-            markup: plain
+          label: '77'
         - node: [cell-078]
           placementId: cell-078
-          label:
-            source:
-              kind: inline
-              text: '78'
-            markup: plain
+          label: '78'
         - node: [cell-079]
           placementId: cell-079
-          label:
-            source:
-              kind: inline
-              text: '79'
-            markup: plain
+          label: '79'
         - node: [cell-080]
           placementId: cell-080
-          label:
-            source:
-              kind: inline
-              text: '80'
-            markup: plain
+          label: '80'
         - node: [cell-081]
           placementId: cell-081
-          label:
-            source:
-              kind: inline
-              text: '81'
-            markup: plain
+          label: '81'
         - node: [cell-082]
           placementId: cell-082
-          label:
-            source:
-              kind: inline
-              text: '82'
-            markup: plain
+          label: '82'
         - node: [cell-083]
           placementId: cell-083
-          label:
-            source:
-              kind: inline
-              text: '83'
-            markup: plain
+          label: '83'
         - node: [cell-084]
           placementId: cell-084
-          label:
-            source:
-              kind: inline
-              text: '84'
-            markup: plain
+          label: '84'
         - node: [cell-085]
           placementId: cell-085
-          label:
-            source:
-              kind: inline
-              text: '85'
-            markup: plain
+          label: '85'
         - node: [cell-086]
           placementId: cell-086
-          label:
-            source:
-              kind: inline
-              text: '86'
-            markup: plain
+          label: '86'
         - node: [cell-087]
           placementId: cell-087
-          label:
-            source:
-              kind: inline
-              text: '87'
-            markup: plain
+          label: '87'
         - node: [cell-088]
           placementId: cell-088
-          label:
-            source:
-              kind: inline
-              text: '88'
-            markup: plain
+          label: '88'
         - node: [cell-089]
           placementId: cell-089
-          label:
-            source:
-              kind: inline
-              text: '89'
-            markup: plain
+          label: '89'
         - node: [cell-090]
           placementId: cell-090
-          label:
-            source:
-              kind: inline
-              text: '90'
-            markup: plain
+          label: '90'
         - node: [cell-091]
           placementId: cell-091
-          label:
-            source:
-              kind: inline
-              text: '91'
-            markup: plain
+          label: '91'
         - node: [cell-092]
           placementId: cell-092
-          label:
-            source:
-              kind: inline
-              text: '92'
-            markup: plain
+          label: '92'
         - node: [cell-093]
           placementId: cell-093
-          label:
-            source:
-              kind: inline
-              text: '93'
-            markup: plain
+          label: '93'
         - node: [cell-094]
           placementId: cell-094
-          label:
-            source:
-              kind: inline
-              text: '94'
-            markup: plain
+          label: '94'
         - node: [cell-095]
           placementId: cell-095
-          label:
-            source:
-              kind: inline
-              text: '95'
-            markup: plain
+          label: '95'
         - node: [cell-096]
           placementId: cell-096
-          label:
-            source:
-              kind: inline
-              text: '96'
-            markup: plain
+          label: '96'
         - node: [cell-097]
           placementId: cell-097
-          label:
-            source:
-              kind: inline
-              text: '97'
-            markup: plain
+          label: '97'
         - node: [cell-098]
           placementId: cell-098
-          label:
-            source:
-              kind: inline
-              text: '98'
-            markup: plain
+          label: '98'
         - node: [cell-099]
           placementId: cell-099
-          label:
-            source:
-              kind: inline
-              text: '99'
-            markup: plain
+          label: '99'
         - node: [cell-100]
           placementId: cell-100
-          label:
-            source:
-              kind: inline
-              text: '100'
-            markup: plain
+          label: '100'
         - node: [cell-101]
           placementId: cell-101
-          label:
-            source:
-              kind: inline
-              text: '101'
-            markup: plain
+          label: '101'
         - node: [cell-102]
           placementId: cell-102
-          label:
-            source:
-              kind: inline
-              text: '102'
-            markup: plain
+          label: '102'
         - node: [cell-103]
           placementId: cell-103
-          label:
-            source:
-              kind: inline
-              text: '103'
-            markup: plain
+          label: '103'
         - node: [cell-104]
           placementId: cell-104
-          label:
-            source:
-              kind: inline
-              text: '104'
-            markup: plain
+          label: '104'
         - node: [cell-105]
           placementId: cell-105
-          label:
-            source:
-              kind: inline
-              text: '105'
-            markup: plain
+          label: '105'
         - node: [cell-106]
           placementId: cell-106
-          label:
-            source:
-              kind: inline
-              text: '106'
-            markup: plain
+          label: '106'
         - node: [cell-107]
           placementId: cell-107
-          label:
-            source:
-              kind: inline
-              text: '107'
-            markup: plain
+          label: '107'
         - node: [cell-108]
           placementId: cell-108
-          label:
-            source:
-              kind: inline
-              text: '108'
-            markup: plain
+          label: '108'
         - node: [cell-109]
           placementId: cell-109
-          label:
-            source:
-              kind: inline
-              text: '109'
-            markup: plain
+          label: '109'
         - node: [cell-110]
           placementId: cell-110
-          label:
-            source:
-              kind: inline
-              text: '110'
-            markup: plain
+          label: '110'
         - node: [cell-111]
           placementId: cell-111
-          label:
-            source:
-              kind: inline
-              text: '111'
-            markup: plain
+          label: '111'
         - node: [cell-112]
           placementId: cell-112
-          label:
-            source:
-              kind: inline
-              text: '112'
-            markup: plain
+          label: '112'
         - node: [cell-113]
           placementId: cell-113
-          label:
-            source:
-              kind: inline
-              text: '113'
-            markup: plain
+          label: '113'
         - node: [cell-114]
           placementId: cell-114
-          label:
-            source:
-              kind: inline
-              text: '114'
-            markup: plain
+          label: '114'
         - node: [cell-115]
           placementId: cell-115
-          label:
-            source:
-              kind: inline
-              text: '115'
-            markup: plain
+          label: '115'
         - node: [cell-116]
           placementId: cell-116
-          label:
-            source:
-              kind: inline
-              text: '116'
-            markup: plain
+          label: '116'
         - node: [cell-117]
           placementId: cell-117
-          label:
-            source:
-              kind: inline
-              text: '117'
-            markup: plain
+          label: '117'
         - node: [cell-118]
           placementId: cell-118
-          label:
-            source:
-              kind: inline
-              text: '118'
-            markup: plain
+          label: '118'
         - node: [cell-119]
           placementId: cell-119
-          label:
-            source:
-              kind: inline
-              text: '119'
-            markup: plain
+          label: '119'
         - node: [cell-120]
           placementId: cell-120
-          label:
-            source:
-              kind: inline
-              text: '120'
-            markup: plain
+          label: '120'
         - node: [cell-121]
           placementId: cell-121
-          label:
-            source:
-              kind: inline
-              text: '121'
-            markup: plain
+          label: '121'
         - node: [cell-122]
           placementId: cell-122
-          label:
-            source:
-              kind: inline
-              text: '122'
-            markup: plain
+          label: '122'
         - node: [cell-123]
           placementId: cell-123
-          label:
-            source:
-              kind: inline
-              text: '123'
-            markup: plain
+          label: '123'
         - node: [cell-124]
           placementId: cell-124
-          label:
-            source:
-              kind: inline
-              text: '124'
-            markup: plain
+          label: '124'
         - node: [cell-125]
           placementId: cell-125
-          label:
-            source:
-              kind: inline
-              text: '125'
-            markup: plain
+          label: '125'
         - node: [cell-126]
           placementId: cell-126
-          label:
-            source:
-              kind: inline
-              text: '126'
-            markup: plain
+          label: '126'
         - node: [cell-127]
           placementId: cell-127
-          label:
-            source:
-              kind: inline
-              text: '127'
-            markup: plain
+          label: '127'
         - node: [cell-128]
           placementId: cell-128
-          label:
-            source:
-              kind: inline
-              text: '128'
-            markup: plain
+          label: '128'
   regionBindings:
     - slotId: default
       node: {compositionInstances: [], terminal: [background]}
@@ -2455,11 +1943,7 @@ data:
       node: {compositionInstances: [], terminal: [background]}
       regionId: cell-128
       target: {kind: owner-feature, featureId: cell-128}
-  description:
-    source:
-      kind: inline
-      text: "128 numbered grid targets: click separated cells and compare the notification ID. Open Inventory via any cell: 128 generated non-stackable Instances; scroll/focus last rows. Restart from Feature Lab clears the generated Inventory Instances; the authored grid remains reproducible."
-    markup: plain
+  description: "128 numbered grid targets: click separated cells and compare the notification ID. Open Inventory via any cell: 128 generated non-stackable Instances; scroll/focus last rows. Restart from Feature Lab clears the generated Inventory Instances; the authored grid remains reproducible."
   lifecycle:
     afterEnter:
       - id: generate

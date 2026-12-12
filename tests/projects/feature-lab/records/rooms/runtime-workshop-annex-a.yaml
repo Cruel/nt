@@ -18,11 +18,7 @@ data:
             plane: world-background
             visualColor: "#202a33"
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
-  description:
-    source:
-      kind: inline
-      text: The annex door originally points here.
-    markup: plain
+  description: The annex door originally points here.
   exits:
     - id: return-workshop
       label: Return to workshop

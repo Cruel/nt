@@ -2,7 +2,7 @@ id: vn
 label: Inline visual novel
 data:
   displayName: Inline visual novel
-  description: {source: {kind: inline, text: "Select a region or enter the continuous mansion."}}
+  description: {text: "Select a region or enter the continuous mansion.", markup: active-text}
   stages:
     - inline:
         nodes:

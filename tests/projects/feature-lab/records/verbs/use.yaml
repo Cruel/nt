@@ -3,31 +3,15 @@ label: Use
 data:
   slots:
     - id: target
-      label:
-        source:
-          kind: inline
-          text: target
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose a target
-        markup: plain
+      label: target
+      prompt: Choose a target
       selectors:
         - kind: interactable-definition
           interactableDefinition: gate-lever
   bindingOrder:
     - target
-  actionText:
-    source:
-      kind: inline
-      text: Use
-    markup: plain
-  completedCommandText:
-    source:
-      kind: inline
-      text: Use target
-    markup: plain
+  actionText: Use
+  completedCommandText: Use target
   offers:
     - id: use-gate-lever
       slotId: target
@@ -39,8 +23,4 @@ data:
     instructions:
       - id: nothing-to-use
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: There is nothing useful to operate.
-          markup: plain
+        message: There is nothing useful to operate.

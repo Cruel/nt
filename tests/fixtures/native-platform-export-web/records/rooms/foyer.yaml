@@ -16,9 +16,8 @@ data:
           - id: hud
             canvasLayout: {layout: fixture-hud, mode: screen}
   description:
-    source:
-      kind: inline
-      text: A fixture with [b]rich text[/b].
+    text: A fixture with [b]rich text[/b].
+    markup: active-text
   scriptHooks:
     - hook: after-enter
       handler:

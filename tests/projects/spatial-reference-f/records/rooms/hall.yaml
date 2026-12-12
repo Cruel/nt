@@ -4,7 +4,7 @@ localProperties:
   - {id: compass-speed, type: integer, nullable: false, value: 60}
 data:
   displayName: Compass hall
-  description: {source: {kind: inline, text: A corner compass above a Canvas room.}}
+  description: {text: A corner compass above a Canvas room., markup: active-text}
   scriptHooks:
     - hook: can-leave
       handler: {module: bootstrap, export: can_leave_hall}

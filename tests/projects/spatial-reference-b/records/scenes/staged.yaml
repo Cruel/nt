@@ -13,11 +13,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Spatial reference: presentation-only staged Room."
-        markup: plain
+      text: "Spatial reference: presentation-only staged Room."
       speaker: null
       wait: input
   terminal:

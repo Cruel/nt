@@ -47,11 +47,7 @@ data:
       segments:
         - id: welcome
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Interview: the first greeting occurs once. Ask for the sealed topic before and after unlocking it; then revisit the greeting."
-            markup: plain
+          text: "Interview: the first greeting occurs once. Ask for the sealed topic before and after unlocking it; then revisit the greeting."
           effects:
             - id: take-note
               kind: run-lua
@@ -59,11 +55,7 @@ data:
           showOnce: true
         - id: conditional
           type: line
-          text:
-            source:
-              kind: inline
-              text: The sealed topic is now available.
-            markup: plain
+          text: The sealed topic is now available.
           condition:
             kind: variable-comparison
             variable: interview-topic
@@ -84,26 +76,14 @@ data:
       segments:
         - id: speaker-default
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Block speaker Studio Guide overrides Dialogue default Guide: only left sync occurrence speaks."
-            markup: plain
+          text: "Block speaker Studio Guide overrides Dialogue default Guide: only left sync occurrence speaks."
         - id: speaker-offscreen
           type: line
           speaker: radio-operator
-          text:
-            source:
-              kind: inline
-              text: "Radio speaks off-screen: neither Guide occurrence should speak."
-            markup: plain
+          text: "Radio speaks off-screen: neither Guide occurrence should speak."
         - id: slot-hide
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Hide left: right stays visible."
-            markup: plain
+          text: "Hide left: right stays visible."
           cues:
             - id: hide-left
               kind: stage
@@ -115,11 +95,7 @@ data:
                 action: hide
         - id: slot-show
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Show left: retained Guide state returns."
-            markup: plain
+          text: "Show left: retained Guide state returns."
           cues:
             - id: show-left
               kind: stage
@@ -131,11 +107,7 @@ data:
                 action: show
         - id: slot-sparse
           type: line
-          text:
-            source:
-              kind: inline
-              text: Left changes smile then Pose at the same position. Smile persists through sparse Pose update; right is unchanged.
-            markup: plain
+          text: Left changes smile then Pose at the same position. Smile persists through sparse Pose update; right is unchanged.
           cues:
             - id: left-smile
               kind: stage
@@ -157,11 +129,7 @@ data:
                 poseId: lean
         - id: slot-profile
           type: line
-          text:
-            source:
-              kind: inline
-              text: Left switches to Portrait default close Pose; right remains Stage standing.
-            markup: plain
+          text: Left switches to Portrait default close Pose; right remains Stage standing.
           cues:
             - id: left-portrait
               kind: stage
@@ -174,11 +142,7 @@ data:
                 profileId: portrait
         - id: slot-new-person
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Left becomes Radio: Character-specific selections reset to stage / standing / neutral while placement remains left."
-            markup: plain
+          text: "Left becomes Radio: Character-specific selections reset to stage / standing / neutral while placement remains left."
           cues:
             - id: left-radio
               kind: stage
@@ -191,11 +155,7 @@ data:
                 character: radio-operator
         - id: slot-clear
           type: line
-          text:
-            source:
-              kind: inline
-              text: Clear left, then next line rebuilds it.
-            markup: plain
+          text: Clear left, then next line rebuilds it.
           cues:
             - id: slot-clear-left
               kind: stage
@@ -207,11 +167,7 @@ data:
                 action: clear
         - id: slot-rebuild
           type: line
-          text:
-            source:
-              kind: inline
-              text: Rebuild left as Studio Guide; default stage and standing axes reappear.
-            markup: plain
+          text: Rebuild left as Studio Guide; default stage and standing axes reappear.
           cues:
             - id: slot-rebuild-left
               kind: stage
@@ -224,11 +180,7 @@ data:
                 character: studio-guide
         - id: cue-skip
           type: line
-          text:
-            source:
-              kind: inline
-              text: Compare natural reveal versus immediate skip. Same-position smile then neutral finishes neutral; disposable sound is omitted on skip; the final non-skippable awaited wave still waits.
-            markup: plain
+          text: Compare natural reveal versus immediate skip. Same-position smile then neutral finishes neutral; disposable sound is omitted on skip; the final non-skippable awaited wave still waits.
           cues:
             - id: skip-smile
               kind: speaker-expression
@@ -276,22 +228,14 @@ data:
       segments:
         - id: unlocked
           type: line
-          text:
-            source:
-              kind: inline
-              text: "The topic is unlocked. Revisit now: no second first greeting; the conditional line is shown."
-            markup: plain
+          text: "The topic is unlocked. Revisit now: no second first greeting; the conditional line is shown."
     - id: topic
       type: sequence
       label: topic
       segments:
         - id: topic-answer
           type: line
-          text:
-            source:
-              kind: inline
-              text: The sealed topic is a delivery receipt. Continue to commit its nested effects.
-            markup: plain
+          text: The sealed topic is a delivery receipt. Continue to commit its nested effects.
           effects:
             - id: nested-effects
               kind: if
@@ -307,11 +251,7 @@ data:
                   value: issued
                 - id: notify-receipt
                   kind: notify
-                  message:
-                    source:
-                      kind: inline
-                      text: Receipt issued before child Scene.
-                    markup: plain
+                  message: Receipt issued before child Scene.
                 - id: nested
                   kind: if
                   condition:
@@ -343,73 +283,44 @@ data:
         - id: receipt
           type: line
           text:
-            source:
-              kind: lua-expression
-              source: 'return "Interview notes: " .. tostring(Game.prop("interview-notes")) .. "; receipt: " .. Game.prop("interview-receipt")'
-              additionalDependencies:
-                targets: []
-            markup: plain
+            lua: 'return "Interview notes: " .. tostring(Game.prop("interview-notes")) .. "; receipt: " .. Game.prop("interview-receipt")'
     - id: children
       type: sequence
       label: children
       segments:
         - id: before-children
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Next: concealed child, then preserved child. Each returns to this exact conversation."
-            markup: plain
+          text: "Next: concealed child, then preserved child. Each returns to this exact conversation."
         - id: conceal
           type: call-scene
           scene: interview-child
         - id: between-children
           type: line
-          text:
-            source:
-              kind: inline
-              text: Concealed child returned once. Next child preserves this Dialogue UI.
-            markup: plain
+          text: Concealed child returned once. Next child preserves this Dialogue UI.
         - id: preserve
           type: call-scene
           scene: interview-child
           uiPolicy: preserve
         - id: after-children
           type: line
-          text:
-            source:
-              kind: inline
-              text: Preserved child returned once. Continue to the menu.
-            markup: plain
+          text: Preserved child returned once. Continue to the menu.
     - id: finish
       type: sequence
       label: finish
       segments:
         - id: finish-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: Continue into the hidden-choice/logging conversation.
-            markup: plain
+          text: Continue into the hidden-choice/logging conversation.
     - id: media
       type: sequence
       label: media
       segments:
         - id: media-initial
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Media Slot begins as a button image. Its retained content is independent of Stage actors. Current built-in Dialogue UI does not realize Media Slots: this check remains blocked pending a Layout consumer."
-            markup: plain
+          text: "Media Slot begins as a button image. Its retained content is independent of Stage actors. Current built-in Dialogue UI does not realize Media Slots: this check remains blocked pending a Layout consumer."
         - id: media-replace
           type: line
-          text:
-            source:
-              kind: inline
-              text: Replace Media Slot with a Character snapshot without moving the world actors.
-            markup: plain
+          text: Replace Media Slot with a Character snapshot without moving the world actors.
           cues:
             - id: media-replace-cue
               kind: media
@@ -428,11 +339,7 @@ data:
                   appearanceId: null
         - id: media-hide
           type: line
-          text:
-            source:
-              kind: inline
-              text: Hide Media Slot while preserving its content.
-            markup: plain
+          text: Hide Media Slot while preserving its content.
           cues:
             - id: media-hide-cue
               kind: media
@@ -444,11 +351,7 @@ data:
                 action: hide
         - id: media-show
           type: line
-          text:
-            source:
-              kind: inline
-              text: Show the retained snapshot.
-            markup: plain
+          text: Show the retained snapshot.
           cues:
             - id: media-show-cue
               kind: media
@@ -460,11 +363,7 @@ data:
                 action: show
         - id: media-clear
           type: line
-          text:
-            source:
-              kind: inline
-              text: Clear the Media Slot content.
-            markup: plain
+          text: Clear the Media Slot content.
           cues:
             - id: media-clear-cue
               kind: media
@@ -483,11 +382,7 @@ data:
       kind: choice
       fromBlockId: menu
       toBlockId: unlock
-      label:
-        source:
-          kind: inline
-          text: Unlock the sealed topic
-        markup: plain
+      label: Unlock the sealed topic
       condition:
         kind: variable-comparison
         variable: interview-topic
@@ -502,11 +397,7 @@ data:
       kind: choice
       fromBlockId: menu
       toBlockId: topic
-      label:
-        source:
-          kind: inline
-          text: Read sealed topic
-        markup: plain
+      label: Read sealed topic
       condition:
         kind: variable-comparison
         variable: interview-topic
@@ -516,29 +407,17 @@ data:
       kind: choice
       fromBlockId: menu
       toBlockId: redirect
-      label:
-        source:
-          kind: inline
-          text: Revisit the greeting
-        markup: plain
+      label: Revisit the greeting
     - id: children
       kind: choice
       fromBlockId: menu
       toBlockId: children
-      label:
-        source:
-          kind: inline
-          text: Call concealed / preserved child Scenes
-        markup: plain
+      label: Call concealed / preserved child Scenes
     - id: finish
       kind: choice
       fromBlockId: menu
       toBlockId: finish
-      label:
-        source:
-          kind: inline
-          text: Continue to hidden choices and logging
-        markup: plain
+      label: Continue to hidden choices and logging
     - id: unlock-menu
       kind: next
       fromBlockId: unlock
@@ -563,20 +442,12 @@ data:
       kind: choice
       fromBlockId: menu
       toBlockId: presentation
-      label:
-        source:
-          kind: inline
-          text: Inspect speakers, Stage Slots and skip cues
-        markup: plain
+      label: Inspect speakers, Stage Slots and skip cues
     - id: media-tour
       kind: choice
       fromBlockId: menu
       toBlockId: media
-      label:
-        source:
-          kind: inline
-          text: Inspect retained Media Slot states (blocked display)
-        markup: plain
+      label: Inspect retained Media Slot states (blocked display)
     - id: media-menu
       kind: next
       fromBlockId: media

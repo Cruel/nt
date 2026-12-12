@@ -3,31 +3,15 @@ label: Guarded Probe
 data:
   slots:
     - id: target
-      label:
-        source:
-          kind: inline
-          text: target
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose target
-        markup: plain
+      label: target
+      prompt: Choose target
       selectors:
         - kind: family
           family: interactable
   bindingOrder:
     - target
-  actionText:
-    source:
-      kind: inline
-      text: Guarded probe
-    markup: plain
-  completedCommandText:
-    source:
-      kind: inline
-      text: Guarded probe {target}
-    markup: plain
+  actionText: Guarded probe
+  completedCommandText: Guarded probe {target}
   offers:
     - id: guard-target
       slotId: target

@@ -12,11 +12,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Inherited Stage: the bedroom remains visible. Continue to the staged child."
-        markup: plain
+      text: "Inherited Stage: the bedroom remains visible. Continue to the staged child."
       speaker: null
       wait: input
   terminal:

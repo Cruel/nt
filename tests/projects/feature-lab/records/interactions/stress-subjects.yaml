@@ -23,11 +23,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-001.
-              markup: plain
+            message: Picked exact target cell-001.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -53,11 +49,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-002.
-              markup: plain
+            message: Picked exact target cell-002.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -83,11 +75,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-003.
-              markup: plain
+            message: Picked exact target cell-003.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -113,11 +101,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-004.
-              markup: plain
+            message: Picked exact target cell-004.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -143,11 +127,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-005.
-              markup: plain
+            message: Picked exact target cell-005.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -173,11 +153,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-006.
-              markup: plain
+            message: Picked exact target cell-006.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -203,11 +179,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-007.
-              markup: plain
+            message: Picked exact target cell-007.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -233,11 +205,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-008.
-              markup: plain
+            message: Picked exact target cell-008.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -263,11 +231,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-009.
-              markup: plain
+            message: Picked exact target cell-009.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -293,11 +257,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-010.
-              markup: plain
+            message: Picked exact target cell-010.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -323,11 +283,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-011.
-              markup: plain
+            message: Picked exact target cell-011.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -353,11 +309,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-012.
-              markup: plain
+            message: Picked exact target cell-012.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -383,11 +335,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-013.
-              markup: plain
+            message: Picked exact target cell-013.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -413,11 +361,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-014.
-              markup: plain
+            message: Picked exact target cell-014.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -443,11 +387,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-015.
-              markup: plain
+            message: Picked exact target cell-015.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -473,11 +413,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-016.
-              markup: plain
+            message: Picked exact target cell-016.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -503,11 +439,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-017.
-              markup: plain
+            message: Picked exact target cell-017.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -533,11 +465,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-018.
-              markup: plain
+            message: Picked exact target cell-018.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -563,11 +491,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-019.
-              markup: plain
+            message: Picked exact target cell-019.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -593,11 +517,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-020.
-              markup: plain
+            message: Picked exact target cell-020.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -623,11 +543,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-021.
-              markup: plain
+            message: Picked exact target cell-021.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -653,11 +569,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-022.
-              markup: plain
+            message: Picked exact target cell-022.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -683,11 +595,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-023.
-              markup: plain
+            message: Picked exact target cell-023.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -713,11 +621,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-024.
-              markup: plain
+            message: Picked exact target cell-024.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -743,11 +647,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-025.
-              markup: plain
+            message: Picked exact target cell-025.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -773,11 +673,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-026.
-              markup: plain
+            message: Picked exact target cell-026.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -803,11 +699,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-027.
-              markup: plain
+            message: Picked exact target cell-027.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -833,11 +725,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-028.
-              markup: plain
+            message: Picked exact target cell-028.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -863,11 +751,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-029.
-              markup: plain
+            message: Picked exact target cell-029.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -893,11 +777,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-030.
-              markup: plain
+            message: Picked exact target cell-030.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -923,11 +803,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-031.
-              markup: plain
+            message: Picked exact target cell-031.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -953,11 +829,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-032.
-              markup: plain
+            message: Picked exact target cell-032.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -983,11 +855,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-033.
-              markup: plain
+            message: Picked exact target cell-033.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1013,11 +881,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-034.
-              markup: plain
+            message: Picked exact target cell-034.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1043,11 +907,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-035.
-              markup: plain
+            message: Picked exact target cell-035.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1073,11 +933,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-036.
-              markup: plain
+            message: Picked exact target cell-036.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1103,11 +959,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-037.
-              markup: plain
+            message: Picked exact target cell-037.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1133,11 +985,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-038.
-              markup: plain
+            message: Picked exact target cell-038.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1163,11 +1011,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-039.
-              markup: plain
+            message: Picked exact target cell-039.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1193,11 +1037,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-040.
-              markup: plain
+            message: Picked exact target cell-040.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1223,11 +1063,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-041.
-              markup: plain
+            message: Picked exact target cell-041.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1253,11 +1089,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-042.
-              markup: plain
+            message: Picked exact target cell-042.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1283,11 +1115,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-043.
-              markup: plain
+            message: Picked exact target cell-043.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1313,11 +1141,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-044.
-              markup: plain
+            message: Picked exact target cell-044.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1343,11 +1167,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-045.
-              markup: plain
+            message: Picked exact target cell-045.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1373,11 +1193,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-046.
-              markup: plain
+            message: Picked exact target cell-046.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1403,11 +1219,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-047.
-              markup: plain
+            message: Picked exact target cell-047.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1433,11 +1245,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-048.
-              markup: plain
+            message: Picked exact target cell-048.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1463,11 +1271,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-049.
-              markup: plain
+            message: Picked exact target cell-049.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1493,11 +1297,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-050.
-              markup: plain
+            message: Picked exact target cell-050.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1523,11 +1323,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-051.
-              markup: plain
+            message: Picked exact target cell-051.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1553,11 +1349,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-052.
-              markup: plain
+            message: Picked exact target cell-052.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1583,11 +1375,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-053.
-              markup: plain
+            message: Picked exact target cell-053.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1613,11 +1401,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-054.
-              markup: plain
+            message: Picked exact target cell-054.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1643,11 +1427,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-055.
-              markup: plain
+            message: Picked exact target cell-055.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1673,11 +1453,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-056.
-              markup: plain
+            message: Picked exact target cell-056.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1703,11 +1479,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-057.
-              markup: plain
+            message: Picked exact target cell-057.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1733,11 +1505,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-058.
-              markup: plain
+            message: Picked exact target cell-058.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1763,11 +1531,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-059.
-              markup: plain
+            message: Picked exact target cell-059.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1793,11 +1557,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-060.
-              markup: plain
+            message: Picked exact target cell-060.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1823,11 +1583,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-061.
-              markup: plain
+            message: Picked exact target cell-061.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1853,11 +1609,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-062.
-              markup: plain
+            message: Picked exact target cell-062.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1883,11 +1635,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-063.
-              markup: plain
+            message: Picked exact target cell-063.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1913,11 +1661,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-064.
-              markup: plain
+            message: Picked exact target cell-064.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1943,11 +1687,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-065.
-              markup: plain
+            message: Picked exact target cell-065.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -1973,11 +1713,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-066.
-              markup: plain
+            message: Picked exact target cell-066.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2003,11 +1739,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-067.
-              markup: plain
+            message: Picked exact target cell-067.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2033,11 +1765,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-068.
-              markup: plain
+            message: Picked exact target cell-068.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2063,11 +1791,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-069.
-              markup: plain
+            message: Picked exact target cell-069.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2093,11 +1817,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-070.
-              markup: plain
+            message: Picked exact target cell-070.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2123,11 +1843,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-071.
-              markup: plain
+            message: Picked exact target cell-071.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2153,11 +1869,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-072.
-              markup: plain
+            message: Picked exact target cell-072.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2183,11 +1895,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-073.
-              markup: plain
+            message: Picked exact target cell-073.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2213,11 +1921,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-074.
-              markup: plain
+            message: Picked exact target cell-074.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2243,11 +1947,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-075.
-              markup: plain
+            message: Picked exact target cell-075.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2273,11 +1973,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-076.
-              markup: plain
+            message: Picked exact target cell-076.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2303,11 +1999,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-077.
-              markup: plain
+            message: Picked exact target cell-077.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2333,11 +2025,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-078.
-              markup: plain
+            message: Picked exact target cell-078.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2363,11 +2051,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-079.
-              markup: plain
+            message: Picked exact target cell-079.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2393,11 +2077,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-080.
-              markup: plain
+            message: Picked exact target cell-080.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2423,11 +2103,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-081.
-              markup: plain
+            message: Picked exact target cell-081.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2453,11 +2129,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-082.
-              markup: plain
+            message: Picked exact target cell-082.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2483,11 +2155,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-083.
-              markup: plain
+            message: Picked exact target cell-083.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2513,11 +2181,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-084.
-              markup: plain
+            message: Picked exact target cell-084.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2543,11 +2207,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-085.
-              markup: plain
+            message: Picked exact target cell-085.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2573,11 +2233,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-086.
-              markup: plain
+            message: Picked exact target cell-086.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2603,11 +2259,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-087.
-              markup: plain
+            message: Picked exact target cell-087.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2633,11 +2285,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-088.
-              markup: plain
+            message: Picked exact target cell-088.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2663,11 +2311,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-089.
-              markup: plain
+            message: Picked exact target cell-089.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2693,11 +2337,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-090.
-              markup: plain
+            message: Picked exact target cell-090.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2723,11 +2363,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-091.
-              markup: plain
+            message: Picked exact target cell-091.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2753,11 +2389,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-092.
-              markup: plain
+            message: Picked exact target cell-092.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2783,11 +2415,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-093.
-              markup: plain
+            message: Picked exact target cell-093.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2813,11 +2441,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-094.
-              markup: plain
+            message: Picked exact target cell-094.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2843,11 +2467,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-095.
-              markup: plain
+            message: Picked exact target cell-095.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2873,11 +2493,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-096.
-              markup: plain
+            message: Picked exact target cell-096.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2903,11 +2519,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-097.
-              markup: plain
+            message: Picked exact target cell-097.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2933,11 +2545,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-098.
-              markup: plain
+            message: Picked exact target cell-098.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2963,11 +2571,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-099.
-              markup: plain
+            message: Picked exact target cell-099.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -2993,11 +2597,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-100.
-              markup: plain
+            message: Picked exact target cell-100.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3023,11 +2623,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-101.
-              markup: plain
+            message: Picked exact target cell-101.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3053,11 +2649,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-102.
-              markup: plain
+            message: Picked exact target cell-102.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3083,11 +2675,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-103.
-              markup: plain
+            message: Picked exact target cell-103.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3113,11 +2701,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-104.
-              markup: plain
+            message: Picked exact target cell-104.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3143,11 +2727,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-105.
-              markup: plain
+            message: Picked exact target cell-105.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3173,11 +2753,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-106.
-              markup: plain
+            message: Picked exact target cell-106.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3203,11 +2779,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-107.
-              markup: plain
+            message: Picked exact target cell-107.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3233,11 +2805,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-108.
-              markup: plain
+            message: Picked exact target cell-108.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3263,11 +2831,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-109.
-              markup: plain
+            message: Picked exact target cell-109.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3293,11 +2857,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-110.
-              markup: plain
+            message: Picked exact target cell-110.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3323,11 +2883,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-111.
-              markup: plain
+            message: Picked exact target cell-111.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3353,11 +2909,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-112.
-              markup: plain
+            message: Picked exact target cell-112.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3383,11 +2935,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-113.
-              markup: plain
+            message: Picked exact target cell-113.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3413,11 +2961,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-114.
-              markup: plain
+            message: Picked exact target cell-114.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3443,11 +2987,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-115.
-              markup: plain
+            message: Picked exact target cell-115.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3473,11 +3013,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-116.
-              markup: plain
+            message: Picked exact target cell-116.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3503,11 +3039,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-117.
-              markup: plain
+            message: Picked exact target cell-117.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3533,11 +3065,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-118.
-              markup: plain
+            message: Picked exact target cell-118.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3563,11 +3091,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-119.
-              markup: plain
+            message: Picked exact target cell-119.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3593,11 +3117,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-120.
-              markup: plain
+            message: Picked exact target cell-120.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3623,11 +3143,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-121.
-              markup: plain
+            message: Picked exact target cell-121.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3653,11 +3169,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-122.
-              markup: plain
+            message: Picked exact target cell-122.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3683,11 +3195,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-123.
-              markup: plain
+            message: Picked exact target cell-123.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3713,11 +3221,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-124.
-              markup: plain
+            message: Picked exact target cell-124.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3743,11 +3247,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-125.
-              markup: plain
+            message: Picked exact target cell-125.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3773,11 +3273,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-126.
-              markup: plain
+            message: Picked exact target cell-126.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3803,11 +3299,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-127.
-              markup: plain
+            message: Picked exact target cell-127.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -3833,11 +3325,7 @@ data:
         instructions:
           - id: identity
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked exact target cell-128.
-              markup: plain
+            message: Picked exact target cell-128.
           - id: inventory
             kind: present-inventory
             inventory:

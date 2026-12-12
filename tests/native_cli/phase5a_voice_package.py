@@ -66,7 +66,7 @@ audioLocales: [ko]
 
         (mappings / "fr.yaml").write_text(json.dumps({"shared": variant("shared-fr")}),
                                           encoding="utf-8")
-        content = {"markup": "plain", "source": {"kind": "inline", "text": "Voice and SFX"}}
+        content = "Voice and SFX"
         common = {"pausePolicy": "owner", "gain": 1, "pan": 0, "skipBehavior": "play"}
         cues = [
             {**common, "id": "voice", "kind": "voice", "asset": "shared",

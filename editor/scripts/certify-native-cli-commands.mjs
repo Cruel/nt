@@ -181,8 +181,7 @@ try {
       'undefinedInteractionProgram:\n  instructions: []\n  completion:\n    kind: return\n  outcome: unhandled';
     const fallbackAfter =
       'undefinedInteractionProgram:\n  instructions:\n    - id: native-review-fallback\n' +
-      '      kind: notify\n      message:\n        source:\n          kind: inline\n' +
-      '          text: Native Project fallback Message\n        markup: plain\n' +
+      '      kind: notify\n      message: Native Project fallback Message\n' +
       '  completion:\n    kind: return\n  outcome: handled';
     assert.ok(originalManifest.includes(fallbackBefore));
     const instanceFile = path.join(

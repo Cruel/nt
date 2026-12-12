@@ -24,9 +24,8 @@ data:
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
             sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
   description:
-    source:
-      kind: inline
-      text: Exercise source, exit, and target rejection, then make a successful round trip and compare transition policies.
+    text: Exercise source, exit, and target rejection, then make a successful round trip and compare transition policies.
+    markup: active-text
   scriptHooks:
     - hook: can-leave
       handler:
@@ -53,19 +52,11 @@ data:
     afterLeave:
       - id: after-leave-program
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Program after-leave ran.
-          markup: plain
+        message: Program after-leave ran.
     onLeaveRejected:
       - id: source-rejected
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Source can-leave rejection program ran.
-          markup: plain
+        message: Source can-leave rejection program ran.
   exits:
     - id: reject-source
       label: Reject at source
@@ -82,11 +73,7 @@ data:
       onRejected:
         - id: exit-rejected
           kind: notify
-          message:
-            source:
-              kind: inline
-              text: Selected exit rejection program ran.
-            markup: plain
+          message: Selected exit rejection program ran.
     - id: reject-target
       label: Reject at target
       direction: west

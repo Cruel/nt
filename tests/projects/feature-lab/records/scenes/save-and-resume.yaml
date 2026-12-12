@@ -21,11 +21,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Delivery 1 is settled: supply quantity 3 in the Project Inventory. Commit the session Slot, edit its transient draft, then save. Continue to dirty state; load to restore delivery 1, quantity 3 and the committed Slot, not the draft. Restart returns gameplay defaults and Slot count 0, but does not erase slots or client settings."
-        markup: plain
+      text: "Delivery 1 is settled: supply quantity 3 in the Project Inventory. Commit the session Slot, edit its transient draft, then save. Continue to dirty state; load to restore delivery 1, quantity 3 and the committed Slot, not the draft. Restart returns gameplay defaults and Slot count 0, but does not erase slots or client settings."
       speaker: null
       wait: input
     - id: dirty
@@ -44,11 +40,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Delivery 2: quantity 2, now Unplaced. Load the earlier slot; the Scene resumes before delivery 2 without rerunning delivery 1. Open Settings before loading to compare current language/scales with saved gameplay."
-        markup: plain
+      text: "Delivery 2: quantity 2, now Unplaced. Load the earlier slot; the Scene resumes before delivery 2 without rerunning delivery 1. Open Settings before loading to compare current language/scales with saved gameplay."
       speaker: null
       wait: input
     - id: wait-guide
@@ -58,11 +50,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Continue for a reconstructible timed wait. Save during the timer and load to resume its remaining duration; completed deliveries must not repeat.
-        markup: plain
+      text: Continue for a reconstructible timed wait. Save during the timer and load to resume its remaining duration; completed deliveries must not repeat.
       speaker: null
       wait: input
     - id: timer
@@ -93,11 +81,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Delivery 3 finished. Use real Pause / Save and Load menus for overwrite confirmation and thumbnail inspection; use the HUD Restart for fresh-session comparison.
-        markup: plain
+      text: Delivery 3 finished. Use real Pause / Save and Load menus for overwrite confirmation and thumbnail inspection; use the HUD Restart for fresh-session comparison.
       speaker: null
       wait: input
   terminal:

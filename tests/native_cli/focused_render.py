@@ -586,7 +586,7 @@ data:
     - id: title
       transform: {transform}
       text:
-        content: {{markup: active-text, source: {{kind: inline, text: "[size=60]Stage Text[/size]"}}}}
+        content: {{text: "[size=60]Stage Text[/size]", markup: active-text}}
         bounds: {bounds}
         reveal: 1
 ''')

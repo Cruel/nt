@@ -13,11 +13,7 @@ data:
         - id: shake
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: "Inspect shake over the zoomed authored Camera View. Wait for emphasis to settle, then advance. On restart, skip during the cue: the unchanged desired framing must return."
-            markup: plain
+          text: "Inspect shake over the zoomed authored Camera View. Wait for emphasis to settle, then advance. On restart, skip during the cue: the unchanged desired framing must return."
           cues:
             - id: shake
               kind: camera
@@ -36,11 +32,7 @@ data:
         - id: punch
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: "Inspect punch over the zoomed authored Camera View. Wait for emphasis to settle, then advance. On restart, skip during the cue: the unchanged desired framing must return."
-            markup: plain
+          text: "Inspect punch over the zoomed authored Camera View. Wait for emphasis to settle, then advance. On restart, skip during the cue: the unchanged desired framing must return."
           cues:
             - id: punch
               kind: camera

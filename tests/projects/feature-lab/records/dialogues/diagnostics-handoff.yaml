@@ -14,19 +14,11 @@ data:
       segments:
         - id: line-1
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Direct Dialogue, no Scene caller. Continue through Handoff: expect a warning, then exactly the next line."
-            markup: plain
+          text: "Direct Dialogue, no Scene caller. Continue through Handoff: expect a warning, then exactly the next line."
         - id: handoff-1
           type: handoff
         - id: line-2
           type: line
-          text:
-            source:
-              kind: inline
-              text: Handoff advanced once and ordinary continuation reached this line, without stranding the invocation. Continue to exploration.
-            markup: plain
+          text: Handoff advanced once and ordinary continuation reached this line, without stranding the invocation. Continue to exploration.
   completion:
     kind: return

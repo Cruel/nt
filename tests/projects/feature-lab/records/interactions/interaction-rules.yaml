@@ -150,11 +150,7 @@ data:
             value: before-notify
           - id: announce-boundary
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: "Boundary notification: this committed prefix must not replay."
-              markup: plain
+            message: "Boundary notification: this committed prefix must not replay."
           - id: after-notify
             kind: set-global-property
             variable: commands-boundary-marker

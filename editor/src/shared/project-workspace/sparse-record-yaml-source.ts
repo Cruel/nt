@@ -5,7 +5,8 @@ import {
   testSourceExpectationPayloads,
   testSourceValueExpectations,
 } from '../project-schema/test-source-intent';
-import { conditionSchema } from '../project-schema/authoring-flow';
+import { compactYamlText, expandYamlText, textYamlContract } from './text-content-yaml';
+import { conditionSchema, type TextContent } from '../project-schema/authoring-flow';
 import { defaultRoomData } from '../project-schema/authoring-rooms';
 import { defaultMapData } from '../project-schema/authoring-maps';
 import { characterDataSchema } from '../project-schema/authoring-characters';
@@ -493,6 +494,13 @@ function convert(
     return value;
   }
   schema = unwrap(selected);
+  const text = textYamlContract(schema);
+  if (text) {
+    if (direction === 'write') return compactYamlText(value as TextContent);
+    const parsed = text.safeParse(value);
+    if (!parsed.success) throw new Error(`Invalid YAML text content at /${actualPath.join('/')}.`);
+    return expandYamlText(parsed.data);
+  }
   const reference = typedReference(schema);
   if (reference) {
     if (direction === 'read') {

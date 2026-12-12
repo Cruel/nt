@@ -32,9 +32,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "Visit Prop and session Environment remain after Return. Continue to leave the Room: visit loop/Prop end; session light/Music remain. Restart removes everything."
+        text: "Visit Prop and session Environment remain after Return. Continue to leave the Room: visit loop/Prop end; session light/Music remain. Restart removes everything."
         markup: active-text
       speaker: null
       wait: input
@@ -64,9 +62,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Now Current Room is home; this Flow continues with invocation-local visual effects without rerunning a Room lifecycle.
+        text: Now Current Room is home; this Flow continues with invocation-local visual effects without rerunning a Room lifecycle.
         markup: active-text
       speaker: null
       wait: input
@@ -146,9 +142,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Continue to start a background fade, actor slide and Layout fade/swap concurrently, then immediately replace only the actor target. Background and Layout must continue; the actor reaches its complete replacement target.
+        text: Continue to start a background fade, actor slide and Layout fade/swap concurrently, then immediately replace only the actor target. Background and Layout must continue; the actor reaches its complete replacement target.
         markup: active-text
       speaker: null
       wait: input
@@ -232,9 +226,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "Watch until the unrelated fade completes. Continue through Cut, Fade and Dissolve: background, actor and WorldOverlay marker share one world target; HUD/Scene Text/menu and bars stay outside capture."
+        text: "Watch until the unrelated fade completes. Continue through Cut, Fade and Dissolve: background, actor and WorldOverlay marker share one world target; HUD/Scene Text/menu and bars stay outside capture."
         markup: active-text
       speaker: null
       wait: input
@@ -284,9 +276,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Inspect cut world group. Continue for the next effect; try skip during animated groups on a separate restart.
+        text: Inspect cut world group. Continue for the next effect; try skip during animated groups on a separate restart.
         markup: active-text
       speaker: null
       wait: input
@@ -337,9 +327,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Inspect fade world group. Continue for the next effect; try skip during animated groups on a separate restart.
+        text: Inspect fade world group. Continue for the next effect; try skip during animated groups on a separate restart.
         markup: active-text
       speaker: null
       wait: input
@@ -390,9 +378,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Inspect dissolve world group. Continue for the next effect; try skip during animated groups on a separate restart.
+        text: Inspect dissolve world group. Continue for the next effect; try skip during animated groups on a separate restart.
         markup: active-text
       speaker: null
       wait: input
@@ -405,9 +391,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: '[fx=lab-text u_amount=1 u_tint=1,0.27,0,1]Outer orange [fx=lab-text u_amount=0]inner default white[/fx] orange again[/fx].[page][fx=lab-text u_amount=1 u_tint=0,0.87,1,1]Page two cyan overrides survive pagination.[/fx]'
+        text: '[fx=lab-text u_amount=1 u_tint=1,0.27,0,1]Outer orange [fx=lab-text u_amount=0]inner default white[/fx] orange again[/fx].[page][fx=lab-text u_amount=1 u_tint=0,0.87,1,1]Page two cyan overrides survive pagination.[/fx]'
         markup: active-text
       speaker: null
       wait: input
@@ -437,9 +421,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: World grade tints background/actor/WorldOverlay but not HUD/Scene Text. Continue to replace the same identity with full-game scope.
+        text: World grade tints background/actor/WorldOverlay but not HUD/Scene Text. Continue to replace the same identity with full-game scope.
         markup: active-text
       speaker: null
       wait: input
@@ -469,9 +451,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Full-game scope now tints admitted UI too, not letterbox bars. Continue to add a second effect in world scope; ordered stacks remain independent.
+        text: Full-game scope now tints admitted UI too, not letterbox bars. Continue to add a second effect in world scope; ordered stacks remain independent.
         markup: active-text
       speaker: null
       wait: input
@@ -501,9 +481,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Inspect stacked scopes. Continue clears the world effect while retaining full-game grade.
+        text: Inspect stacked scopes. Continue clears the world effect while retaining full-game grade.
         markup: active-text
       speaker: null
       wait: input
@@ -532,11 +510,7 @@ data:
         durationMs: 0
       autosaveSafePoint: true
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Full-game tint then inversion: inspect the colors. Continue reorders inversion before tint; the noncommuting pair must visibly change, while the separate world effect remains."
-        markup: plain
+      text: "Full-game tint then inversion: inspect the colors. Continue reorders inversion before tint; the noncommuting pair must visibly change, while the separate world effect remains."
       speaker: null
       wait: input
     - id: reorder-invert
@@ -564,11 +538,7 @@ data:
         durationMs: 0
       autosaveSafePoint: true
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Inversion then tint now differs from tint then inversion. Continue removes inversion and the separate world effect while retaining full-game grade.
-        markup: plain
+      text: Inversion then tint now differs from tint then inversion. Continue removes inversion and the separate world effect while retaining full-game grade.
       speaker: null
       wait: input
     - id: remove-invert
@@ -651,9 +621,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Full-game grade remains. Continue to clear it. Occurrence parameter tween/replacement/skip is exercised in the Materials & Engine2D station with a real preset u_tint Scene flow and semantic Fast Forward witness.
+        text: Full-game grade remains. Continue to clear it. Occurrence parameter tween/replacement/skip is exercised in the Materials & Engine2D station with a real preset u_tint Scene flow and semantic Fast Forward witness.
         markup: active-text
       speaker: null
       wait: input
@@ -675,9 +643,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Grade cleared. Continue ends Flow and removes its background, actor and Layout. Shake/punch were exercised by the child Dialogue over this staged Room's zoomed Camera View; flash remains intentionally shared with the Dialogue pilot.
+        text: Grade cleared. Continue ends Flow and removes its background, actor and Layout. Shake/punch were exercised by the child Dialogue over this staged Room's zoomed Camera View; flash remains intentionally shared with the Dialogue pilot.
         markup: active-text
       speaker: null
       wait: input

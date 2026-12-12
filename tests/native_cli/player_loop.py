@@ -62,18 +62,15 @@ profileProperties:
                     "timeline": {"trackId": "main", "startMs": 0, "durationMs": 0},
                     **fields}
 
-        def content(text):
-            return {"markup": "plain", "source": {"kind": "inline", "text": text}}
-
         def choice(id_, target):
             return event(id_, "choice", prompt=None, options=[
-                {"id": "yes", "label": content("Yes"), "effects": [], "targetStepId": target}])
+                {"id": "yes", "label": "Yes", "effects": [], "targetStepId": target}])
 
         scene = {"id": "seen-scene", "label": "Seen Scene", "data": {
             "displayName": "Seen Scene",
             "stage": {"kind": "staged-room", "room": "hall"},
             "events": [choice("first", "second"), choice("second", "finish"),
-                       event("finish", "show-text", text=content("Finish"),
+                       event("finish", "show-text", text="Finish",
                              speaker=None, wait="input")],
             "terminal": {"kind": "complete-game"}}}
         scene_path = root / "records/scenes/seen-scene.yaml"

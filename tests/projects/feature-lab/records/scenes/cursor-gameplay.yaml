@@ -21,11 +21,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Gameplay cursor is progress. Clear Mount requests and move outside RmlUi. Continue clears only the gameplay request.
-        markup: plain
+      text: Gameplay cursor is progress. Clear Mount requests and move outside RmlUi. Continue clears only the gameplay request.
       speaker: null
       wait: input
     - id: clear

@@ -90,11 +90,7 @@ data:
       fromBlockId: intro
       toBlockId: done
       narrativeRefs: [choice-point.question-ivo, event.question-ivo]
-      label:
-        source:
-          kind: inline
-          text: Tell the truth
-        markup: plain
+      label: Tell the truth
       effects: []
       logged: true
       autosaveSafePoint: false

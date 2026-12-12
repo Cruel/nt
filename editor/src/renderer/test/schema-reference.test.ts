@@ -454,6 +454,13 @@ describe('compact schema reference', () => {
       properties: { data: { properties: Record<string, unknown>; required: string[] } };
     };
     const data = rooms.properties.data;
+    expect(data.properties.description).toMatchObject({
+      default: { text: '', markup: 'active-text' },
+    });
+    expect(raw['records/rooms.schema.json']).not.toContain('"TextSource"');
+    expect(compact['common.md']).toContain('localized: NamedMessageKey');
+    expect(compact['common.md']).not.toContain('source: TextSource');
+    expect(compact['records/verbs.md']).toContain('prompt: Select {object}');
     expect(data.required).toContain('stages');
     expect(data.properties).not.toHaveProperty('anchors');
     expect(data.properties).not.toHaveProperty('background');

@@ -13,11 +13,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Staged Room: only presentation changes. Current Room remains Scene Director. Continue to the blank child."
-        markup: plain
+      text: "Staged Room: only presentation changes. Current Room remains Scene Director. Continue to the blank child."
       speaker: null
       wait: input
   terminal:

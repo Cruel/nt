@@ -1,5 +1,6 @@
 #include "diagnostic_location_index.hpp"
 #include "yaml_codec.hpp"
+#include "yaml_text_projection.hpp"
 
 #include <jsoncons/json.hpp>
 #include <jsoncons_ext/jsonpointer/jsonpointer.hpp>
@@ -10,8 +11,35 @@
 #include <system_error>
 
 namespace noveltea::authoring {
-namespace {
 using Json = jsoncons::ojson;
+
+std::string physical_text_pointer(const Json& source, std::string_view path)
+{
+    const auto split = path.rfind("/source/");
+    if (split == std::string_view::npos)
+        return std::string(path);
+    const auto owner = path.substr(0, split);
+    std::error_code error;
+    const auto& value = jsoncons::jsonpointer::get(source, std::string(owner), error);
+    if (error || (value.is_object() && value.contains("source")))
+        return std::string(path);
+    const auto suffix = path.substr(split);
+    if (suffix == "/source/text" && !value.is_object())
+        return std::string(owner);
+    if (value.is_object()) {
+        if (suffix == "/source/text" && value.contains("text"))
+            return std::string(owner) + "/text";
+        if (suffix == "/source/key" && value.contains("localized"))
+            return std::string(owner) + "/localized";
+        if (suffix == "/source/source" && value.contains("lua"))
+            return std::string(owner) + "/lua";
+        if (suffix.starts_with("/source/additionalDependencies") && value.contains("lua"))
+            return std::string(owner) + std::string(suffix.substr(7));
+    }
+    return std::string(path);
+}
+
+namespace {
 
 // Resolve stable array IDs against the sparse source, not the expanded
 // semantic record. Walk by reference so large Dialogue subtrees are not copied.
@@ -31,6 +59,12 @@ std::string physical_pointer(const Json& source, std::string_view path)
             if (found == items.end())
                 break;
             token = std::to_string(std::distance(items.begin(), found));
+        }
+        if (token == "source" && !value->contains("source")) {
+            const auto candidate = physical + std::string(path.substr(start));
+            const auto mapped = physical_text_pointer(source, candidate);
+            if (mapped != candidate)
+                return mapped;
         }
         std::error_code error;
         const auto& child = jsoncons::jsonpointer::get(*value, "/" + token, error);
@@ -73,7 +107,7 @@ struct DiagnosticLocationIndex::Impl {
         auto nearest = policy == DiagnosticLocationPolicy::Working ||
                                local.find("/@") != std::string_view::npos
                            ? physical_pointer(value, local)
-                           : std::string(local);
+                           : physical_text_pointer(value, local);
         for (;;) {
             if (nearest.empty() && policy == DiagnosticLocationPolicy::Working)
                 break;

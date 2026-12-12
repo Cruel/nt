@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "yaml_text_projection.hpp"
 #include "diagnostic_location_index.hpp"
 #include "working_diagnostic_locations.hpp"
 #include "working_validation_error.hpp"
@@ -800,7 +801,12 @@ void materialize_implicit_parents(Json& working, const Json& effective, const Ro
         const auto normalized = at_pointer(effective, path);
         if (!normalized || (!normalized->is_array() && !normalized->is_object()))
             throw std::runtime_error("Normalized Add parent is not an implicit container.");
-        RoomPatch create{RoomPatch::Operation::Add, path, normalized->is_array() ? "[]" : "{}",
+        // The required source discriminator and markup form one YAML value.
+        // Creating only shells would leave an omitted default text unencodable.
+        const bool text = normalized->is_object() && normalized->contains("source") &&
+                          normalized->contains("markup");
+        RoomPatch create{RoomPatch::Operation::Add, path,
+                         text ? normalized->to_string() : normalized->is_array() ? "[]" : "{}",
                          operation.comments};
         apply_patch(working, create);
         resolved.push_back(std::move(create));
@@ -837,8 +843,17 @@ void omit_restored_default_parents(Json& working, const Json& baseline_source,
 {
     std::vector<std::string> ancestors;
     for (std::size_t end = operation_path.find('/', 1); end != std::string_view::npos;
-         end = operation_path.find('/', end + 1))
+         end = operation_path.find('/', end + 1)) {
         ancestors.emplace_back(operation_path.substr(0, end));
+        // Text is a single source value. Its required children cannot be
+        // omitted separately when undo restores an implicit text default.
+        if (operation_path.substr(end).starts_with("/source/") &&
+            !at_pointer(baseline_source, ancestors.back())) {
+            const auto owner = at_pointer(baseline_effective, ancestors.back());
+            if (owner && owner->contains("markup") && owner->contains("source"))
+                break;
+        }
+    }
     for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
         if (at_pointer(baseline_source, *it))
             continue;
@@ -910,31 +925,6 @@ bool is_id(std::string_view id)
 {
     static const std::regex pattern(R"(^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$)");
     return std::regex_match(id.begin(), id.end(), pattern);
-}
-
-const std::map<std::string, std::string>& record_contracts()
-{
-    static const std::map<std::string, std::string> contracts{
-        {"animations", "AnimationsRecord"},
-        {"archetypes", "ArchetypesRecord"},
-        {"assets", "AssetsRecord"},
-        {"characters", "CharactersRecord"},
-        {"dialogues", "DialoguesRecord"},
-        {"interactables", "InteractablesRecord"},
-        {"interactions", "InteractionsRecord"},
-        {"layouts", "LayoutsRecord"},
-        {"maps", "MapsRecord"},
-        {"materials", "MaterialsRecord"},
-        {"rooms", "RoomsRecord"},
-        {"stages", "StagesRecord"},
-        {"compositions", "CompositionsRecord"},
-        {"motion-tracks", "MotionTracksRecord"},
-        {"scenes", "ScenesRecord"},
-        {"scripts", "ScriptsRecord"},
-        {"tests", "TestsRecord"},
-        {"variables", "VariablesRecord"},
-        {"verbs", "VerbsRecord"}};
-    return contracts;
 }
 
 bool tracked_fragment(std::string_view name)
@@ -4649,11 +4639,12 @@ void ProjectSession::index_text_owner(std::string_view owner, std::string_view r
         else
             ++it;
     }
-    const auto record = Json::parse(raw_json);
+    auto record = Json::parse(raw_json);
     if (!record.is_object() || !record.contains("data") || !record.at("data").is_object()) {
         mark_graph_changes();
         return;
     }
+    expand_yaml_text_fields(record, owner.substr(0, owner.find('/')));
     const auto& data = record.at("data");
     std::map<std::string, std::string> inlined;
     collect_inline_lua(data, "/" + key + "/data", inlined);
@@ -8253,7 +8244,28 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
         const auto previous = snapshot();
         Json next = Json::parse(working_json_);
         std::vector<RoomPatch> resolved;
-        const auto baseline = Json::parse(disk_json_);
+        auto baseline = Json::parse(disk_json_);
+        const auto contract = is_project_ ? std::string("WorkspaceManifest")
+                              : record_contracts().contains(record_family_)
+                                  ? record_contracts().at(record_family_)
+                                  : validation_contract_;
+        // Apply normalized leaf edits and composite replacements in the same
+        // coordinate space. Keep unrelated sparse fields absent throughout.
+        const bool edit_text = !is_editor_ && !is_traits_ && !is_typography_ && !is_localization_ &&
+            std::any_of(operations.begin(), operations.end(), [](const RoomPatch& patch) {
+                return patch.path.find("/source") != std::string::npos ||
+                       patch.path.ends_with("/markup") ||
+                       patch.value_json.find("\"source\"") != std::string::npos;
+            });
+        if (edit_text) {
+            const auto family = is_project_ ? "project.yaml" : record_family_;
+            expand_yaml_text_fields(next, family);
+            expand_yaml_text_fields(baseline, family);
+        }
+        const auto physical_json = [&] {
+            return edit_text ? compact_yaml_references(contract, next.to_string(), record_family_)
+                             : next.to_string();
+        };
         // snapshot() already validated the unchanged disk baseline. Do not
         // revalidate it for every keystroke merely to project sparse defaults.
         // Absent sources have no saved baseline and retain the explicit path.
@@ -8281,7 +8293,7 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                 if (replacement.is_object() && replacement.contains("kind")) {
                     if (replacement.at("kind") != *expected)
                         throw std::runtime_error("Cannot change an inferred record kind.");
-                    const auto current = validate_source(next.to_string());
+                    const auto current = validate_source(physical_json());
                     if (current.accepted) {
                         const auto effective = Json::parse(current.effective_json);
                         if (auto previous = at_pointer(effective, "/data");
@@ -8371,7 +8383,7 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
             if (concrete.operation == RoomPatch::Operation::Add && !is_project_) {
                 if (is_editor_)
                     materialize_editor_metadata_parents(next, concrete, resolved);
-                const auto current_validation = validate_source(next.to_string());
+                const auto current_validation = validate_source(physical_json());
                 if (current_validation.accepted)
                     materialize_implicit_parents(
                         next, Json::parse(current_validation.effective_json), concrete, resolved);
@@ -8414,8 +8426,10 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                     if (!at_pointer(next, parent_path))
                         throw std::runtime_error(
                             "Normalized patch requires unsupported source parent projection.");
-                    concrete.operation = RoomPatch::Operation::Add;
-                } else if (!original && !is_project_) {
+                    if (!at_pointer(next, concrete.path))
+                        concrete.operation = RoomPatch::Operation::Add;
+                } else if (!original && !is_project_ && !concrete.path.ends_with("/source/text") &&
+                           !concrete.path.ends_with("/markup")) {
                     if (baseline_effective &&
                         at_pointer(*baseline_effective, concrete.path) ==
                             std::optional<Json>{Json::parse(concrete.value_json)}) {
@@ -8425,13 +8439,8 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                 }
             }
             apply_patch(next, concrete);
-            if (concrete.operation != RoomPatch::Operation::Remove &&
+            if (!edit_text && !contract.empty() && concrete.operation != RoomPatch::Operation::Remove &&
                 concrete.value_json.find("\"$ref\"") != std::string::npos) {
-                const auto contract = is_project_ ? std::string("WorkspaceManifest")
-                                      : record_contracts().contains(record_family_)
-                                          ? record_contracts().at(record_family_)
-                                          : validation_contract_;
-                if (!contract.empty()) {
                     const auto projected = Json::parse(
                         compact_yaml_references(contract, next.to_string(), record_family_));
                     auto path = concrete.path;
@@ -8444,7 +8453,6 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                         jsoncons::jsonpointer::replace(
                             next, jsoncons::jsonpointer::json_pointer(path), *replacement);
                     }
-                }
             }
             if (baseline_effective && !is_project_)
                 omit_restored_default_parents(next, baseline, *baseline_effective, concrete.path);
@@ -8452,13 +8460,18 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                 omit_empty_editor_metadata_parents(next, baseline, concrete.path);
             resolved.push_back(std::move(concrete));
         }
+        if (edit_text) {
+            next = Json::parse(physical_json());
+            for (auto& patch : resolved)
+                patch.path = physical_text_pointer(next, patch.path);
+        }
         if (next.to_string() == working_json_)
             return result(true);
         // No structural/semantic validity gate here: representable invalid working
         // records must be diagnosable without obligating a Save.
         working_json_ = next.to_string();
         unsaved_patches_.insert(unsaved_patches_.end(), resolved.begin(), resolved.end());
-        if (next == baseline)
+        if (next == (edit_text ? Json::parse(disk_json_) : baseline))
             unsaved_patches_.clear();
         // A user may resolve a conflicting field by editing back to the
         // verified disk value, without explicitly invoking Use Disk.

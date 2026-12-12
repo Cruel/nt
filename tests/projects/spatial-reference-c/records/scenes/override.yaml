@@ -76,12 +76,7 @@ data:
         move
         ]
       type: show-text
-      text:
-        source: {
-            kind: inline,
-            text: Fixture C scene override.
-          }
-        markup: plain
+      text: Fixture C scene override.
       speaker: null
       wait: input
   terminal: {

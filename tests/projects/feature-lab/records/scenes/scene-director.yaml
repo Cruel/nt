@@ -37,18 +37,10 @@ data:
         durationMs: 0
       autosaveSafePoint: true
       type: choice
-      prompt:
-        source:
-          kind: inline
-          text: Pick the blue play.
-        markup: plain
+      prompt: Pick the blue play.
       options:
         - id: blue
-          label:
-            source:
-              kind: inline
-              text: Blue
-            markup: plain
+          label: Blue
           effects:
             - id: color
               kind: set-global-property
@@ -62,11 +54,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Blue was selected through the Scene Choice role. Continue into the nested input, Dialogue handoff, transaction, and navigation play.
-        markup: plain
+      text: Blue was selected through the Scene Choice role. Continue into the nested input, Dialogue handoff, transaction, and navigation play.
       speaker: null
       wait: input
     - id: call-flow-child

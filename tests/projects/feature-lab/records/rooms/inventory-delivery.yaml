@@ -25,20 +25,12 @@ data:
       slotClaims:
         - node: [container]
           placementId: container
-          label:
-            source:
-              kind: inline
-              text: Delivered container
-            markup: plain
+          label: Delivered container
           occupants:
             - id: container
               interactable: workbench-container
               condition: {kind: always}
-  description:
-    source:
-      kind: inline
-      text: The filled container is moved here while its direct child remains in the container Inventory.
-    markup: plain
+  description: The filled container is moved here while its direct child remains in the container Inventory.
   exits:
     - id: return-workbench
       label: Return to workbench

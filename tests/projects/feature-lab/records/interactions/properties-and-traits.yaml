@@ -58,11 +58,7 @@ data:
             source: local message, present, message_err=noveltea.properties.get('interactable','state-specimen-instance','message-prop'); assert(message_err == nil and present and message ~= nil); local ok, err=noveltea.properties.set('interactable','state-specimen-instance','integer-prop',1.5); assert(not ok and type(err) == 'string'); ok, err=noveltea.properties.set('interactable','state-specimen-instance','enum-prop','gamma'); assert(not ok and type(err) == 'string'); ok, err=noveltea.properties.set('interactable','state-specimen-instance','number-prop',math.huge); assert(not ok and type(err) == 'string')
           - id: announce
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Boolean, integer, finite number, string, enum and Message values resolved. Invalid integer, enum and non-finite writes were rejected.
-              markup: plain
+            message: Boolean, integer, finite number, string, enum and Message values resolved. Invalid integer, enum and non-finite writes were rejected.
     - id: owner-local-values
       verb: use
       slots:
@@ -109,11 +105,7 @@ data:
             source: local ok, err=noveltea.properties.set_feature('interactable','state-specimen-instance','slot','shared-state','feature-updated'); if not ok then error(err) end; local value, present, get_err=noveltea.properties.get_feature('interactable','state-specimen-instance','slot','shared-state'); assert(get_err == nil and present and value == 'feature-updated')
           - id: announce
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: shared-state changed independently on Room, Character, exact Instance and Feature owners; the Character key uses a different integer schema. A separate Global key demonstrates Global mutation without hiding the runtime's same-key namespace limitation.
-              markup: plain
+            message: shared-state changed independently on Room, Character, exact Instance and Feature owners; the Character key uses a different integer schema. A separate Global key demonstrates Global mutation without hiding the runtime's same-key namespace limitation.
     - id: precedence-null-unset
       verb: use
       slots:
@@ -135,11 +127,7 @@ data:
             source: local expected={['state-specimen-instance']='instance-value',['state-definition-instance']='definition-default',['state-archetype-instance']='archetype-default',['state-trait-instance']='trait-default'}; for id, fallback in pairs(expected) do local ok, err=noveltea.properties.set('interactable',id,'layered','runtime-override'); if not ok then error(err) end; local value, present, get_err=noveltea.properties.get('interactable',id,'layered'); assert(get_err == nil and present and value == 'runtime-override'); ok, err=noveltea.properties.set('interactable',id,'layered',nil); if not ok then error(err) end; value, present, get_err=noveltea.properties.get('interactable',id,'layered'); assert(get_err == nil and present and value == nil); ok, err=noveltea.properties.unset('interactable',id,'layered'); if not ok then error(err) end; value, present, get_err=noveltea.properties.get('interactable',id,'layered'); assert(get_err == nil and present and value == fallback) end
           - id: announce
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Runtime override, explicit nullable null, and unset were exercised across Instance, Definition, Archetype and Trait fallback layers.
-              markup: plain
+            message: Runtime override, explicit nullable null, and unset were exercised across Instance, Definition, Archetype and Trait fallback layers.
     - id: dynamic-properties
       verb: use
       slots:
@@ -161,11 +149,7 @@ data:
             source: local ok, err=noveltea.properties.set('interactable','state-dynamic-instance','dynamic-key',1); if not ok then error(err) end; ok, err=noveltea.properties.set('interactable','state-dynamic-instance','dynamic-key','two'); if not ok then error(err) end; ok, err=noveltea.properties.set('interactable','state-dynamic-instance','dynamic-key',nil); if not ok then error(err) end; local value, present, get_err=noveltea.properties.get('interactable','state-dynamic-instance','dynamic-key'); assert(get_err == nil and present and value == nil); ok, err=noveltea.properties.set('interactable','state-dynamic-instance','dynamic-key','conflict'); if not ok then error(err) end; local replaced, replace_err=noveltea.instances.replace_configuration('interactable','state-dynamic-instance','compiled','state-dynamic-conflict-source'); assert(not replaced and type(replace_err) == 'string'); value, present, get_err=noveltea.properties.get('interactable','state-dynamic-instance','dynamic-key'); assert(get_err == nil and present and value == 'conflict'); ok, err=noveltea.properties.unset('interactable','state-dynamic-instance','dynamic-key'); if not ok then error(err) end; value, present, get_err=noveltea.properties.get('interactable','state-dynamic-instance','dynamic-key'); assert(get_err == nil and not present and value == nil)
           - id: announce
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: A schema-less Property changed scalar type, preserved explicit null, rejected an incompatible structural schema atomically, then returned to absence.
-              markup: plain
+            message: A schema-less Property changed scalar type, preserved explicit null, rejected an incompatible structural schema atomically, then returned to absence.
     - id: trait-capabilities
       verb: use
       slots:
@@ -206,11 +190,7 @@ data:
                 trait: lab-configured
               - id: attached
                 kind: notify
-                message:
-                  source:
-                    kind: inline
-                    text: Marker and Property-backed Traits attached. The exact specimen now reports both Trait presence and trait-value; live selector/Condition authority remains a tracked limitation.
-                  markup: plain
+                message: Marker and Property-backed Traits attached. The exact specimen now reports both Trait presence and trait-value; live selector/Condition authority remains a tracked limitation.
             else:
               - id: remove-marker
                 kind: remove-trait
@@ -226,11 +206,7 @@ data:
                 trait: lab-configured
               - id: detached
                 kind: notify
-                message:
-                  source:
-                    kind: inline
-                    text: Runtime Traits removed; the marker and trait-value capability are absent again.
-                  markup: plain
+                message: Runtime Traits removed; the marker and trait-value capability are absent again.
     - id: recursive-conditions
       verb: use
       slots:
@@ -316,8 +292,4 @@ data:
             value: true
           - id: success
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: All / Any / Not resolved Property, Trait, Location, Inventory quantity, bound-slot and Lua leaves to true.
-              markup: plain
+            message: All / Any / Not resolved Property, Trait, Location, Inventory quantity, bound-slot and Lua leaves to true.

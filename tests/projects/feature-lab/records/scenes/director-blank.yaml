@@ -18,11 +18,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Blank Stage: this blue background belongs to the child. Continue to restore the caller and choose."
-        markup: plain
+      text: "Blank Stage: this blue background belongs to the child. Continue to restore the caller and choose."
       speaker: null
       wait: input
   terminal:

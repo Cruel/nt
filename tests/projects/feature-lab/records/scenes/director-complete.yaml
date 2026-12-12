@@ -12,11 +12,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "Credits: Continue explicitly completes this playthrough and returns to the title screen."
-        markup: plain
+      text: "Credits: Continue explicitly completes this playthrough and returns to the title screen."
       speaker: null
       wait: input
   terminal:

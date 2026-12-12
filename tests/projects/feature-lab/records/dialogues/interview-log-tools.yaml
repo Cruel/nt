@@ -14,11 +14,7 @@ data:
       segments:
         - id: log-tools-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Interview complete. Open Menu → History: admitted rich entries remain, private lines do not. Append a system entry, inspect History, then clear it."
-            markup: plain
+          text: "Interview complete. Open Menu → History: admitted rich entries remain, private lines do not. Append a system entry, inspect History, then clear it."
     - id: tools
       type: choice
       label: History tools
@@ -28,33 +24,21 @@ data:
       segments:
         - id: appended-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: System receipt appended. Open History before continuing.
-            markup: plain
+          text: System receipt appended. Open History before continuing.
     - id: cleared
       type: sequence
       label: cleared
       segments:
         - id: cleared-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: History cleared. This conversation uses logMode Nothing, so the log stays empty.
-            markup: plain
+          text: History cleared. This conversation uses logMode Nothing, so the log stays empty.
     - id: end
       type: sequence
       label: end
       segments:
         - id: end-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: End completion ends foreground Flow; the Interview complete Room remains current.
-            markup: plain
+          text: End completion ends foreground Flow; the Interview complete Room remains current.
   edges:
     - id: tools
       kind: next
@@ -64,11 +48,7 @@ data:
       kind: choice
       fromBlockId: tools
       toBlockId: appended
-      label:
-        source:
-          kind: inline
-          text: Append system receipt
-        markup: plain
+      label: Append system receipt
       effects:
         - id: append-system-log
           kind: run-lua
@@ -77,11 +57,7 @@ data:
       kind: choice
       fromBlockId: tools
       toBlockId: cleared
-      label:
-        source:
-          kind: inline
-          text: Clear History
-        markup: plain
+      label: Clear History
       effects:
         - id: clear-system-log
           kind: run-lua
@@ -90,11 +66,7 @@ data:
       kind: choice
       fromBlockId: tools
       toBlockId: end
-      label:
-        source:
-          kind: inline
-          text: End conversation
-        markup: plain
+      label: End conversation
     - id: appended-tools
       kind: next
       fromBlockId: appended

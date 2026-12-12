@@ -21,11 +21,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Progress is 1. Continue to fail the NEXT Event. Earlier Event must remain committed; the later caption must never appear.
-        markup: plain
+      text: Progress is 1. Continue to fail the NEXT Event. Earlier Event must remain committed; the later caption must never appear.
       speaker: null
       wait: input
     - id: intentional-fault
@@ -44,11 +40,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: "FAIL: cursor advanced past the fault."
-        markup: plain
+      text: "FAIL: cursor advanced past the fault."
       speaker: null
       wait: input
   terminal:

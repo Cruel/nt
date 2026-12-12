@@ -2,9 +2,11 @@ import { authoringProjectSchema } from '../../src/shared/project-schema/authorin
 import { nativeCheck } from '../../src/shared/project-schema/native-schema-operations';
 import { authoringRecordSchemas } from '../../src/shared/project-schema/authoring-records';
 import {
+  textContentSchema,
   conditionSchema,
   gameplayCommandSchema,
 } from '../../src/shared/project-schema/authoring-flow';
+import { stageTextContentSchema } from '../../src/shared/project-schema/authoring-spatial';
 import { schemaSources } from '../../src/shared/project-schema/schema-reference';
 import { z } from 'zod';
 import { projectWorkspaceSourceSchemas } from './workspace-source-schemas';
@@ -27,6 +29,8 @@ export const nativeSchemaSources: Readonly<Record<string, z.ZodType>> = {
   ...projectWorkspaceSourceSchemas,
   ZodRecordKeyCertification: certificationRecordKeysSchema,
   Project: authoringProjectSchema,
+  TextContent: textContentSchema,
+  StageTextContent: stageTextContentSchema,
   Condition: conditionSchema,
   GameplayCommand: gameplayCommandSchema,
   ...Object.fromEntries(

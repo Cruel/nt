@@ -192,11 +192,7 @@ data:
       slotClaims:
         - node: [sample-left-placement]
           placementId: sample-left-placement
-          label:
-            source:
-              kind: inline
-              text: Occurrence A
-            markup: plain
+          label: Occurrence A
           occupants:
             - id: sample-left
               interactable: world-composition-sample
@@ -205,18 +201,10 @@ data:
           placementId: guide-placement
         - node: [middle-prop-placement]
           placementId: middle-prop-placement
-          label:
-            source:
-              kind: inline
-              text: Spatial Layout
-            markup: plain
+          label: Spatial Layout
         - node: [sample-right-placement]
           placementId: sample-right-placement
-          label:
-            source:
-              kind: inline
-              text: Occurrence B
-            markup: plain
+          label: Occurrence B
           occupants:
             - id: sample-right
               interactable: world-composition-sample
@@ -225,11 +213,7 @@ data:
           placementId: conditional-prop-placement
         - node: [fit-control-placement]
           placementId: fit-control-placement
-          label:
-            source:
-              kind: inline
-              text: Cycle background fit
-            markup: plain
+          label: Cycle background fit
           occupants:
             - id: fit-control
               interactable: world-fit-control
@@ -238,9 +222,8 @@ data:
     - slotId: default
       node: {compositionInstances: [], terminal: [sample-left-placement]}
   description:
-    source:
-      kind: inline
-      text: Compare the camera-framed background, overlapping world occurrences, spatial Layout marker, and scrolling environments. Press either cyan sample to toggle conditional composition.
+    text: Compare the camera-framed background, overlapping world occurrences, spatial Layout marker, and scrolling environments. Press either cyan sample to toggle conditional composition.
+    markup: active-text
   scriptHooks:
     - hook: resolve
       handler:

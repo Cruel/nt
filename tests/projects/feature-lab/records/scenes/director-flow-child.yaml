@@ -38,11 +38,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: First Handoff returned to this Scene. Continue to resume the same Dialogue.
-        markup: plain
+      text: First Handoff returned to this Scene. Continue to resume the same Dialogue.
       speaker: null
       wait: input
     - id: resume-one
@@ -59,11 +55,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Second Handoff returned here. Continue to resume the retained third conversation part.
-        markup: plain
+      text: Second Handoff returned here. Continue to resume the retained third conversation part.
       speaker: null
       wait: input
     - id: resume-two
@@ -135,11 +127,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: The effect batch moved the exact button and the ordinary Interaction unlocked the gate. A structural transaction updated the annex Exit; directed Room Change kept this Scene alive. Continue to navigate.
-        markup: plain
+      text: The effect batch moved the exact button and the ordinary Interaction unlocked the gate. A structural transaction updated the annex Exit; directed Room Change kept this Scene alive. Continue to navigate.
       speaker: null
       wait: input
     - id: navigate
@@ -158,11 +146,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Navigation returned to the same Scene in the finish Room. Continue to release to exploration. Use its exits for explicit Continue Scene/Dialogue, Complete Game, or waits/signal demos.
-        markup: plain
+      text: Navigation returned to the same Scene in the finish Room. Continue to release to exploration. Use its exits for explicit Continue Scene/Dialogue, Complete Game, or waits/signal demos.
       speaker: null
       wait: input
   terminal:

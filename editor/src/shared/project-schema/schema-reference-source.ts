@@ -3,6 +3,12 @@ import {
   sparseRecordYamlSourceDefaults,
   type SparseRecordFamily,
 } from '../project-workspace/sparse-record-yaml-source';
+import {
+  compactYamlText,
+  stageTextYamlSchema,
+  textYamlSchema,
+} from '../project-workspace/text-content-yaml';
+import { textContentSchema } from './authoring-flow';
 import { layoutDataSchema } from './authoring-layouts';
 import { testExpectationTypeValues, testInputTypeValues } from './authoring-tests';
 import {
@@ -313,6 +319,10 @@ export function sourceSchemaReferenceJson(
   const sourceDefault = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(sourceDefault);
     if (!object(value)) return value;
+    if (value.source && value.markup) {
+      const text = textContentSchema.safeParse(value);
+      if (text.success) return compactYamlText(text.data);
+    }
     if (Object.keys(value).length === 1 && value.kind === 'always') return 'always';
     if (
       Object.keys(value).length === 1 &&
@@ -328,6 +338,15 @@ export function sourceSchemaReferenceJson(
 
   function visit(value: unknown, path: string[], active = new Set<string>()): unknown {
     if (!object(value)) return value;
+    if (value.title === 'TextContent' || value.title === 'StageTextContent') {
+      const flat = value.title === 'TextContent' ? textYamlSchema : stageTextYamlSchema;
+      const { $schema: _schema, ...shape } = schemaReferenceJson(flat);
+      return {
+        ...shape,
+        title: value.title,
+        'x-noveltea-documentation': value['x-noveltea-documentation'],
+      };
+    }
     if (
       (family || options.sharedType || options.rootSource) &&
       singleTargetReference(value, root)
@@ -381,6 +400,28 @@ export function sourceSchemaReferenceJson(
     return result;
   }
   const result = visit(root, []) as JsonObject;
+  // Replacing a shared normalized type can orphan its old union and branches.
+  if (object(result.$defs)) {
+    const { $defs, ...entry } = result;
+    const reachable = new Set<string>();
+    function follow(node: unknown): void {
+      if (Array.isArray(node)) return node.forEach(follow);
+      if (!object(node)) return;
+      if (
+        typeof node.$ref === 'string' &&
+        node.$ref.startsWith('#/$defs/') &&
+        !reachable.has(node.$ref)
+      ) {
+        reachable.add(node.$ref);
+        follow(pointer(result, node.$ref));
+      }
+      Object.values(node).forEach(follow);
+    }
+    follow(entry);
+    result.$defs = Object.fromEntries(
+      Object.entries($defs).filter(([key]) => reachable.has('#/$defs/' + key)),
+    );
+  }
   if (family === 'tests') authoredTestRequirements(result);
   if (family === 'characters') authoredCharacterRequirements(result);
   return result;

@@ -11,15 +11,11 @@ data:
         - id: pages
           type: line
           text:
+            text: "A[page][pause 1s lock]B[page 600ms]C[nw]"
             markup: active-text
-            source:
-              kind: inline
-              text: "A[page][pause 1s lock]B[page 600ms]C[nw]"
         - id: history
           type: line
           text:
+            text: "[b]Bold[/b] [i]italic[/i] [u]underline[/u] [s]strike[/s] [color=#ff0000]Red[/color] [style=alternate]Gold[/style] [font=dejavusans][size=36]Font[/size][/font] [fx=wave]Wave[/fx] [obj=notice]Notice[/obj]."
             markup: active-text
-            source:
-              kind: inline
-              text: "[b]Bold[/b] [i]italic[/i] [u]underline[/u] [s]strike[/s] [color=#ff0000]Red[/color] [style=alternate]Gold[/style] [font=dejavusans][size=36]Font[/size][/font] [fx=wave]Wave[/fx] [obj=notice]Notice[/obj]."
   completion: {kind: room, id: hall}

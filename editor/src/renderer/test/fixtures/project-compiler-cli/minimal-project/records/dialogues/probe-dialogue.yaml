@@ -10,10 +10,6 @@ data:
       segments:
         - id: greeting
           type: line
-          text:
-            source:
-              kind: inline
-              text: This is a small Dialogue fixture.
-            markup: plain
+          text: This is a small Dialogue fixture.
   completion:
     kind: return

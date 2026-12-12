@@ -2,7 +2,7 @@ id: dialogue
 label: Dialogue pacing
 data:
   displayName: Dialogue pacing
-  description: {markup: plain, source: {kind: inline, text: "Dialogue paging and playback beats."}}
+  description: "Dialogue paging and playback beats."
   stages:
     - inline:
         background:

@@ -52,11 +52,7 @@ data:
               condition: {kind: always}
         - node: [navigation-policy-button-placement]
           placementId: navigation-policy-button-placement
-          label:
-            source:
-              kind: inline
-              text: Directed relocation
-            markup: plain
+          label: Directed relocation
           occupants:
             - id: navigation-policy-button
               interactable: navigation-policy-button
@@ -71,9 +67,8 @@ data:
       regionId: policy-door-hotspot
       target: {exitId: policy-door, kind: exit}
   description:
-    source:
-      kind: inline
-      text: The bedroom door is locked. Press the wall button, then try the door again.
+    text: The bedroom door is locked. Press the wall button, then try the door again.
+    markup: active-text
   exits:
     - id: east-gate
       label: Bedroom Door
@@ -91,11 +86,7 @@ data:
       onRejected:
         - id: gate-locked
           kind: notify
-          message:
-            source:
-              kind: inline
-              text: The bedroom door is locked.
-            markup: plain
+          message: The bedroom door is locked.
     - id: policy-door
       label: Guarded policy door
       direction: north

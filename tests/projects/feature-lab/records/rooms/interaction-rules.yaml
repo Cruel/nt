@@ -84,135 +84,86 @@ data:
       slotClaims:
         - node: [guide]
           placementId: guide
-          label:
-            source:
-              kind: inline
-              text: Character
-            markup: plain
+          label: Character
         - node: [definition]
           placementId: definition
-          label:
-            source:
-              kind: inline
-              text: Definition
-            markup: plain
+          label: Definition
           occupants:
             - id: definition
               interactable: rule-definition-target
               condition: {kind: always}
         - node: [trait]
           placementId: trait
-          label:
-            source:
-              kind: inline
-              text: Trait
-            markup: plain
+          label: Trait
           occupants:
             - id: trait
               interactable: rule-trait-target
               condition: {kind: always}
         - node: [feature]
           placementId: feature
-          label:
-            source:
-              kind: inline
-              text: Feature
-            markup: plain
+          label: Feature
           occupants:
             - id: feature
               interactable: rule-feature-owner
               condition: {kind: always}
         - node: [exact]
           placementId: exact
-          label:
-            source:
-              kind: inline
-              text: Exact
-            markup: plain
+          label: Exact
           occupants:
             - id: exact
               interactable: rule-exact-target
               condition: {kind: always}
         - node: [guard]
           placementId: guard
-          label:
-            source:
-              kind: inline
-              text: Guard tier
-            markup: plain
+          label: Guard tier
           occupants:
             - id: guard
               interactable: guard-target
               condition: {kind: always}
         - node: [guard-toggle]
           placementId: guard-toggle
-          label:
-            source:
-              kind: inline
-              text: Enable guard
-            markup: plain
+          label: Enable guard
           occupants:
             - id: guard-toggle
               interactable: guard-toggle-target
               condition: {kind: always}
         - node: [fallback]
           placementId: fallback
-          label:
-            source:
-              kind: inline
-              text: Fallback
-            markup: plain
+          label: Fallback
           occupants:
             - id: fallback
               interactable: fallback-target
               condition: {kind: always}
         - node: [atomic]
           placementId: atomic
-          label:
-            source:
-              kind: inline
-              text: Atomic failure
-            markup: plain
+          label: Atomic failure
           occupants:
             - id: atomic
               interactable: atomic-target
               condition: {kind: always}
         - node: [boundary]
           placementId: boundary
-          label:
-            source:
-              kind: inline
-              text: Boundary failure
-            markup: plain
+          label: Boundary failure
           occupants:
             - id: boundary
               interactable: boundary-target
               condition: {kind: always}
         - node: [verify]
           placementId: verify
-          label:
-            source:
-              kind: inline
-              text: Verify markers
-            markup: plain
+          label: Verify markers
           occupants:
             - id: verify
               interactable: verify-target
               condition: {kind: always}
         - node: [runtime-fallback]
           placementId: runtime-fallback
-          label:
-            source:
-              kind: inline
-              text: Runtime-created parcel
-            markup: plain
+          label: Runtime-created parcel
   dropSurfaces:
     - slotId: default
       node: {compositionInstances: [], terminal: [runtime-fallback]}
   description:
-    source:
-      kind: inline
-      text: Resolve selector families and Guard tiers, then inspect fallback and transaction boundaries. Deliberate fault controls keep their real diagnostics visible.
+    text: Resolve selector families and Guard tiers, then inspect fallback and transaction boundaries. Deliberate fault controls keep their real diagnostics visible.
+    markup: active-text
   lifecycle:
     afterEnter:
       - id: create-runtime-selector-subject

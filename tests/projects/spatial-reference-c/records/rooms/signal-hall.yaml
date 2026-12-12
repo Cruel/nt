@@ -2,13 +2,7 @@ id: signal-hall
 label: Scene signal priority
 data:
   displayName: Scene signal priority
-  description: {
-      source: {
-        kind: inline,
-        text: Scene waits take priority over exploration exits.
-      },
-      markup: plain
-    }
+  description: Scene waits take priority over exploration exits.
   stages:
     - {
         slotId: world,

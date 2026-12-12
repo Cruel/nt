@@ -2,7 +2,7 @@ id: garden
 label: Garden
 data:
   displayName: Garden
-  description: {source: {kind: inline, text: "The mansion stages are no longer mounted."}}
+  description: {text: "The mansion stages are no longer mounted.", markup: active-text}
   stages:
     - inline:
         nodes:

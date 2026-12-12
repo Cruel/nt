@@ -1,7 +1,10 @@
 # ActiveText markup (BBCode v1)
 
-Use `markup: active-text` for formatted text and `markup: plain` for literal text. Tags are
-case-sensitive, balanced, and properly nested. Escape literal brackets as `[[` and `]]`.
+In Project YAML, write literal text as a bare string. Its brackets are literal.
+For formatted inline text use `{ text: "Hello [b]world[/b]", markup: active-text }`.
+Localized messages and Lua expressions also opt in with `markup: active-text`.
+ActiveText tags are case-sensitive, balanced, and properly nested. Escape literal
+brackets in ActiveText as `[[` and `]]`.
 Message interpolation arguments are literal, not additional markup.
 
 ## Formatting

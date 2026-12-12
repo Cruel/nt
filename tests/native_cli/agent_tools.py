@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     stage_source = stage.read_text()
     text_node = '''    - id: bad-text
       text:
-        content: {markup: active-text, source: {kind: inline, text: "[f=sys]Sample[/f]"}}
+        content: {text: "[f=sys]Sample[/f]", markup: active-text}
         bounds: {x: 0, "y": 0, width: 400, height: 100}
 '''
     stage.write_text(stage_source + text_node)
@@ -86,8 +86,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     key: markup.sample
     source: "[f=sys]Sample[/f]"''')
     message_file.write_text(message_source)
-    stage.write_text(stage_source + text_node.replace('kind: inline, text: "[f=sys]Sample[/f]"',
-                                                       'kind: localized, key: markup.sample'))
+    stage.write_text(stage_source + text_node.replace('text: "[f=sys]Sample[/f]"',
+                                                       'localized: markup.sample'))
     invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
     diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')
     assert diagnostic['sourceUrl'] == 'project:/i18n/messages.yaml', diagnostic

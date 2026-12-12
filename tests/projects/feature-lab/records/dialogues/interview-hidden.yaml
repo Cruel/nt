@@ -14,11 +14,7 @@ data:
       segments:
         - id: hidden-policy
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Hidden policy: the unavailable choice is absent (restart then finish without unlocking to compare). This line is excluded from the log. Select finish after inspecting History."
-            markup: plain
+          text: "Hidden policy: the unavailable choice is absent (restart then finish without unlocking to compare). This line is excluded from the log. Select finish after inspecting History."
     - id: menu
       type: choice
       label: Hidden choices
@@ -28,11 +24,7 @@ data:
       segments:
         - id: done-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: Continue to the completion tour.
-            markup: plain
+          text: Continue to the completion tour.
   edges:
     - id: menu
       kind: next
@@ -42,11 +34,7 @@ data:
       kind: choice
       fromBlockId: menu
       toBlockId: done
-      label:
-        source:
-          kind: inline
-          text: Optional unlocked topic
-        markup: plain
+      label: Optional unlocked topic
       condition:
         kind: variable-comparison
         variable: interview-topic
@@ -57,11 +45,7 @@ data:
       kind: choice
       fromBlockId: menu
       toBlockId: done
-      label:
-        source:
-          kind: inline
-          text: Finish hidden-choice conversation
-        markup: plain
+      label: Finish hidden-choice conversation
   completion:
     kind: scene
     id: interview-completion

@@ -4,9 +4,8 @@ traits: []
 data:
   displayName: Gallery
   description:
-    source:
-      kind: inline
-      text: Navigation reached the gallery, revision 1.
+    text: Navigation reached the gallery, revision 1.
+    markup: active-text
   stages:
     - inline:
         nodes:

@@ -16,10 +16,10 @@ data:
           text:
             style: body
             bounds: {x: 0, "y": 0, width: 384, height: 100}
-            content: {markup: plain, source: {kind: inline, text: "AVAV"}}
+            content: "AVAV"
         - id: explicit
           transform: {position: [384, 0, 0]}
           text:
             style: body
             bounds: {x: 0, "y": 0, width: 384, height: 100}
-            content: {markup: active-text, source: {kind: inline, text: "[fx=phase-sdf]AVAV[/fx]"}}
+            content: {text: "[fx=phase-sdf]AVAV[/fx]", markup: active-text}

@@ -31,7 +31,7 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
 // Physical YAML projection for owners without an inferred record discriminator.
 ValidationResult validate_yaml_source(std::string_view contract, std::string_view source_json,
                                       std::string_view family = {});
-// Editor write boundary: compact only schema-declared single-target wrappers.
+// Editor write boundary: compact schema-declared references and text fields.
 // The input may contain already-sparse values; invalid values remain diagnosable.
 std::string compact_yaml_references(std::string_view contract, std::string_view source_json,
                                     std::string_view family = {});

@@ -2,7 +2,7 @@ id: dining
 label: Dining
 data:
   displayName: Dining
-  description: {source: {kind: inline, text: "Dining camera, reordered retained stack."}}
+  description: {text: "Dining camera, reordered retained stack.", markup: active-text}
   stages:
     - slotId: overlay
       stage: mansion-overlay

@@ -2,11 +2,7 @@ id: start
 label: Start
 data:
   displayName: Start
-  description:
-    source:
-      kind: inline
-      text: Minimal room.
-    markup: plain
+  description: Minimal room.
   stages:
     - inline:
         nodes:

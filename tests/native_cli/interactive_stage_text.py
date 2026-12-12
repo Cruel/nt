@@ -82,7 +82,7 @@ data:
       transform: {position: [300, 400, 0]}
       text:
         style: caption-style
-        content: {markup: active-text, source: {kind: localized, key: caption.sample}}
+        content: {localized: caption.sample, markup: active-text}
         bounds: {x: 0, "y": 0, width: 1500, height: 200}
       motion: {track: reveal}
 ''')

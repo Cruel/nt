@@ -14,18 +14,10 @@ data:
       segments:
         - id: interview-return-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: "interview-return: acknowledge to follow the completion destination."
-            markup: plain
+          text: "interview-return: acknowledge to follow the completion destination."
         - id: interview-return-private
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Private transcript item: never in History."
-            markup: plain
+          text: "Private transcript item: never in History."
           logged: false
   completion:
     kind: return

@@ -285,18 +285,23 @@ export const dropSurfaceSchemaFor = <T extends z.ZodType>(asset: T) => {
   ]);
 };
 
+export const stageTextContentSchema = withSchemaDocumentation(
+  z
+    .object({
+      markup: z.enum(['plain', 'active-text']),
+      source: z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('inline'), text: z.string() }).strict(),
+        z.object({ kind: z.literal('localized'), key: namedMessageKeySchema }).strict(),
+      ]),
+    })
+    .strict(),
+  { name: 'StageTextContent' },
+);
+
 export const stageTextSchema = withSchemaDocumentation(
   z
     .object({
-      content: z
-        .object({
-          markup: z.enum(['plain', 'active-text']),
-          source: z.discriminatedUnion('kind', [
-            z.object({ kind: z.literal('inline'), text: z.string() }).strict(),
-            z.object({ kind: z.literal('localized'), key: namedMessageKeySchema }).strict(),
-          ]),
-        })
-        .strict(),
+      content: stageTextContentSchema,
       style: entityIdSchema.optional(),
       bounds: rect,
       alignment: z.enum(['start', 'center', 'end']).optional(),

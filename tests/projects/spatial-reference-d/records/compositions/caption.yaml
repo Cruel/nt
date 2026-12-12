@@ -17,5 +17,5 @@ data:
       text:
         style: heading
         bounds: {x: 0, "y": 0, width: 850, height: 100}
-        content: {markup: active-text, source: {kind: inline, text: "Bound composition caption"}}
+        content: {text: "Bound composition caption", markup: active-text}
       bindings: {text.style: appearance, text.content: content, text.reveal: amount}

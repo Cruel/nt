@@ -12,11 +12,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Continue replaces this invocation with a new Scene while retaining its Room caller.
-        markup: plain
+      text: Continue replaces this invocation with a new Scene while retaining its Room caller.
       speaker: null
       wait: input
   terminal:

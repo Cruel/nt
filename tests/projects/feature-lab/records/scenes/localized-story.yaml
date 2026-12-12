@@ -22,12 +22,7 @@ data:
         durationMs: 0
       type: show-text
       text:
-        source:
-          kind: lua-expression
-          source: return Text.msg('lab.greeting', {name='Ada'})
-          additionalDependencies:
-            targets: []
-        markup: plain
+        lua: return Text.msg('lab.greeting', {name='Ada'})
       speaker: null
       wait: input
     - id: read-count
@@ -50,10 +45,7 @@ data:
       options:
         - id: read
           label:
-            source:
-              kind: localized
-              key: lab.read
-            markup: plain
+            localized: lab.read
           condition: always
           targetStepId: end
     - id: end
@@ -63,11 +55,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Open Text Log and switch language in Settings. The earlier greeting and choice retain captured arguments; the Scene Lua notifications must not rerun. Save, switch language, and load to read the same semantic occurrence in the current client locale.
-        markup: plain
+      text: Open Text Log and switch language in Settings. The earlier greeting and choice retain captured arguments; the Scene Lua notifications must not rerun. Save, switch language, and load to read the same semantic occurrence in the current client locale.
       speaker: null
       wait: input
   terminal:

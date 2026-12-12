@@ -175,9 +175,7 @@ data:
       slotClaims:
         - node: [key-slot]
           placementId: key-slot
-          label:
-            markup: plain
-            source: {kind: inline, text: Key slot}
+          label: Key slot
           occupants:
             - id: key
               interactable: key

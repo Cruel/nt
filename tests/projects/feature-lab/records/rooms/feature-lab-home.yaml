@@ -19,9 +19,8 @@ data:
             visualColor: "#071018"
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
   description:
-    source:
-      kind: localized
-      key: feature_lab.empty
+    localized: feature_lab.empty
+    markup: active-text
   scriptHooks:
     - hook: after-enter
       handler:

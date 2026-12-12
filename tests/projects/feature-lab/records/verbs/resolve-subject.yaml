@@ -3,30 +3,14 @@ label: Resolve Subject
 data:
   slots:
     - id: subject
-      label:
-        source:
-          kind: inline
-          text: subject
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose subject
-        markup: plain
+      label: subject
+      prompt: Choose subject
       selectors:
         - kind: any-subject
   bindingOrder:
     - subject
-  actionText:
-    source:
-      kind: inline
-      text: Resolve
-    markup: plain
-  completedCommandText:
-    source:
-      kind: inline
-      text: Resolve {subject}
-    markup: plain
+  actionText: Resolve
+  completedCommandText: Resolve {subject}
   offers:
     - id: menu-any
       slotId: subject

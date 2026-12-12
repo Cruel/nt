@@ -67,85 +67,56 @@ data:
           placementId: guide
         - node: [archetype-control]
           placementId: archetype-control
-          label:
-            source:
-              kind: inline
-              text: Materialize
-            markup: plain
+          label: Materialize
           occupants:
             - id: archetype-control
               interactable: workshop-archetype-control
               condition: {kind: always}
         - node: [create-control]
           placementId: create-control
-          label:
-            source:
-              kind: inline
-              text: Create / clone
-            markup: plain
+          label: Create / clone
           occupants:
             - id: create-control
               interactable: workshop-create-control
               condition: {kind: always}
         - node: [config-control]
           placementId: config-control
-          label:
-            source:
-              kind: inline
-              text: Replace / clear
-            markup: plain
+          label: Replace / clear
           occupants:
             - id: config-control
               interactable: workshop-config-control
               condition: {kind: always}
         - node: [retarget-control]
           placementId: retarget-control
-          label:
-            source:
-              kind: inline
-              text: Retarget annex
-            markup: plain
+          label: Retarget annex
           occupants:
             - id: retarget-control
               interactable: workshop-retarget-control
               condition: {kind: always}
         - node: [destroy-control]
           placementId: destroy-control
-          label:
-            source:
-              kind: inline
-              text: Destroy
-            markup: plain
+          label: Destroy
           occupants:
             - id: destroy-control
               interactable: workshop-destroy-control
               condition: {kind: always}
         - node: [config-target]
           placementId: config-target
-          label:
-            source:
-              kind: inline
-              text: Configuration target
-            markup: plain
+          label: Configuration target
           occupants:
             - id: config-target
               interactable: workshop-config-target
               condition: {kind: always}
         - node: [dependent-owner]
           placementId: dependent-owner
-          label:
-            source:
-              kind: inline
-              text: Owner with dependent
-            markup: plain
+          label: Owner with dependent
           occupants:
             - id: dependent-owner
               interactable: workshop-dependent-owner
               condition: {kind: always}
   description:
-    source:
-      kind: inline
-      text: Build temporary Rooms, Characters and Interactables, replace structural configuration, retarget the annex door, and test non-cascading destruction.
+    text: Build temporary Rooms, Characters and Interactables, replace structural configuration, retarget the annex door, and test non-cascading destruction.
+    markup: active-text
   exits:
     - id: annex
       label: Annex door

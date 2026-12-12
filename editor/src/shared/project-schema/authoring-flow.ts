@@ -122,7 +122,7 @@ export const textContentSchema = withSchemaDocumentation(
   {
     name: 'TextContent',
     notes: [
-      'plain is literal text; active-text uses strict BBCode v1. See technical/ACTIVE_TEXT.md for tags, operands, escaping and reference constraints.',
+      'A bare string is literal text, including brackets. Set markup to active-text for strict BBCode v1. See technical/ACTIVE_TEXT.md for tags, operands, escaping and reference constraints.',
     ],
   },
 );

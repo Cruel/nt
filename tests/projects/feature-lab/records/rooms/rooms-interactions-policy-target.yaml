@@ -24,9 +24,8 @@ data:
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
             sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
   description:
-    source:
-      kind: inline
-      text: Directed relocation reached this guarded Room. The same guard rejects ordinary navigation.
+    text: Directed relocation reached this guarded Room. The same guard rejects ordinary navigation.
+    markup: active-text
   lifecycle:
     canEnter:
       kind: variable-comparison
@@ -35,19 +34,11 @@ data:
     afterEnter:
       - id: directed-arrival
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Directed Room Change committed despite the false entry guard.
-          markup: plain
+        message: Directed Room Change committed despite the false entry guard.
     onEnterRejected:
       - id: ordinary-entry-rejected
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Ordinary navigation was rejected by the target Room guard.
-          markup: plain
+        message: Ordinary navigation was rejected by the target Room guard.
   exits:
     - id: return-workshop
       label: Return to workshop

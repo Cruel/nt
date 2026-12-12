@@ -1,4 +1,5 @@
 #include "yaml_codec.hpp"
+#include "diagnostic_location_index.hpp"
 
 #include <jsoncons/json.hpp>
 
@@ -90,6 +91,29 @@ int main(int argc, char** argv)
                              "  presentationSpace:\n"
                              "    edgePolicy: contain # explicit default\n"
                              "    views: []\n";
+    const auto text = open_yaml_source("lines:\n"
+                                       "  - id: first\n"
+                                       "    text: '[Draft]'\n"
+                                       "  - text:\n"
+                                       "      markup: active-text\n"
+                                       "      text: Hello\n"
+                                       "  - text:\n"
+                                       "      localized: intro.hello\n"
+                                       "  - text:\n"
+                                       "      lua: return 'hello'\n");
+    using noveltea::authoring::DiagnosticLocationPolicy;
+    for (const auto policy : {DiagnosticLocationPolicy::Saved, DiagnosticLocationPolicy::Working}) {
+        noveltea::authoring::DiagnosticLocationIndex index(text, policy);
+        const auto check = [&](std::string_view path, unsigned line, unsigned column) {
+            const auto at = index.resolve(path);
+            require(at && at->line == line && at->column == column,
+                    "Exact YAML coordinates for " + std::string(path));
+        };
+        check("/lines/@first/text/source/text", 3, 11);
+        check("/lines/1/text/source/text", 6, 13);
+        check("/lines/2/text/source/key", 8, 18);
+        check("/lines/3/text/source/source", 10, 12);
+    }
     const auto opened = open_yaml_source(room);
     require(opened.accepted, "nested Room YAML opens");
     // Cache ownership is scoped. Exact bytes (not a file name, timestamp, or

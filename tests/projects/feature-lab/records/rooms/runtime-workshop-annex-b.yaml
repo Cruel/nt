@@ -18,11 +18,7 @@ data:
             plane: world-background
             visualColor: "#2a2033"
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
-  description:
-    source:
-      kind: inline
-      text: After retargeting, ordinary Room navigation through the annex Exit arrives here.
-    markup: plain
+  description: After retargeting, ordinary Room navigation through the annex Exit arrives here.
   exits:
     - id: return-workshop
       label: Return to workshop

@@ -24,6 +24,9 @@ export function encodeNativeCreationTemplate(project: AuthoringProject): Record<
           settings: project.settings,
           export: project.export,
           bootstrapModule: project.bootstrapModule,
+          ...(project.undefinedInteractionProgram
+            ? { undefinedInteractionProgram: project.undefinedInteractionProgram }
+            : {}),
           inventories: project.inventories,
           interactableInstances: project.interactableInstances,
         },

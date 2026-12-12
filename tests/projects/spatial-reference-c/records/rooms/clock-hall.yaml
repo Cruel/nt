@@ -2,13 +2,7 @@ id: clock-hall
 label: Independent clocks
 data:
   displayName: Independent clocks
-  description: {
-      source: {
-        kind: inline,
-        text: Independent track and driver clocks.
-      },
-      markup: plain
-    }
+  description: Independent track and driver clocks.
   stages:
     - {
         slotId: clocks,

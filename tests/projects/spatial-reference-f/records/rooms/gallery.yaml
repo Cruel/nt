@@ -2,7 +2,7 @@ id: gallery
 label: Gallery
 data:
   displayName: Gallery
-  description: {source: {kind: inline, text: The compass retains its Session occurrence here.}}
+  description: {text: The compass retains its Session occurrence here., markup: active-text}
   scriptHooks:
     - hook: after-enter
       handler: {module: bootstrap, export: entered_gallery}

@@ -31,11 +31,7 @@ data:
             - id: world-button
               interactable: input-world-button
               condition: {kind: always}
-  description:
-    source:
-      kind: inline
-      text: Use the control board and real Pause / menus toolbar. Inspect world activation notifications and independent UI actions. Tab through controls and scroll to the last row.
-    markup: plain
+  description: Use the control board and real Pause / menus toolbar. Inspect world activation notifications and independent UI actions. Tab through controls and scroll to the last row.
   lifecycle:
     afterEnter:
       - id: mount

@@ -74,9 +74,8 @@ data:
               interactable: material-instance-sample
               condition: {kind: always}
   description:
-    source:
-      kind: inline
-      text: Both sprites use one Engine2D Material that samples the renderer-owned draw texture. Left inherits the Definition strength; right specializes it at the Instance.
+    text: Both sprites use one Engine2D Material that samples the renderer-owned draw texture. Left inherits the Definition strength; right specializes it at the Instance.
+    markup: active-text
   lifecycle:
     afterEnter:
       - id: inspect

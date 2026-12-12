@@ -285,7 +285,7 @@ data:
   nodes:
     - id: label
       text:
-        content: {markup: plain, source: {kind: inline, text: Caption}}
+        content: Caption
         bounds: {x: 0, "y": 0, width: 300, height: 100}
         style: normal
       bindings: {text.style: appearance}

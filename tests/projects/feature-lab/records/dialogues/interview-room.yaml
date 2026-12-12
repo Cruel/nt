@@ -13,18 +13,10 @@ data:
       segments:
         - id: interview-room-line
           type: line
-          text:
-            source:
-              kind: inline
-              text: "interview-room: acknowledge to follow the completion destination."
-            markup: plain
+          text: "interview-room: acknowledge to follow the completion destination."
         - id: interview-room-private
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Private transcript item: never in History."
-            markup: plain
+          text: "Private transcript item: never in History."
           logged: false
   completion:
     kind: room

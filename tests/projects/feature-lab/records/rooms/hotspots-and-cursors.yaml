@@ -62,11 +62,7 @@ data:
       node: {compositionInstances: [], terminal: [background]}
       regionId: exit
       target: {exitId: leave, kind: exit}
-  description:
-    source:
-      kind: inline
-      text: Compare alpha and custom board regions. Pick a board to open trigger-anchored Inventory, then compare its captured geometry with the pointer-less Scene panel.
-    markup: plain
+  description: Compare alpha and custom board regions. Pick a board to open trigger-anchored Inventory, then compare its captured geometry with the pointer-less Scene panel.
   lifecycle:
     afterEnter:
       - id: mount

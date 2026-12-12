@@ -100,11 +100,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Finite background and audio completed, then a duration and pure Condition wait. Continue to wait for the declared Layout signal.
-        markup: plain
+      text: Finite background and audio completed, then a duration and pure Condition wait. Continue to wait for the declared Layout signal.
       speaker: null
       wait: input
     - id: panel
@@ -141,11 +137,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: The exact mounted notice board accepted the Scene signal. Continue to release its invocation-owned panel.
-        markup: plain
+      text: The exact mounted notice board accepted the Scene signal. Continue to release its invocation-owned panel.
       speaker: null
       wait: input
   terminal:

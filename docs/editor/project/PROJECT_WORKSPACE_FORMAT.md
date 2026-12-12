@@ -244,6 +244,23 @@ Archetype arbitrary-JSON override values whose destination types are not statica
 declared by the override schema. Composition resource values retain their explicit
 collection discriminator because a bare string represents a literal string.
 
+Every `TextContent` in Project YAML uses one of these forms, including text in nested
+commands and Stage Node attachments.
+
+| Authored value | Meaning |
+| --- | --- |
+| `"Read [1]"` | Literal inline text, including brackets |
+| `{ text: "[b]Read[/b]", markup: active-text }` | Inline ActiveText |
+| `{ localized: intro.greeting }` | Named Message |
+| `{ lua: "return 'Read'" }` | Lua expression, unavailable for Stage Text |
+
+Localized messages and Lua expressions default to plain text. Add `markup: active-text`
+to opt into BBCode. Include `additionalDependencies` alongside `lua` only for a nonempty
+`targets` list. Explicit `markup: plain`, inline mappings without `markup: active-text`,
+and nested `source` wrappers are invalid. The normalized Editor and compiler model
+retains `source.kind` and `markup`. Diagnostic and patch pointers address its
+`source/text`, `source/key` or `source/source` leaf even when the YAML value is a scalar.
+
 Full Project Copy / Save As starts from the original YAML source documents,
 retaining comments, authored key ordering, and unchanged explicit defaults.
 Selecting a previously nondefault value's declared omission default instead

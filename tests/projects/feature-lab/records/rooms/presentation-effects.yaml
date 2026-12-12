@@ -26,9 +26,8 @@ data:
             anchor: true
             bounds: {x: 192, "y": 432, width: 192, height: 108}
   description:
-    source:
-      kind: inline
-      text: Continue through grouped transitions, finite replacement, Material spans, postprocess and owner lifetime. Resize to see letterbox bars outside capture.
+    text: Continue through grouped transitions, finite replacement, Material spans, postprocess and owner lifetime. Resize to see letterbox bars outside capture.
+    markup: active-text
   lifecycle:
     afterEnter:
       - id: begin

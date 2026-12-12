@@ -23,9 +23,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "Listen for streamed Music and two synthetic notification Ambience loops, panned left/right. Save here, listen, load: desired loops reconstruct from their beginnings, not the old decoder position. Continue to muffle Music with a scoped Audio Filter."
+        text: "Listen for streamed Music and two synthetic notification Ambience loops, panned left/right. Save here, listen, load: desired loops reconstruct from their beginnings, not the old decoder position. Continue to muffle Music with a scoped Audio Filter."
         markup: active-text
       speaker: null
       wait: input
@@ -57,9 +55,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Music should sound muffled, while the two Ambience loops remain unchanged. Save and load here to reconstruct the same cutoff immediately. Continue to restore the dry music over half a second.
+        text: Music should sound muffled, while the two Ambience loops remain unchanged. Save and load here to reconstruct the same cutoff immediately. Continue to restore the dry music over half a second.
         markup: active-text
       speaker: null
       wait: input
@@ -105,9 +101,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Music is quieter; left Ambience remains. Continue for two overlapping one-shots followed by a transient Purpose stop. Desired loops must remain audible.
+        text: Music is quieter; left Ambience remains. Continue for two overlapping one-shots followed by a transient Purpose stop. Desired loops must remain audible.
         markup: active-text
       speaker: null
       wait: input
@@ -194,9 +188,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Continue to clear all desired Ambience while retaining Music. The notification loop is deliberately synthetic, not a natural-ambience quality sample.
+        text: Continue to clear all desired Ambience while retaining Music. The notification loop is deliberately synthetic, not a natural-ambience quality sample.
         markup: active-text
       speaker: null
       wait: input
@@ -227,9 +219,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Continue to play-and-wait, then stop-and-wait. The next caption must appear only after completion. Headless Tests do not prove audible completion.
+        text: Continue to play-and-wait, then stop-and-wait. The next caption must appear only after completion. Headless Tests do not prove audible completion.
         markup: active-text
       speaker: null
       wait: input
@@ -250,9 +240,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "UI Sound never gates progression. Current shell/Lua has no master/Purpose mix or mute control, so that portion is blocked rather than emulated by instance gain. Continue for Voice over Music: Project ducking should reduce Music during Voice and release afterward."
+        text: "UI Sound never gates progression. Current shell/Lua has no master/Purpose mix or mute control, so that portion is blocked rather than emulated by instance gain. Continue for Voice over Music: Project ducking should reduce Music during Voice and release afterward."
         markup: active-text
       speaker: null
       wait: input
@@ -306,9 +294,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: Continue to compare Room Anchor pan at left with a moving actor pan source. Use stereo headphones; camera framing is zoomed. Explicit numeric pan earlier is not semantic Location.
+        text: Continue to compare Room Anchor pan at left with a moving actor pan source. Use stereo headphones; camera framing is zoomed. Explicit numeric pan earlier is not semantic Location.
         markup: active-text
       speaker: null
       wait: input
@@ -416,9 +402,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "Continue for gameplay-following and unscaled one-shots. Pause immediately: gameplay sound pauses, unscaled UI Sound continues. Restart to stop all session loops. Continue/skip the next causal stop/play and disposable suppress controls; no orphan sound may remain after Flow ends."
+        text: "Continue for gameplay-following and unscaled one-shots. Pause immediately: gameplay sound pauses, unscaled UI Sound continues. Restart to stop all session loops. Continue/skip the next causal stop/play and disposable suppress controls; no orphan sound may remain after Flow ends."
         markup: active-text
       speaker: null
       wait: input
@@ -541,9 +525,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "Continue to end Flow: its one-shots end but session Music remains. Leave Room and Music still remains; Restart removes it. Session versus visit-loop cleanup is shared with the presentation owner workflow."
+        text: "Continue to end Flow: its one-shots end but session Music remains. Leave Room and Music still remains; Restart removes it. Session versus visit-loop cleanup is shared with the presentation owner workflow."
         markup: active-text
       speaker: null
       wait: input

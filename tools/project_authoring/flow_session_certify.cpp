@@ -50,11 +50,7 @@ struct Fixture {
         constexpr std::string_view original = "    afterLeave:\n"
                                               "      - id: after-leave-program\n"
                                               "        kind: notify\n"
-                                              "        message:\n"
-                                              "          source:\n"
-                                              "            kind: inline\n"
-                                              "            text: Program after-leave ran.\n"
-                                              "          markup: plain\n";
+                                              "        message: Program after-leave ran.\n";
         constexpr std::string_view recursive = "    afterLeave:\n"
                                                "      - id: after-leave-program\n"
                                                "        kind: if\n"
@@ -67,11 +63,7 @@ struct Fixture {
                                                "        then:\n"
                                                "          - id: nested-note\n"
                                                "            kind: notify\n"
-                                               "            message:\n"
-                                               "              source:\n"
-                                               "                kind: inline\n"
-                                               "                text: Nested command ran\n"
-                                               "              markup: plain\n"
+                                               "            message: Nested command ran\n"
                                                "          - id: transfer-for-certification\n"
                                                "            kind: transfer-quantity\n"
                                                "            mode: aggregate\n"
@@ -167,6 +159,27 @@ void certify(const std::filesystem::path& project)
     require(reopened_source.at("data").at("lifecycle").at("afterLeave").at(0).at("kind") == "if" &&
                 !reopened_source.at("data").contains("kind"),
             "Nested Flow Save does not expand unrelated sparse Record defaults");
+    const auto authored_message = [](const RoomSessionResult& result) {
+        return Json::parse(result.snapshot.source_json).at("data").at("lifecycle").at("afterLeave").at(0).at("then").at(0).at("message");
+    };
+    const std::string message = "/data/lifecycle/afterLeave/@after-leave-program/then/@nested-note/message";
+    const auto localized = reopened->patch(
+        reopened->snapshot().working_revision,
+        {{RoomPatch::Operation::Replace, message + "/source", R"({"kind":"localized","key":"intro.before"})"},
+         {RoomPatch::Operation::Replace, message + "/source/key", R"("intro.after")"}});
+    require(localized.accepted && localized.snapshot.valid &&
+                authored_message(localized) ==
+                    Json::parse(R"({"localized":"intro.after"})"),
+            "ID-keyed message edits compact the new source kind and localized key");
+    const auto expression = reopened->patch(
+        localized.snapshot.working_revision,
+        {{RoomPatch::Operation::Replace, message + "/source", R"({"kind":"lua-expression","source":"return 'before'"})"},
+         {RoomPatch::Operation::Replace, message + "/source/source", R"("return 'after'")"},
+         {RoomPatch::Operation::Replace, message + "/markup", R"("active-text")"}});
+    require(expression.accepted && expression.snapshot.valid &&
+                authored_message(expression) ==
+                    Json::parse(R"({"lua":"return 'after'","markup":"active-text"})"),
+            "ID-keyed Lua source and markup edits stay flat");
 }
 
 void certify_project_owner(const std::filesystem::path& feature_lab)

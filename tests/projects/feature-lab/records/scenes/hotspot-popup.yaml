@@ -25,11 +25,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: This ordinary Scene SetLayout has no Trigger snapshot and uses its measured viewport fallback. Compare it with the explicitly trigger-anchored Inventory opened by a world board. Parent dismissal still removes child Layouts / Inventory. Continue to finish this Scene.
-        markup: plain
+      text: This ordinary Scene SetLayout has no Trigger snapshot and uses its measured viewport fallback. Compare it with the explicitly trigger-anchored Inventory opened by a world board. Parent dismissal still removes child Layouts / Inventory. Continue to finish this Scene.
       speaker: null
       wait: input
   terminal:

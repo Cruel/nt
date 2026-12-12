@@ -30,11 +30,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: One background clock fails deliberately. This foreground caption remains usable and the good clock still delivers. Inspect the runtime diagnostic, then Continue.
-        markup: plain
+      text: One background clock fails deliberately. This foreground caption remains usable and the good clock still delivers. Inspect the runtime diagnostic, then Continue.
       speaker: null
       wait: input
   terminal:

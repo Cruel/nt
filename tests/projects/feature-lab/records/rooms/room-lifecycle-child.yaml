@@ -24,28 +24,19 @@ data:
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
             sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
   description:
-    source:
-      kind: inline
-      text: The after-enter lifecycle starts the normal Dialogue child flow before exploration resumes.
+    text: The after-enter lifecycle starts the normal Dialogue child flow before exploration resumes.
+    markup: active-text
   lifecycle:
     afterEnter:
       - id: announce-child
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: After-enter is starting a child Dialogue.
-          markup: plain
+        message: After-enter is starting a child Dialogue.
       - id: start-child-dialogue
         kind: call-dialogue
         dialogue: room-lifecycle-child-dialogue
       - id: child-returned
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Child Dialogue returned to Room lifecycle.
-          markup: plain
+        message: Child Dialogue returned to Room lifecycle.
   exits:
     - id: return-roundtrip
       label: Return to round trip

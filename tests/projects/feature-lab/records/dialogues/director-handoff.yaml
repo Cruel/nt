@@ -14,28 +14,16 @@ data:
       segments:
         - id: line-1
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Conversation part 1: Continue. The Scene resumes between Handoffs without starting another conversation."
-            markup: plain
+          text: "Conversation part 1: Continue. The Scene resumes between Handoffs without starting another conversation."
         - id: handoff-1
           type: handoff
         - id: line-2
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Conversation part 2: Continue. The Scene resumes between Handoffs without starting another conversation."
-            markup: plain
+          text: "Conversation part 2: Continue. The Scene resumes between Handoffs without starting another conversation."
         - id: handoff-2
           type: handoff
         - id: line-3
           type: line
-          text:
-            source:
-              kind: inline
-              text: "Conversation part 3: Continue. The Scene resumes between Handoffs without starting another conversation."
-            markup: plain
+          text: "Conversation part 3: Continue. The Scene resumes between Handoffs without starting another conversation."
   completion:
     kind: return

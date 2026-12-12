@@ -39,7 +39,7 @@ data:
       label: Won
       timeline: {trackId: main, startMs: 0, durationMs: 0}
       type: show-text
-      text: {source: {kind: inline, text: Won}, markup: plain}
+      text: Won
       speaker: null
       wait: input
     - id: after-won
@@ -59,7 +59,7 @@ data:
       label: Cancelled
       timeline: {trackId: main, startMs: 0, durationMs: 0}
       type: show-text
-      text: {source: {kind: inline, text: Cancelled}, markup: plain}
+      text: Cancelled
       speaker: null
       wait: input
     - id: after-cancelled
@@ -79,7 +79,7 @@ data:
       label: Faulted
       timeline: {trackId: main, startMs: 0, durationMs: 0}
       type: show-text
-      text: {source: {kind: inline, text: Faulted}, markup: plain}
+      text: Faulted
       speaker: null
       wait: input
     - id: end

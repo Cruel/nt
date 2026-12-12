@@ -187,6 +187,18 @@ const singleTargetReferences = Object.fromEntries(
     return [];
   }),
 );
+// Restrict text-only walks of sparse records to schema branches that can reach
+// TextContent, including recursive commands and Stage Nodes.
+const textContentNodes = new Set([contracts.roots.TextContent, contracts.roots.StageTextContent]);
+const parents = new Map();
+for (const [id, node] of Object.entries(contracts.nodes)) {
+  for (const child of Object.values(node.children)) {
+    if (!parents.has(child)) parents.set(child, []);
+    parents.get(child).push(id);
+  }
+}
+for (const id of textContentNodes)
+  for (const parent of parents.get(id) ?? []) textContentNodes.add(parent);
 const outputIndex = process.argv.indexOf('--output');
 if (outputIndex !== -1 && !process.argv[outputIndex + 1])
   throw new Error('--output requires a directory');
@@ -203,6 +215,7 @@ const files = new Map([
       schema: 'noveltea.native-authoring-contracts',
       ...contracts,
       singleTargetReferences,
+      textContentNodes: Object.fromEntries([...textContentNodes].map((id) => [id, true])),
       sourceDefaults: {
         rooms: sparseRecordYamlSourceDefaults('rooms'),
         stages: sparseRecordYamlSourceDefaults('stages'),

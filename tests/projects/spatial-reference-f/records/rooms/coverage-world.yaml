@@ -2,7 +2,7 @@ id: coverage-world
 label: coverage-world
 data:
   displayName: coverage-world
-  description: {source: {kind: inline, text: Spatial coverage witnesses.}}
+  description: {text: Spatial coverage witnesses., markup: active-text}
   stages:
     - {slotId: coverage-world, stage: coverage-world}
   features:

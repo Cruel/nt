@@ -3,30 +3,14 @@ label: Probe
 data:
   slots:
     - id: subject
-      label:
-        source:
-          kind: inline
-          text: subject
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose a subject
-        markup: plain
+      label: subject
+      prompt: Choose a subject
       selectors:
         - kind: any-subject
   bindingOrder:
     - subject
-  actionText:
-    source:
-      kind: inline
-      text: Probe
-    markup: plain
-  completedCommandText:
-    source:
-      kind: inline
-      text: Probe {subject}
-    markup: plain
+  actionText: Probe
+  completedCommandText: Probe {subject}
   offers:
     - id: rank-low
       slotId: subject

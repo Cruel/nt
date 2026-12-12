@@ -175,8 +175,8 @@ def main():
         before = stage.read_text()
         stage.write_text(before.replace("Typography / office é Å", "Escaped [[fx=missing]]"))
         render("escaped", "stage", "gallery")
-        stage.write_text(before.replace('markup: active-text, source: {kind: inline, text: "Typography / office é Å"}',
-                                        'markup: plain, source: {kind: inline, text: "[fx=missing]Literal[/fx]"}'))
+        stage.write_text(before.replace('{text: "Typography / office é Å", markup: active-text}',
+                                        '"[fx=missing]Literal[/fx]"'))
         render("plain", "stage", "gallery")
         # Use a Material not present in the World Stage or its default Style.
         # The source graph must follow the named Message, not retain every
@@ -191,8 +191,8 @@ structuredMessageIds: {}
 ''')
         world_stage = root / "records/stages/world.yaml"
         world_stage.write_text(world_stage.read_text().replace(
-            'markup: plain, source: {kind: inline, text: "Planar"}',
-            'markup: active-text, source: {kind: localized, key: fixture.world}'))
+            '"Planar"',
+            '{localized: fixture.world, markup: active-text}'))
         localized = render("localized-world", "stage", "world")
         require(localized != world, "Named Message did not affect Stage Text pixels")
         # A still-referenced but schema-invalid definition must not crash the

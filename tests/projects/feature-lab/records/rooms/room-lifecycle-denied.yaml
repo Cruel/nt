@@ -23,11 +23,7 @@ data:
             visual: {kind: image, image: pilot-room-backdrop}
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
             sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
-  description:
-    source:
-      kind: inline
-      text: This Room rejects ordinary entry.
-    markup: plain
+  description: This Room rejects ordinary entry.
   scriptHooks:
     - hook: reject-enter
       handler:
@@ -41,8 +37,4 @@ data:
     onEnterRejected:
       - id: target-rejected
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Target can-enter rejection program ran.
-          markup: plain
+        message: Target can-enter rejection program ran.

@@ -23,11 +23,7 @@ data:
             source: local count, _, err = Game.prop('world-activations'); if err then error(err) end; assert(Game.set_prop('world-activations', count + 1))
           - id: notify
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: World button activated.
-              markup: plain
+            message: World button activated.
     - id: pick-alpha
       verb: inspect-ui
       slots:
@@ -46,11 +42,7 @@ data:
         instructions:
           - id: notify
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked alpha semantic target.
-              markup: plain
+            message: Picked alpha semantic target.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -75,11 +67,7 @@ data:
         instructions:
           - id: notify
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked custom semantic target.
-              markup: plain
+            message: Picked custom semantic target.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -107,11 +95,7 @@ data:
         instructions:
           - id: notify
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked badge semantic target.
-              markup: plain
+            message: Picked badge semantic target.
           - id: inventory
             kind: present-inventory
             inventory:
@@ -139,11 +123,7 @@ data:
         instructions:
           - id: notify
             kind: notify
-            message:
-              source:
-                kind: inline
-                text: Picked strip semantic target.
-              markup: plain
+            message: Picked strip semantic target.
           - id: inventory
             kind: present-inventory
             inventory:

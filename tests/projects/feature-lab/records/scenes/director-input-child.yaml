@@ -40,11 +40,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: This nested call admits boolean, integer, number, string, default and null bindings, and returns its declared Done Outcome. Input/result inspection is currently native-test coverage; it is not a Global Property.
-        markup: plain
+      text: This nested call admits boolean, integer, number, string, default and null bindings, and returns its declared Done Outcome. Input/result inspection is currently native-test coverage; it is not a Global Property.
       speaker: null
       wait: input
   terminal:

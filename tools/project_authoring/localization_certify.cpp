@@ -275,11 +275,11 @@ void certify(const std::filesystem::path& source)
         // Altering a second structured contribution still uses only its own
         // message schema, with all unrelated generated Messages retained.
         room["data"]["displayName"] = "Hello";
-        room["data"]["description"]["source"]["text"] = "A {new_placeholder} description";
+        room["data"]["description"]["text"] = "A {new_placeholder} description";
         records[room_path] = room.to_string();
         const auto description = check(locales, records, 1);
         require(description.accepted, "Incremental validation accepts a two-message recovery edit");
-        room["data"]["description"]["source"]["text"] = "A different description";
+        room["data"]["description"]["text"] = "A different description";
         records[room_path] = room.to_string();
         require(check(locales, records, 1).accepted,
                 "Description Message revalidates without a full localization pass");
@@ -344,9 +344,7 @@ void certify(const std::filesystem::path& source)
         auto record = Json::parse(decoded.source_json);
         Json description = Json::object();
         description["markup"] = "active-text";
-        description["source"] = Json::object();
-        description["source"]["kind"] = "localized";
-        description["source"]["key"] = "director_completion_demo.description";
+        description["localized"] = "director_completion_demo.description";
         record["data"]["description"] = description;
         const std::map<std::string, std::string> overlay{{room_file, record.to_string()}};
         const auto missing = validate_project_localization(fixture.root, {}, overlay);
@@ -393,11 +391,11 @@ void certify(const std::filesystem::path& source)
                         session->prepare_complete_working(session->working_revision()).accepted,
                     "Repairing the named Message restores runtime preparation without reopening");
         }
-        record["data"]["description"]["source"]["key"] = "lab.greeting";
+        record["data"]["description"]["localized"] = "lab.greeting";
         require(validate_project_localization(fixture.root, {}, {{room_file, record.to_string()}})
                     .accepted,
                 "Existing named Message resolves the previously invalid Room");
-        record["data"]["description"]["source"]["key"] = "noveltea.settings.language";
+        record["data"]["description"]["localized"] = "noveltea.settings.language";
         require(validate_project_localization(fixture.root, {}, {{room_file, record.to_string()}})
                     .accepted,
                 "Built-in System Message keys are valid without a user catalog entry");
@@ -671,7 +669,7 @@ void certify(const std::filesystem::path& source)
     const auto verb_yaml = open_yaml_source(contents(fixture.root / "records/verbs/deliver.yaml"));
     require(verb_yaml.accepted, "Gameplay Message fixture is readable");
     auto dirty_verb = Json::parse(verb_yaml.source_json);
-    dirty_verb["data"]["completedCommandText"]["source"]["text"] = "Deliver {title}";
+    dirty_verb["data"]["completedCommandText"] = "Deliver {title}";
     const auto dirty_structured = validate_project_localization(
         fixture.root, {}, {{"records/verbs/deliver.yaml", dirty_verb.to_string()}});
     require(
@@ -801,9 +799,8 @@ void certify(const std::filesystem::path& source)
         require(decoded.accepted, "Dialogue Cue source fixture decodes");
         auto dialogue = Json::parse(decoded.source_json);
         Json localized = Json::object();
-        localized["kind"] = "localized";
-        localized["key"] = "lab.greeting";
-        dialogue["data"]["blocks"][0]["segments"][0]["text"]["source"] = localized;
+        localized["localized"] = "lab.greeting";
+        dialogue["data"]["blocks"][0]["segments"][0]["text"] = localized;
         std::ofstream(dialogue_file) << dialogue.to_string();
         const auto cue_error = validate_project_localization(cues_fixture.root);
         require(!cue_error.accepted &&

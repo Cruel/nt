@@ -2,7 +2,7 @@ id: ui-probe
 label: Rendered UI input arbitration
 data:
   displayName: UI probe
-  description: {source: {kind: inline, text: A live transient region behind a RuntimeUI button.}}
+  description: {text: A live transient region behind a RuntimeUI button., markup: active-text}
   stages:
     - {slotId: ui-probe, stage: ui-probe}
   features:

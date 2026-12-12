@@ -70,8 +70,7 @@ def main():
                       outcomes={"done": {"targetStepId": "finished",
                                          "payloadProperty": "activity-count"}},
                       onCancel="cancelled", onFault="faulted"),
-                *[event(name, "show-text", text={"markup": "plain",
-                       "source": {"kind": "inline", "text": name}},
+                *[event(name, "show-text", text=name,
                        speaker=None, wait="input")
                   for name in ("finished", "cancelled", "faulted")],
             ],
@@ -120,22 +119,21 @@ profileProperties:
 """, encoding="utf-8")
         outcome["stageActivityOutcome"]["expectInputs"]["count"] = 7
         write("tests", "activity-mock", data)
-        content = lambda text: {"markup": "plain", "source": {"kind": "inline", "text": text}}
         write("dialogues", "repeated-visit", {
             "displayName": "Repeated visit",
             "completion": {"kind": "return"},
             "entryBlockId": "start",
             "blocks": [
                 {"id": "start", "type": "sequence", "label": "Start",
-                 "segments": [{"id": "repeat", "type": "line", "text": content("Repeat")}]},
+                 "segments": [{"id": "repeat", "type": "line", "text": "Repeat"}]},
                 {"id": "choice", "type": "choice", "label": "Choose"},
                 {"id": "finish", "type": "sequence", "label": "Finish",
-                 "segments": [{"id": "done", "type": "line", "text": content("Done")}]},
+                 "segments": [{"id": "done", "type": "line", "text": "Done"}]},
             ],
             "edges": [
                 {"id": "next", "kind": "next", "fromBlockId": "start", "toBlockId": "choice"},
                 *[{"id": name, "kind": "choice", "fromBlockId": "choice", "toBlockId": target,
-                   "label": content(name), "effects": [
+                   "label": name, "effects": [
                        {"id": "progress", "kind": "run-lua",
                         "source": "assert(Game.profile.set('visits', Game.profile.get('visits') + 1)); "
                                   "assert(Game.profile.unlock('ending'))"}]}

@@ -676,7 +676,7 @@ TEST_CASE("downstream validation aggregates independent failures and retains exa
     const auto clean_stage = read(stage);
     write(stage, clean_stage + R"(    - id: bad-text
       text:
-        content: {markup: active-text, source: {kind: inline, text: "[f=sys]Sample[/f]"}}
+        content: {text: "[f=sys]Sample[/f]", markup: active-text}
         bounds: {x: 0, "y": 0, width: 400, height: 100}
 )");
     const auto invalid_markup = validate();

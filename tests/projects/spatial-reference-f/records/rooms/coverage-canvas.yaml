@@ -2,7 +2,7 @@ id: coverage-canvas
 label: coverage-canvas
 data:
   displayName: coverage-canvas
-  description: {source: {kind: inline, text: Spatial coverage witnesses.}}
+  description: {text: Spatial coverage witnesses., markup: active-text}
   stages:
     - slotId: coverage-canvas
       stage: coverage-canvas

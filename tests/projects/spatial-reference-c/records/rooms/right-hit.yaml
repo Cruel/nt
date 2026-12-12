@@ -6,10 +6,4 @@ data:
     - inline:
         background:
           visualColor: "#2020e0"
-  description: {
-      source: {
-        kind: inline,
-        text: Right instance selected.
-      },
-      markup: plain
-    }
+  description: Right instance selected.

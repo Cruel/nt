@@ -9,7 +9,8 @@ namespace noveltea::authoring {
 
 // Both the resident authoring owner and the detached validation process use
 // the same source routing rules. Only the caller's admitted source view and
-// read authority differ.
+// read authority differ. Keep normalized text pointers intact until the
+// DiagnosticLocationIndex resolves them against that exact YAML generation.
 struct WorkingDiagnosticSources {
     std::function<bool(const std::string&)> known;
     std::function<bool(const std::string&, const std::string&)> dirty;

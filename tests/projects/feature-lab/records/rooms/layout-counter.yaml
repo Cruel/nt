@@ -24,11 +24,7 @@ data:
             visual: {kind: image, image: pilot-room-backdrop}
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
             sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
-  description:
-    source:
-      kind: inline
-      text: Four reusable panels have independent owners and explicit State Slots. Continue the Scene to end Flow; leave and revisit to end Visit. Reopen panels after hiding or unmounting.
-    markup: plain
+  description: Four reusable panels have independent owners and explicit State Slots. Continue the Scene to end Flow; leave and revisit to end Visit. Reopen panels after hiding or unmounting.
   lifecycle:
     afterEnter:
       - id: begin

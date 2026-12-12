@@ -179,7 +179,7 @@ structuredMessageIds: {{}}
             stream.write("""    - id: icon-only-label
       text:
         bounds: {x: 0, "y": 0, width: 100, height: 40}
-        content: {markup: active-text, source: {kind: localized, key: test.icon}}
+        content: {localized: test.icon, markup: active-text}
 """)
         scenes = fixture / "records/scenes"
         scenes.mkdir(exist_ok=True)
@@ -193,7 +193,7 @@ data:
       label: Localized
       timeline: {trackId: main, startMs: 0, durationMs: 0}
       type: show-text
-      text: {markup: active-text, source: {kind: localized, key: test.icon}}
+      text: {localized: test.icon, markup: active-text}
       speaker: null
       wait: input
     - id: dynamic
@@ -202,12 +202,10 @@ data:
       type: show-text
       text:
         markup: active-text
-        source:
-          kind: lua-expression
-          source: "return '[icon=' .. 'icon-lua' .. ']'"
-          additionalDependencies:
-            targets:
-              - {kind: record, collection: assets, id: icon-lua}
+        lua: "return '[icon=' .. 'icon-lua' .. ']'"
+        additionalDependencies:
+          targets:
+            - {kind: record, collection: assets, id: icon-lua}
       speaker: null
       wait: input
   terminal: {kind: return, outcome: null}

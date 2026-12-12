@@ -2,13 +2,7 @@ id: motion-hall
 label: Additive finite comparison
 data:
   displayName: Additive finite comparison
-  description: {
-      source: {
-        kind: inline,
-        text: Three independent motion witnesses.
-      },
-      markup: plain
-    }
+  description: Three independent motion witnesses.
   stages:
     - {
         slotId: motion,

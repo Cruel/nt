@@ -23,9 +23,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: inline
-          text: "Owner sample: Scene actor at right, visit button, session textureless light and two loops. Continue to return from this child: only its actor disappears."
+        text: "Owner sample: Scene actor at right, visit button, session textureless light and two loops. Continue to return from this child: only its actor disappears."
         markup: active-text
       speaker: null
       wait: input

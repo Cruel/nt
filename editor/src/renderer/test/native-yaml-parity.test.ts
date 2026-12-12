@@ -10,7 +10,11 @@ import {
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
-import { interactableInstanceRefSchema } from '../../shared/project-schema/authoring-flow';
+import { stageTextSchema } from '../../shared/project-schema/authoring-spatial';
+import {
+  interactableInstanceRefSchema,
+  textContentSchema,
+} from '../../shared/project-schema/authoring-flow';
 import { workspaceManifestSchema } from '../../shared/project-workspace/workspace-manifest-schema';
 import { localizationAssetTargetSchema } from '../../shared/project-schema/authoring-localization';
 import {
@@ -36,6 +40,72 @@ const runNative = (input: string, args: string[] = ['--open']) => {
     locations?: { path: string; begin: number; end: number; line: number; column: number }[];
   };
 };
+
+describe('flat YAML text content', () => {
+  it('rejects nested wrappers, ambiguous plain text, mixed variants and Stage Lua', () => {
+    for (const schema of [textContentSchema, stageTextSchema.shape.content]) {
+      for (const value of [
+        { source: { kind: 'inline', text: 'Hi' }, markup: 'plain' },
+        { text: 'Hi' },
+        { lua: 'return 1', additionalDependencies: { targets: [] } },
+        { text: 'Hi', markup: 'plain' },
+        { localized: 'intro.hello', lua: 'return 1' },
+        { localized: 'intro.hello', markup: 'plain' },
+      ])
+        expect(() => convertYamlReferences(schema, value, 'read')).toThrow();
+    }
+    expect(() =>
+      convertYamlReferences(stageTextSchema.shape.content, { lua: 'return 1' }, 'read'),
+    ).toThrow();
+  });
+
+  it('round-trips literal brackets, ActiveText, messages and Lua through a Room', () => {
+    const additionalDependencies = {
+      targets: [{ kind: 'record', collection: 'assets', id: 'cover' }],
+    };
+    for (const [source, normalized] of [
+      [
+        { lua: 'return "Cover"', markup: 'active-text', additionalDependencies },
+        {
+          source: { kind: 'lua-expression', source: 'return "Cover"', additionalDependencies },
+          markup: 'active-text',
+        },
+      ],
+      ['[Draft]', { source: { kind: 'inline', text: '[Draft]' }, markup: 'plain' }],
+      [
+        { text: '[b]Hi[/b]', markup: 'active-text' },
+        { source: { kind: 'inline', text: '[b]Hi[/b]' }, markup: 'active-text' },
+      ],
+      [
+        { localized: 'intro.hello' },
+        { source: { kind: 'localized', key: 'intro.hello' }, markup: 'plain' },
+      ],
+      [
+        { lua: 'return "Hi"' },
+        {
+          source: {
+            kind: 'lua-expression',
+            source: 'return "Hi"',
+            additionalDependencies: { targets: [] },
+          },
+          markup: 'plain',
+        },
+      ],
+    ] as const) {
+      const yaml = encodeStructuredYaml({
+        id: 'room',
+        label: 'Room',
+        data: { displayName: 'Room', stages: [], description: source },
+      });
+      const record = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', yaml));
+      expect(record.data.description).toEqual(normalized);
+      expect(decodeStructuredYaml(encodeSparseRecordYaml('rooms', record))).toHaveProperty(
+        'data.description',
+        source,
+      );
+    }
+  });
+});
 
 describe('canonical reference spelling', () => {
   it('round-trips single registry IDs and preserves null on nullable fields', () => {

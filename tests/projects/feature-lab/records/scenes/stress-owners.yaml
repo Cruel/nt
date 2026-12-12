@@ -309,11 +309,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: 32 Flow-owned waits (60 seconds), 8 overlapping Scene-owned Layout mounts and 8 SFX one-shots were admitted. Continue NOW to return and cancel owners; no residual panel/input/audio or stalled Flow may remain. Alternatively Restart. Sound quality and finite/backend cleanup are manual/native, not asserted by this caption.
-        markup: plain
+      text: 32 Flow-owned waits (60 seconds), 8 overlapping Scene-owned Layout mounts and 8 SFX one-shots were admitted. Continue NOW to return and cancel owners; no residual panel/input/audio or stalled Flow may remain. Alternatively Restart. Sound quality and finite/backend cleanup are manual/native, not asserted by this caption.
       speaker: null
       wait: input
   terminal:

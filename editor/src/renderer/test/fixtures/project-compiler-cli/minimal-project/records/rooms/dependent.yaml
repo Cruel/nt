@@ -2,11 +2,7 @@ id: dependent
 label: Dependent Room
 data:
   displayName: Dependent Room
-  description:
-    source:
-      kind: inline
-      text: A second Room with an explicit dependency on Start.
-    markup: plain
+  description: A second Room with an explicit dependency on Start.
   stages:
     - inline:
         nodes:

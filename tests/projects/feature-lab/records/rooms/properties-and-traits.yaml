@@ -88,129 +88,84 @@ data:
           placementId: state-witness
         - node: [typed-control]
           placementId: typed-control
-          label:
-            source:
-              kind: inline
-              text: Typed values
-            markup: plain
+          label: Typed values
           occupants:
             - id: typed-control
               interactable: state-typed-control
               condition: {kind: always}
         - node: [owner-control]
           placementId: owner-control
-          label:
-            source:
-              kind: inline
-              text: Owner-local
-            markup: plain
+          label: Owner-local
           occupants:
             - id: owner-control
               interactable: state-owner-control
               condition: {kind: always}
         - node: [precedence-control]
           placementId: precedence-control
-          label:
-            source:
-              kind: inline
-              text: Precedence
-            markup: plain
+          label: Precedence
           occupants:
             - id: precedence-control
               interactable: state-precedence-control
               condition: {kind: always}
         - node: [dynamic-control]
           placementId: dynamic-control
-          label:
-            source:
-              kind: inline
-              text: Dynamic
-            markup: plain
+          label: Dynamic
           occupants:
             - id: dynamic-control
               interactable: state-dynamic-control
               condition: {kind: always}
         - node: [trait-control]
           placementId: trait-control
-          label:
-            source:
-              kind: inline
-              text: Traits
-            markup: plain
+          label: Traits
           occupants:
             - id: trait-control
               interactable: state-trait-control
               condition: {kind: always}
         - node: [condition-control]
           placementId: condition-control
-          label:
-            source:
-              kind: inline
-              text: Recursive Condition
-            markup: plain
+          label: Recursive Condition
           occupants:
             - id: condition-control
               interactable: state-condition-control
               condition: {kind: always}
         - node: [instance-layer]
           placementId: instance-layer
-          label:
-            source:
-              kind: inline
-              text: Instance
-            markup: plain
+          label: Instance
           occupants:
             - id: instance-layer
               interactable: state-specimen-instance
               condition: {kind: always}
         - node: [definition-layer]
           placementId: definition-layer
-          label:
-            source:
-              kind: inline
-              text: Definition
-            markup: plain
+          label: Definition
           occupants:
             - id: definition-layer
               interactable: state-definition-instance
               condition: {kind: always}
         - node: [archetype-layer]
           placementId: archetype-layer
-          label:
-            source:
-              kind: inline
-              text: Archetype
-            markup: plain
+          label: Archetype
           occupants:
             - id: archetype-layer
               interactable: state-archetype-instance
               condition: {kind: always}
         - node: [trait-layer]
           placementId: trait-layer
-          label:
-            source:
-              kind: inline
-              text: Trait
-            markup: plain
+          label: Trait
           occupants:
             - id: trait-layer
               interactable: state-trait-instance
               condition: {kind: always}
         - node: [dynamic-specimen]
           placementId: dynamic-specimen
-          label:
-            source:
-              kind: inline
-              text: Dynamic specimen
-            markup: plain
+          label: Dynamic specimen
           occupants:
             - id: dynamic-specimen
               interactable: state-dynamic-instance
               condition: {kind: always}
   description:
-    source:
-      kind: inline
-      text: Configure the specimen with typed values, owner-local keys, fallback layers, dynamic Properties, live Traits, and one recursive Condition.
+    text: Configure the specimen with typed values, owner-local keys, fallback layers, dynamic Properties, live Traits, and one recursive Condition.
+    markup: active-text
   exits:
     - id: return-home
       label: Return to Feature Lab home

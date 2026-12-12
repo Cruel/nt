@@ -42,11 +42,7 @@ data:
         durationMs: 0
       autosaveSafePoint: true
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Commit a Slot in each panel. Save at this boundary, hide/unmount and reopen, or Continue to end the Flow owner. Leave and revisit through the HUD exit to renew the visit; named Room and session panels survive.
-        markup: plain
+      text: Commit a Slot in each panel. Save at this boundary, hide/unmount and reopen, or Continue to end the Flow owner. Leave and revisit through the HUD exit to renew the visit; named Room and session panels survive.
       speaker: null
       wait: input
     - id: hide-session-stage

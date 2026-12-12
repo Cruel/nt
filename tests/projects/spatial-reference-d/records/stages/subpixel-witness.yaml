@@ -8,16 +8,16 @@ data:
     # At 1280x720, 0.375 reference units are exactly one quarter physical pixel.
     - id: phase-zero
       transform: {position: [192, 180, 0]}
-      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
     - id: phase-one
       transform: {position: [576.375, 180, 0]}
-      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
     - id: phase-two
       transform: {position: [960.75, 180, 0]}
-      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
     - id: phase-three
       transform: {position: [1345.125, 180, 0]}
-      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+      text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
     - id: flat
       flatten: true
       transform: {position: [0, 180, 0]}
@@ -34,13 +34,13 @@ data:
           visual: {kind: image, image: red}
         - id: phase-zero
           transform: {position: [192, 180, 0]}
-          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
         - id: phase-one
           transform: {position: [576.375, 180, 0]}
-          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
         - id: phase-two
           transform: {position: [960.75, 180, 0]}
-          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}
         - id: phase-three
           transform: {position: [1345.125, 180, 0]}
-          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: {markup: plain, source: {kind: inline, text: "AVAV"}}}
+          text: {style: body, bounds: {x: 0, "y": 0, width: 240, height: 100}, content: "AVAV"}

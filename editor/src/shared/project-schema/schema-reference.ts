@@ -39,7 +39,7 @@ import {
   sceneRefSchema,
   scriptRefSchema,
   textContentSchema,
-  textSourceSchema,
+  inlineTextContent,
   traitRefSchema,
   variableRefSchema,
   verbRefSchema,
@@ -194,7 +194,6 @@ const sharedReferenceSchemaSources = {
   InventoryOwner: inventoryOwnerSchema,
   InventoryRef: inventoryReferenceSchema,
   RuntimeScalar: runtimeScalarSchema,
-  TextSource: textSourceSchema,
   TextContent: textContentSchema,
   GameplayIdentityOperand: gameplayIdentityOperandSchema,
   InteractableOperand: interactableOperandSchema,
@@ -629,10 +628,7 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
       );
       if (family === 'verbs') {
         const detailed = defaultVerbData('Inspect');
-        const inline = (text: string) => ({
-          source: { kind: 'inline' as const, text },
-          markup: 'plain' as const,
-        });
+        const inline = (text: string) => inlineTextContent(text, 'plain');
         detailed.slots = [
           {
             id: 'object',

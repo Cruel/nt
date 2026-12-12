@@ -63,11 +63,7 @@ data:
         - id: hold
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: Spatial benchmark.
-            markup: plain
+          text: Spatial benchmark.
 """
 CUE = """          cues:
             - id: shake

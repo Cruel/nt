@@ -93,206 +93,133 @@ data:
       slotClaims:
         - node: [identity-control]
           placementId: identity-control
-          label:
-            source:
-              kind: inline
-              text: Identity
-            markup: plain
+          label: Identity
           occupants:
             - id: identity-control
               interactable: workbench-identity-control
               condition: {kind: always}
         - node: [inventory-control]
           placementId: inventory-control
-          label:
-            source:
-              kind: inline
-              text: Inventories
-            markup: plain
+          label: Inventories
           occupants:
             - id: inventory-control
               interactable: workbench-inventory-control
               condition: {kind: always}
         - node: [containment-control]
           placementId: containment-control
-          label:
-            source:
-              kind: inline
-              text: Containment
-            markup: plain
+          label: Containment
           occupants:
             - id: containment-control
               interactable: workbench-containment-control
               condition: {kind: always}
         - node: [state-control]
           placementId: state-control
-          label:
-            source:
-              kind: inline
-              text: Enabled / visible
-            markup: plain
+          label: Enabled / visible
           occupants:
             - id: state-control
               interactable: workbench-state-control
               condition: {kind: always}
         - node: [create-control]
           placementId: create-control
-          label:
-            source:
-              kind: inline
-              text: Create quantity
-            markup: plain
+          label: Create quantity
           occupants:
             - id: create-control
               interactable: workbench-create-control
               condition: {kind: always}
         - node: [split-control]
           placementId: split-control
-          label:
-            source:
-              kind: inline
-              text: Split / merge
-            markup: plain
+          label: Split / merge
           occupants:
             - id: split-control
               interactable: workbench-split-control
               condition: {kind: always}
         - node: [transfer-control]
           placementId: transfer-control
-          label:
-            source:
-              kind: inline
-              text: Exact transfer
-            markup: plain
+          label: Exact transfer
           occupants:
             - id: transfer-control
               interactable: workbench-transfer-control
               condition: {kind: always}
         - node: [aggregate-control]
           placementId: aggregate-control
-          label:
-            source:
-              kind: inline
-              text: Aggregate
-            markup: plain
+          label: Aggregate
           occupants:
             - id: aggregate-control
               interactable: workbench-aggregate-control
               condition: {kind: always}
         - node: [rejection-control]
           placementId: rejection-control
-          label:
-            source:
-              kind: inline
-              text: Rejections
-            markup: plain
+          label: Rejections
           occupants:
             - id: rejection-control
               interactable: workbench-rejection-control
               condition: {kind: always}
         - node: [feature-control]
           placementId: feature-control
-          label:
-            source:
-              kind: inline
-              text: Feature owners
-            markup: plain
+          label: Feature owners
           occupants:
             - id: feature-control
               interactable: workbench-feature-control
               condition: {kind: always}
         - node: [object-a]
           placementId: object-a
-          label:
-            source:
-              kind: inline
-              text: Specimen A
-            markup: plain
+          label: Specimen A
           occupants:
             - id: object-a
               interactable: workbench-object-a
               condition: {kind: always}
         - node: [object-b]
           placementId: object-b
-          label:
-            source:
-              kind: inline
-              text: Specimen B
-            markup: plain
+          label: Specimen B
           occupants:
             - id: object-b
               interactable: workbench-object-b
               condition: {kind: always}
         - node: [container]
           placementId: container
-          label:
-            source:
-              kind: inline
-              text: Filled container
-            markup: plain
+          label: Filled container
           occupants:
             - id: container
               interactable: workbench-container
               condition: {kind: always}
         - node: [aggregate-bin]
           placementId: aggregate-bin
-          label:
-            source:
-              kind: inline
-              text: Aggregate bin
-            markup: plain
+          label: Aggregate bin
           occupants:
             - id: aggregate-bin
               interactable: workbench-aggregate-bin
               condition: {kind: always}
         - node: [split-stack]
           placementId: split-stack
-          label:
-            source:
-              kind: inline
-              text: Split stack
-            markup: plain
+          label: Split stack
           occupants:
             - id: split-stack
               interactable: supply-split-stack
               condition: {kind: always}
         - node: [transfer-whole]
           placementId: transfer-whole
-          label:
-            source:
-              kind: inline
-              text: Whole stack
-            markup: plain
+          label: Whole stack
           occupants:
             - id: transfer-whole
               interactable: supply-transfer-whole
               condition: {kind: always}
         - node: [transfer-partial]
           placementId: transfer-partial
-          label:
-            source:
-              kind: inline
-              text: Partial stack
-            markup: plain
+          label: Partial stack
           occupants:
             - id: transfer-partial
               interactable: supply-transfer-partial
               condition: {kind: always}
         - node: [reject-stack]
           placementId: reject-stack
-          label:
-            source:
-              kind: inline
-              text: Reject stack
-            markup: plain
+          label: Reject stack
           occupants:
             - id: reject-stack
               interactable: supply-reject
               condition: {kind: always}
   description:
-    source:
-      kind: inline
-      text: Pack the two labeled specimens, inspect owner-qualified inventories, then exercise the stack controls from left to right.
+    text: Pack the two labeled specimens, inspect owner-qualified inventories, then exercise the stack controls from left to right.
+    markup: active-text
   exits:
     - id: save-and-resume-test-entry
       label: Save and resume

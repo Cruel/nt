@@ -3,30 +3,14 @@ label: Deliver
 data:
   slots:
     - id: parcel
-      label:
-        source:
-          kind: inline
-          text: parcel
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose the parcel
-        markup: plain
+      label: parcel
+      prompt: Choose the parcel
       selectors:
         - kind: interactable-definition
           interactableDefinition: lab-parcel
     - id: recipient
-      label:
-        source:
-          kind: inline
-          text: recipient
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose the recipient
-        markup: plain
+      label: recipient
+      prompt: Choose the recipient
       selectors:
         - kind: family
           family: character
@@ -35,16 +19,8 @@ data:
   bindingOrder:
     - recipient
     - parcel
-  actionText:
-    source:
-      kind: inline
-      text: Deliver
-    markup: plain
-  completedCommandText:
-    source:
-      kind: inline
-      text: Deliver {parcel} to {recipient}
-    markup: plain
+  actionText: Deliver
+  completedCommandText: Deliver {parcel} to {recipient}
   offers:
     - id: recipient-start
       slotId: recipient

@@ -41,12 +41,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        source:
-          kind: lua-expression
-          source: "return 'Data board title from a synchronous text expression: ' .. assert(Game.prop('board-title'))"
-          additionalDependencies:
-            targets: []
-        markup: plain
+        lua: "return 'Data board title from a synchronous text expression: ' .. assert(Game.prop('board-title'))"
       speaker: null
       wait: input
     - id: seed
@@ -65,11 +60,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Save here before drawing the next ticket. Continue to draw; load that save and Continue again to repeat the same next ticket.
-        markup: plain
+      text: Save here before drawing the next ticket. Continue to draw; load that save and Continue again to repeat the same next ticket.
       speaker: null
       wait: input
     - id: ready-proof
@@ -98,12 +89,7 @@ data:
         durationMs: 0
       type: show-text
       text:
-        source:
-          kind: lua-expression
-          source: "return 'Next ticket: ' .. tostring(Game.prop('board-ticket')) .. '. Restore your save to repeat it, or Continue for an explicitly yielding audio effect.'"
-          additionalDependencies:
-            targets: []
-        markup: plain
+        lua: "return 'Next ticket: ' .. tostring(Game.prop('board-ticket')) .. '. Restore your save to repeat it, or Continue for an explicitly yielding audio effect.'"
       speaker: null
       wait: input
     - id: yield-audio
@@ -121,11 +107,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: The yielding effect resumed. The data board, calendar and saved random stream use ordinary public APIs.
-        markup: plain
+      text: The yielding effect resumed. The data board, calendar and saved random stream use ordinary public APIs.
       speaker: null
       wait: input
   terminal:

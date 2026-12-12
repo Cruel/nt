@@ -26,9 +26,8 @@ data:
             anchor: true
             bounds: {x: 192, "y": 432, width: 192, height: 108}
   description:
-    source:
-      kind: inline
-      text: Listen with stereo output enabled. Continue through a short mix; restart stops this session. Semantic automation checks desired intent only, not sound quality or decoder position.
+    text: Listen with stereo output enabled. Continue through a short mix; restart stops this session. Semantic automation checks desired intent only, not sound quality or decoder position.
+    markup: active-text
   lifecycle:
     afterEnter:
       - id: begin

@@ -10,4 +10,4 @@ data:
       text:
         style: textured-red
         bounds: {x: 0, "y": 0, width: 1320, height: 200}
-        content: {markup: active-text, source: {kind: inline, text: "Red [style=textured-green]Green[/style]"}}
+        content: {text: "Red [style=textured-green]Green[/style]", markup: active-text}

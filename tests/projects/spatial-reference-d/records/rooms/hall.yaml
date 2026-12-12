@@ -2,7 +2,7 @@ id: hall
 label: Typography gallery
 data:
   displayName: Typography gallery
-  description: {markup: plain, source: {kind: inline, text: "Typography samples in Canvas2D."}}
+  description: "Typography samples in Canvas2D."
   stages:
     - {slotId: gallery, stage: gallery}
   exits:

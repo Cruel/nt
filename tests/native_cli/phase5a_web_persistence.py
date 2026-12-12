@@ -39,11 +39,8 @@ def main():
         def increment(name):
             return f"assert(Game.profile.set('{name}', Game.profile.get('{name}') + 1))"
 
-        def content(value):
-            return {"markup": "plain", "source": {"kind": "inline", "text": value}}
-
         def line(id_, label, lua=None):
-            result = {"id": id_, "type": "line", "text": content(label)}
+            result = {"id": id_, "type": "line", "text": label}
             if lua:
                 result["effects"] = [{"id": "progress", "kind": "run-lua", "source": lua}]
             return result

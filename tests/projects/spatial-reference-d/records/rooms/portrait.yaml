@@ -2,7 +2,7 @@ id: portrait
 label: Portrait page boundary
 data:
   displayName: Portrait page boundary
-  description: {markup: plain, source: {kind: inline, text: "Portrait dialogue paging and history."}}
+  description: "Portrait dialogue paging and history."
   stages:
     - inline:
         background:

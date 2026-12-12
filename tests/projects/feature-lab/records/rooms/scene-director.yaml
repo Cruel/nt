@@ -30,11 +30,7 @@ data:
             - id: director-gate-lever
               interactable: gate-lever-1
               condition: {kind: always}
-  description:
-    source:
-      kind: inline
-      text: Follow the Scene captions. Reopen Feature Lab for acceptance instructions.
-    markup: plain
+  description: Follow the Scene captions. Reopen Feature Lab for acceptance instructions.
   lifecycle:
     afterEnter:
       - id: begin

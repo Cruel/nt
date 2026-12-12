@@ -34,9 +34,8 @@ data:
             poseId: standing
             expressionId: smile
   description:
-    source:
-      kind: inline
-      text: Return to the lifecycle start, or enter the child-flow room.
+    text: Return to the lifecycle start, or enter the child-flow room.
+    markup: active-text
   scriptHooks:
     - hook: before-enter
       handler:
@@ -63,11 +62,7 @@ data:
     afterEnter:
       - id: after-enter-program
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Program after-enter ran.
-          markup: plain
+        message: Program after-enter ran.
     beforeLeave:
       - id: before-leave-program
         kind: set-global-property
@@ -76,11 +71,7 @@ data:
     afterLeave:
       - id: after-leave-program
         kind: notify
-        message:
-          source:
-            kind: inline
-            text: Program after-leave ran.
-          markup: plain
+        message: Program after-leave ran.
   exits:
     - id: return-start
       label: Return to lifecycle start

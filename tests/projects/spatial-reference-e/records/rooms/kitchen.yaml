@@ -5,7 +5,7 @@ data:
   scriptHooks:
     - {hook: after-enter, handler: {module: resolve-hooks, export: kitchen_enter}}
     - {hook: after-leave, handler: {module: resolve-hooks, export: leave}}
-  description: {source: {kind: inline, text: "Kitchen camera, shared mansion stage."}}
+  description: {text: "Kitchen camera, shared mansion stage.", markup: active-text}
   stages:
     - {slotId: world, stage: mansion-floor, camera: cam-kitchen}
     - slotId: overlay

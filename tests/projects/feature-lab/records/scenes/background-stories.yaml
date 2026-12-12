@@ -57,11 +57,7 @@ data:
         startMs: 0
         durationMs: 0
       type: show-text
-      text:
-        source:
-          kind: inline
-          text: Two deliveries arrive after one second while this caption remains playable. Continue to end the launching Flow, then use Leave to end this Room visit. Only the session clock delivers after five seconds.
-        markup: plain
+      text: Two deliveries arrive after one second while this caption remains playable. Continue to end the launching Flow, then use Leave to end this Room visit. Only the session clock delivers after five seconds.
       speaker: null
       wait: input
   terminal:

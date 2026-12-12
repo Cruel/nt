@@ -69,7 +69,7 @@ data:
     - id: label
       transform: {position: [150, 200, 0]}
       text:
-        content: {markup: active-text, source: {kind: inline, text: "[b]Sample[/b]"}}
+        content: {text: "[b]Sample[/b]", markup: active-text}
         style: caption-normal
         bounds: {x: 0, "y": 0, width: 800, height: 200}
       bindings: {text.style: appearance}
@@ -157,8 +157,8 @@ data:
     kind: named
     key: caption.sample
     source: "珍"'''))
-        caption.write_text(caption_source.replace('kind: inline, text: "[b]Sample[/b]"',
-                                                   'kind: localized, key: caption.sample'))
+        caption.write_text(caption_source.replace('text: "[b]Sample[/b]"',
+                                                   'localized: caption.sample'))
         missing = validate(6)
         gaps = [d for d in missing["diagnostics"] if d["code"] == "localization.font_coverage"]
         assert any("caption-accent" in d["message"] and "/compositions/caption/" in d["path"] for d in gaps), gaps

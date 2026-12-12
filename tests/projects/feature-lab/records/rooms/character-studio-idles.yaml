@@ -95,27 +95,11 @@ data:
       slotClaims:
         - node: [idle-0]
           placementId: idle-0
-          label:
-            source:
-              kind: inline
-              text: bob-game
-            markup: plain
+          label: bob-game
         - node: [idle-1]
           placementId: idle-1
-          label:
-            source:
-              kind: inline
-              text: sway-real
-            markup: plain
+          label: sway-real
         - node: [idle-2]
           placementId: idle-2
-          label:
-            source:
-              kind: inline
-              text: pulse-game
-            markup: plain
-  description:
-    source:
-      kind: inline
-      text: "Left: gameplay bob. Middle: unscaled sway. Right: gameplay pulse. Pause to compare clocks; save and load to restart backend phase without changing the selected idle."
-    markup: plain
+          label: pulse-game
+  description: "Left: gameplay bob. Middle: unscaled sway. Right: gameplay pulse. Pause to compare clocks; save and load to restart backend phase without changing the selected idle."

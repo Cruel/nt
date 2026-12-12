@@ -85,147 +85,94 @@ data:
       slotClaims:
         - node: [guide]
           placementId: guide
-          label:
-            source:
-              kind: inline
-              text: Recipient
-            markup: plain
+          label: Recipient
         - node: [primary]
           placementId: primary
-          label:
-            source:
-              kind: inline
-              text: Primary
-            markup: plain
+          label: Primary
           occupants:
             - id: primary
               interactable: primary-target
               condition: {kind: always}
         - node: [menu]
           placementId: menu
-          label:
-            source:
-              kind: inline
-              text: Menu
-            markup: plain
+          label: Menu
           occupants:
             - id: menu
               interactable: menu-target
               condition: {kind: always}
         - node: [ambiguous]
           placementId: ambiguous
-          label:
-            source:
-              kind: inline
-              text: Ambiguous
-            markup: plain
+          label: Ambiguous
           occupants:
             - id: ambiguous
               interactable: ambiguous-target
               condition: {kind: always}
         - node: [exact]
           placementId: exact
-          label:
-            source:
-              kind: inline
-              text: Exact
-            markup: plain
+          label: Exact
           occupants:
             - id: exact
               interactable: offer-exact
               condition: {kind: always}
         - node: [prefix]
           placementId: prefix
-          label:
-            source:
-              kind: inline
-              text: Prefix
-            markup: plain
+          label: Prefix
           occupants:
             - id: prefix
               interactable: offer-prefix-one
               condition: {kind: always}
         - node: [trait]
           placementId: trait
-          label:
-            source:
-              kind: inline
-              text: Trait
-            markup: plain
+          label: Trait
           occupants:
             - id: trait
               interactable: offer-trait
               condition: {kind: always}
         - node: [definition]
           placementId: definition
-          label:
-            source:
-              kind: inline
-              text: Definition
-            markup: plain
+          label: Definition
           occupants:
             - id: definition
               interactable: offer-definition
               condition: {kind: always}
         - node: [feature]
           placementId: feature
-          label:
-            source:
-              kind: inline
-              text: Feature owner
-            markup: plain
+          label: Feature owner
           occupants:
             - id: feature
               interactable: offer-feature-owner
               condition: {kind: always}
         - node: [rank]
           placementId: rank
-          label:
-            source:
-              kind: inline
-              text: Rank
-            markup: plain
+          label: Rank
           occupants:
             - id: rank
               interactable: offer-ranked
               condition: {kind: always}
         - node: [rule-derived]
           placementId: rule-derived
-          label:
-            source:
-              kind: inline
-              text: Rule Offer
-            markup: plain
+          label: Rule Offer
           occupants:
             - id: rule-derived
               interactable: offer-rule-derived
               condition: {kind: always}
         - node: [suppressed]
           placementId: suppressed
-          label:
-            source:
-              kind: inline
-              text: Suppressed
-            markup: plain
+          label: Suppressed
           occupants:
             - id: suppressed
               interactable: offer-suppressed
               condition: {kind: always}
         - node: [self-parcel]
           placementId: self-parcel
-          label:
-            source:
-              kind: inline
-              text: Builder parcel
-            markup: plain
+          label: Builder parcel
           occupants:
             - id: self-parcel
               interactable: builder-self-parcel
               condition: {kind: always}
   description:
-    source:
-      kind: inline
-      text: Exercise Primary Activate, explicit and rule-derived Offers, specificity/rank suppression, and the named-slot Command Builder.
+    text: Exercise Primary Activate, explicit and rule-derived Offers, specificity/rank suppression, and the named-slot Command Builder.
+    markup: active-text
   exits:
     - id: interaction-rules-test-entry
       label: Interaction rules (automation entry)

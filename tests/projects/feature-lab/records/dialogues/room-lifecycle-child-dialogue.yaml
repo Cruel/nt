@@ -13,10 +13,6 @@ data:
         - id: line
           type: line
           speaker: pilot-guide
-          text:
-            source:
-              kind: inline
-              text: This Dialogue returns to the Room lifecycle that called it.
-            markup: plain
+          text: This Dialogue returns to the Room lifecycle that called it.
   completion:
     kind: return

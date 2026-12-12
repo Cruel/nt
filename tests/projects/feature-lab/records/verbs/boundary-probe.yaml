@@ -3,16 +3,8 @@ label: Boundary Probe
 data:
   slots:
     - id: target
-      label:
-        source:
-          kind: inline
-          text: target
-        markup: plain
-      prompt:
-        source:
-          kind: inline
-          text: Choose target
-        markup: plain
+      label: target
+      prompt: Choose target
       selectors:
         - kind: exact
           subject:
@@ -20,16 +12,8 @@ data:
             interactable: boundary-target
   bindingOrder:
     - target
-  actionText:
-    source:
-      kind: inline
-      text: Boundary
-    markup: plain
-  completedCommandText:
-    source:
-      kind: inline
-      text: Boundary {target}
-    markup: plain
+  actionText: Boundary
+  completedCommandText: Boundary {target}
   offers:
     - id: boundary
       slotId: target
