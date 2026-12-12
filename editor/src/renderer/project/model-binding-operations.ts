@@ -1,4 +1,7 @@
-import type { ModelInspectionMetadata, ModelStageImportPlan } from '../../shared/model-asset-inspection';
+import type {
+  ModelInspectionMetadata,
+  ModelStageImportPlan,
+} from '../../shared/model-asset-inspection';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
   parseAssetData,
@@ -56,7 +59,11 @@ export function modelBindingTargets(model: ModelInspectionMetadata): ModelBindin
   }
   for (const [index] of model.clips.entries()) {
     const clip = selector(model.clips, index);
-    targets.push({ id: `clip:${index}`, label: selectorLabel(clip), target: { kind: 'clip', clip } });
+    targets.push({
+      id: `clip:${index}`,
+      label: selectorLabel(clip),
+      target: { kind: 'clip', clip },
+    });
   }
   for (const [index, material] of model.materials.entries()) {
     if (!material.baseColorTexture) continue;
@@ -77,8 +84,12 @@ export function bindingForTarget(
   imageId?: string,
 ): ModelBinding {
   const value = target.target;
-  const selectors = value.kind === 'node' ? [value.scene, ...value.path]
-    : value.kind === 'clip' ? [value.clip] : [value.material];
+  const selectors =
+    value.kind === 'node'
+      ? [value.scene, ...value.path]
+      : value.kind === 'clip'
+        ? [value.clip]
+        : [value.material];
   const pin = selectors.some((part) => part.occurrence !== undefined) ? { sourceRevision } : {};
   return {
     ...value,
@@ -111,11 +122,13 @@ export function modelBindingPatch(
   else bindings.splice(index, 1);
   if (!parseAssetData({ ...data, modelBindings: bindings }))
     throw new Error('Invalid Model Binding data.');
-  return [{
-    op: data.modelBindings === undefined ? 'add' : 'replace',
-    path: buildJsonPointer(['assets', assetId, 'data', 'modelBindings']),
-    value: toJsonValue(bindings),
-  }];
+  return [
+    {
+      op: data.modelBindings === undefined ? 'add' : 'replace',
+      path: buildJsonPointer(['assets', assetId, 'data', 'modelBindings']),
+      value: toJsonValue(bindings),
+    },
+  ];
 }
 
 export function modelStageImportPatches(
@@ -128,14 +141,18 @@ export function modelStageImportPatches(
   if (!data || data.kind !== 'model' || project.stages[normalizedStage.id])
     throw new Error('Model Stage import no longer applies to the working Project.');
   const previous = data.modelBindings ?? [];
-  if (previous.length > modelBindings.length ||
-      previous.some((binding, index) => !jsonValuesEqual(binding, modelBindings[index])))
+  if (
+    previous.length > modelBindings.length ||
+    previous.some((binding, index) => !jsonValuesEqual(binding, modelBindings[index]))
+  )
     throw new Error('Model Stage import would change an existing binding.');
-  const patches: JsonPatchOperation[] = [{
-    op: 'add',
-    path: buildJsonPointer(['stages', normalizedStage.id]),
-    value: toJsonValue(normalizedStage),
-  }];
+  const patches: JsonPatchOperation[] = [
+    {
+      op: 'add',
+      path: buildJsonPointer(['stages', normalizedStage.id]),
+      value: toJsonValue(normalizedStage),
+    },
+  ];
   if (previous.length !== modelBindings.length) {
     patches.push({
       op: data.modelBindings === undefined ? 'add' : 'replace',

@@ -458,6 +458,7 @@
     "selectedNodes": "Nós selecionados",
     "importCameras": "Importar câmeras",
     "excludeClips": "Omitir clipes explicitamente",
+    "splitClipDecision": "Escolha acima os clipes divididos a omitir e revise novamente, ou cancele a importação. Os clipes omitidos serão registrados no Stage gerado.",
     "reviewImport": "Revisar importação",
     "importPlan": "Plano de importação do Stage",
     "uniqueSceneRequired": "Esta cena não pode ser selecionada por um nome único nem como padrão.",

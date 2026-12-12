@@ -411,10 +411,11 @@ Json native_project_plan_gltf_stage_import(const Json& request, const Json& reco
     for (const auto& warning : value.warnings)
         diagnostics.push_back(finding(warning.code, warning.message, stage_path, "warning"));
     return {{"ok", true},
-            {"fields", {{"stage", stage},
-                        {"normalizedStage", Json::parse(stage_validation.effective_json)},
-                        {"sourceRevision", revision},
-                        {"modelBindings", selectors.authored()}}},
+            {"fields",
+             {{"stage", stage},
+              {"normalizedStage", Json::parse(stage_validation.effective_json)},
+              {"sourceRevision", revision},
+              {"modelBindings", selectors.authored()}}},
             {"cliDiagnostics", diagnostics}};
 }
 
@@ -478,9 +479,9 @@ Json native_project_gltf_stage_import(const Json& request, ProjectSession& sessi
         } else {
             // Append only: preserve prior authored binding identity and YAML comments.
             for (std::size_t i = original_bindings.size(); i < bindings.size(); ++i)
-                binding_edits.push_back(
-                    {"/data/modelBindings/" + std::to_string(i), bindings.at(i).dump(),
-                     YamlCommentDisposition::Keep, std::nullopt, YamlEditOperation::Add});
+                binding_edits.push_back({"/data/modelBindings/" + std::to_string(i),
+                                         bindings.at(i).dump(), YamlCommentDisposition::Keep,
+                                         std::nullopt, YamlEditOperation::Add});
         }
         const auto edited = edit_yaml_source(asset_baseline, binding_edits);
         if (!edited.accepted)

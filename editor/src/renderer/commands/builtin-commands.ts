@@ -1176,7 +1176,10 @@ export const assetExtractModelTextureCommand: CommandHandler = ({ document, payl
   parseEntityCommand(modelTextureImportSchema, payload, (parsed) =>
     parsed.binding.kind === 'texture'
       ? importModelTexturePatches(document, { ...parsed, binding: parsed.binding })
-      : { patches: [], diagnostics: [error('Model texture extraction requires a texture binding.')] },
+      : {
+          patches: [],
+          diagnostics: [error('Model texture extraction requires a texture binding.')],
+        },
   );
 
 export const assetAssignAliasCommand: CommandHandler = ({ document, payload }) =>

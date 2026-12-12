@@ -231,9 +231,18 @@ const api: NovelTeaElectronApi = {
       request,
     ),
   nativeProjectExtractModelTexture: (projectSessionId, expectedRevision, request) =>
-    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_EXTRACT_MODEL_TEXTURE, projectSessionId, expectedRevision, request),
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_EXTRACT_MODEL_TEXTURE,
+      projectSessionId,
+      expectedRevision,
+      request,
+    ),
   nativeProjectDiscardModelTexture: (projectSessionId, projectRelativePath) =>
-    invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_DISCARD_MODEL_TEXTURE, projectSessionId, projectRelativePath),
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_DISCARD_MODEL_TEXTURE,
+      projectSessionId,
+      projectRelativePath,
+    ),
   nativeProjectTestReadiness: (projectSessionId, expectedRevision, testId) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_TEST_READINESS,

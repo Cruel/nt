@@ -6,12 +6,13 @@ import {
   undoCommand,
 } from './command-test-utils';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import {
-  parseAssetData,
-  type ModelBinding,
-} from '../../shared/project-schema/authoring-assets';
+import { parseAssetData, type ModelBinding } from '../../shared/project-schema/authoring-assets';
 import { modelAssetInspectionSchema } from '../../shared/model-asset-inspection';
-import { bindingForTarget, modelBindingPatch, modelBindingTargets } from '@/project/model-binding-operations';
+import {
+  bindingForTarget,
+  modelBindingPatch,
+  modelBindingTargets,
+} from '@/project/model-binding-operations';
 import { toJsonValue } from '@/project/json-value';
 
 const oldRevision = `sha256:${'a'.repeat(64)}`;
@@ -26,24 +27,42 @@ const oldBinding: ModelBinding = {
 
 const model = modelAssetInspectionSchema.parse({
   ok: false,
-  diagnostics: [{ code: 'model.binding_stale', severity: 'error', message: 'Review required', path: '/assets/cabinet/data/modelBindings/0' }],
+  diagnostics: [
+    {
+      code: 'model.binding_stale',
+      severity: 'error',
+      message: 'Review required',
+      path: '/assets/cabinet/data/modelBindings/0',
+    },
+  ],
   model: {
     sourceRevision: newRevision,
     defaultScene: null,
-    scenes: [{ name: 'Main', roots: [0, 1] }, { name: 'Other', roots: [2] }],
+    scenes: [
+      { name: 'Main', roots: [0, 1] },
+      { name: 'Other', roots: [2] },
+    ],
     nodes: [
       { name: 'Door', children: [3], mesh: 0, camera: null, decomposable: true },
       { name: 'Door', children: [], mesh: 0, camera: null, decomposable: true },
       { name: '', children: [], mesh: 0, camera: null, decomposable: true },
       { name: 'Handle', children: [], mesh: 0, camera: null, decomposable: true },
     ],
-    clips: [{ name: 'Open', durationSeconds: 1, channels: [{ node: 0, path: 'rotation', interpolation: 'linear', keyCount: 2 }] }],
+    clips: [
+      {
+        name: 'Open',
+        durationSeconds: 1,
+        channels: [{ node: 0, path: 'rotation', interpolation: 'linear', keyCount: 2 }],
+      },
+    ],
     cameras: [],
     materials: [
       { name: 'Wood', alphaMode: 'opaque', doubleSided: false },
       { name: 'Wood', alphaMode: 'opaque', doubleSided: false, baseColorTexture: { image: 0 } },
     ],
-    images: [{ name: 'Grain', mimeType: 'image/png', hasAlpha: false, dependency: null, byteSize: 100 }],
+    images: [
+      { name: 'Grain', mimeType: 'image/png', hasAlpha: false, dependency: null, byteSize: 100 },
+    ],
     dependencies: [],
     bindings: [{ bindingKey: 'door' }],
   },
@@ -78,24 +97,52 @@ function project() {
 describe('Model Binding authoring', () => {
   it('uses sibling-scoped selectors and pins duplicates and unnamed targets only', () => {
     const targets = modelBindingTargets(model);
-    expect(bindingForTarget(targets.find((target) => target.id === 'node:0:0:3')!, 'handle', newRevision))
-      .toEqual({ kind: 'node', bindingKey: 'handle', scene: { name: 'Main' }, path: [{ name: 'Door', occurrence: 0 }, { name: 'Handle' }], sourceRevision: newRevision });
-    expect(bindingForTarget(targets.find((target) => target.id === 'node:1:2')!, 'other', newRevision))
-      .toMatchObject({ path: [{ name: '', occurrence: 0 }], sourceRevision: newRevision });
-    expect(bindingForTarget(targets.find((target) => target.id === 'clip:0')!, 'open', newRevision))
-      .toEqual({ kind: 'clip', bindingKey: 'open', clip: { name: 'Open' } });
+    expect(
+      bindingForTarget(
+        targets.find((target) => target.id === 'node:0:0:3')!,
+        'handle',
+        newRevision,
+      ),
+    ).toEqual({
+      kind: 'node',
+      bindingKey: 'handle',
+      scene: { name: 'Main' },
+      path: [{ name: 'Door', occurrence: 0 }, { name: 'Handle' }],
+      sourceRevision: newRevision,
+    });
+    expect(
+      bindingForTarget(targets.find((target) => target.id === 'node:1:2')!, 'other', newRevision),
+    ).toMatchObject({ path: [{ name: '', occurrence: 0 }], sourceRevision: newRevision });
+    expect(
+      bindingForTarget(targets.find((target) => target.id === 'clip:0')!, 'open', newRevision),
+    ).toEqual({ kind: 'clip', bindingKey: 'open', clip: { name: 'Open' } });
     expect(targets.some((target) => target.id === 'texture:0')).toBe(false);
-    expect(bindingForTarget(targets.find((target) => target.id === 'texture:1')!, 'wood', newRevision, 'grain'))
-      .toEqual({ kind: 'texture', bindingKey: 'wood', material: { name: 'Wood', occurrence: 1 }, sourceRevision: newRevision, image: { $ref: { collection: 'assets', id: 'grain' } } });
+    expect(
+      bindingForTarget(
+        targets.find((target) => target.id === 'texture:1')!,
+        'wood',
+        newRevision,
+        'grain',
+      ),
+    ).toEqual({
+      kind: 'texture',
+      bindingKey: 'wood',
+      material: { name: 'Wood', occurrence: 1 },
+      sourceRevision: newRevision,
+      image: { $ref: { collection: 'assets', id: 'grain' } },
+    });
   });
 
   it('repairs, confirms, binds an Image and deletes via independently undoable commands', () => {
     const initial = createInitialCommandBusState(toJsonValue(project()));
-    const getBindings = (document: unknown) => parseAssetData(
-      (document as ReturnType<typeof project>).assets.cabinet!.data,
-    )!.modelBindings;
+    const getBindings = (document: unknown) =>
+      parseAssetData((document as ReturnType<typeof project>).assets.cabinet!.data)!.modelBindings;
     const targets = modelBindingTargets(model);
-    const remapped = bindingForTarget(targets.find((target) => target.id === 'node:0:1')!, 'door', newRevision);
+    const remapped = bindingForTarget(
+      targets.find((target) => target.id === 'node:0:1')!,
+      'door',
+      newRevision,
+    );
     const data = parseAssetData(project().assets.cabinet!.data)!;
     const repair = executeCommand(initial, {
       type: 'project.applyPatch',
@@ -109,17 +156,32 @@ describe('Model Binding authoring', () => {
     const redone = redoCommand(undone.state);
     expect(redone.ok).toBe(true);
     expect(getBindings(redone.state.document)).toEqual([remapped]);
-    const texture = bindingForTarget(targets.find((target) => target.id === 'texture:1')!, 'wood', newRevision, 'grain');
+    const texture = bindingForTarget(
+      targets.find((target) => target.id === 'texture:1')!,
+      'wood',
+      newRevision,
+      'grain',
+    );
     const bind = executeCommand(redone.state, {
       type: 'project.applyPatch',
-      payload: modelBindingPatch('cabinet', { ...data, modelBindings: [remapped] }, 'wood', texture),
+      payload: modelBindingPatch(
+        'cabinet',
+        { ...data, modelBindings: [remapped] },
+        'wood',
+        texture,
+      ),
     });
     expect(bind.ok).toBe(true);
     expect(getBindings(bind.state.document)).toEqual([remapped, texture]);
     expect(getBindings(undoCommand(bind.state).state.document)).toEqual([remapped]);
     const remove = executeCommand(bind.state, {
       type: 'project.applyPatch',
-      payload: modelBindingPatch('cabinet', { ...data, modelBindings: [remapped, texture] }, 'door', null),
+      payload: modelBindingPatch(
+        'cabinet',
+        { ...data, modelBindings: [remapped, texture] },
+        'door',
+        null,
+      ),
     });
     expect(remove.ok).toBe(true);
     expect(getBindings(remove.state.document)).toEqual([texture]);

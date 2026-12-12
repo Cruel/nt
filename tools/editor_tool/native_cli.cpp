@@ -3838,7 +3838,7 @@ int run_editor_native_operation(std::string_view operation)
             (operation == "inspect-model-asset"
                  ? native_project_model_inspection(root, input.at("record"))
                  : native_project_plan_gltf_stage_import(input.at("request"), input.at("record"),
-                                                        input.at("resolution"), root))
+                                                         input.at("resolution"), root))
                 .dump();
         if (response.size() > 16 * 1024 * 1024)
             throw std::runtime_error("Model inspection response exceeds 16 MiB.");

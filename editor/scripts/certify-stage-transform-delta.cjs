@@ -18,7 +18,7 @@ assert.ok(fs.existsSync(path.join(root, 'index.html')), `Preview index.html miss
 // Optional extracted native package export of tests/projects/spatial-reference-b.
 // Use the real compiled Stage, image resources and diegetic monitor, without
 // maintaining another handwritten representation of its spatial geometry.
-const fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
+let fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
 const outlineMode = process.argv.includes('--outline-pixels');
 const stageTextParity = process.argv.includes('--stage-text-parity');
 const fixtureDParity = process.argv.includes('--fixture-d-parity');
@@ -993,10 +993,55 @@ async function main() {
     const ack = await send({
       type: 'apply-focused-editor-document',
       document,
-      retiredOverlayIds: [],
+      ...(document.kind === 'model-preview' ? {} : { retiredOverlayIds: [] }),
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    if (document.kind === 'model-preview') {
+      assert.equal(ack.kind, 'model-preview');
+      assert.equal(ack.recordId, document.recordId);
+      const nextRoot = positional[2];
+      if (nextRoot) {
+        // Switch scenes in the same live focused host, without creating a
+        // new Project identity or relying on Stage edit overlays.
+        fixtureRoot = path.resolve(nextRoot);
+        const nextEnvelope = JSON.parse(
+          fs.readFileSync(path.join(fixtureRoot, 'focused-document.json'), 'utf8'),
+        );
+        assert.equal(nextEnvelope.kind, 'model-preview');
+        assert.equal(nextEnvelope.recordId, document.recordId);
+        assert.notEqual(nextEnvelope.revision, document.revision);
+        const next = {
+          ...document,
+          inputRevision: sha('second-model-scene'),
+          revision: nextEnvelope.revision,
+          resourceRevision: nextEnvelope.resourceRevision,
+          resources: nextEnvelope.resources.map((entry, i) => {
+            const pinnedFetchPath = `__focused-prepared/${'a'.repeat(32)}/${i}`;
+            const bytes = fs.readFileSync(path.join(fixtureRoot, pinnedFetchPath));
+            assert.equal(sha(bytes), entry.contentHash);
+            assert.equal(bytes.length, entry.byteSize);
+            return { ...entry, usageRoles: [], pinnedFetchPath };
+          }),
+          data: nextEnvelope.data,
+        };
+        const switched = await send({ type: 'apply-focused-editor-document', document: next });
+        assert.equal(switched.disposition, 'applied');
+        assert.equal(switched.kind, 'model-preview');
+        assert.equal(switched.revision, next.revision);
+        assert.equal(switched.recordId, document.recordId);
+        assert.equal(switched.projectInstanceId, document.projectInstanceId);
+        console.log(
+          JSON.stringify({
+            phase: 'model-scene-switch-wasm',
+            first: ack.revision,
+            second: switched.revision,
+          }),
+        );
+      }
+      win.destroy();
+      return;
+    }
     if (process.argv.includes('--controller-playback')) {
       const generation = sequence;
       let requestSeq = 0;

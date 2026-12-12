@@ -348,7 +348,15 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
 
       <div className="mt-4 grid gap-4 @5xl:grid-cols-[1fr_320px]">
         <div className="space-y-4">
-          {data.kind === 'model' && <ModelAssetInspector key={assetId} assetId={assetId} data={data} ownerTabId={tab.id} graphRevision={graphSnapshot?.graphRevision ?? null} />}
+          {data.kind === 'model' && (
+            <ModelAssetInspector
+              key={assetId}
+              assetId={assetId}
+              data={data}
+              ownerTabId={tab.id}
+              graphRevision={graphSnapshot?.graphRevision ?? null}
+            />
+          )}
           {data.kind === 'image' ? (
             <section className="rounded border p-3" data-workbench-anchor="asset.sampling">
               <h3 className="text-sm font-medium">Image sampling</h3>

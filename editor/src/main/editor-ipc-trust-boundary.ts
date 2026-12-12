@@ -1,6 +1,9 @@
 import { nativeFocusedWorkingRequestSchema } from './services/native-authoring-worker-contract';
 import { z } from 'zod';
-import { modelStageImportRequestSchema, modelTextureExtractionRequestSchema } from '../shared/model-asset-inspection';
+import {
+  modelStageImportRequestSchema,
+  modelTextureExtractionRequestSchema,
+} from '../shared/model-asset-inspection';
 import { EDITOR_IPC_FAILURE, EditorIpcBoundaryError } from '../shared/editor-ipc-boundary';
 import {
   imageThumbnailPrewarmRequestSchema,
@@ -901,7 +904,11 @@ export const nativeProjectDiscardModelTextureArgumentsSchema = z.tuple([
 export const nativeProjectInspectModelAssetArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative().safe(),
-  z.string().min(1).max(256).regex(/^[a-z][a-z0-9-]*$/u),
+  z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[a-z][a-z0-9-]*$/u),
 ]);
 export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   projectSessionIdSchema,

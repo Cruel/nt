@@ -256,11 +256,13 @@ const focusedWorkingRequestFields = {
 };
 
 export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject', [
-  z.object({
-    ...focusedWorkingRequestFields,
-    subject: z.literal('model'),
-    previewInputs: modelPreviewInputsSchema.omit({ displayPreference: true }),
-  }).strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('model'),
+      previewInputs: modelPreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
   z
     .object({
       ...focusedWorkingRequestFields,

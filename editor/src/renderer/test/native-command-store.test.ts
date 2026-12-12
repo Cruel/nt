@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { selectProjectDirty, useProjectStore } from '../project/project-store';
@@ -481,6 +484,119 @@ describe('native-backed renderer commands', () => {
     expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
     expect(save.mock.calls[2]?.[3].assetTransition).toEqual({ kind: 'restore', moves: [move] });
     expect(useProjectStore.getState().savedDocument).toMatchObject({ assets: { logo: {} } });
+  });
+
+  it('publishes extracted Model texture bytes with both owners and trashes/restores them on Undo/Redo', async () => {
+    const project = createAuthoringProject();
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    };
+    const fixture = admitNativeRendererCommandFixture(project);
+    const directory = await mkdtemp(join(tmpdir(), 'noveltea-texture-command-'));
+    const staged = join(directory, 'staged.png');
+    const published = join(directory, 'published.png');
+    const trash = join(directory, 'trash.png');
+    const bytes = Buffer.from([137, 80, 78, 71]);
+    const asset = {
+      originalPath: 'assets/models/cabinet.glb',
+      originalName: 'cabinet-texture.png',
+      projectRelativePath: 'assets/images/cabinet-texture.png',
+      kind: 'image' as const,
+      extension: '.png',
+      mimeType: 'image/png',
+      byteSize: bytes.length,
+      contentHash: `sha256:${'a'.repeat(64)}`,
+      importedAt: '2026-07-19T00:00:00.000Z',
+      imageMetadata: { width: 1, height: 1, hasAlpha: false, orientation: 1 },
+    };
+    const move = {
+      projectRelativePath: asset.projectRelativePath,
+      trashRelativePath: '.noveltea/trash/assets/texture-test/assets/images/cabinet-texture.png',
+    };
+    const save = vi.fn(
+      async (...args: Parameters<typeof window.noveltea.nativeProjectSaveUnit>) => {
+        const result = await fixture.save(...args);
+        const transition = args[3]?.assetTransition;
+        if (transition?.kind === 'publish') await rename(staged, published);
+        if (transition?.kind === 'trash') {
+          await rename(published, trash);
+          return { ...result, assetTrashMoves: [move] };
+        }
+        if (transition?.kind === 'restore') {
+          expect(transition.moves).toEqual([move]);
+          await rename(trash, published);
+        }
+        return result;
+      },
+    );
+    Object.defineProperty(window.noveltea, 'nativeProjectSaveUnit', {
+      configurable: true,
+      value: save,
+    });
+    try {
+      await writeFile(staged, bytes);
+      const outcome = await useCommandStore.getState().executeCommandAsync({
+        type: 'asset.extractModelTexture',
+        originSaveUnitId: 'workflow:model-texture-extraction',
+        persistencePolicy: 'auto-commit',
+        payload: {
+          asset,
+          modelAssetId: 'cabinet',
+          binding: { kind: 'texture', bindingKey: 'wood', material: { name: 'Wood' } },
+          fileOrigin: 'copied-by-import',
+        },
+      });
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true);
+      expect(save.mock.calls[0]?.[3]).toMatchObject({
+        structuralPathsByOwner: {
+          'assets/cabinet': ['/data/modelBindings'],
+          'assets/cabinet-texture': ['/'],
+        },
+        assetTransition: { kind: 'publish', projectRelativePaths: [asset.projectRelativePath] },
+      });
+      expect(await readFile(published)).toEqual(bytes);
+      expect(useProjectStore.getState().savedDocument).toMatchObject({
+        assets: {
+          cabinet: {
+            data: {
+              modelBindings: [{ bindingKey: 'wood', image: { $ref: { id: 'cabinet-texture' } } }],
+            },
+          },
+          'cabinet-texture': { id: 'cabinet-texture' },
+        },
+      });
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect(save.mock.calls[1]?.[3]?.assetTransition).toEqual({
+        kind: 'trash',
+        projectRelativePaths: [asset.projectRelativePath],
+      });
+      await expect(readFile(published)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(trash)).toEqual(bytes);
+      expect(useProjectStore.getState().savedDocument).toMatchObject({
+        assets: { cabinet: project.assets.cabinet },
+      });
+      expect(
+        hasJsonAtPointer(useProjectStore.getState().savedDocument!, '/assets/cabinet-texture'),
+      ).toBe(false);
+      expect(
+        hasJsonAtPointer(
+          useProjectStore.getState().savedDocument!,
+          '/assets/cabinet/data/modelBindings',
+        ),
+      ).toBe(false);
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+      expect(save.mock.calls[2]?.[3]?.assetTransition).toEqual({ kind: 'restore', moves: [move] });
+      expect(await readFile(published)).toEqual(bytes);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('auto-commits structural creation, undo, and redo only after a native scoped Save', async () => {

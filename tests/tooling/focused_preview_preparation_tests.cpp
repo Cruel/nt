@@ -46,6 +46,108 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--model-texture-journal") {
+            Fixture fixture(fs::canonical(argv[2]));
+            const auto root = fixture.directory / "project";
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = nlohmann::json::parse(input);
+            const auto model_owner = "assets/" + request.at("assetId").get<std::string>();
+            const auto image_record = request.at("image");
+            const auto image_owner = "assets/" + image_record.at("id").get<std::string>();
+            const auto image_path =
+                image_record.at("data").at("source").at("path").get<std::string>();
+            const auto binding_path = "/" + model_owner + "/data/modelBindings";
+            const auto model_file = root / ("records/" + model_owner + ".yaml");
+            const auto image_file = root / ("records/" + image_owner + ".yaml");
+            const auto staged =
+                ".noveltea/native-asset-import/123e4567-e89b-12d3-a456-426614174000";
+            const auto read = [](const fs::path& file) {
+                std::ifstream stream(file, std::ios::binary);
+                require(bool(stream), "Could not read " + file.string());
+                return std::string(std::istreambuf_iterator<char>(stream), {});
+            };
+            const auto original_model = read(model_file);
+            const auto bytes = read(request.at("extractedFile").get<std::string>());
+            fs::create_directories((root / staged).parent_path());
+            std::ofstream(root / staged, std::ios::binary).write(bytes.data(), bytes.size());
+            std::string error;
+            auto project = authoring::ProjectSession::open_editor(root, error);
+            require(project != nullptr, error);
+            require(project->inspect_record(model_owner).accepted, "Model record not admitted.");
+            const auto source =
+                nlohmann::json::parse(project->record_snapshots().at(model_owner).source_json);
+            const auto& data = source.at("data");
+            const auto had_bindings = data.contains("modelBindings");
+            const auto original_bindings = data.value("modelBindings", nlohmann::json::array());
+            auto bindings = original_bindings;
+            bindings.push_back(request.at("binding"));
+            using Operation = authoring::RoomPatch::Operation;
+            const std::vector<authoring::RoomPatch> forward{
+                {Operation::Add, "/" + image_owner, image_record.dump()},
+                {had_bindings ? Operation::Replace : Operation::Add, binding_path, bindings.dump()},
+            };
+            const std::vector<authoring::RoomPatch> inverse{
+                {had_bindings ? Operation::Replace : Operation::Remove, binding_path,
+                 had_bindings ? original_bindings.dump() : ""},
+                {Operation::Remove, "/" + image_owner, ""},
+            };
+            const std::vector<std::string> owners{model_owner, image_owner};
+            const auto edit = [&](const std::vector<authoring::RoomPatch>& patches) {
+                const auto edited = project->patch(project->snapshot().working_revision, patches);
+                require(edited.accepted, edited.error);
+            };
+            const auto save = [&](const authoring::ProjectAssetTransition& transition) {
+                return project->save_owners(project->snapshot().working_revision, owners, false,
+                                            authoring::TransactionDecision::KeepComments, {}, {},
+                                            transition);
+            };
+            edit(forward);
+            authoring::ProjectAssetTransition publish;
+            publish.kind = authoring::ProjectAssetTransition::Kind::Publish;
+            publish.publications.push_back(
+                {image_path, staged, authoring::exact_source_revision(bytes)});
+            auto stale = publish;
+            stale.publications.front().source_revision =
+                "xxh3-128:00000000000000000000000000000000";
+            require(!save(stale).accepted && read(model_file) == original_model &&
+                        !fs::exists(image_file) && !fs::exists(root / image_path) &&
+                        read(root / staged) == bytes,
+                    "Rejected extraction must leave both records and the binary unchanged.");
+            const auto saved = save(publish);
+            require(saved.accepted, saved.error);
+            require(fs::exists(image_file) && read(model_file) != original_model &&
+                        read(root / image_path) == bytes && !fs::exists(root / staged),
+                    "Extraction must publish both records and exact bytes.");
+            edit(inverse);
+            authoring::ProjectAssetTransition trash;
+            trash.paths = {image_path};
+            const auto undone = save(trash);
+            require(undone.accepted && undone.asset_trash_moves.size() == 1, undone.error);
+            const auto trash_path = root / undone.asset_trash_moves.front().second;
+            require(!fs::exists(image_file) && !fs::exists(root / image_path) &&
+                        read(trash_path) == bytes,
+                    "Undo must remove the image record and binary together.");
+            const auto reverted =
+                nlohmann::json::parse(project->record_snapshots().at(model_owner).source_json);
+            require(reverted.at("data").value("modelBindings", nlohmann::json::array()) ==
+                        original_bindings,
+                    "Undo must restore the original bindings.");
+            edit(forward);
+            authoring::ProjectAssetTransition restore;
+            restore.kind = authoring::ProjectAssetTransition::Kind::Restore;
+            restore.moves = undone.asset_trash_moves;
+            const auto redone = save(restore);
+            require(redone.accepted && fs::exists(image_file) && !fs::exists(trash_path) &&
+                        read(root / image_path) == bytes,
+                    "Redo must restore exact bytes and both records: " + redone.error);
+            const auto restored =
+                nlohmann::json::parse(project->record_snapshots().at(model_owner).source_json);
+            require(restored.at("data").at("modelBindings") == bindings,
+                    "Redo must restore the binding key and image reference.");
+            std::cout << "{\"ok\":true}";
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--detached-document-witness") {
             // A normalized, already-detached test fixture. Source-admission
             // itself is exercised by the real ProjectSession witnesses below.
@@ -87,7 +189,8 @@ int main(int argc, char** argv)
             std::cout << prepared.prepared->request_wire.dump();
             return 0;
         }
-        if ((argc == 7 || argc == 8) && std::string_view(argv[1]) == "--emit-interactive-witness") {
+        if ((argc == 7 || argc == 8 || argc == 10) &&
+            std::string_view(argv[1]) == "--emit-interactive-witness") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";
             const auto output = fs::absolute(argv[6]);
@@ -103,8 +206,13 @@ int main(int argc, char** argv)
                                              .request_id = "native-interactive-witness"};
             options.subject = argv[3];
             options.locale = snapshot.locale;
-            options.shader_variant = argc == 8 ? argv[7] : "essl-300";
+            options.shader_variant = argc >= 8 ? argv[7] : "essl-300";
             options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            if (argc == 10) {
+                require(options.subject == "model", "Scene selection requires a Model witness.");
+                options.model_scene = static_cast<std::uint32_t>(std::stoul(argv[8]));
+                options.model_source_revision = argv[9];
+            }
             if (options.subject == "text-style") {
                 options.text_playback = true;
                 options.editor_sample_time_ms = 0;

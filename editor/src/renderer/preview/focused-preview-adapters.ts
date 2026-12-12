@@ -64,14 +64,14 @@ async function prepareNativeDocument(
       root.kind === 'model-preview'
         ? 'model'
         : root.kind === 'stage-preview'
-        ? 'stage'
-        : root.kind === 'composition-preview'
-          ? 'composition'
-          : root.kind === 'room-preview'
-            ? 'room'
-            : root.kind === 'text-style-preview'
-              ? 'text-style'
-              : 'layout',
+          ? 'stage'
+          : root.kind === 'composition-preview'
+            ? 'composition'
+            : root.kind === 'room-preview'
+              ? 'room'
+              : root.kind === 'text-style-preview'
+                ? 'text-style'
+                : 'layout',
     recordId: root.recordId,
     locale:
       root.kind === 'text-style-preview' && typeof locale === 'string'

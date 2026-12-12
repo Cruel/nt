@@ -61,16 +61,16 @@ export function focusedPreviewTarget(root: PreviewRootKey): PreviewTarget {
       root.kind === 'model-preview'
         ? 'assets'
         : root.kind === 'layout-preview'
-        ? 'layouts'
-        : root.kind === 'shader-preview'
-          ? 'shaders'
-          : root.kind === 'stage-preview'
-            ? 'stages'
-            : root.kind === 'composition-preview'
-              ? 'compositions'
-              : root.kind === 'text-style-preview'
-                ? 'typography'
-                : 'rooms',
+          ? 'layouts'
+          : root.kind === 'shader-preview'
+            ? 'shaders'
+            : root.kind === 'stage-preview'
+              ? 'stages'
+              : root.kind === 'composition-preview'
+                ? 'compositions'
+                : root.kind === 'text-style-preview'
+                  ? 'typography'
+                  : 'rooms',
     entityId: root.recordId,
     kind: root.kind.replace('-preview', ''),
   };

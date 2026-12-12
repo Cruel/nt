@@ -540,7 +540,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (options.model_source_revision != prepared.binding_source.source_revision)
                     throw Failure(5, "Model source changed; refresh the inspection.");
                 if (*options.model_scene >= model.scenes.size())
-                    throw Failure(4, "Model preview scene is out of range.", "model.scene_selection");
+                    throw Failure(4, "Model preview scene is out of range.",
+                                  "model.scene_selection");
                 scene_index = *options.model_scene;
             } else {
                 const auto scene = core::resolve_model_scene(prepared.binding_source,
@@ -622,8 +623,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         std::optional<std::pair<std::string, std::uint32_t>> preview_scene;
         if (standalone_model && options.model_scene)
             preview_scene = std::pair{options.id, *options.model_scene};
-        const auto model_lowerer =
-            pinned_model_attachment_lowerer(project, staging.sources, staging.revisions, preview_scene);
+        const auto model_lowerer = pinned_model_attachment_lowerer(
+            project, staging.sources, staging.revisions, preview_scene);
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
         const auto controller_source_reader =
             pinned_controller_source_reader(staging.sources, staging.revisions);
@@ -1496,12 +1497,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"applySequence", 1},
                   {"projectInstanceId", source_revision},
                   {"resourceStageGeneration", 1},
-                  {"kind", room                ? "room-preview"
-                           : standalone_layout ? "layout-preview"
-                           : composition       ? "composition-preview"
-                           : text_style        ? "text-style-preview"
+                  {"kind", room                              ? "room-preview"
+                           : standalone_layout               ? "layout-preview"
+                           : composition                     ? "composition-preview"
+                           : text_style                      ? "text-style-preview"
                            : standalone_model && interactive ? "model-preview"
-                                               : "stage-preview"},
+                                                             : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},
                   {"resourceRevision", resource_revision},

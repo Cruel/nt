@@ -9,70 +9,90 @@ const sourceRevision = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
 
 export const modelAssetInspectionSchema = z.object({
   ok: z.boolean(),
-  diagnostics: z.array(z.object({
-    code: z.string(),
-    path: z.string(),
-    message: z.string(),
-    severity: z.enum(['error', 'warning', 'info']),
-  })),
-  model: z.object({
-    sourceRevision,
-    defaultScene: index.nullable(),
-    scenes: z.array(named.extend({ roots: z.array(index) })),
-    nodes: z.array(named.extend({
-      children: z.array(index),
-      mesh: index.nullable(),
-      camera: index.nullable(),
-      decomposable: z.boolean(),
-    })),
-    clips: z.array(named.extend({
-      durationSeconds: z.number().nonnegative(),
-      channels: z.array(z.object({
-        node: index,
-        path: z.enum(['translation', 'rotation', 'scale']),
-        interpolation: z.enum(['step', 'linear', 'cubic-spline']),
-        keyCount: index,
-      })),
-    })),
-    cameras: z.array(named),
-    materials: z.array(named.extend({
-      alphaMode: z.string(),
-      doubleSided: z.boolean(),
-      baseColorTexture: z.object({ image: index }).passthrough().optional(),
-    })),
-    images: z.array(named.extend({
-      mimeType: z.string(),
-      dependency: z.string().nullable(),
-      hasAlpha: z.boolean(),
-      byteSize: index,
-    })),
-    dependencies: z.array(z.object({
+  diagnostics: z.array(
+    z.object({
+      code: z.string(),
       path: z.string(),
-      contentHash: z.string(),
-      byteSize: index,
-    })),
-    bindings: z.array(z.object({
-      bindingKey: z.string(),
-      resolvedIndex: index.optional(),
-      resolvedScene: index.nullable().optional(),
-    })),
-  }).optional(),
+      message: z.string(),
+      severity: z.enum(['error', 'warning', 'info']),
+    }),
+  ),
+  model: z
+    .object({
+      sourceRevision,
+      defaultScene: index.nullable(),
+      scenes: z.array(named.extend({ roots: z.array(index) })),
+      nodes: z.array(
+        named.extend({
+          children: z.array(index),
+          mesh: index.nullable(),
+          camera: index.nullable(),
+          decomposable: z.boolean(),
+        }),
+      ),
+      clips: z.array(
+        named.extend({
+          durationSeconds: z.number().nonnegative(),
+          channels: z.array(
+            z.object({
+              node: index,
+              path: z.enum(['translation', 'rotation', 'scale']),
+              interpolation: z.enum(['step', 'linear', 'cubic-spline']),
+              keyCount: index,
+            }),
+          ),
+        }),
+      ),
+      cameras: z.array(named),
+      materials: z.array(
+        named.extend({
+          alphaMode: z.string(),
+          doubleSided: z.boolean(),
+          baseColorTexture: z.object({ image: index }).passthrough().optional(),
+        }),
+      ),
+      images: z.array(
+        named.extend({
+          mimeType: z.string(),
+          dependency: z.string().nullable(),
+          hasAlpha: z.boolean(),
+          byteSize: index,
+        }),
+      ),
+      dependencies: z.array(
+        z.object({
+          path: z.string(),
+          contentHash: z.string(),
+          byteSize: index,
+        }),
+      ),
+      bindings: z.array(
+        z.object({
+          bindingKey: z.string(),
+          resolvedIndex: index.optional(),
+          resolvedScene: index.nullable().optional(),
+        }),
+      ),
+    })
+    .optional(),
 });
 
 export type ModelAssetInspection = z.infer<typeof modelAssetInspectionSchema>;
 export type ModelInspectionMetadata = NonNullable<ModelAssetInspection['model']>;
 
-export const modelStageImportRequestSchema = z.object({
-  assetId: entityIdSchema,
-  stageId: entityIdSchema,
-  label: z.string().min(1).max(256),
-  sourceRevision,
-  scene: z.string().optional(),
-  mode: z.enum(['top-level', 'whole-scene', 'selected']),
-  selectedNodes: z.array(index).max(100000),
-  excludedClips: z.array(index).max(100000),
-  importCameras: z.boolean(),
-}).strict();
+export const modelStageImportRequestSchema = z
+  .object({
+    assetId: entityIdSchema,
+    stageId: entityIdSchema,
+    label: z.string().min(1).max(256),
+    sourceRevision,
+    scene: z.string().optional(),
+    mode: z.enum(['top-level', 'whole-scene', 'selected']),
+    selectedNodes: z.array(index).max(100000),
+    excludedClips: z.array(index).max(100000),
+    importCameras: z.boolean(),
+  })
+  .strict();
 export type ModelStageImportRequest = z.infer<typeof modelStageImportRequestSchema>;
 
 const diagnosticSchema = modelAssetInspectionSchema.shape.diagnostics;
@@ -90,9 +110,11 @@ export const modelStageImportPlanSchema = z.discriminatedUnion('ok', [
 ]);
 export type ModelStageImportPlan = z.infer<typeof modelStageImportPlanSchema>;
 
-export const modelTextureExtractionRequestSchema = z.object({
-  assetId: entityIdSchema,
-  sourceRevision,
-  material: index,
-}).strict();
+export const modelTextureExtractionRequestSchema = z
+  .object({
+    assetId: entityIdSchema,
+    sourceRevision,
+    material: index,
+  })
+  .strict();
 export type ModelTextureExtractionRequest = z.infer<typeof modelTextureExtractionRequestSchema>;

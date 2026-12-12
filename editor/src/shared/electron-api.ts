@@ -214,7 +214,10 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     request: import('./model-asset-inspection').ModelTextureExtractionRequest,
   ): Promise<import('./asset-import').ImportedAssetMetadata>;
-  nativeProjectDiscardModelTexture(projectSessionId: string, projectRelativePath: string): Promise<void>;
+  nativeProjectDiscardModelTexture(
+    projectSessionId: string,
+    projectRelativePath: string,
+  ): Promise<void>;
   nativeProjectTestReadiness(
     projectSessionId: string,
     expectedRevision: number,

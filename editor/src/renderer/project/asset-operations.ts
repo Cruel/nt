@@ -200,7 +200,10 @@ export function importModelTexturePatches(
   if (!isAuthoringProjectView(project)) return { patches: [], diagnostics: [project] };
   const data = parseAssetData(project.assets[payload.modelAssetId]?.data);
   if (!data || data.kind !== 'model' || payload.asset.kind !== 'image')
-    return { patches: [], diagnostics: [error('Texture extraction requires a Model and an Image Asset.')] };
+    return {
+      patches: [],
+      diagnostics: [error('Texture extraction requires a Model and an Image Asset.')],
+    };
   const id = uniqueAssetId(project, payload.asset.originalName);
   const imported = importAssetRecordsPatches(project, { assets: [payload.asset] });
   if (imported.diagnostics?.length) return imported;
@@ -215,7 +218,10 @@ export function importModelTexturePatches(
       affectedPaths: [...(imported.affectedPaths ?? []), ...bindings.map((patch) => patch.path)],
     };
   } catch (failure) {
-    return { patches: [], diagnostics: [error(failure instanceof Error ? failure.message : String(failure))] };
+    return {
+      patches: [],
+      diagnostics: [error(failure instanceof Error ? failure.message : String(failure))],
+    };
   }
 }
 

@@ -1924,10 +1924,10 @@ static std::string model_structure_hash(const authoring::ModelPreparation& prepa
     return core::sha256_hex(std::as_bytes(std::span(canonical)));
 }
 
-ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
-                                                       const std::filesystem::path& root,
-                                                       const Json& revisions,
-                                                       std::optional<std::pair<std::string, std::uint32_t>> preview_scene)
+ModelAttachmentLowerer
+pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path& root,
+                                const Json& revisions,
+                                std::optional<std::pair<std::string, std::uint32_t>> preview_scene)
 {
     namespace fs = std::filesystem;
     using namespace core;
@@ -1938,7 +1938,8 @@ ModelAttachmentLowerer pinned_model_attachment_lowerer(const Json& project,
         std::map<std::uint32_t, Json> images;
         std::string structure_hash;
     };
-    return [&project, root, &revisions, preview_scene, cache = std::map<std::string, PreparedAsset>{}](
+    return [&project, root, &revisions, preview_scene,
+            cache = std::map<std::string, PreparedAsset>{}](
                const Json& authored, const std::string& path) mutable -> Json {
         const auto fail = [&](std::string code, std::string message) -> void {
             throw NativeCompileDiagnostic(path, std::move(code), std::move(message));

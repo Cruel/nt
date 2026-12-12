@@ -603,6 +603,11 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_import.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
     set_tests_properties(native_cli_model_import PROPERTIES TIMEOUT 180)
+    add_test(NAME native_cli_model_inspector_preview
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+            "${CMAKE_SOURCE_DIR}" --inspector-only)
+    set_tests_properties(native_cli_model_inspector_preview PROPERTIES TIMEOUT 240)
     if(NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY)
         add_test(NAME native_cli_model_staging
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/model_staging.py"

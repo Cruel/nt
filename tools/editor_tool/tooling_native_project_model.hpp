@@ -32,8 +32,7 @@ nlohmann::json native_project_model_inspection(const std::filesystem::path& root
 // Copy an inspected embedded image into a main-owned private temporary file.
 nlohmann::json native_project_extract_model_texture(const std::filesystem::path& root,
                                                     const nlohmann::json& record,
-                                                    std::string_view revision,
-                                                    std::size_t material,
+                                                    std::string_view revision, std::size_t material,
                                                     const std::filesystem::path& output);
 
 using ModelInspectionCache = std::map<std::string, std::pair<nlohmann::json, nlohmann::json>>;

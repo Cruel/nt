@@ -458,6 +458,7 @@
     "selectedNodes": "⟦Selected nodes⟧",
     "importCameras": "⟦Import cameras⟧",
     "excludeClips": "⟦Explicitly omit clips⟧",
+    "splitClipDecision": "⟦Choose which split clips to omit above and review again, or cancel the import. Omitted clips will be recorded on the generated Stage.⟧",
     "reviewImport": "⟦Review import⟧",
     "importPlan": "⟦Stage import plan⟧",
     "uniqueSceneRequired": "⟦This scene cannot be addressed by a unique name or as the default.⟧",

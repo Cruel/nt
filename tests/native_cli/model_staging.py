@@ -72,6 +72,73 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-staging-") as folder:
     imported = invoke([*base, "asset", "import", source])
     asset = next(item for item in imported["assets"] if item["kind"] == "model")
     asset_id = asset["assetId"]
+    if "--inspector-only" in sys.argv:
+        web = os.environ.get("NOVELTEA_MODEL_WASM_ROOT")
+        # A separate static GLB with two visible scenes and no default: the
+        # inspector's source-revision-pinned scene ordinal is not an authored
+        # selector. Both private projections must stage and apply independently.
+        glb_document = json.loads(source.read_text())
+        glb_document["buffers"][0].pop("uri")
+        glb_document["bufferViews"].append({
+            "buffer": 0, "byteOffset": len(positions), "byteLength": len(image)})
+        glb_document["buffers"][0]["byteLength"] = len(positions) + len(image)
+        glb_document["images"] = [{"bufferView": 1, "mimeType": "image/png"}]
+        glb_json = json.dumps(glb_document).encode("utf-8")
+        glb_json += b" " * (-len(glb_json) % 4)
+        glb_bin = positions + image
+        glb_bin += b"\0" * (-len(glb_bin) % 4)
+        chunks = (struct.pack("<II", len(glb_json), 0x4E4F534A) + glb_json
+                  + struct.pack("<II", len(glb_bin), 0x004E4942) + glb_bin)
+        glb_path = root / "inspector.glb"
+        glb_path.write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks)
+        inspector_asset = invoke([*base, "asset", "import", glb_path])["assets"][0]["assetId"]
+        inspected = invoke([*base, "asset", "inspect", inspector_asset])
+        inspector = inspected["model"]
+        assert inspector["defaultScene"] is None
+        extracted = root / "extracted.png"
+        invoke([cli, "__editor-native", "extract-model-texture"], request={
+            "projectRoot": str(project), "record": inspected["record"],
+            "sourceRevision": inspector["sourceRevision"], "material": 0,
+            "output": str(extracted)})
+        assert extracted.read_bytes() == image
+        width, height = struct.unpack(">II", image[16:24])
+        result = invoke([focused, "--model-texture-journal", project], request={
+            "assetId": inspector_asset, "extractedFile": str(extracted),
+            "image": {"id": "inspector-extracted", "label": "Extracted",
+                      "data": {"kind": "image", "source": {"type": "project-file",
+                               "path": "assets/images/inspector-extracted.png"},
+                               "aliases": [], "extension": ".png", "mimeType": "image/png",
+                               "byteSize": len(image), "contentHash": "sha256:" + hashlib.sha256(image).hexdigest(),
+                               "imageMetadata": {"width": width, "height": height,
+                                                 "hasAlpha": inspector["images"][0]["hasAlpha"],
+                                                 "orientation": 1}}},
+            "binding": {"kind": "texture", "bindingKey": "paint",
+                        "material": {"name": "Paint"},
+                        "image": {"$ref": {"collection": "assets", "id": "inspector-extracted"}}}})
+        assert result["ok"]
+        print("Native journal rejected stale extraction and published, undid and redid exact bytes.")
+        revisions = []
+        for index in range(2):
+            scene_witness = root / f"inspector-{index}"
+            scene_witness.mkdir()
+            invoke([focused, "--emit-interactive-witness", project, "model", inspector_asset, "en",
+                    scene_witness, "essl-300" if web else "glsl-330",
+                    index, inspector["sourceRevision"]], json_output=False)
+            scene_envelope = json.loads((scene_witness / "focused-document.json").read_text())
+            assert scene_envelope["kind"] == "model-preview"
+            occurrences = [node["model"] for stage in scene_envelope["data"]["stages"]
+                           for node in stage["nodes"] if "model" in node]
+            assert len(occurrences) == 1 and occurrences[0]["scene"] == index
+            revisions.append(scene_envelope["revision"])
+        assert len(set(revisions)) == 2
+        if web:
+            invoke(["xvfb-run", "-a", repo / "editor/node_modules/.bin/electron", "--no-sandbox",
+                    repo / "editor/scripts/certify-stage-transform-delta.cjs", web,
+                    root / "inspector-0", root / "inspector-1",
+                    "--native-prepared-only"], json_output=False)
+            print("Both Model Asset scenes applied in the same WASM preview widget.")
+        print("Both no-default Model Asset scenes staged with distinct document revisions.")
+        sys.exit(0)
     stage = project / "records/stages/model-world.yaml"
     stage.write_text(f"""id: model-world
 label: Model World

@@ -870,7 +870,10 @@ export class NativeEditorSessionController {
     const result = modelAssetInspectionSchema.parse(
       await invokeNovelTeaNativeOperation('inspect-model-asset', { projectRoot, record }),
     );
-    if (generation !== this.generation || this.currentRevision(projectSessionId) !== expectedRevision)
+    if (
+      generation !== this.generation ||
+      this.currentRevision(projectSessionId) !== expectedRevision
+    )
       throw new Error('Model Asset inspection was superseded.');
     return result;
   }
@@ -897,7 +900,10 @@ export class NativeEditorSessionController {
         resolution: project.settings.display.referenceResolution,
       }),
     );
-    if (generation !== this.generation || this.currentRevision(projectSessionId) !== expectedRevision)
+    if (
+      generation !== this.generation ||
+      this.currentRevision(projectSessionId) !== expectedRevision
+    )
       throw new Error('Model Stage import plan was superseded.');
     return result;
   }
@@ -909,7 +915,10 @@ export class NativeEditorSessionController {
   ): Promise<ImportedAssetMetadata> {
     const generation = this.generation;
     const assertCurrent = () => {
-      if (generation !== this.generation || this.currentRevision(projectSessionId) !== expectedRevision)
+      if (
+        generation !== this.generation ||
+        this.currentRevision(projectSessionId) !== expectedRevision
+      )
         throw new Error('Model texture extraction was superseded.');
     };
     assertCurrent();
@@ -921,21 +930,32 @@ export class NativeEditorSessionController {
     const temporary = await mkdtemp(path.join(os.tmpdir(), 'noveltea-model-texture-'));
     try {
       const output = path.join(temporary, 'image');
-      const result = z.object({
-        mimeType: z.enum(['image/png', 'image/jpeg']),
-        byteSize: z.number().int().positive(),
-      }).parse(await invokeNovelTeaNativeOperation('extract-model-texture', {
-        projectRoot, record, output, sourceRevision: request.sourceRevision, material: request.material,
-      }));
+      const result = z
+        .object({
+          mimeType: z.enum(['image/png', 'image/jpeg']),
+          byteSize: z.number().int().positive(),
+        })
+        .parse(
+          await invokeNovelTeaNativeOperation('extract-model-texture', {
+            projectRoot,
+            record,
+            output,
+            sourceRevision: request.sourceRevision,
+            material: request.material,
+          }),
+        );
       const bytes = await readFile(output);
-      if (bytes.length !== result.byteSize) throw new Error('Extracted Model texture size changed.');
+      if (bytes.length !== result.byteSize)
+        throw new Error('Extracted Model texture size changed.');
       const metadata = await sharp(bytes, { failOn: 'error' }).metadata();
       if (!metadata.width || !metadata.height || metadata.width > 65535 || metadata.height > 65535)
         throw new Error('Extracted Model texture dimensions are invalid.');
       const extension = result.mimeType === 'image/png' ? '.png' : '.jpg';
       const stem = `${request.assetId}-texture-${request.material + 1}`;
       const folder = assetFolderForKind('image');
-      const reserved = new Set(Object.values(project.assets).map((item) => parseAssetData(item.data)?.source.path));
+      const reserved = new Set(
+        Object.values(project.assets).map((item) => parseAssetData(item.data)?.source.path),
+      );
       let originalName = stem + extension;
       let projectRelativePath = `${folder}/${originalName}`;
       for (let suffix = 2; ; suffix++) {
@@ -946,14 +966,20 @@ export class NativeEditorSessionController {
             return false;
           },
         );
-        if (!exists && !reserved.has(projectRelativePath) && !this.assetStaging?.hasAll([projectRelativePath])) break;
+        if (
+          !exists &&
+          !reserved.has(projectRelativePath) &&
+          !this.assetStaging?.hasAll([projectRelativePath])
+        )
+          break;
         originalName = `${stem}-${suffix}${extension}`;
         projectRelativePath = `${folder}/${originalName}`;
       }
       assertCurrent();
       await this.stageAsset(projectSessionId, projectRelativePath, bytes);
-      try { assertCurrent(); }
-      catch (error) {
+      try {
+        assertCurrent();
+      } catch (error) {
         if (generation === this.generation && this.assetStaging?.hasAll([projectRelativePath]))
           await this.discardStagedAssets(projectSessionId, [projectRelativePath]);
         throw error;
@@ -983,8 +1009,10 @@ export class NativeEditorSessionController {
 
   async discardModelTextureExtraction(projectSessionId: string, projectRelativePath: string) {
     if (!this.isAdmitted(projectSessionId)) return;
-    if (this.modelTextureClaims.delete(projectRelativePath) &&
-        this.assetStaging?.hasAll([projectRelativePath]))
+    if (
+      this.modelTextureClaims.delete(projectRelativePath) &&
+      this.assetStaging?.hasAll([projectRelativePath])
+    )
       await this.discardStagedAssets(projectSessionId, [projectRelativePath]);
   }
 
@@ -1345,7 +1373,8 @@ export class NativeEditorSessionController {
     if (result.accepted) {
       if (options.assetTransition?.kind === 'publish') {
         this.assetStaging?.committed(options.assetTransition.projectRelativePaths);
-        for (const path of options.assetTransition.projectRelativePaths) this.modelTextureClaims.delete(path);
+        for (const path of options.assetTransition.projectRelativePaths)
+          this.modelTextureClaims.delete(path);
       }
       await this.persistAcknowledged(projectSessionId, generation);
     }
