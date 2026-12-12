@@ -306,6 +306,12 @@ One visual realization of a Model Asset owned by a Stage Node, with independent 
 **Model Node**:
 A spatial element within a Model Asset's hierarchy, distinct from a Stage Node and addressed within its owning Model Occurrence.
 
+**Model Clip**:
+An animation imported with a Model Asset that describes how parts of the model change over time. Each Model Occurrence can play it independently.
+
+**Model Binding**:
+A stable name declared on a Model Asset for an imported target, such as a Model Node, Model Clip, or material texture slot. References to the binding can survive changes to source names or hierarchy when the author updates its mapping.
+
 **Stage Controller**:
 A mount-owned Lua behavior attached to a Stage Node (on a Stage or Composition) that drives disposable subtree visuals, bounded transient child nodes, spatial input handling, and gameplay signals or commands across its owning occurrence lifetime without serializing Lua VM state.
 
