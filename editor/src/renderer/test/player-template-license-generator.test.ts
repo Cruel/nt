@@ -25,6 +25,7 @@ const rules = JSON.parse(
     string,
     {
       player?: boolean;
+      requiresOzz?: boolean;
       version?: string;
       paths?: string[];
       evidence?: string;
@@ -133,7 +134,7 @@ function webFixture() {
   );
   const licenseBytes = Buffer.from('MIT License\r\nCopyright \xc2\xa9 Test\r\n', 'utf8');
   for (const [name, rule] of Object.entries(rules.fetched)) {
-    if (rule.player === false) continue;
+    if (rule.player === false || rule.requiresOzz) continue;
     const sourceRoot = path.join(build, '_deps', `${name}-src`);
     mkdirSync(sourceRoot, { recursive: true });
     for (const relative of rule.paths ??
@@ -189,6 +190,8 @@ function webFixture() {
     '_deps/rmlui_bgfx-src/CMakeLists.txt',
     '# Player integration: no separate library license',
   );
+  write(build, '_deps/noveltea_cgltf-src/LICENSE', 'Host-only Model importer');
+  write(build, '_deps/ozz-src/LICENSE.md', licenseBytes);
   write(build, '_deps/imgui-src/LICENSE.txt', 'MIT License\nExcluded host-only code\n');
   for (const [name, rule] of Object.entries(rules.emscriptenPorts)) {
     const directoryName = (
@@ -307,6 +310,8 @@ describe('resolved player-template license generation', () => {
       expect(names).not.toContain('rmlui_bgfx');
       expect(names).not.toContain('nv-codec-headers');
       expect(names).not.toContain('libva (headers)');
+      expect(names).not.toContain('ozz-animation');
+      expect(names).not.toContain('noveltea_cgltf');
       const sdl = index.components.find((item) => item.component === 'SDL3')!;
       expect(sdl.version).toBe('3.4.10');
       expect(readFileSync(path.join(first.stage, sdl.files[0]!.path))).toEqual(
@@ -355,6 +360,8 @@ describe('resolved player-template license generation', () => {
       expect(index.components.some((item) => item.component === name)).toBe(true);
     expect(index.components.some((item) => item.component === 'imgui')).toBe(false);
     expect(index.components.some((item) => item.component === 'rmlui_bgfx')).toBe(false);
+    expect(index.components.some((item) => item.component === 'noveltea_cgltf')).toBe(false);
+    expect(index.components.some((item) => item.component === 'ozz-animation')).toBe(false);
     const bgfx = index.components.find((item) => item.component === 'bgfx')!;
     expect(readFileSync(path.join(first.stage, bgfx.files[0]!.path))).toEqual(fixture.licenseBytes);
     expect(bgfx.files[0]!.sha256).toBe(hash(fixture.licenseBytes));
@@ -383,6 +390,28 @@ describe('resolved player-template license generation', () => {
     expect(imgui?.files).toHaveLength(1);
     expect(readFileSync(path.join(stage, imgui!.files[0]!.path), 'utf8')).toContain('MIT License');
   });
+
+  it.each(process.platform === 'win32' ? [false] : [false, true])(
+    'includes attested Ozz notices only when the evaluator is enabled (Android: %s)',
+    (android) => {
+      const fixture = android ? androidFixture() : webFixture();
+      const cache = readFileSync(path.join(fixture.build, 'CMakeCache.txt'), 'utf8');
+      write(fixture.build, 'CMakeCache.txt', `${cache}NOVELTEA_ENABLE_OZZ_ANIMATION:BOOL=ON\n`);
+      pinDownloadedSource(fixture.root, 'ozz', '0.17.0');
+      const { result, stage } = generate(fixture.root, android);
+      expect(result.status, result.stderr).toBe(0);
+      const ozz = getIndex(stage).components.find((item) => item.component === 'ozz-animation');
+      expect(ozz?.version).toBe('0.17.0');
+      expect(ozz?.files).toHaveLength(1);
+      expect(readFileSync(path.join(stage, ozz!.files[0]!.path))).toEqual(fixture.licenseBytes);
+      write(fixture.build, '_deps/ozz-src/LICENSE.md', 'Modified Ozz license');
+      expect(generate(fixture.root, android).result.stderr).toContain('modified license bytes');
+      rmSync(path.join(fixture.build, '_deps/ozz-src'), { recursive: true });
+      expect(generate(fixture.root, android).result.stderr).toContain(
+        'Missing enabled Ozz runtime source dependency',
+      );
+    },
+  );
 
   it('fails if composite license text is missing or replaced by a placeholder', () => {
     const fixture = webFixture();

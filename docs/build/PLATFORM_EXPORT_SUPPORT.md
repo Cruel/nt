@@ -216,7 +216,10 @@ packaging can succeed. The Android descriptor and release sidecar use the same
 named index and byte-level certification as desktop and Web. Installing or
 revalidating an Android template also applies the same license-index, named-text,
 inventory, runtime-dependency, and SBOM consistency checks as other platforms.
-Host-only tools/tests are excluded. Missing/ambiguous sources, placeholder
+Host-only tools/tests are excluded, including the cgltf Model importer. Ozz
+Animation notices are required only when the player is built with
+`NOVELTEA_ENABLE_OZZ_ANIMATION=ON`; stale fetched Ozz sources in an off build
+are not part of its runtime closure. Missing/ambiguous sources, placeholder
 licenses, or an unrecognized source layout abort generation; do not add
 hand-maintained copies of ordinary vcpkg copyrights.
 Installed vcpkg feature dependencies are included in the player notice closure

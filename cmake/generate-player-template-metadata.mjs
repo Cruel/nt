@@ -14,6 +14,7 @@ const android = process.argv[6] === '--android';
 const cacheFile = path.join(buildRoot, 'CMakeCache.txt');
 const cacheContents = existsSync(cacheFile) ? readFileSync(cacheFile, 'utf8') : '';
 const devtools = /^NOVELTEA_ENABLE_DEVTOOLS:BOOL=ON$/m.test(cacheContents);
+const ozz = /^NOVELTEA_ENABLE_OZZ_ANIMATION:BOOL=ON$/m.test(cacheContents);
 const web = /^CMAKE_TOOLCHAIN_FILE:[^=]*=.*emscripten/im.test(cacheContents);
 const systemName = /^CMAKE_SYSTEM_NAME:[^=]*=(.+)$/m.exec(cacheContents)?.[1]?.trim();
 const linux = !android && !web && (systemName ? systemName === 'Linux' : process.platform === 'linux');
@@ -311,6 +312,8 @@ if (!android && existsSync(statusPath)) {
 const deps = path.join(buildRoot, '_deps');
 if (!existsSync(deps) && (android || !existsSync(statusPath)))
   throw new Error(`Missing dependency inventory at ${statusPath} and ${deps}`);
+if (ozz && (!existsSync(path.join(deps, 'ozz-src')) || !statSync(path.join(deps, 'ozz-src')).isDirectory()))
+  throw new Error('Missing enabled Ozz runtime source dependency.');
 if (existsSync(deps)) {
   const androidRequired = new Set([
     'bgfx.cmake', 'fast_float', 'freetype', 'harfbuzz', 'libpng',
@@ -319,6 +322,7 @@ if (existsSync(deps)) {
     'noveltea_xxhash_source',
   ]);
   if (android && devtools) androidRequired.add('imgui');
+  if (android && ozz) androidRequired.add('ozz');
   const observed = new Set();
   for (const entry of readdirSync(deps).filter((name) => name.endsWith('-src')).sort()) {
     const source = path.join(deps, entry);
@@ -327,6 +331,7 @@ if (existsSync(deps)) {
     const rule = exceptions.fetched[name];
     if (!rule) throw new Error(`Unclassified CMake source dependency ${name}: add a target applicability rule.`);
     if (rule.player === false || (rule.devtoolsOnly && !devtools)) continue;
+    if (rule.requiresOzz && !ozz) continue;
     if (rule.androidOnly && !android) continue;
     if (rule.nativeOnly && web) continue;
     // Linux-only NVDEC/libva headers are fetched for the desktop renderer.

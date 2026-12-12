@@ -192,7 +192,8 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
         auto files = authoring::prepare_model_files(id, prepared);
         if (!files)
             throw PreparationError(files.error().code, owner, files.error().message);
-        if (entry.at("packagePath") != files.value().front().path)
+        const auto package_path = entry.at("packagePath").get<std::string>();
+        if (package_path != files.value().front().path)
             throw PreparationError("model.staging_path", owner,
                                    "Compiled Model path does not match prepared artifact path.");
         for (const auto& file : files.value()) {
@@ -206,9 +207,10 @@ void prepare_runtime_models(Json& artifact, const Json& project, const Json& rev
                           {"packagePath", file.path},
                           {"storage", "stored"},
                           {"expectedSha256", hash}};
-            if (file.path == entry.at("packagePath")) {
-                const auto previous = std::ranges::find_if(
-                    package, [&](const auto& item) { return item.at("packagePath") == file.path; });
+            if (file.path == package_path) {
+                const auto previous = std::ranges::find_if(package, [&](const Json& item) {
+                    return item.at("packagePath").get<std::string>() == package_path;
+                });
                 if (previous == package.end())
                     throw PreparationError("model.staging_path", owner,
                                            "Model package entry is missing.");
