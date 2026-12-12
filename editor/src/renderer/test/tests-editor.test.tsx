@@ -66,6 +66,100 @@ beforeEach(() => {
 });
 
 describe('TestsEditor', () => {
+  it('authors owner-qualified audio expectations and gates absence operands with undo', async () => {
+    const project = createAuthoringProject();
+    project.assets.radio = {
+      id: 'radio',
+      label: 'Radio audio',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/radio.ogg' },
+        aliases: [],
+        extension: '.ogg',
+        imageMetadata: null,
+      },
+    };
+    const data = defaultTestData('Smoke');
+    data.finalExpectations = [
+      { ...defaultTestExpectation('expect-audio-filter'), id: 'filter' },
+      { ...defaultTestExpectation('expect-desired-audio'), id: 'loop' },
+    ];
+    project.tests.smoke = { id: 'smoke', label: 'Smoke', data };
+    admitNativeRendererCommandFixture(project);
+    const read = () =>
+      useProjectStore.getState().admittedProject!.tests.smoke!.data.finalExpectations;
+    const view = render(<TestsEditor tab={tab} />);
+    const filter = within(
+      view.container.querySelector('[data-test-expectation="filter"]') as HTMLElement,
+    );
+    const loop = within(
+      view.container.querySelector('[data-test-expectation="loop"]') as HTMLElement,
+    );
+    fireEvent.change(filter.getByLabelText('Filter target'), { target: { value: 'instance' } });
+    await waitFor(() =>
+      expect(read()[0]?.audioFilter.target).toMatchObject({
+        kind: 'instance',
+        instanceOwner: { kind: 'session' },
+      }),
+    );
+    fireEvent.change(filter.getByLabelText('Instance ID'), { target: { value: 'radio' } });
+    await waitFor(() =>
+      expect(read()[0]?.audioFilter.target).toMatchObject({ instanceId: 'radio' }),
+    );
+    fireEvent.click(filter.getByRole('switch', { name: 'Expect absent' }));
+    await waitFor(() =>
+      expect(read()[0]?.audioFilter).toMatchObject({ absent: false, filterKind: 'low-pass' }),
+    );
+    fireEvent.change(filter.getByLabelText('Declaring owner'), { target: { value: 'session' } });
+    await waitFor(() =>
+      expect(read()[0]?.audioFilter).toMatchObject({ declaringOwner: { kind: 'session' } }),
+    );
+    fireEvent.click(filter.getByRole('switch', { name: 'Expect absent' }));
+    await waitFor(() =>
+      expect(read()[0]?.audioFilter).toEqual({
+        target: { kind: 'instance', instanceOwner: { kind: 'session' }, instanceId: 'radio' },
+        filterKind: 'low-pass',
+        absent: true,
+      }),
+    );
+    expect(filter.queryByLabelText('Cutoff (Hz)')).not.toBeInTheDocument();
+    fireEvent.change(loop.getByLabelText('Instance ID'), { target: { value: 'radio' } });
+    await waitFor(() =>
+      expect(read()[1]?.desiredAudio).toMatchObject({
+        instanceId: 'radio',
+        instanceOwner: { kind: 'session' },
+      }),
+    );
+    fireEvent.click(loop.getByRole('switch', { name: 'Expect absent' }));
+    await waitFor(() =>
+      expect(read()[1]?.desiredAudio).toMatchObject({ asset: 'radio', absent: false }),
+    );
+    fireEvent.change(loop.getByLabelText('Expected loop range'), { target: { value: 'custom' } });
+    await waitFor(() =>
+      expect(read()[1]?.desiredAudio).toMatchObject({ loopRange: { startMs: 0, endMs: 1000 } }),
+    );
+    fireEvent.change(loop.getByLabelText('Loop end (ms)'), { target: { value: '2000' } });
+    fireEvent.blur(loop.getByLabelText('Loop end (ms)'));
+    await waitFor(() =>
+      expect(read()[1]?.desiredAudio).toMatchObject({ loopRange: { startMs: 0, endMs: 2000 } }),
+    );
+    fireEvent.click(loop.getByRole('switch', { name: 'Expect absent' }));
+    await waitFor(() =>
+      expect(read()[1]?.desiredAudio).toEqual({
+        instanceId: 'radio',
+        instanceOwner: { kind: 'session' },
+        absent: true,
+      }),
+    );
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    await waitFor(() =>
+      expect(read()[1]?.desiredAudio).toMatchObject({
+        absent: false,
+        loopRange: { startMs: 0, endMs: 2000 },
+      }),
+    );
+  });
+
   it('authors Profile seed and canonical Scene Choice seen expectations with typed values and undo', async () => {
     const project = createAuthoringProject();
     project.unlocks = { ending: { kind: 'ending' } };

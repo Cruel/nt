@@ -196,26 +196,49 @@ export function commitSpatialController(
   after: StageNodeData['controller'],
   label: string,
 ) {
+  return commitSpatialNodeField(collection, id, nodePath, 'controller', before, after, label);
+}
+
+export function commitSpatialReactiveDrivers(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  before: StageNodeData['reactiveDrivers'],
+  after: StageNodeData['reactiveDrivers'],
+  label: string,
+) {
+  return commitSpatialNodeField(collection, id, nodePath, 'reactiveDrivers', before, after, label);
+}
+
+function commitSpatialNodeField<K extends 'controller' | 'reactiveDrivers'>(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  field: K,
+  before: StageNodeData[K],
+  after: StageNodeData[K],
+  label: string,
+) {
   const projectId = useProjectStore.getState().projectInstanceId;
   return projectEdits.execute(() => {
     const latest = useProjectStore.getState();
     const owner = spatialEditOwner(latest.admittedProject, collection, id);
     if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
-      throw new Error('Controller owner no longer exists.');
+      throw new Error('Spatial record owner no longer exists.');
     let nodes = owner.record.data.nodes;
     const pathParts = [...owner.dataPath, 'nodes'];
     let node: StageNodeData | undefined;
     for (const [depth, nodeId] of nodePath.entries()) {
       const index = nodes.findIndex((item) => item.id === nodeId);
-      if (index < 0) throw new Error('Controller node no longer exists.');
+      if (index < 0) throw new Error('Spatial node no longer exists.');
       node = nodes[index]!;
       pathParts.push(String(index));
       if (depth + 1 < nodePath.length) pathParts.push('children');
       nodes = node.children ?? [];
     }
-    if (!node || !jsonValuesEqual(toJsonValue(node.controller), toJsonValue(before)))
-      throw new Error('Controller attachment changed before the edit was applied.');
-    const path = buildJsonPointer([...pathParts, 'controller']);
+    if (!node || !jsonValuesEqual(toJsonValue(node[field]), toJsonValue(before)))
+      throw new Error('Spatial node field changed before the edit was applied.');
+    const path = buildJsonPointer([...pathParts, field]);
     const patches =
       after === undefined
         ? [{ op: 'remove' as const, path }]

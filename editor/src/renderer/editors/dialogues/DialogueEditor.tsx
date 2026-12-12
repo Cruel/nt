@@ -2603,6 +2603,34 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                             </div>
                             <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-4">
                               {cue.kind === 'voice' && (
+                                <Label>
+                                  {t('audioPlayback.startMs')}
+                                  <SemanticNumberInput
+                                    collection="dialogues"
+                                    recordId={activeDialogueId}
+                                    pathParts={[
+                                      'blocks',
+                                      '@' + activeBlock.id,
+                                      'segments',
+                                      '@' + activeSegment.id,
+                                      'cues',
+                                      '@' + cue.id,
+                                      'startMs',
+                                    ]}
+                                    mode="integer"
+                                    min="0"
+                                    max={Number.MAX_SAFE_INTEGER}
+                                    value={cue.startMs ?? 0}
+                                    onChange={(event) =>
+                                      replaceLineCueAt(activeBlock, activeSegment, cueIndex, {
+                                        ...cue,
+                                        startMs: Number(event.currentTarget.value) || undefined,
+                                      })
+                                    }
+                                  />
+                                </Label>
+                              )}
+                              {cue.kind === 'voice' && (
                                 <Label className="flex items-center gap-2">
                                   <Switch
                                     checked={cue.duck !== false}

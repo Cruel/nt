@@ -10,8 +10,6 @@ import { buildJsonPointer } from '@/project/json-pointer';
 import { selectPendingInput, usePendingInputStore } from '@/workbench/pending-input-store';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
-  testAudioFilterSchema,
-  testDesiredAudioSchema,
   testSeenTargetSchema,
   type TestStepData,
   type TestExpectationData,
@@ -21,6 +19,10 @@ import { parseSceneData } from '../../../shared/project-schema/authoring-scenes'
 import { parseDialogueData } from '../../../shared/project-schema/authoring-dialogues';
 import type { TFunction } from 'i18next';
 import type { z } from 'zod';
+import {
+  AudioFilterExpectationFields,
+  DesiredAudioExpectationFields,
+} from './AudioExpectationFields';
 
 type SeenTarget = z.infer<typeof testSeenTargetSchema>;
 type Seed = NonNullable<TestStepData['setProfileState']>;
@@ -479,23 +481,19 @@ export function PlayerLoopExpectationFields({
   const path = expectationDraftPath(testId, family, value.id);
   if (value.type === 'expect-audio-filter')
     return (
-      <JsonValueField
-        owner={owner}
-        path={path + '/audioFilter'}
-        label={t('tests.playerLoop.audioFilterExpectation')}
+      <AudioFilterExpectationFields
+        project={project}
+        recovery={{ owner, path: path + '/audioFilter' }}
         value={value.audioFilter}
-        parse={(raw) => testAudioFilterSchema.parse(raw)}
         onChange={(audioFilter) => onChange({ audioFilter })}
       />
     );
   if (value.type === 'expect-desired-audio')
     return (
-      <JsonValueField
-        owner={owner}
-        path={path + '/desiredAudio'}
-        label={t('tests.playerLoop.desiredAudioExpectation')}
+      <DesiredAudioExpectationFields
+        project={project}
+        recovery={{ owner, path: path + '/desiredAudio' }}
         value={value.desiredAudio}
-        parse={(raw) => testDesiredAudioSchema.parse(raw)}
         onChange={(desiredAudio) => onChange({ desiredAudio })}
       />
     );

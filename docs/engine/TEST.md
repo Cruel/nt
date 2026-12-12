@@ -288,8 +288,8 @@ The optional loop range is `full` or a millisecond interval; it observes the
 explicit cue override, otherwise the active locale's resolved physical asset
 loop declaration, otherwise full looping. Use a `set-text-locale` step with
 `setTextLocale: { locale: ID }` to change the active supported locale in a
-headless Test. Audio expectations are editable as schema-validated JSON payloads in
-the Tests editor. These expectations do not decode
+headless Test. The Tests editor exposes structured audio expectation fields with
+owner-qualified selectors, presence-only operands, and undoable edits. These expectations do not decode
 audio, instantiate voices, or infer decoded duration. In particular, an
 inherited range exceeding a localized binary's duration remains a semantic
 range here. The no-device PCM oracle separately verifies realized

@@ -102,6 +102,7 @@ speaker (including a block's default speaker). Set `speechSync: false` on a bark
 exclude it from Voice-based speaking and speech-reactive presentation; the cue's playback and
 completion policy are unchanged. Voice cues accept an optional nonnegative
 integer `startMs` initial playback offset; Sound Effect cues do not accept that field.
+The Voice cue inspector exposes this offset as an undoable Playback start field.
 Sound Effect cues choose causal or disposable
 one-shot behavior explicitly; awaited, synchronized, and play-on-skip Sound Effects must be causal.
 Both use the shared Audio Purpose/Pause Policy/gain/pan/skip contracts. Their semantic Owner is the

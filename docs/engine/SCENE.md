@@ -66,6 +66,11 @@ only this owner's declaration. The next active owner's parameters (or dry audio)
 See [Audio DSP architecture](../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for
 the filter parameters and owner precedence.
 
+The Scene inspector exposes playback start offsets for Play and Fade In, and
+the inherited, full-asset or custom loop range for desired-loop Audio Cues.
+Changing the action away from playback removes the start offset; switching to
+one-shot removes the loop override. These are ordinary undoable Scene edits.
+
 ### Stage Activity
 
 `run-stage-activity` targets a standalone viewport Stage with exactly one primary Controller declaring

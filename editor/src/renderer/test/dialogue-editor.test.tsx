@@ -142,6 +142,18 @@ describe('DialogueEditor', () => {
     await waitFor(() => expect(cue()).toMatchObject({ kind: 'voice', duck: false }));
     fireEvent.click(toggle);
     await waitFor(() => expect(cue()).not.toHaveProperty('duck'));
+    await act(async () => {
+      projectEdits.endFieldSession('/dialogues/intro/data/blocks');
+      expect(await projectEdits.flushField('/dialogues/intro/data/blocks')).toBe(true);
+    });
+    const offset = screen.getByLabelText('Playback start (ms)');
+    fireEvent.change(offset, { target: { value: '125' } });
+    fireEvent.blur(offset);
+    await waitFor(() => expect(cue()).toMatchObject({ startMs: 125 }));
+    await act(async () => expect((await projectEdits.undo()).ok).toBe(true));
+    expect(cue()).not.toHaveProperty('startMs');
+    await act(async () => expect((await projectEdits.redo()).ok).toBe(true));
+    expect(cue()).toMatchObject({ startMs: 125 });
   });
 
   it('authors an Audio Filter cue and preserves it while editing Stage presentation', async () => {

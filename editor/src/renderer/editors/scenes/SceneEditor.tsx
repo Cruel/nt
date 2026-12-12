@@ -1982,15 +1982,34 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
               </>
             )}
             {selected.type === 'audio-filter' && (
-              <AudioFilterFields
-                value={selected}
-                collection="scenes"
-                recordId={sceneId}
-                pathParts={['events', '@' + selected.id]}
-                rooms={project.rooms}
-                onChange={(fields) => replaceStep({ ...selected, ...fields })}
-                onCommit={(fields) => replaceStageStep({ ...selected, ...fields })}
-              />
+              <>
+                <Label>
+                  {t('audioExpectations.declaringOwner')}
+                  <Select
+                    value={selected.owner}
+                    onValueChange={(owner) => {
+                      if (owner) replaceStep({ ...selected, owner });
+                    }}
+                  >
+                    <SelectItem value="invocation">{t('audioExpectations.invocation')}</SelectItem>
+                    <SelectItem value="active-room">
+                      {t('audioExpectations.current-room')}
+                    </SelectItem>
+                    <SelectItem value="runtime-session">
+                      {t('audioExpectations.session')}
+                    </SelectItem>
+                  </Select>
+                </Label>
+                <AudioFilterFields
+                  value={selected}
+                  collection="scenes"
+                  recordId={sceneId}
+                  pathParts={['events', '@' + selected.id]}
+                  rooms={project.rooms}
+                  onChange={(fields) => replaceStep({ ...selected, ...fields })}
+                  onCommit={(fields) => replaceStageStep({ ...selected, ...fields })}
+                />
+              </>
             )}
             {selected.type === 'audio-cue' && (
               <>
@@ -2022,8 +2041,8 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                       const next = { ...selected, purpose: purpose as typeof selected.purpose };
                       if (purpose !== 'voice') {
                         delete next.duck;
-                        next.speaker = null;
-                        next.speechSync = true;
+                        delete next.speaker;
+                        delete next.speechSync;
                       }
                       replaceStep(next);
                     }}
@@ -2051,9 +2070,11 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   Lifetime
                   <Select
                     value={selected.lifetime}
-                    onValueChange={(lifetime) =>
-                      replaceStep({ ...selected, lifetime: lifetime as typeof selected.lifetime })
-                    }
+                    onValueChange={(lifetime) => {
+                      const next = { ...selected, lifetime: lifetime as typeof selected.lifetime };
+                      if (lifetime !== 'desired-loop') delete next.loopRange;
+                      replaceStep(next);
+                    }}
                   >
                     <SelectItem value="desired-loop">Desired loop</SelectItem>
                     <SelectItem value="one-shot">One shot</SelectItem>
@@ -2063,15 +2084,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   Action
                   <Select
                     value={selected.action}
-                    onValueChange={(action) =>
-                      replaceStep({
-                        ...selected,
-                        action: action as typeof selected.action,
-                        ...(action !== 'play' && action !== 'fade-in'
-                          ? { speaker: null, speechSync: true }
-                          : {}),
-                      })
-                    }
+                    onValueChange={(action) => {
+                      const next = { ...selected, action: action as typeof selected.action };
+                      if (action !== 'play' && action !== 'fade-in') {
+                        delete next.startMs;
+                        delete next.speaker;
+                        delete next.speechSync;
+                      }
+                      replaceStep(next);
+                    }}
                   >
                     {['play', 'stop', 'fade-in', 'fade-out'].map((value) => (
                       <SelectItem key={value} value={value}>
@@ -2080,6 +2101,80 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     ))}
                   </Select>
                 </Label>
+                {(selected.action === 'play' || selected.action === 'fade-in') && (
+                  <Label>
+                    {t('audioPlayback.startMs')}
+                    <SemanticNumberInput
+                      collection="scenes"
+                      recordId={sceneId}
+                      pathParts={['events', '@' + selected.id, 'startMs']}
+                      mode="integer"
+                      min="0"
+                      max={Number.MAX_SAFE_INTEGER}
+                      value={selected.startMs ?? 0}
+                      onChange={(event) => {
+                        const next = { ...selected, startMs: Number(event.currentTarget.value) };
+                        if (next.startMs === 0) {
+                          const { startMs: _, ...rest } = next;
+                          replaceStep(rest);
+                        } else replaceStep(next);
+                      }}
+                    />
+                  </Label>
+                )}
+                {selected.lifetime === 'desired-loop' && (
+                  <>
+                    <Label>
+                      {t('audioPlayback.loopRange')}
+                      <Select
+                        value={
+                          typeof selected.loopRange === 'object'
+                            ? 'custom'
+                            : (selected.loopRange ?? 'inherit')
+                        }
+                        onValueChange={(mode) => {
+                          const next = { ...selected };
+                          if (mode === 'inherit') delete next.loopRange;
+                          else if (mode === 'full') next.loopRange = 'full';
+                          else if (mode === 'custom') next.loopRange = { startMs: 0, endMs: 1000 };
+                          replaceStep(next);
+                        }}
+                      >
+                        <SelectItem value="inherit">{t('audioPlayback.inherit')}</SelectItem>
+                        <SelectItem value="full">{t('audioPlayback.full')}</SelectItem>
+                        <SelectItem value="custom">{t('audioPlayback.custom')}</SelectItem>
+                      </Select>
+                    </Label>
+                    {typeof selected.loopRange === 'object' &&
+                      (['startMs', 'endMs'] as const).map((key) => {
+                        const range = selected.loopRange as { startMs: number; endMs: number };
+                        return (
+                          <Label key={key}>
+                            {t(
+                              key === 'startMs'
+                                ? 'audioPlayback.loopStart'
+                                : 'audioPlayback.loopEnd',
+                            )}
+                            <SemanticNumberInput
+                              collection="scenes"
+                              recordId={sceneId}
+                              pathParts={['events', '@' + selected.id, 'loopRange', key]}
+                              mode="integer"
+                              min={key === 'startMs' ? 0 : range.startMs + 1}
+                              max={key === 'startMs' ? range.endMs - 1 : Number.MAX_SAFE_INTEGER}
+                              value={range[key]}
+                              onChange={(event) =>
+                                replaceStep({
+                                  ...selected,
+                                  loopRange: { ...range, [key]: Number(event.currentTarget.value) },
+                                })
+                              }
+                            />
+                          </Label>
+                        );
+                      })}
+                  </>
+                )}
                 {selected.purpose === 'voice' &&
                   (selected.action === 'play' || selected.action === 'fade-in') && (
                     <>

@@ -29,12 +29,14 @@ import {
   commitMountedCompositionInput,
   commitSpatialNodes,
   commitSpatialController,
+  commitSpatialReactiveDrivers,
   editSpatialChildren,
 } from './spatial-record-editing';
 import { StageTextInspector } from './StageTextInspector';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { StageControllerInspector } from './StageControllerInspector';
+import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
 import { stageActivityContracts } from './stage-activity-contract';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
@@ -1152,6 +1154,55 @@ export function StageEditor({
                     if (!result.ok)
                       setError(result.diagnostics[0]?.message ?? t('stageController.invalid'));
                     return result.ok;
+                  }}
+                />
+              )}
+              {!selection.compositionId && project && (
+                <StageReactiveDriverInspector
+                  key={`reactive:${selection.key}`}
+                  node={selection.node}
+                  project={project}
+                  scope={{
+                    saveUnitId: owner!.saveUnitId,
+                    pathParts: [
+                      ...(owner!.inline
+                        ? [
+                            'rooms',
+                            stageId.split(':')[1]!,
+                            'data',
+                            'stages',
+                            '@' + stageId.split(':')[2]!,
+                            'inline',
+                          ]
+                        : owner!.dataPath),
+                      ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
+                        index === 0 ? 'nodes' : 'children',
+                        '@' + id,
+                      ]),
+                      'reactiveDrivers',
+                    ],
+                  }}
+                  disabled={!edit || selectedKeys.length !== 1}
+                  onCommit={async (drivers) => {
+                    try {
+                      const result = await commitSpatialReactiveDrivers(
+                        collection,
+                        stageId,
+                        JSON.parse(selection.key) as string[],
+                        selection.node.reactiveDrivers,
+                        drivers,
+                        t('reactiveDrivers.edit'),
+                      );
+                      setError(
+                        result.ok
+                          ? null
+                          : (result.diagnostics[0]?.message ?? t('reactiveDrivers.rejected')),
+                      );
+                      return result.ok;
+                    } catch (reason) {
+                      setError(reason instanceof Error ? reason.message : String(reason));
+                      return false;
+                    }
                   }}
                 />
               )}

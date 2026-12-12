@@ -644,6 +644,11 @@ units, degrees for rotation, and scale-factor offsets for scale; scalar filter v
 use the uniform's units. Pointer parallax maps viewport X/Y to local X/Y (Z is zero)
 or horizontal X to a scalar. A magnitude clamp bounds parallax and spring displacement.
 
+The shared Stage and Composition inspector authors speech-reactive drivers on
+the selected editable node, including the source, optional Character speaker,
+envelope timing, gain, and transform or eligible float Material amplitude.
+Driver edits use ordinary native record command history.
+
 The backend evaluates filters against the pre-disposable sample; their visual offsets
 compose in authored order. Nonfinite and negative gameplay/unscaled deltas are treated as
 zero; positive finite deltas are clamped to 100 ms before conversion to checked Twink

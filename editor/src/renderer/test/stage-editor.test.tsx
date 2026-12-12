@@ -277,6 +277,38 @@ describe('Stage editor viewport command boundary', () => {
     });
   }
 
+  it('authors speech-reactive transform drivers through native history', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add speech reactive' }));
+    const read = () =>
+      useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.reactiveDrivers;
+    await waitFor(() =>
+      expect(read()).toEqual([
+        { type: 'speech-reactive', property: 'position', amplitude: [0, 0, 0] },
+      ]),
+    );
+    const amplitude = screen.getByLabelText('Y amplitude');
+    fireEvent.change(amplitude, { target: { value: '2.5' } });
+    fireEvent.blur(amplitude);
+    await waitFor(() => expect(read()?.[0]).toMatchObject({ amplitude: [0, 2.5, 0] }));
+    const threshold = screen.getByLabelText('Threshold');
+    fireEvent.change(threshold, { target: { value: '1' } });
+    fireEvent.blur(threshold);
+    expect(threshold).toHaveAttribute('aria-invalid', 'true');
+    expect(read()?.[0]).not.toHaveProperty('threshold');
+    fireEvent.change(threshold, { target: { value: '0.25' } });
+    fireEvent.blur(threshold);
+    await waitFor(() => expect(read()?.[0]).toMatchObject({ threshold: 0.25 }));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read()?.[0]).not.toHaveProperty('threshold');
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read()?.[0]).toMatchObject({ threshold: 0.25 });
+  });
+
   it('authors a Controller and single Stage Activity contract through native commands', async () => {
     const project = structuredClone(useProjectStore.getState().admittedProject!);
     project.scripts = {};

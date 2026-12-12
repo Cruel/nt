@@ -106,6 +106,14 @@ describe('SceneEditor', () => {
     await waitFor(() => expect(cue()).toMatchObject({ duck: false }));
     fireEvent.click(toggle);
     await waitFor(() => expect(cue()).not.toHaveProperty('duck'));
+    const offset = screen.getByLabelText('Playback start (ms)');
+    fireEvent.change(offset, { target: { value: '250' } });
+    fireEvent.blur(offset);
+    await waitFor(() => expect(cue()).toMatchObject({ startMs: 250 }));
+    await act(async () => expect((await projectEdits.undo()).ok).toBe(true));
+    expect(cue()).not.toHaveProperty('startMs');
+    await act(async () => expect((await projectEdits.redo()).ok).toBe(true));
+    expect(cue()).toMatchObject({ startMs: 250 });
   });
 
   it('edits Audio Filter parameters through the native Scene event field', async () => {
