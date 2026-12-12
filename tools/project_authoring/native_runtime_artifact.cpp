@@ -620,6 +620,10 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             referenced.insert(typography_projection.retained_assets.begin(),
                               typography_projection.retained_assets.end());
         }
+        // Flow prediction and spatial closures can reference any authored locale.
+        // Retain their base icon assets before projecting localized variants.
+        for (const auto& id : decoded.value_if()->active_text_icon_assets())
+            referenced.insert(id.text());
         std::set<std::string> selected_variants;
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;

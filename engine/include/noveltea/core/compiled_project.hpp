@@ -2826,6 +2826,11 @@ public:
     {
         return m_active_text_messages.contains(id);
     }
+    [[nodiscard]] const std::set<AssetId>& literal_text_icon_assets() const noexcept
+    {
+        return m_literal_text_icons;
+    }
+    [[nodiscard]] std::set<AssetId> active_text_icon_assets() const;
     [[nodiscard]] const compiled::LocalizationCatalog*
     find_localization_catalog(std::string_view locale) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
@@ -3000,6 +3005,7 @@ private:
     ProfileDeclarations m_profile_declarations;
     InputActionCatalog m_input_actions;
     std::set<MessageId> m_active_text_messages;
+    std::set<AssetId> m_literal_text_icons;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index
     NOVELTEA_COMPILED_INDEX(PropertyId, property);

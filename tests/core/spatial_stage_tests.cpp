@@ -1980,6 +1980,25 @@ TEST_CASE("Animation and Material application dependencies share the spatial gra
     CHECK(graph.value().package_inclusion().resources.contains(texture));
 }
 
+TEST_CASE("Composition Stage Text closes localized icon dependencies", "[spatial][text]")
+{
+    auto source = definitions();
+    const auto image = id<AssetId>("icon-image");
+    const auto variant = id<AssetId>("other-icon");
+    auto& leaf = source.compositions.find(id<CompositionId>("inner"))->second.nodes.front();
+    leaf.attachments.emplace_back(
+        StageText{.content = {MessageRef{1}, TextMarkup::ActiveText}, .bounds = {0, 0, 20, 20}});
+    compiled::Localization localization;
+    localization.catalogs = {{"en", {{1, "[icon=icon-image]"}}},
+                             {"fr", {{1, "[icon=other-icon]"}}}};
+    const FeatureResources resources{{image, {}}, {variant, {}}};
+    const auto graph = FeatureContractGraph::compile(source, resources, {}, {}, nullptr, {}, {}, {},
+                                                     {}, {}, &localization);
+    REQUIRE(graph);
+    CHECK(graph.value().package_inclusion().resources.contains(image));
+    CHECK(graph.value().package_inclusion().resources.contains(variant));
+}
+
 TEST_CASE("Highlight sub-envelopes follow the owning Stage's UV orientation",
           "[spatial][input-region]")
 {

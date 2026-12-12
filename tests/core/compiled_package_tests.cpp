@@ -559,6 +559,43 @@ TEST_CASE("compiled project distinguishes escaped brackets from unresolved objec
     CHECK(has_code(invalid.error(), "rich_text.invalid_tag"));
 }
 
+TEST_CASE("compiled project validates localized inline icon Image references")
+{
+    auto document = read_json("minimal");
+    document["definitions"]["rooms"][0]["description"]["markup"] = "active-text";
+    auto& assets = document["resources"]["assets"];
+    assets.push_back({{"id", "icon-image"},
+                      {"kind", "image"},
+                      {"path", "assets/images/icon.png"},
+                      {"aliases", nlohmann::json::array()},
+                      {"sampling", "linear"},
+                      {"width", 16},
+                      {"height", 16}});
+    assets.push_back({{"id", "icon-audio"},
+                      {"kind", "audio"},
+                      {"path", "assets/audio/icon.ogg"},
+                      {"aliases", nlohmann::json::array()}});
+    auto& localization = document["localization"];
+    auto locale = localization["locales"][0];
+    locale["locale"] = "fr";
+    locale["nativeName"] = "Français";
+    locale["displayName"] = "French";
+    localization["locales"].push_back(locale);
+    auto catalog = localization["catalogs"][0];
+    catalog["locale"] = "fr";
+    catalog["entries"][0]["value"] = "[icon=icon-image]";
+    localization["catalogs"].push_back(catalog);
+    auto valid = decode_compiled_project(document, "valid-localized-icon.json");
+    REQUIRE(valid);
+    CHECK(valid.value().active_text_icon_assets().contains(AssetId::create("icon-image").value()));
+    for (const auto* tag : {"[icon=missing]", "[icon=icon-audio]"}) {
+        localization["catalogs"][1]["entries"][0]["value"] = tag;
+        auto invalid = decode_compiled_project(document, "invalid-localized-icon.json");
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "rich_text.invalid_tag"));
+    }
+}
+
 TEST_CASE("compiled package rejects inventory and cross-document reference failures")
 {
     SECTION("checksum mismatch")

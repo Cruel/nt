@@ -9,6 +9,58 @@
 
 using namespace noveltea::core;
 
+TEST_CASE("Inline icons are atomic styled rich text runs")
+{
+    const auto doc = parse_rich_text(
+        "[b][speed *2]A[icon=coin tint=#abc align=baseline scale=0.25]B[/speed][/b]");
+    REQUIRE(doc.diagnostics.empty());
+    REQUIRE(doc.runs.size() == 3);
+    REQUIRE(doc.runs[1].icon);
+    const auto& icon = *doc.runs[1].icon;
+    CHECK(icon.asset_id.text() == "coin");
+    CHECK(icon.scale == 0.25f);
+    CHECK(icon.align == "baseline");
+    CHECK(icon.tint == "#abc");
+    CHECK(doc.runs[1].text == "\xef\xbf\xbc");
+    CHECK(doc.plain_text == "A\xef\xbf\xbc"
+                            "B");
+    CHECK(doc.runs[1].style.font_style == FontBold);
+    CHECK(doc.runs[1].speed == 2.0f);
+    const auto pages = paginate_rich_text(doc, 1);
+    REQUIRE(pages.size() == 3);
+    CHECK(pages[1].plain_text == "\xef\xbf\xbc");
+    REQUIRE(pages[1].runs[0].icon);
+    RichTextDocument decoded;
+    REQUIRE(decode_rich_text_document(encode_rich_text_document(doc), decoded));
+    CHECK(decoded.runs[1].icon == doc.runs[1].icon);
+    const auto static_doc = parse_rich_text("[icon=coin]", {.static_text = true});
+    REQUIRE(static_doc.diagnostics.empty());
+    REQUIRE(static_doc.runs.front().icon);
+    CHECK(static_doc.runs.front().icon->scale == 1.0f);
+    CHECK(static_doc.runs.front().icon->align == "center");
+    CHECK(static_doc.runs.front().icon->tint == "none");
+}
+
+TEST_CASE("Inline icons fail closed and escaped arguments stay literal")
+{
+    for (const auto* value :
+         {"[icon]", "[icon=]", "[icon=Bad]", "[icon=a/b]", "[icon=coin][/icon]", "[nw][icon=coin]",
+          "[icon=coin scale=nan]", "[icon=coin scale=inf]", "[icon=coin scale=0.24]",
+          "[icon=coin scale=4.01]", "[icon=coin align=top]", "[icon=coin tint=red]",
+          "[icon=coin tint=#abcd]", "[icon=coin other=1]", "[icon=coin scale=1 scale=2]"}) {
+        CAPTURE(value);
+        const auto doc = parse_rich_text(value);
+        REQUIRE_FALSE(doc.diagnostics.empty());
+        CHECK(doc.diagnostics.front().code == "rich_text.invalid_tag");
+        CHECK(doc.plain_text == value);
+        CHECK_FALSE(doc.runs.front().icon);
+    }
+    const auto escaped = parse_rich_text(escape_rich_text_literal("[icon=coin]"));
+    REQUIRE(escaped.diagnostics.empty());
+    CHECK(escaped.plain_text == "[icon=coin]");
+    CHECK_FALSE(escaped.runs.front().icon);
+}
+
 TEST_CASE("Static Stage Text admits formatting but not dialogue flow or interaction",
           "[stage-text]")
 {

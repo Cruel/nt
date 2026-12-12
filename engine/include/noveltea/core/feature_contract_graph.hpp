@@ -70,7 +70,8 @@ public:
             std::span<const FeatureDependency> extra_resource_roots = {},
             std::span<const compiled::InteractableDefinition> interactables = {},
             std::span<const compiled::ArchetypeDefinition> archetypes = {},
-            std::span<const compiled::SceneDefinition> scenes = {});
+            std::span<const compiled::SceneDefinition> scenes = {},
+            const compiled::Localization* localization = nullptr);
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
@@ -121,6 +122,7 @@ private:
     std::map<CompositionId, CompositionContract> m_composition_contracts;
     std::optional<CompositionAssetKinds> m_asset_kinds;
     std::map<AnimationId, std::set<AssetId>> m_animation_mask_images;
+    std::map<MessageId, std::set<AssetId>> m_text_icon_assets;
 
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     closure(std::span<const FeatureDependency> roots) const;

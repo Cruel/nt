@@ -1239,8 +1239,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             for (const auto& [name, value] : context.inputs)
                 override_roots.push_back({context.composition, name, value});
         }
-        const auto graph = core::FeatureContractGraph::compile(*typed.value().definitions, catalog,
-                                                               {}, override_roots, &kinds);
+        const auto graph = core::FeatureContractGraph::compile(
+            *typed.value().definitions, catalog, {}, override_roots, &kinds, {}, {}, {}, {}, {},
+            typed.value().localization ? &*typed.value().localization : nullptr);
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
         if (!standalone_layout && !room) {

@@ -3355,7 +3355,7 @@ std::optional<TypedFocusedControllerResources> decode_focused_controller_resourc
         *catalog.definitions,
         compiled_feature_resources(catalog.assets, catalog.animations, catalog.layouts,
                                    catalog.materials, catalog.typography),
-        {}, overrides, &asset_kinds);
+        {}, overrides, &asset_kinds, {}, {}, {}, {}, {}, &catalog.localization);
     if (!graph) {
         for (const auto& diagnostic : graph.error())
             decoder.error(diagnostic.code, diagnostic.message, path);

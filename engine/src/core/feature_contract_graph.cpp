@@ -1,4 +1,5 @@
 #include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -99,7 +100,8 @@ void append_controller_dependencies(std::set<FeatureDependency>& edges,
 
 template<class Entry, class StageNodeType>
 void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform,
-                  const std::map<AnimationId, std::set<AssetId>>& animation_mask_images)
+                  const std::map<AnimationId, std::set<AssetId>>& animation_mask_images,
+                  const std::map<MessageId, std::set<AssetId>>& text_icon_assets)
 {
     if (node.motion && node.motion->track)
         entry.edges.insert(*node.motion->track);
@@ -197,6 +199,19 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                 } else if constexpr (std::is_same_v<T, StageText>) {
                     if (feature.style)
                         entry.edges.insert(*feature.style);
+                    if (feature.content.markup == TextMarkup::ActiveText) {
+                        if (const auto* literal =
+                                std::get_if<InlineText>(&feature.content.source)) {
+                            std::set<AssetId> icons;
+                            append_rich_text_icon_assets(icons, literal->value);
+                            entry.edges.insert(icons.begin(), icons.end());
+                        } else if (const auto* message =
+                                       std::get_if<MessageRef>(&feature.content.source)) {
+                            if (const auto found = text_icon_assets.find(message->id);
+                                found != text_icon_assets.end())
+                                entry.edges.insert(found->second.begin(), found->second.end());
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, DropSurface>) {
                     std::visit(
                         [&](const auto& geometry) {
@@ -444,9 +459,23 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::span<const FeatureDependency> extra_resource_roots,
     std::span<const compiled::InteractableDefinition> interactables,
     std::span<const compiled::ArchetypeDefinition> archetypes,
-    std::span<const compiled::SceneDefinition> scenes)
+    std::span<const compiled::SceneDefinition> scenes, const compiled::Localization* localization)
 {
     FeatureContractGraph graph;
+    if (localization)
+        for (const auto& catalog : localization->catalogs)
+            for (const auto& message : catalog.entries) {
+                std::set<AssetId> icons;
+                append_rich_text_icon_assets(icons, message.value);
+                if (message.pattern)
+                    for (const auto& node : message.pattern->nodes)
+                        if (node.kind == compiled::MessagePatternNodeKind::Text)
+                            append_rich_text_icon_assets(icons, node.text);
+                if (!icons.empty()) {
+                    auto& target = graph.m_text_icon_assets[message.message_id];
+                    target.insert(icons.begin(), icons.end());
+                }
+            }
     if (assets)
         graph.m_asset_kinds = *assets;
     std::vector<FeatureDependency> declared;
@@ -484,7 +513,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 definition.presentation.mesh
                     ? lower_world_interactable_input_region(region, *definition.presentation.mesh)
                     : lower_interactable_input_region(region, {0, 0, 1, 1}, false));
-        collect_node(node, region_node, Transform{}, graph.m_animation_mask_images);
+        collect_node(node, region_node, Transform{}, graph.m_animation_mask_images,
+                     graph.m_text_icon_assets);
         declared.push_back(std::move(key));
     };
     for (const auto& definition : interactables)
@@ -522,7 +552,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 (void)name;
                 append_composition_value(entry.edges, value);
             }
-            collect_node(entry, node, node.transform, graph.m_animation_mask_images);
+            collect_node(entry, node, node.transform, graph.m_animation_mask_images,
+                         graph.m_text_icon_assets);
             auto children = self(self, entry, node.children, depth + 1, owner, owner_code);
             if (!children)
                 return children;
@@ -917,7 +948,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto checked = visit_effective_stage_nodes(
             definitions, stage,
             [&](const StageNode& node, const CompositionInputs& mounted) {
-                collect_node(effective, node, node.transform, graph.m_animation_mask_images);
+                collect_node(effective, node, node.transform, graph.m_animation_mask_images,
+                             graph.m_text_icon_assets);
                 if (node.composition && identities.reachable.insert(*node.composition).second) {
                     const auto owner = definitions.compositions.find(*node.composition);
                     if (owner != definitions.compositions.end())
@@ -1083,14 +1115,16 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
                     for (const auto& attachment : node.attachments)
                         if (input_region_highlight_source(attachment))
                             region_node.attachments.push_back(attachment);
-                collect_node(effective, region_node, Transform{}, m_animation_mask_images);
+                collect_node(effective, region_node, Transform{}, m_animation_mask_images,
+                             m_text_icon_assets);
             }
             continue;
         }
         identities.reachable.insert(stage.stage);
         effective.requires_spatial_3d |= stage.space == StageSpace::World3D;
         for (const auto& node : stage.nodes) {
-            collect_node(effective, node, node.authored_transform, m_animation_mask_images);
+            collect_node(effective, node, node.authored_transform, m_animation_mask_images,
+                         m_text_icon_assets);
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
                 if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);
