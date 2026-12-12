@@ -48,7 +48,7 @@ data:
         manifest.write_text(manifest.read_text(encoding="utf-8") + """
 sessionStages:
   - slotId: hud-overlay
-    stage: {$ref: {collection: stages, id: session-overlay}}
+    stage: session-overlay
     order: 4
     bounds: {x: 0.75, "y": 0, width: 0.25, height: 0.25}
     duringModalActivity: visible
@@ -75,7 +75,7 @@ return {
         script: bootstrap
         fixedStepMs: 16
         dependencies:
-          stages: [{$ref: {collection: stages, id: controller-overlay}}]
+          stages: [controller-overlay]
 """, encoding="utf-8")
         (root / "records/scenes").mkdir(exist_ok=True)
         scene = root / "records/scenes/mount-witness.yaml"
@@ -92,7 +92,7 @@ data:
       type: mount-stage
       owner: invocation
       slotId: overlay
-      stage: {$ref: {collection: stages, id: scene-overlay}}
+      stage: scene-overlay
       admitsInput: false
     - id: unmount
       label: Unmount overlay
@@ -122,7 +122,7 @@ data:
             assert controller["dependencies"]["stages"] == [
                 {"kind": "stage", "id": "controller-overlay"}]
         # An authored reference must fail closed when its target is absent.
-        scene.write_text(scene.read_text(encoding="utf-8").replace("id: scene-overlay", "id: missing-stage"),
+        scene.write_text(scene.read_text(encoding="utf-8").replace("stage: scene-overlay", "stage: missing-stage"),
                          encoding="utf-8")
         rejected = invoke("validate", expected=4)
         assert any("missing-stage" in d["message"] or "missing-stage" in d["path"]

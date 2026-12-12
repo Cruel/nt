@@ -8,7 +8,7 @@ data:
         - slotId: target
           selectors:
             - kind: exact
-              subject: {kind: interactable, interactable: {$ref: {registry: interactableInstances, id: scenery}}}
+              subject: {kind: interactable, interactable: scenery}
       priority: 20
       offer: {slotId: target, rank: 20, primary: true}
       program:
@@ -20,7 +20,7 @@ data:
         - slotId: target
           selectors:
             - kind: exact
-              subject: {kind: interactable, interactable: {$ref: {registry: interactableInstances, id: hidden-crate}}}
+              subject: {kind: interactable, interactable: hidden-crate}
       priority: 20
       offer: {slotId: target, rank: 20, primary: true}
       program:

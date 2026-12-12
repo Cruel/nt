@@ -4,30 +4,46 @@ import {
   PROJECT_WORKSPACE_SCHEMA_VERSION,
 } from '../../src/shared/project-workspace/project-workspace-contracts';
 import { encodeStructuredYaml } from '../../src/shared/project-workspace/structured-yaml-source';
-import { encodeSparseRecordYaml } from '../../src/shared/project-workspace/sparse-record-yaml-source';
+import {
+  convertYamlReferences,
+  encodeSparseRecordYaml,
+} from '../../src/shared/project-workspace/sparse-record-yaml-source';
+import { projectWorkspaceSourceSchemas } from './workspace-source-schemas';
 
 /** Build-host-only encoding of the generated empty Project creation template. */
 export function encodeNativeCreationTemplate(project: AuthoringProject): Record<string, string> {
   const localization = project.localization;
   return {
-    'project.yaml': encodeStructuredYaml({
-      schema: PROJECT_WORKSPACE_SCHEMA,
-      schemaVersion: PROJECT_WORKSPACE_SCHEMA_VERSION,
-      project: project.project,
-      settings: project.settings,
-      export: project.export,
-      bootstrapModule: project.bootstrapModule,
-      inventories: project.inventories,
-      interactableInstances: project.interactableInstances,
-    }),
+    'project.yaml': encodeStructuredYaml(
+      convertYamlReferences(
+        projectWorkspaceSourceSchemas.WorkspaceManifest,
+        {
+          schema: PROJECT_WORKSPACE_SCHEMA,
+          schemaVersion: PROJECT_WORKSPACE_SCHEMA_VERSION,
+          project: project.project,
+          settings: project.settings,
+          export: project.export,
+          bootstrapModule: project.bootstrapModule,
+          inventories: project.inventories,
+          interactableInstances: project.interactableInstances,
+        },
+        'write',
+      ),
+    ),
     'traits.yaml': encodeStructuredYaml(project.traits),
     'editor.yaml': encodeStructuredYaml({ chapters: {}, tags: {}, recordMetadata: {} }),
-    'i18n/project.yaml': encodeStructuredYaml({
-      sourceLocale: localization.sourceLocale,
-      sourceLocaleLock: localization.sourceLocaleLock,
-      defaultLocale: localization.defaultLocale,
-      locales: localization.locales,
-    }),
+    'i18n/project.yaml': encodeStructuredYaml(
+      convertYamlReferences(
+        projectWorkspaceSourceSchemas.WorkspaceLocalizationPolicy,
+        {
+          sourceLocale: localization.sourceLocale,
+          sourceLocaleLock: localization.sourceLocaleLock,
+          defaultLocale: localization.defaultLocale,
+          locales: localization.locales,
+        },
+        'write',
+      ),
+    ),
     'i18n/messages.yaml': encodeStructuredYaml({
       messages: localization.messages,
       structuredMessageIds: localization.structuredMessageIds,

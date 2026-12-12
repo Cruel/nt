@@ -60,7 +60,7 @@ audioLocales: [ko]
         mappings.mkdir(exist_ok=True)
 
         def variant(id_):
-            return {"asset": {"$ref": {"collection": "assets", "id": id_}},
+            return {"asset": id_,
                     "origin": "human", "review": "reviewed",
                     "sourceFingerprint": "fnv1a:" + "0" * 32}
 
@@ -85,7 +85,7 @@ audioLocales: [ko]
         })
         write("scenes", "voice-witness", {
             "displayName": "Voice witness",
-            "stage": {"kind": "staged-room", "room": {"$ref": {"collection": "rooms", "id": "hall"}}},
+            "stage": {"kind": "staged-room", "room": "hall"},
             "events": [{"id": "dialogue", "label": "Dialogue", "type": "call-dialogue",
                         "timeline": {"trackId": "main", "startMs": 0, "durationMs": 0},
                         "dialogue": "voice-witness", "startBlockId": None}],

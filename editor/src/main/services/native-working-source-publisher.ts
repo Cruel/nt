@@ -107,6 +107,8 @@ export function nativeWorkingSourceProjection(
       throw new Error(`Native working owner has no source mapping: ${owner}`);
     result.set(relative, {
       representation: 'file',
+      // Native state.source is already the schema-projected physical YAML model.
+      // Do not re-encode the normalized snapshot (including its reference wrappers).
       // Render against exact saved bytes later so unchanged comments and sparse nodes survive.
       source: state.source as Record<string, unknown>,
       diskRevision: state.diskSourceRevision,

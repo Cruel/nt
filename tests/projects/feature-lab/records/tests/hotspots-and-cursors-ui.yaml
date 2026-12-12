@@ -221,10 +221,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: alpha-board
+          interactable: alpha-board
       runInteraction:
         verb: null
         bindings: []

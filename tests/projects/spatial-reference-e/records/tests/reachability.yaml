@@ -16,7 +16,7 @@ data:
     - id: distant-verb
       label: "Inspect sibling scenery without changing Room"
       input: primary-activate
-      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
+      subjectAction: {subject: {kind: interactable, interactable: scenery}}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
         - {id: inspected, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: scenery}}
@@ -31,7 +31,7 @@ data:
     - id: replay-distant-verb
       label: Replay distant Verb without changing Room
       input: primary-activate
-      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
+      subjectAction: {subject: {kind: interactable, interactable: scenery}}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
         - {id: inspected, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: scenery}}
@@ -45,7 +45,7 @@ data:
     - id: guard-reject
       label: "Distant approach must honor rejected Exit"
       input: primary-activate
-      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: hidden-crate}}}}
+      subjectAction: {subject: {kind: interactable, interactable: hidden-crate}}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
         - {id: no-interaction, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: locked}}
@@ -58,7 +58,7 @@ data:
     - id: guard-pass
       label: "Approach through guarded Exit rather than interact"
       input: primary-activate
-      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: hidden-crate}}}}
+      subjectAction: {subject: {kind: interactable, interactable: hidden-crate}}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: dining}}
         - {id: no-drop, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: unlocked}}
@@ -110,7 +110,7 @@ data:
     - id: full
       label: "Interact with reachable relocated sibling Kitchen crate"
       input: primary-activate
-      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: hidden-crate}}}}
+      subjectAction: {subject: {kind: interactable, interactable: hidden-crate}}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: dining}}
         - {id: inspected, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: hidden-crate}}
@@ -123,7 +123,7 @@ data:
     - id: visual-only
       label: "Visual-only sibling scenery does not dispatch"
       input: primary-activate
-      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
+      subjectAction: {subject: {kind: interactable, interactable: scenery}}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: landing}}
         - {id: unchanged, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: hidden-crate}}

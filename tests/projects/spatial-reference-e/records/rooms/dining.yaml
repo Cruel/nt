@@ -11,11 +11,11 @@ data:
           placementId: scenery
           group: props
           occupants:
-            - {id: scenery, interactable: {$ref: {registry: interactableInstances, id: scenery}}, condition: always}
+            - {id: scenery, interactable: scenery, condition: always}
         - node: [hidden-crate]
           placementId: hidden-crate
           occupants:
-            - {id: hidden-crate, interactable: {$ref: {registry: interactableInstances, id: hidden-crate}}, condition: always}
+            - {id: hidden-crate, interactable: hidden-crate, condition: always}
     - {slotId: world, stage: mansion-floor, camera: cam-dining}
   scriptHooks:
     - {hook: resolve, handler: {module: resolve-hooks, export: room}}

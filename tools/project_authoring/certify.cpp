@@ -22,6 +22,53 @@ int main(int argc, char** argv)
         const auto composition = noveltea::authoring::validate_spatial_source(
             "compositions",
             R"({"id":"lantern","label":"Lantern","data":{"inputs":{"title":{"type":"string","default":"hello"},"image":{"type":"asset","allowedKinds":["image"],"default":{"$ref":{"collection":"assets","id":"sprite"}}}},"nodes":[{"id":"body","mesh":{"primitive":"box","size":[1,1,1]}}]}})");
+        const auto wrapped_stage = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"canvas-2d","nodes":[{"id":"face","visual":{"kind":"image","image":{"$ref":{"collection":"assets","id":"sprite"}}}}]}})");
+        if (wrapped_stage.accepted || wrapped_stage.diagnostics.empty() ||
+            wrapped_stage.diagnostics.front().code != "authoring.yaml.single_target_ref_wrapper" ||
+            wrapped_stage.diagnostics.front().path != "/data/nodes/0/visual/image") {
+            std::cerr << noveltea::authoring::validation_result_json(wrapped_stage) << '\n';
+            return 1;
+        }
+        const auto wrapped_asset = noveltea::authoring::validate_yaml_source(
+            "WorkspaceLocalizationAssets",
+            R"({"original":{"asset":{"$ref":{"collection":"assets","id":"translated"}},"sourceFingerprint":"fnv1a:00000000000000000000000000000000","origin":"human","review":"reviewed"}})");
+        const auto bare_asset = noveltea::authoring::validate_yaml_source(
+            "WorkspaceLocalizationAssets",
+            R"({"original":{"asset":"translated","sourceFingerprint":"fnv1a:00000000000000000000000000000000","origin":"human","review":"reviewed"}})");
+        if (wrapped_asset.accepted || wrapped_asset.diagnostics.empty() ||
+            wrapped_asset.diagnostics.front().code != "authoring.yaml.single_target_ref_wrapper" ||
+            wrapped_asset.diagnostics.front().path != "/original/asset" || !bare_asset.accepted ||
+            noveltea::authoring::compact_yaml_references("WorkspaceLocalizationAssets",
+                                                         bare_asset.effective_json)
+                    .find(R"("asset":"translated")") == std::string::npos) {
+            std::cerr << noveltea::authoring::validation_result_json(wrapped_asset) << '\n'
+                      << noveltea::authoring::validation_result_json(bare_asset) << '\n';
+            return 1;
+        }
+        const auto compact_stage = noveltea::authoring::compact_yaml_references(
+            "StagesRecord",
+            R"({"id":"world","label":"World","data":{"space":"canvas-2d","nodes":[{"id":"face","visual":{"kind":"image","image":{"$ref":{"collection":"assets","id":"sprite"}}}}]}})",
+            "stages");
+        if (compact_stage.find(R"("image":"sprite")") == std::string::npos ||
+            !noveltea::authoring::validate_spatial_source("stages", compact_stage).accepted)
+            return 1;
+        const auto registry = noveltea::authoring::validate_yaml_source(
+            "Condition",
+            R"({"kind":"trait-presence","owner":{"kind":"interactable","interactable":"key"},"trait":"inspectable","present":true})");
+        const auto wrapped_registry = noveltea::authoring::validate_yaml_source(
+            "Condition",
+            R"({"kind":"trait-presence","owner":{"kind":"interactable","interactable":{"$ref":{"registry":"interactableInstances","id":"key"}}},"trait":"inspectable","present":true})");
+        if (!registry.accepted || wrapped_registry.accepted ||
+            wrapped_registry.diagnostics.empty() ||
+            wrapped_registry.diagnostics.front().code !=
+                "authoring.yaml.single_target_ref_wrapper" ||
+            wrapped_registry.diagnostics.front().path != "/owner/interactable") {
+            std::cerr << noveltea::authoring::validation_result_json(registry) << '\n'
+                      << noveltea::authoring::validation_result_json(wrapped_registry) << '\n';
+            return 1;
+        }
         const auto invalid_stage = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","mesh":{"primitive":"sphere"}}]}})");

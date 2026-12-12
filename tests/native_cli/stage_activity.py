@@ -28,9 +28,6 @@ def main():
                             encoding="utf-8")
             return path
 
-        def ref(collection, id_):
-            return {"$ref": {"collection": collection, "id": id_}}
-
         def invoke(*args, expected=0):
             result = subprocess.run(
                 [str(cli), "--no-daemon", "--json", "--project", str(root), *args],
@@ -50,7 +47,7 @@ def main():
                 {"id": "camera", "camera": {"projection": "canvas-2d",
                                               "referenceSize": [1920, 1080]}},
                 {"id": "primary", "controller": {
-                    "script": ref("scripts", "activity-controller"),
+                    "script": "activity-controller",
                     "activityContract": {
                         "inputs": {"count": {"type": "integer"}},
                         "outcomes": {"done": {"payload": {"type": "integer"}}},
@@ -66,12 +63,12 @@ def main():
 
         scene = {
             "displayName": "Activity witness",
-            "stage": {"kind": "staged-room", "room": ref("rooms", "hall")},
+            "stage": {"kind": "staged-room", "room": "hall"},
             "events": [
-                event("activity", "run-stage-activity", stage=ref("stages", "activity"),
-                      inputs={"count": {"globalProperty": ref("variables", "activity-count")}},
+                event("activity", "run-stage-activity", stage="activity",
+                      inputs={"count": {"globalProperty": "activity-count"}},
                       outcomes={"done": {"targetStepId": "finished",
-                                         "payloadProperty": ref("variables", "activity-count")}},
+                                         "payloadProperty": "activity-count"}},
                       onCancel="cancelled", onFault="faulted"),
                 *[event(name, "show-text", text={"markup": "plain",
                        "source": {"kind": "inline", "text": name}},

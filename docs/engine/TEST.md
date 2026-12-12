@@ -106,8 +106,11 @@ must not be interpreted as runtime game state.
 
 ### References
 
-Tests use `$ref` objects so the generic reference scanner can find usages,
-participate in rename/update flows, and warn during delete operations.
+Normalized Test records use `$ref` objects so the generic reference scanner can
+find usages, participate in rename/update flows, and warn during delete operations.
+Physical YAML uses bare IDs for statically typed Character, Verb, and Interactable
+Instance references; the source codec supplies their target type. Composition
+resource operands in `expectInputs` retain their explicit reference wrapper.
 
 Reference helpers are defined in `authoring-tests.ts`:
 
@@ -667,8 +670,9 @@ generic authoring reference index. This is important for editor quirks:
 - tests should appear in find-usages/reference panels without bespoke scanner
   code.
 
-Keep new test-reference fields as `$ref` objects unless there is a strong reason
-not to. Free-form string IDs are harder to rename safely.
+Keep new test-reference fields typed as `$ref` objects in normalized schemas.
+The physical source projection automatically writes single-target references as
+bare IDs without losing their reference-indexing semantics.
 
 ## Authoring vs Runtime Terminology
 

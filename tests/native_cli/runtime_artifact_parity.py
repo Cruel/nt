@@ -170,7 +170,7 @@ structuredMessageIds: {{}}
         mappings = fixture / "i18n/assets"
         mappings.mkdir(exist_ok=True)
         (mappings / "fr.yaml").write_text("""icon-shared:
-  asset: {$ref: {collection: assets, id: icon-shared-fr}}
+  asset: icon-shared-fr
   origin: human
   review: reviewed
   sourceFingerprint: fnv1a:00000000000000000000000000000000
@@ -340,7 +340,7 @@ def check_voice_locale_source_admission():
         mapping = fixture / "i18n/assets/ko.yaml"
         mapping.write_text(
             "pilot-voice-audio:\n"
-            "  asset: {$ref: {collection: assets, id: pilot-cue-audio}}\n"
+            "  asset: pilot-cue-audio\n"
             "  origin: human\n"
             "  review: reviewed\n"
             "  sourceFingerprint: fnv1a:00000000000000000000000000000000\n"

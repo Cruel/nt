@@ -10,10 +10,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: input-world-button
+                interactable: input-world-button
       offer:
         slotId: target
         rank: 10
@@ -39,10 +36,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: alpha-board
+                interactable: alpha-board
       offer:
         slotId: target
         rank: 10
@@ -71,10 +65,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: custom-board
+                interactable: custom-board
       offer:
         slotId: target
         rank: 10
@@ -105,10 +96,7 @@ data:
                 kind: feature
                 feature:
                   ownerKind: interactable
-                  interactable:
-                    $ref:
-                      registry: interactableInstances
-                      id: custom-board
+                  interactable: custom-board
                   featureId: badge
       offer:
         slotId: target

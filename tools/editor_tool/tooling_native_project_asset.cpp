@@ -270,7 +270,7 @@ Json texture_binding(const noveltea::authoring::ModelPreparation& model, std::si
     Json selector{{"name", name}};
     Json binding{{"bindingKey", "material-" + std::to_string(material + 1)},
                  {"kind", "texture"},
-                 {"image", {{"$ref", {{"collection", "assets"}, {"id", image_id}}}}}};
+                 {"image", image_id}};
     if (name.empty() || std::count(names.begin(), names.end(), name) > 1) {
         selector["occurrence"] = std::count(names.begin(), names.begin() + material, name);
         binding["sourceRevision"] = model.binding_source.source_revision;
@@ -1180,8 +1180,11 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     const auto baseline = open_yaml_source(baseline_source);
                     if (!baseline.accepted || Json::parse(baseline.source_json) != *existing_model)
                         return fail("Model Asset record changed during texture extraction.");
-                    const auto inspection =
-                        native_project_model_inspection(real_root, *existing_model);
+                    const auto normalized = validate_asset_source(baseline.source_json);
+                    if (!normalized.accepted)
+                        return fail("Invalid existing Model Asset record.");
+                    const auto inspection = native_project_model_inspection(
+                        real_root, Json::parse(normalized.effective_json));
                     if (!inspection.value("ok", false))
                         return {{"ok", false}, {"diagnostics", inspection.at("diagnostics")}};
                     bindings = existing_model->at("data").value("modelBindings", Json::array());

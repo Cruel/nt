@@ -66,7 +66,7 @@ def main():
 
         write("scenes", "persistence", {
             "displayName": "Persistence witness",
-            "stage": {"kind": "staged-room", "room": {"$ref": {"collection": "rooms", "id": "hall"}}},
+            "stage": {"kind": "staged-room", "room": "hall"},
             "events": [
                 event("started", "run-lua", source=increment("starts")),
                 event("dialogue", "call-dialogue", dialogue="persistence", startBlockId=None),

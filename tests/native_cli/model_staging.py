@@ -183,10 +183,7 @@ data:
         variants = project / "i18n/assets"
         variants.mkdir(exist_ok=True)
         (variants / "fr.yaml").write_text(f"""blue:
-  asset:
-    $ref:
-      collection: assets
-      id: {localized_id}
+  asset: {localized_id}
   origin: human
   review: needs-review
   sourceFingerprint: fnv1a:00000000000000000000000000000000

@@ -75,10 +75,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: ambiguous-target
+          interactable: ambiguous-target
       runInteraction:
         verb: null
         bindings: []

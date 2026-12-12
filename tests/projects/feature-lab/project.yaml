@@ -10,18 +10,9 @@ settings:
   distributionNotices: []
   ui:
     systemLayouts:
-      game-hud:
-        $ref:
-          collection: layouts
-          id: feature-lab-hud
-      dialogue:
-        $ref:
-          collection: layouts
-          id: feature-lab-dialogue
-      pause-menu:
-        $ref:
-          collection: layouts
-          id: lab-pause
+      game-hud: feature-lab-hud
+      dialogue: feature-lab-dialogue
+      pause-menu: lab-pause
   inventory:
     defaultLayout: null
   interaction:
@@ -38,10 +29,7 @@ settings:
     applicationId: org.noveltea.featurelab
     saveNamespace: org.noveltea.featurelab
     versionName: 0.1.0
-    icon:
-      $ref:
-        collection: assets
-        id: pilot-button-sprite
+    icon: pilot-button-sprite
     launchImage: null
     desktop: {}
     web: {}
@@ -95,10 +83,7 @@ settings:
         semantic: pointer
     named:
       - id: lab-marked
-        image:
-          $ref:
-            collection: assets
-            id: cursor-marked
+        image: cursor-marked
         hotspotX: 4
         hotspotY: 5
   presentation:
@@ -245,10 +230,7 @@ export:
         abi: arm64-v8a
         minSdk: 24
   assetMemoryPolicies: []
-bootstrapModule:
-  $ref:
-    collection: scripts
-    id: feature-lab-bootstrap
+bootstrapModule: feature-lab-bootstrap
 undefinedInteractionProgram:
   instructions: []
   completion:
@@ -266,10 +248,7 @@ entrypoint:
   id: feature-lab-home
 sessionStages:
   - slotId: session-overlay-witness
-    stage:
-      $ref:
-        collection: stages
-        id: session-overlay-witness
+    stage: session-overlay-witness
     order: 10
     bounds: {
         x: 0.75,
@@ -285,16 +264,10 @@ inventories:
 interactableInstances:
   alpha-board:
     id: alpha-board
-    definition:
-      $ref:
-        collection: interactables
-        id: alpha-board
+    definition: alpha-board
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: hotspots-and-cursors
+      room: hotspots-and-cursors
     enabled: true
     visible: true
     quantity: 1
@@ -309,16 +282,10 @@ interactableInstances:
     featureOverrides: []
   ambiguous-target:
     id: ambiguous-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -333,16 +300,10 @@ interactableInstances:
     featureOverrides: []
   atomic-target:
     id: atomic-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -357,16 +318,10 @@ interactableInstances:
     featureOverrides: []
   boundary-target:
     id: boundary-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -381,10 +336,7 @@ interactableInstances:
     featureOverrides: []
   builder-inventory-parcel:
     id: builder-inventory-parcel
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-parcel
+    definition: lab-parcel
     location:
       kind: inventory
       inventory:
@@ -405,16 +357,10 @@ interactableInstances:
     featureOverrides: []
   builder-self-parcel:
     id: builder-self-parcel
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-parcel
+    definition: lab-parcel
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -429,16 +375,10 @@ interactableInstances:
     featureOverrides: []
   custom-board:
     id: custom-board
-    definition:
-      $ref:
-        collection: interactables
-        id: custom-board
+    definition: custom-board
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: hotspots-and-cursors
+      room: hotspots-and-cursors
     enabled: true
     visible: true
     quantity: 1
@@ -453,16 +393,10 @@ interactableInstances:
     featureOverrides: []
   fallback-target:
     id: fallback-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -477,16 +411,10 @@ interactableInstances:
     featureOverrides: []
   gate-lever-1:
     id: gate-lever-1
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: rooms-interactions-workshop
+      room: rooms-interactions-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -501,16 +429,10 @@ interactableInstances:
     featureOverrides: []
   guard-target:
     id: guard-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -525,16 +447,10 @@ interactableInstances:
     featureOverrides: []
   guard-toggle-target:
     id: guard-toggle-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -549,16 +465,10 @@ interactableInstances:
     featureOverrides: []
   input-world-button:
     id: input-world-button
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: menus-and-input
+      room: menus-and-input
     enabled: true
     visible: true
     quantity: 1
@@ -573,16 +483,10 @@ interactableInstances:
     featureOverrides: []
   material-definition-sample:
     id: material-definition-sample
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: materials-engine2d-lab
+      room: materials-engine2d-lab
     enabled: true
     visible: true
     quantity: 1
@@ -597,16 +501,10 @@ interactableInstances:
     featureOverrides: []
   material-instance-sample:
     id: material-instance-sample
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: materials-engine2d-lab
+      room: materials-engine2d-lab
     enabled: true
     visible: true
     quantity: 1
@@ -626,16 +524,10 @@ interactableInstances:
     featureOverrides: []
   menu-target:
     id: menu-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -650,16 +542,10 @@ interactableInstances:
     featureOverrides: []
   navigation-policy-button:
     id: navigation-policy-button
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: rooms-interactions-workshop
+      room: rooms-interactions-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -674,16 +560,10 @@ interactableInstances:
     featureOverrides: []
   notice-button:
     id: notice-button
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: active-text
+      room: active-text
     enabled: true
     visible: true
     quantity: 1
@@ -698,16 +578,10 @@ interactableInstances:
     featureOverrides: []
   offer-definition:
     id: offer-definition
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-parcel
+    definition: lab-parcel
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -722,16 +596,10 @@ interactableInstances:
     featureOverrides: []
   offer-exact:
     id: offer-exact
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -746,16 +614,10 @@ interactableInstances:
     featureOverrides: []
   offer-feature-owner:
     id: offer-feature-owner
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-parcel
+    definition: lab-parcel
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -770,16 +632,10 @@ interactableInstances:
     featureOverrides: []
   offer-prefix-one:
     id: offer-prefix-one
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -794,16 +650,10 @@ interactableInstances:
     featureOverrides: []
   offer-ranked:
     id: offer-ranked
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -818,16 +668,10 @@ interactableInstances:
     featureOverrides: []
   offer-rule-derived:
     id: offer-rule-derived
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -842,16 +686,10 @@ interactableInstances:
     featureOverrides: []
   offer-suppressed:
     id: offer-suppressed
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -866,16 +704,10 @@ interactableInstances:
     featureOverrides: []
   offer-trait:
     id: offer-trait
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -891,16 +723,10 @@ interactableInstances:
     featureOverrides: []
   primary-target:
     id: primary-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: verbs-and-offers
+      room: verbs-and-offers
     enabled: true
     visible: true
     quantity: 1
@@ -915,16 +741,10 @@ interactableInstances:
     featureOverrides: []
   rule-definition-target:
     id: rule-definition-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-parcel
+    definition: lab-parcel
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -939,16 +759,10 @@ interactableInstances:
     featureOverrides: []
   rule-exact-target:
     id: rule-exact-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -963,16 +777,10 @@ interactableInstances:
     featureOverrides: []
   rule-feature-owner:
     id: rule-feature-owner
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-parcel
+    definition: lab-parcel
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -987,16 +795,10 @@ interactableInstances:
     featureOverrides: []
   rule-trait-target:
     id: rule-trait-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -1012,16 +814,10 @@ interactableInstances:
     featureOverrides: []
   state-archetype-instance:
     id: state-archetype-instance
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-archetype-instance-definition
+    definition: lab-archetype-instance-definition
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1036,16 +832,10 @@ interactableInstances:
     featureOverrides: []
   state-condition-control:
     id: state-condition-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1060,16 +850,10 @@ interactableInstances:
     featureOverrides: []
   state-definition-instance:
     id: state-definition-instance
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1084,10 +868,7 @@ interactableInstances:
     featureOverrides: []
   state-dynamic-conflict-source:
     id: state-dynamic-conflict-source
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-dynamic-conflict
+    definition: lab-dynamic-conflict
     location:
       kind: unplaced
     enabled: true
@@ -1104,16 +885,10 @@ interactableInstances:
     featureOverrides: []
   state-dynamic-control:
     id: state-dynamic-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1128,16 +903,10 @@ interactableInstances:
     featureOverrides: []
   state-dynamic-instance:
     id: state-dynamic-instance
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1152,16 +921,10 @@ interactableInstances:
     featureOverrides: []
   state-owner-control:
     id: state-owner-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1176,16 +939,10 @@ interactableInstances:
     featureOverrides: []
   state-precedence-control:
     id: state-precedence-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1200,16 +957,10 @@ interactableInstances:
     featureOverrides: []
   state-specimen-instance:
     id: state-specimen-instance
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1239,16 +990,10 @@ interactableInstances:
             value: feature-shared
   state-trait-control:
     id: state-trait-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1263,16 +1008,10 @@ interactableInstances:
     featureOverrides: []
   state-trait-instance:
     id: state-trait-instance
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-trait-only-specimen
+    definition: lab-trait-only-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1287,16 +1026,10 @@ interactableInstances:
     featureOverrides: []
   state-typed-control:
     id: state-typed-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: properties-and-traits
+      room: properties-and-traits
     enabled: true
     visible: true
     quantity: 1
@@ -1311,19 +1044,13 @@ interactableInstances:
     featureOverrides: []
   supply-aggregate-a:
     id: supply-aggregate-a
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: inventory
       inventory:
         owner:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: workbench-aggregate-bin
+          interactable: workbench-aggregate-bin
         inventoryId: pocket
     enabled: true
     visible: true
@@ -1339,19 +1066,13 @@ interactableInstances:
     featureOverrides: []
   supply-aggregate-b:
     id: supply-aggregate-b
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: inventory
       inventory:
         owner:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: workbench-aggregate-bin
+          interactable: workbench-aggregate-bin
         inventoryId: pocket
     enabled: true
     visible: true
@@ -1367,19 +1088,13 @@ interactableInstances:
     featureOverrides: []
   supply-incompatible:
     id: supply-incompatible
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: inventory
       inventory:
         owner:
           kind: character
-          character:
-            $ref:
-              collection: characters
-              id: state-witness
+          character: state-witness
         inventoryId: bag
     enabled: true
     visible: true
@@ -1399,16 +1114,10 @@ interactableInstances:
     featureOverrides: []
   supply-reject:
     id: supply-reject
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 2
@@ -1423,16 +1132,10 @@ interactableInstances:
     featureOverrides: []
   supply-split-stack:
     id: supply-split-stack
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 4
@@ -1447,16 +1150,10 @@ interactableInstances:
     featureOverrides: []
   supply-transfer-partial:
     id: supply-transfer-partial
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 4
@@ -1471,16 +1168,10 @@ interactableInstances:
     featureOverrides: []
   supply-transfer-whole:
     id: supply-transfer-whole
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-supply
+    definition: lab-supply
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 2
@@ -1495,16 +1186,10 @@ interactableInstances:
     featureOverrides: []
   verify-target:
     id: verify-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-command-target
+    definition: lab-command-target
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: interaction-rules
+      room: interaction-rules
     enabled: true
     visible: true
     quantity: 1
@@ -1519,16 +1204,10 @@ interactableInstances:
     featureOverrides: []
   workbench-aggregate-bin:
     id: workbench-aggregate-bin
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1543,16 +1222,10 @@ interactableInstances:
     featureOverrides: []
   workbench-aggregate-control:
     id: workbench-aggregate-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1567,19 +1240,13 @@ interactableInstances:
     featureOverrides: []
   workbench-character-item:
     id: workbench-character-item
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
         owner:
           kind: character
-          character:
-            $ref:
-              collection: characters
-              id: state-witness
+          character: state-witness
         inventoryId: bag
     enabled: true
     visible: true
@@ -1595,19 +1262,13 @@ interactableInstances:
     featureOverrides: []
   workbench-contained-child:
     id: workbench-contained-child
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
         owner:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: workbench-container
+          interactable: workbench-container
         inventoryId: pocket
     enabled: true
     visible: true
@@ -1623,16 +1284,10 @@ interactableInstances:
     featureOverrides: []
   workbench-container:
     id: workbench-container
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1647,16 +1302,10 @@ interactableInstances:
     featureOverrides: []
   workbench-containment-control:
     id: workbench-containment-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1671,16 +1320,10 @@ interactableInstances:
     featureOverrides: []
   workbench-create-control:
     id: workbench-create-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1695,16 +1338,10 @@ interactableInstances:
     featureOverrides: []
   workbench-feature-control:
     id: workbench-feature-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1719,19 +1356,13 @@ interactableInstances:
     featureOverrides: []
   workbench-feature-item-a:
     id: workbench-feature-item-a
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
         owner:
           kind: interactable-feature
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: workbench-object-a
+          interactable: workbench-object-a
           featureId: slot
         inventoryId: feature-pocket
     enabled: true
@@ -1748,19 +1379,13 @@ interactableInstances:
     featureOverrides: []
   workbench-feature-item-b:
     id: workbench-feature-item-b
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
         owner:
           kind: interactable-feature
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: workbench-object-b
+          interactable: workbench-object-b
           featureId: slot
         inventoryId: feature-pocket
     enabled: true
@@ -1777,16 +1402,10 @@ interactableInstances:
     featureOverrides: []
   workbench-identity-control:
     id: workbench-identity-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1801,16 +1420,10 @@ interactableInstances:
     featureOverrides: []
   workbench-inventory-control:
     id: workbench-inventory-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1825,16 +1438,10 @@ interactableInstances:
     featureOverrides: []
   workbench-object-a:
     id: workbench-object-a
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1860,16 +1467,10 @@ interactableInstances:
             value: feature-a
   workbench-object-b:
     id: workbench-object-b
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1895,10 +1496,7 @@ interactableInstances:
             value: feature-b
   workbench-player-item:
     id: workbench-player-item
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
@@ -1919,16 +1517,10 @@ interactableInstances:
     featureOverrides: []
   workbench-rejection-control:
     id: workbench-rejection-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1943,19 +1535,13 @@ interactableInstances:
     featureOverrides: []
   workbench-room-feature-item:
     id: workbench-room-feature-item
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
         owner:
           kind: room-feature
-          room:
-            $ref:
-              collection: rooms
-              id: inventory-workbench
+          room: inventory-workbench
           featureId: slot
         inventoryId: feature-pocket
     enabled: true
@@ -1972,16 +1558,10 @@ interactableInstances:
     featureOverrides: []
   workbench-split-control:
     id: workbench-split-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -1996,16 +1576,10 @@ interactableInstances:
     featureOverrides: []
   workbench-state-control:
     id: workbench-state-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -2020,16 +1594,10 @@ interactableInstances:
     featureOverrides: []
   workbench-transfer-control:
     id: workbench-transfer-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: inventory-workbench
+      room: inventory-workbench
     enabled: true
     visible: true
     quantity: 1
@@ -2044,16 +1612,10 @@ interactableInstances:
     featureOverrides: []
   workshop-archetype-control:
     id: workshop-archetype-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2068,16 +1630,10 @@ interactableInstances:
     featureOverrides: []
   workshop-config-control:
     id: workshop-config-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2092,16 +1648,10 @@ interactableInstances:
     featureOverrides: []
   workshop-config-target:
     id: workshop-config-target
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2120,16 +1670,10 @@ interactableInstances:
     featureOverrides: []
   workshop-create-control:
     id: workshop-create-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2144,19 +1688,13 @@ interactableInstances:
     featureOverrides: []
   workshop-dependent-child:
     id: workshop-dependent-child
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: inventory
       inventory:
         owner:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: workshop-dependent-owner
+          interactable: workshop-dependent-owner
         inventoryId: pocket
     enabled: true
     visible: true
@@ -2172,16 +1710,10 @@ interactableInstances:
     featureOverrides: []
   workshop-dependent-owner:
     id: workshop-dependent-owner
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2196,16 +1728,10 @@ interactableInstances:
     featureOverrides: []
   workshop-destroy-control:
     id: workshop-destroy-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2220,10 +1746,7 @@ interactableInstances:
     featureOverrides: []
   workshop-free-object:
     id: workshop-free-object
-    definition:
-      $ref:
-        collection: interactables
-        id: lab-specimen
+    definition: lab-specimen
     location:
       kind: unplaced
     enabled: true
@@ -2240,16 +1763,10 @@ interactableInstances:
     featureOverrides: []
   workshop-retarget-control:
     id: workshop-retarget-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: runtime-workshop
+      room: runtime-workshop
     enabled: true
     visible: true
     quantity: 1
@@ -2264,16 +1781,10 @@ interactableInstances:
     featureOverrides: []
   world-composition-sample:
     id: world-composition-sample
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: world-composition
+      room: world-composition
     enabled: true
     visible: true
     quantity: 1
@@ -2288,16 +1799,10 @@ interactableInstances:
     featureOverrides: []
   world-fit-control:
     id: world-fit-control
-    definition:
-      $ref:
-        collection: interactables
-        id: gate-lever
+    definition: gate-lever
     location:
       kind: room
-      room:
-        $ref:
-          collection: rooms
-          id: world-composition
+      room: world-composition
     enabled: true
     visible: true
     quantity: 1

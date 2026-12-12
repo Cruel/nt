@@ -10,10 +10,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: offer-rule-derived
+                interactable: offer-rule-derived
       offer:
         slotId: subject
         rank: 60

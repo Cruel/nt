@@ -100,7 +100,7 @@ data:
             markup: plain
           occupants:
             - id: identity-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-identity-control}}
+              interactable: workbench-identity-control
               condition: {kind: always}
         - node: [inventory-control]
           placementId: inventory-control
@@ -111,7 +111,7 @@ data:
             markup: plain
           occupants:
             - id: inventory-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-inventory-control}}
+              interactable: workbench-inventory-control
               condition: {kind: always}
         - node: [containment-control]
           placementId: containment-control
@@ -122,7 +122,7 @@ data:
             markup: plain
           occupants:
             - id: containment-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-containment-control}}
+              interactable: workbench-containment-control
               condition: {kind: always}
         - node: [state-control]
           placementId: state-control
@@ -133,7 +133,7 @@ data:
             markup: plain
           occupants:
             - id: state-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-state-control}}
+              interactable: workbench-state-control
               condition: {kind: always}
         - node: [create-control]
           placementId: create-control
@@ -144,7 +144,7 @@ data:
             markup: plain
           occupants:
             - id: create-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-create-control}}
+              interactable: workbench-create-control
               condition: {kind: always}
         - node: [split-control]
           placementId: split-control
@@ -155,7 +155,7 @@ data:
             markup: plain
           occupants:
             - id: split-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-split-control}}
+              interactable: workbench-split-control
               condition: {kind: always}
         - node: [transfer-control]
           placementId: transfer-control
@@ -166,7 +166,7 @@ data:
             markup: plain
           occupants:
             - id: transfer-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-transfer-control}}
+              interactable: workbench-transfer-control
               condition: {kind: always}
         - node: [aggregate-control]
           placementId: aggregate-control
@@ -177,7 +177,7 @@ data:
             markup: plain
           occupants:
             - id: aggregate-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-aggregate-control}}
+              interactable: workbench-aggregate-control
               condition: {kind: always}
         - node: [rejection-control]
           placementId: rejection-control
@@ -188,7 +188,7 @@ data:
             markup: plain
           occupants:
             - id: rejection-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-rejection-control}}
+              interactable: workbench-rejection-control
               condition: {kind: always}
         - node: [feature-control]
           placementId: feature-control
@@ -199,7 +199,7 @@ data:
             markup: plain
           occupants:
             - id: feature-control
-              interactable: {$ref: {registry: interactableInstances, id: workbench-feature-control}}
+              interactable: workbench-feature-control
               condition: {kind: always}
         - node: [object-a]
           placementId: object-a
@@ -210,7 +210,7 @@ data:
             markup: plain
           occupants:
             - id: object-a
-              interactable: {$ref: {registry: interactableInstances, id: workbench-object-a}}
+              interactable: workbench-object-a
               condition: {kind: always}
         - node: [object-b]
           placementId: object-b
@@ -221,7 +221,7 @@ data:
             markup: plain
           occupants:
             - id: object-b
-              interactable: {$ref: {registry: interactableInstances, id: workbench-object-b}}
+              interactable: workbench-object-b
               condition: {kind: always}
         - node: [container]
           placementId: container
@@ -232,7 +232,7 @@ data:
             markup: plain
           occupants:
             - id: container
-              interactable: {$ref: {registry: interactableInstances, id: workbench-container}}
+              interactable: workbench-container
               condition: {kind: always}
         - node: [aggregate-bin]
           placementId: aggregate-bin
@@ -243,7 +243,7 @@ data:
             markup: plain
           occupants:
             - id: aggregate-bin
-              interactable: {$ref: {registry: interactableInstances, id: workbench-aggregate-bin}}
+              interactable: workbench-aggregate-bin
               condition: {kind: always}
         - node: [split-stack]
           placementId: split-stack
@@ -254,7 +254,7 @@ data:
             markup: plain
           occupants:
             - id: split-stack
-              interactable: {$ref: {registry: interactableInstances, id: supply-split-stack}}
+              interactable: supply-split-stack
               condition: {kind: always}
         - node: [transfer-whole]
           placementId: transfer-whole
@@ -265,7 +265,7 @@ data:
             markup: plain
           occupants:
             - id: transfer-whole
-              interactable: {$ref: {registry: interactableInstances, id: supply-transfer-whole}}
+              interactable: supply-transfer-whole
               condition: {kind: always}
         - node: [transfer-partial]
           placementId: transfer-partial
@@ -276,7 +276,7 @@ data:
             markup: plain
           occupants:
             - id: transfer-partial
-              interactable: {$ref: {registry: interactableInstances, id: supply-transfer-partial}}
+              interactable: supply-transfer-partial
               condition: {kind: always}
         - node: [reject-stack]
           placementId: reject-stack
@@ -287,7 +287,7 @@ data:
             markup: plain
           occupants:
             - id: reject-stack
-              interactable: {$ref: {registry: interactableInstances, id: supply-reject}}
+              interactable: supply-reject
               condition: {kind: always}
   description:
     source:

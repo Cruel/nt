@@ -10,7 +10,7 @@ settings:
   distributionNotices: []
   ui:
     systemLayouts:
-      dialogue: {$ref: {collection: layouts, id: nvl}}
+      dialogue: nvl
   inventory:
     defaultLayout: null
   interaction:
@@ -111,18 +111,15 @@ export:
       quality: development
   profiles: []
   assetMemoryPolicies: []
-bootstrapModule:
-  $ref:
-    collection: scripts
-    id: bootstrap
+bootstrapModule: bootstrap
 inventories:
   - id: inventory
     label: Inventory
 interactableInstances:
   notice:
     id: notice
-    definition: {$ref: {collection: interactables, id: notice}}
-    location: {kind: room, room: {$ref: {collection: rooms, id: dialogue}}}
+    definition: notice
+    location: {kind: room, room: dialogue}
     enabled: true
     visible: true
     quantity: 1

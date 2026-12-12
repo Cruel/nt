@@ -251,10 +251,7 @@ data:
           - slotId: subject
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: rule-definition-target
+              interactable: rule-definition-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -327,10 +324,7 @@ data:
           - slotId: subject
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: rule-trait-target
+              interactable: rule-trait-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -405,10 +399,7 @@ data:
               kind: feature
               feature:
                 ownerKind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: rule-feature-owner
+                interactable: rule-feature-owner
                 featureId: seal
       saveSlot:
         slotId: autosave
@@ -482,10 +473,7 @@ data:
           - slotId: subject
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: rule-exact-target
+              interactable: rule-exact-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -558,10 +546,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: guard-target
+              interactable: guard-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -634,10 +619,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: guard-toggle-target
+              interactable: guard-toggle-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -710,10 +692,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: guard-target
+              interactable: guard-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -786,10 +765,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: fallback-target
+              interactable: fallback-target
       saveSlot:
         slotId: autosave
       uiClick:
@@ -862,10 +838,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: verify-target
+              interactable: verify-target
       saveSlot:
         slotId: autosave
       uiClick:

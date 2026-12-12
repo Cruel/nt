@@ -98,7 +98,7 @@ data:
             markup: plain
           occupants:
             - id: definition
-              interactable: {$ref: {registry: interactableInstances, id: rule-definition-target}}
+              interactable: rule-definition-target
               condition: {kind: always}
         - node: [trait]
           placementId: trait
@@ -109,7 +109,7 @@ data:
             markup: plain
           occupants:
             - id: trait
-              interactable: {$ref: {registry: interactableInstances, id: rule-trait-target}}
+              interactable: rule-trait-target
               condition: {kind: always}
         - node: [feature]
           placementId: feature
@@ -120,7 +120,7 @@ data:
             markup: plain
           occupants:
             - id: feature
-              interactable: {$ref: {registry: interactableInstances, id: rule-feature-owner}}
+              interactable: rule-feature-owner
               condition: {kind: always}
         - node: [exact]
           placementId: exact
@@ -131,7 +131,7 @@ data:
             markup: plain
           occupants:
             - id: exact
-              interactable: {$ref: {registry: interactableInstances, id: rule-exact-target}}
+              interactable: rule-exact-target
               condition: {kind: always}
         - node: [guard]
           placementId: guard
@@ -142,7 +142,7 @@ data:
             markup: plain
           occupants:
             - id: guard
-              interactable: {$ref: {registry: interactableInstances, id: guard-target}}
+              interactable: guard-target
               condition: {kind: always}
         - node: [guard-toggle]
           placementId: guard-toggle
@@ -153,7 +153,7 @@ data:
             markup: plain
           occupants:
             - id: guard-toggle
-              interactable: {$ref: {registry: interactableInstances, id: guard-toggle-target}}
+              interactable: guard-toggle-target
               condition: {kind: always}
         - node: [fallback]
           placementId: fallback
@@ -164,7 +164,7 @@ data:
             markup: plain
           occupants:
             - id: fallback
-              interactable: {$ref: {registry: interactableInstances, id: fallback-target}}
+              interactable: fallback-target
               condition: {kind: always}
         - node: [atomic]
           placementId: atomic
@@ -175,7 +175,7 @@ data:
             markup: plain
           occupants:
             - id: atomic
-              interactable: {$ref: {registry: interactableInstances, id: atomic-target}}
+              interactable: atomic-target
               condition: {kind: always}
         - node: [boundary]
           placementId: boundary
@@ -186,7 +186,7 @@ data:
             markup: plain
           occupants:
             - id: boundary
-              interactable: {$ref: {registry: interactableInstances, id: boundary-target}}
+              interactable: boundary-target
               condition: {kind: always}
         - node: [verify]
           placementId: verify
@@ -197,7 +197,7 @@ data:
             markup: plain
           occupants:
             - id: verify
-              interactable: {$ref: {registry: interactableInstances, id: verify-target}}
+              interactable: verify-target
               condition: {kind: always}
         - node: [runtime-fallback]
           placementId: runtime-fallback

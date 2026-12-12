@@ -65,13 +65,13 @@ data:
           placementId: material-definition-placement
           occupants:
             - id: material-definition-sample
-              interactable: {$ref: {registry: interactableInstances, id: material-definition-sample}}
+              interactable: material-definition-sample
               condition: {kind: always}
         - node: [material-instance-placement]
           placementId: material-instance-placement
           occupants:
             - id: material-instance-sample
-              interactable: {$ref: {registry: interactableInstances, id: material-instance-sample}}
+              interactable: material-instance-sample
               condition: {kind: always}
   description:
     source:

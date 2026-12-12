@@ -188,11 +188,17 @@ describe('native working-source publisher (#625)', () => {
     const { root } = await fixture();
     const publisher = new NativeWorkingSourcePublisher(200, hash, exchange);
     try {
-      const disk = 'styles:\n  body:\n    size: 24\n';
+      const disk = 'fontFamilies:\n  body:\n    regular: font-a\nstyles:\n  body:\n    size: 24\n';
       await writeFile(path.join(root, 'typography.yaml'), disk);
       const diskRevision = hash(Buffer.from(disk));
-      const baseline = { styles: { body: { size: 24 } } };
-      const working = { styles: { body: { size: 32 } } };
+      const baseline = {
+        fontFamilies: { body: { regular: 'font-a' } },
+        styles: { body: { size: 24 } },
+      };
+      const working = {
+        fontFamilies: { body: { regular: 'font-a' } },
+        styles: { body: { size: 32 } },
+      };
       const checkpoint = emptyCheckpoint();
       checkpoint.ownerEvidence = { typography: { diskRevision, baseline, working } };
       const published = {
@@ -202,7 +208,10 @@ describe('native working-source publisher (#625)', () => {
             ...state('Working', 'Saved', diskRevision),
             source: working,
             baseline,
-            normalized: working,
+            normalized: {
+              ...working,
+              fontFamilies: { body: { regular: { $ref: { collection: 'assets', id: 'font-a' } } } },
+            },
             dirtyPatches: [{ operation: 'replace', path: '/styles/body/size', value: 32 }],
           },
         },
@@ -210,6 +219,27 @@ describe('native working-source publisher (#625)', () => {
       publisher.schedule(root, 'project-1', published, checkpoint);
       await publisher.flush();
       const file = workingPath(root, 'files/typography.yaml');
+      const publishedBytes = await readFile(file, 'utf8');
+      expect(publishedBytes).toContain('regular: font-a');
+      expect(publishedBytes).not.toContain('$ref');
+      await writeFile(
+        file,
+        publishedBytes.replace(
+          'regular: font-a',
+          'regular: {$ref: {collection: assets, id: font-b}}',
+        ),
+      );
+      const rejected = await planOfflineWorkingSourceImport(
+        root,
+        'project-1',
+        published,
+        checkpoint,
+        hash,
+      );
+      expect(rejected.obstructed).toBe(true);
+      expect(rejected.changes).toEqual([]);
+      expect(rejected.warnings[0]?.message).toContain('/fontFamilies/body/regular');
+      await writeFile(file, publishedBytes);
       await writeFile(file, (await readFile(file, 'utf8')).replace('size: 32', 'size: 40'));
       const imported = await planOfflineWorkingSourceImport(
         root,

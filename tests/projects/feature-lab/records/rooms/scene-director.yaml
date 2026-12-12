@@ -28,7 +28,7 @@ data:
           placementId: director-gate-lever-placement
           occupants:
             - id: director-gate-lever
-              interactable: {$ref: {registry: interactableInstances, id: gate-lever-1}}
+              interactable: gate-lever-1
               condition: {kind: always}
   description:
     source:

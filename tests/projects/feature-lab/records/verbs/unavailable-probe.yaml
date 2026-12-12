@@ -17,10 +17,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: offer-suppressed
+            interactable: offer-suppressed
   bindingOrder:
     - target
   actionText:

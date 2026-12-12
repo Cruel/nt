@@ -23,8 +23,8 @@ optional bold/italic/boldItalic faces. Use `[b]` and `[i]` for variants. For exa
 # typography.yaml
 fontFamilies:
   body:
-    regular: { $ref: { collection: assets, id: body-regular } }
-    bold: { $ref: { collection: assets, id: body-bold } }
+    regular: body-regular
+    bold: body-bold
 defaultFontFamily: body
 ```
 

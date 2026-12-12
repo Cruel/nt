@@ -59,12 +59,7 @@ data:
       mode: once
       track:
         kind: record
-        track: {
-            $ref: {
-              collection: motion-tracks,
-              id: scene-move
-            }
-          }
+        track: scene-move
       persistence: commit
       await: true
       skippable: true

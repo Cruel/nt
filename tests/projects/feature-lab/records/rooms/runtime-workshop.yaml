@@ -74,7 +74,7 @@ data:
             markup: plain
           occupants:
             - id: archetype-control
-              interactable: {$ref: {registry: interactableInstances, id: workshop-archetype-control}}
+              interactable: workshop-archetype-control
               condition: {kind: always}
         - node: [create-control]
           placementId: create-control
@@ -85,7 +85,7 @@ data:
             markup: plain
           occupants:
             - id: create-control
-              interactable: {$ref: {registry: interactableInstances, id: workshop-create-control}}
+              interactable: workshop-create-control
               condition: {kind: always}
         - node: [config-control]
           placementId: config-control
@@ -96,7 +96,7 @@ data:
             markup: plain
           occupants:
             - id: config-control
-              interactable: {$ref: {registry: interactableInstances, id: workshop-config-control}}
+              interactable: workshop-config-control
               condition: {kind: always}
         - node: [retarget-control]
           placementId: retarget-control
@@ -107,7 +107,7 @@ data:
             markup: plain
           occupants:
             - id: retarget-control
-              interactable: {$ref: {registry: interactableInstances, id: workshop-retarget-control}}
+              interactable: workshop-retarget-control
               condition: {kind: always}
         - node: [destroy-control]
           placementId: destroy-control
@@ -118,7 +118,7 @@ data:
             markup: plain
           occupants:
             - id: destroy-control
-              interactable: {$ref: {registry: interactableInstances, id: workshop-destroy-control}}
+              interactable: workshop-destroy-control
               condition: {kind: always}
         - node: [config-target]
           placementId: config-target
@@ -129,7 +129,7 @@ data:
             markup: plain
           occupants:
             - id: config-target
-              interactable: {$ref: {registry: interactableInstances, id: workshop-config-target}}
+              interactable: workshop-config-target
               condition: {kind: always}
         - node: [dependent-owner]
           placementId: dependent-owner
@@ -140,7 +140,7 @@ data:
             markup: plain
           occupants:
             - id: dependent-owner
-              interactable: {$ref: {registry: interactableInstances, id: workshop-dependent-owner}}
+              interactable: workshop-dependent-owner
               condition: {kind: always}
   description:
     source:

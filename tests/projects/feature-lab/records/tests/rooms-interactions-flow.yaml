@@ -537,10 +537,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: navigation-policy-button
+              interactable: navigation-policy-button
       saveSlot:
         slotId: autosave
       uiClick:
@@ -730,10 +727,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: gate-lever-1
+              interactable: gate-lever-1
       saveSlot:
         slotId: autosave
       uiClick:

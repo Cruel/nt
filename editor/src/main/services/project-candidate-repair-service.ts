@@ -6,6 +6,7 @@ import { parse } from 'yaml';
 import type { ToolDiagnostic } from '../../shared/editor-tooling';
 import { candidateManifestSyntaxDiagnostics } from '../../shared/project-candidate-syntax';
 import { authoringTypographySchema } from '../../shared/project-schema/authoring-typography';
+import { convertYamlReferences } from '../../shared/project-workspace/sparse-record-yaml-source';
 export { candidateManifestSyntaxDiagnostics } from '../../shared/project-candidate-syntax';
 import type {
   CandidateRepairSource,
@@ -26,6 +27,16 @@ function yamlObject(text: string): Record<string, unknown> | null {
     return ordinaryObject(value) ? value : null;
   } catch {
     return null;
+  }
+}
+
+function validTypographyEvidence(value: unknown): boolean {
+  try {
+    return authoringTypographySchema.safeParse(
+      convertYamlReferences(authoringTypographySchema, value, 'read'),
+    ).success;
+  } catch {
+    return false;
   }
 }
 
@@ -145,11 +156,7 @@ async function candidateRecognition(
       )
     )
       evidence++;
-    if (
-      kind === 'typography' &&
-      Object.keys(value).length > 0 &&
-      authoringTypographySchema.safeParse(value).success
-    )
+    if (kind === 'typography' && Object.keys(value).length > 0 && validTypographyEvidence(value))
       evidence++;
     if (evidence >= 2) return 'strong';
   }

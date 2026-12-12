@@ -17,10 +17,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: ambiguous-target
+            interactable: ambiguous-target
   bindingOrder:
     - target
   actionText:
@@ -40,10 +37,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: ambiguous-target
+            interactable: ambiguous-target
       rank: 90
       primary: true
   defaultProgram:

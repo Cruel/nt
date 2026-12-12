@@ -10,10 +10,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-typed-control
+                interactable: state-typed-control
       offer:
         slotId: target
         rank: 20
@@ -25,50 +22,35 @@ data:
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: bool-prop
             value: true
           - id: set-integer
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: integer-prop
             value: 42
           - id: set-number
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: number-prop
             value: 2.25
           - id: set-string
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: string-prop
             value: typed
           - id: set-enum
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: enum-prop
             value: beta
           - id: reject-invalid
@@ -89,10 +71,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-owner-control
+                interactable: state-owner-control
       offer:
         slotId: target
         rank: 20
@@ -122,10 +101,7 @@ data:
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: shared-state
             value: instance-updated
           - id: feature
@@ -146,10 +122,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-precedence-control
+                interactable: state-precedence-control
       offer:
         slotId: target
         rank: 20
@@ -175,10 +148,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-dynamic-control
+                interactable: state-dynamic-control
       offer:
         slotId: target
         rank: 20
@@ -204,10 +174,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-trait-control
+                interactable: state-trait-control
       offer:
         slotId: target
         rank: 20
@@ -221,10 +188,7 @@ data:
               kind: trait-presence
               owner:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-specimen-instance
+                interactable: state-specimen-instance
               trait: lab-marker
               present: false
             then:
@@ -232,19 +196,13 @@ data:
                 kind: add-trait
                 owner:
                   kind: interactable
-                  interactable:
-                    $ref:
-                      registry: interactableInstances
-                      id: state-specimen-instance
+                  interactable: state-specimen-instance
                 trait: lab-marker
               - id: add-configured
                 kind: add-trait
                 owner:
                   kind: interactable
-                  interactable:
-                    $ref:
-                      registry: interactableInstances
-                      id: state-specimen-instance
+                  interactable: state-specimen-instance
                 trait: lab-configured
               - id: attached
                 kind: notify
@@ -258,19 +216,13 @@ data:
                 kind: remove-trait
                 owner:
                   kind: interactable
-                  interactable:
-                    $ref:
-                      registry: interactableInstances
-                      id: state-specimen-instance
+                  interactable: state-specimen-instance
                 trait: lab-marker
               - id: remove-configured
                 kind: remove-trait
                 owner:
                   kind: interactable
-                  interactable:
-                    $ref:
-                      registry: interactableInstances
-                      id: state-specimen-instance
+                  interactable: state-specimen-instance
                 trait: lab-configured
               - id: detached
                 kind: notify
@@ -287,10 +239,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: state-condition-control
+                interactable: state-condition-control
       offer:
         slotId: target
         rank: 20
@@ -301,29 +250,20 @@ data:
           - kind: property-comparison
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             propertyId: string-prop
             operator: equal
             value: typed
           - kind: trait-presence
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             trait: lab-layered
             present: true
           - kind: location-comparison
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
+              interactable: state-specimen-instance
             operator: equal
             location:
               kind: room
@@ -344,10 +284,7 @@ data:
               kind: owner-inventory
               owner:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-aggregate-bin
+                interactable: workbench-aggregate-bin
               inventoryId: pocket
             matcher:
               definition: lab-supply
@@ -362,10 +299,7 @@ data:
                 - kind: property-comparison
                   owner:
                     kind: interactable
-                    interactable:
-                      $ref:
-                        registry: interactableInstances
-                        id: state-specimen-instance
+                    interactable: state-specimen-instance
                   propertyId: integer-prop
                   operator: equal
                   value: 0

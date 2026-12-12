@@ -48,7 +48,7 @@ data:
           placementId: gate-lever-placement
           occupants:
             - id: gate-lever
-              interactable: {$ref: {registry: interactableInstances, id: gate-lever-1}}
+              interactable: gate-lever-1
               condition: {kind: always}
         - node: [navigation-policy-button-placement]
           placementId: navigation-policy-button-placement
@@ -59,7 +59,7 @@ data:
             markup: plain
           occupants:
             - id: navigation-policy-button
-              interactable: {$ref: {registry: interactableInstances, id: navigation-policy-button}}
+              interactable: navigation-policy-button
               condition: {kind: always}
   regionBindings:
     - slotId: default

@@ -35,10 +35,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: guard-target
+            interactable: guard-target
       rank: 100
       primary: true
   defaultProgram:

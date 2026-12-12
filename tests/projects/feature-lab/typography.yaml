@@ -3,23 +3,11 @@ fallbackFontStack:
   - ipag
 fontFamilies:
   dejavusans:
-    regular:
-      $ref:
-        collection: assets
-        id: dejavusans
-    bold:
-      $ref:
-        collection: assets
-        id: dejavusans-bold
-    italic:
-      $ref:
-        collection: assets
-        id: dejavusans-oblique
+    regular: dejavusans
+    bold: dejavusans-bold
+    italic: dejavusans-oblique
   ipag:
-    regular:
-      $ref:
-        collection: assets
-        id: ipag
+    regular: ipag
 styles:
   lab-outlined:
     outline:

@@ -85,10 +85,7 @@ data:
           kind: move-instance
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: gate-lever-1
+            interactable: gate-lever-1
           location:
             kind: room
             room:
@@ -110,10 +107,7 @@ data:
         - slotId: target
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: gate-lever-1
+            interactable: gate-lever-1
     - id: structure
       label: structure
       timeline:

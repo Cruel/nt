@@ -10,10 +10,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-identity-control
+                interactable: workbench-identity-control
       offer:
         slotId: target
         rank: 20
@@ -25,30 +22,21 @@ data:
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-a
+              interactable: workbench-object-a
             propertyId: identity-tag
             value: A-picked
           - id: mark-b
             kind: set-property
             owner:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-b
+              interactable: workbench-object-b
             propertyId: identity-tag
             value: B-picked
           - id: pack-a
             kind: move-instance
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-a
+              interactable: workbench-object-a
             location:
               kind: inventory
               inventory:
@@ -57,10 +45,7 @@ data:
             kind: move-instance
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-b
+              interactable: workbench-object-b
             location:
               kind: unplaced
           - id: announce
@@ -78,10 +63,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-inventory-control
+                interactable: workbench-inventory-control
       offer:
         slotId: target
         rank: 20
@@ -109,10 +91,7 @@ data:
               kind: owner-inventory
               owner:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-container
+                interactable: workbench-container
               inventoryId: pocket
             coexist: true
           - id: interactable-feature
@@ -121,10 +100,7 @@ data:
               kind: owner-inventory
               owner:
                 kind: interactable-feature
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-object-a
+                interactable: workbench-object-a
                 featureId: slot
               inventoryId: feature-pocket
             coexist: true
@@ -146,10 +122,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-containment-control
+                interactable: workbench-containment-control
       offer:
         slotId: target
         rank: 20
@@ -161,10 +134,7 @@ data:
             kind: move-instance
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-container
+              interactable: workbench-container
             location:
               kind: room
               room:
@@ -188,10 +158,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-state-control
+                interactable: workbench-state-control
       offer:
         slotId: target
         rank: 20
@@ -203,19 +170,13 @@ data:
             kind: set-enabled
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-a
+              interactable: workbench-object-a
             enabled: false
           - id: repack-b
             kind: move-instance
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-b
+              interactable: workbench-object-b
             location:
               kind: inventory
               inventory:
@@ -224,10 +185,7 @@ data:
             kind: set-visible
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-object-b
+              interactable: workbench-object-b
             visible: false
           - id: announce
             kind: notify
@@ -244,10 +202,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-create-control
+                interactable: workbench-create-control
       offer:
         slotId: target
         rank: 20
@@ -273,10 +228,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-split-control
+                interactable: workbench-split-control
       offer:
         slotId: target
         rank: 20
@@ -302,10 +254,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-transfer-control
+                interactable: workbench-transfer-control
       offer:
         slotId: target
         rank: 20
@@ -331,10 +280,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-aggregate-control
+                interactable: workbench-aggregate-control
       offer:
         slotId: target
         rank: 20
@@ -360,10 +306,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-rejection-control
+                interactable: workbench-rejection-control
       offer:
         slotId: target
         rank: 20
@@ -375,20 +318,14 @@ data:
             kind: move-instance
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: supply-incompatible
+              interactable: supply-incompatible
             location:
               kind: inventory
               inventory:
                 kind: owner-inventory
                 owner:
                   kind: interactable
-                  interactable:
-                    $ref:
-                      registry: interactableInstances
-                      id: workbench-aggregate-bin
+                  interactable: workbench-aggregate-bin
                 inventoryId: pocket
           - id: reject
             kind: run-lua
@@ -408,10 +345,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-feature-control
+                interactable: workbench-feature-control
       offer:
         slotId: target
         rank: 20

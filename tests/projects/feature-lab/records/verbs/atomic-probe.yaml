@@ -17,10 +17,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: atomic-target
+            interactable: atomic-target
   bindingOrder:
     - target
   actionText:
@@ -40,10 +37,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: atomic-target
+            interactable: atomic-target
       rank: 100
       primary: true
   defaultProgram:

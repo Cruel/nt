@@ -2,14 +2,14 @@ defaultStyle: body
 fallbackFontStack: [dejavusans, ipag]
 fontFamilies:
   dejavusans:
-    regular: {$ref: {collection: assets, id: dejavusans}}
-    bold: {$ref: {collection: assets, id: dejavusans-bold}}
-    italic: {$ref: {collection: assets, id: dejavusans-oblique}}
+    regular: dejavusans
+    bold: dejavusans-bold
+    italic: dejavusans-oblique
   synthetic:
-    regular: {$ref: {collection: assets, id: dejavusans}}
+    regular: dejavusans
     syntheticStyles: true
   ipag:
-    regular: {$ref: {collection: assets, id: ipag}}
+    regular: ipag
 styles:
   body:
     fontFamily: dejavusans
@@ -34,13 +34,13 @@ styles:
   textured-red:
     extends: heading
     material:
-      material: {$ref: {collection: materials, id: texture-style}}
+      material: texture-style
       parameters: {}
       textures: {}
   textured-green:
     extends: textured-red
     material:
-      material: {$ref: {collection: materials, id: texture-style}}
+      material: texture-style
       parameters: {}
       textures:
-        s_pattern: {source: {$ref: {collection: assets, id: green}}}
+        s_pattern: {source: green}

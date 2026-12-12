@@ -8,7 +8,7 @@ data:
       camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
     - id: compass
       controller:
-        script: {$ref: {collection: scripts, id: compass}}
+        script: compass
       children:
         - id: needle
           mesh: {primitive: box, size: [0.25, 2.2, 0.2]}

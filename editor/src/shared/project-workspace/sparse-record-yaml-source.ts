@@ -33,7 +33,7 @@ export type SparseRecordFamily =
   | 'scenes'
   | 'tests';
 type Family = SparseRecordFamily;
-type ConversionFamily = Family | 'layouts';
+type ConversionFamily = Family | 'layouts' | 'variables' | 'root';
 type Shape = Record<string, ZodType>;
 type Dict = Record<string, unknown>;
 
@@ -49,6 +49,8 @@ const map = defaultMapData();
 // to the record and '*' matches a single array element. These are deliberately conservative:
 // geometry, identities, presentation choices and union discriminators remain explicit.
 const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
+  root: {},
+  variables: {},
   layouts: {},
   archetypes: { 'data.base': null, 'data.overrides': {} },
   scripts: {},
@@ -272,6 +274,8 @@ function unwrap(schema: ZodType): ZodType {
       schema = def.innerType as ZodType;
     } else if (def.type === 'lazy') {
       schema = (def.getter as () => ZodType)();
+    } else if (def.type === 'pipe') {
+      schema = def.in as ZodType;
     } else return schema;
   }
 }
@@ -313,13 +317,37 @@ function variant(schema: ZodType, value: unknown): ZodType {
   return options.find((option) => option.safeParse(value).success) ?? schema;
 }
 
-function typedReference(schema: ZodType): string | undefined {
+export type SingleTargetReference = { key: 'collection' | 'registry'; target: string };
+
+export function typedReference(schema: ZodType): SingleTargetReference | undefined {
   const shape = definition(schema).shape as Shape | undefined;
   if (definition(schema).type !== 'object' || !shape?.$ref) return undefined;
   const refShape = definition(unwrap(shape.$ref)).shape as Shape | undefined;
-  if (!refShape?.collection) return undefined;
-  const literals = definition(unwrap(refShape.collection)).values;
-  return Array.isArray(literals) && typeof literals[0] === 'string' ? literals[0] : undefined;
+  if (!refShape || Object.keys(shape).length !== 1) return undefined;
+  for (const key of ['collection', 'registry'] as const) {
+    if (!refShape[key]) continue;
+    const target = definition(unwrap(refShape[key]));
+    const literals = target.values;
+    if (
+      target.type === 'literal' &&
+      Array.isArray(literals) &&
+      literals.length === 1 &&
+      typeof literals[0] === 'string'
+    )
+      return { key, target: literals[0] };
+  }
+  return undefined;
+}
+
+export class BareYamlReferenceError extends Error {
+  readonly code = 'authoring.yaml.single_target_ref_wrapper';
+  constructor(
+    readonly path: string,
+    target: string,
+  ) {
+    super(`Expected a bare ${target} reference at ${path}.`);
+    this.name = 'BareYamlReferenceError';
+  }
 }
 
 /** The normalized Test schema contains editor-form placeholders; none are authored commands. */
@@ -411,6 +439,7 @@ function convert(
   previousEffective?: unknown,
   keepPaths?: ReadonlySet<string>,
   stripDefaults = false,
+  actualPath: string[] = path,
 ): unknown {
   const fallback = sourceDefault(family, path);
   if (direction === 'read' && value === undefined) return structuredClone(fallback);
@@ -436,22 +465,31 @@ function convert(
   }
   const selected = variant(schema, value);
   if (selected === schema && definition(schema).type === 'union') {
+    let referenceError: BareYamlReferenceError | undefined;
     const matches = (definition(schema).options as ZodType[]).flatMap((option) => {
-      const candidate = convert(
-        family,
-        option,
-        value,
-        path,
-        direction,
-        undefined,
-        undefined,
-        keepPaths,
-        stripDefaults,
-      );
-      return option.safeParse(candidate).success ? [candidate] : [];
+      try {
+        const candidate = convert(
+          family,
+          option,
+          value,
+          path,
+          direction,
+          undefined,
+          undefined,
+          keepPaths,
+          stripDefaults,
+          actualPath,
+        );
+        return option.safeParse(candidate).success ? [candidate] : [];
+      } catch (error) {
+        if (!(error instanceof BareYamlReferenceError)) throw error;
+        referenceError ??= error;
+        return [];
+      }
     });
     if (matches.length === 1) return matches[0];
     if (matches.length > 1) throw new Error(`Ambiguous YAML union variant at ${path.join('/')}.`);
+    if (referenceError) throw referenceError;
     return value;
   }
   schema = unwrap(selected);
@@ -459,12 +497,15 @@ function convert(
   if (reference) {
     if (direction === 'read') {
       if (typeof value !== 'string')
-        throw new Error(`Expected a bare ${reference} reference at ${path.join('/')}.`);
-      return { $ref: { collection: reference, id: value } };
+        throw new BareYamlReferenceError(
+          '/' + actualPath.map((key) => key.replaceAll('~', '~0').replaceAll('/', '~1')).join('/'),
+          reference.target,
+        );
+      return { $ref: { [reference.key]: reference.target, id: value } };
     }
-    const ref = (value as { $ref?: { collection?: string; id?: string } })?.$ref;
-    if (ref?.collection !== reference || typeof ref.id !== 'string')
-      throw new Error(`Invalid normalized ${reference} reference at ${path.join('/')}.`);
+    const ref = (value as { $ref?: Record<string, unknown> })?.$ref;
+    if (ref?.[reference.key] !== reference.target || typeof ref.id !== 'string')
+      throw new Error(`Invalid normalized ${reference.target} reference at ${path.join('/')}.`);
     return ref.id;
   }
   const def = definition(schema);
@@ -487,6 +528,7 @@ function convert(
         formerIndex >= 0 ? priorEffective[formerIndex] : undefined,
         keepPaths,
         stripDefaults,
+        [...actualPath, String(index)],
       );
     });
   }
@@ -504,49 +546,15 @@ function convert(
           object(previousEffective) ? previousEffective[key] : undefined,
           keepPaths,
           stripDefaults,
+          [...actualPath, key],
         ),
       ]),
     );
   }
   if (def.type !== 'object' || !object(value)) return value;
   const shape = def.shape as Shape;
-  if (
-    family !== 'assets' &&
-    family !== 'layouts' &&
-    direction === 'read' &&
-    path.join('.') === 'data' &&
-    Object.hasOwn(value, 'kind')
-  )
-    throw new Error(`Redundant data.kind is not supported in ${family} YAML.`);
   const result: Dict = {};
   for (const [key, childSchema] of Object.entries(shape)) {
-    if (
-      family !== 'assets' &&
-      family !== 'layouts' &&
-      path.join('.') === 'data' &&
-      key === 'kind'
-    ) {
-      if (direction === 'read')
-        result.kind = {
-          archetypes: 'archetype',
-          scripts: 'script-module',
-          animations: 'animation',
-          materials: 'material',
-          rooms: 'room',
-          stages: 'stage',
-          compositions: 'composition',
-          'motion-tracks': 'motion-track',
-          maps: 'map',
-          characters: 'character',
-          interactables: 'interactable',
-          verbs: 'verb',
-          interactions: 'interaction',
-          dialogues: 'dialogue',
-          scenes: 'scene',
-          tests: 'test',
-        }[family];
-      continue;
-    }
     const child = convert(
       family,
       childSchema,
@@ -557,6 +565,7 @@ function convert(
       object(previousEffective) ? previousEffective[key] : undefined,
       keepPaths,
       stripDefaults,
+      [...actualPath, key],
     );
     if (child !== undefined) result[key] = child;
   }
@@ -564,6 +573,44 @@ function convert(
   for (const [key, child] of Object.entries(value))
     if (!Object.hasOwn(shape, key)) result[key] = child;
   return result;
+}
+
+// Root and specialized record codecs share the reference projection without
+// inheriting sparse-record defaults or implicit data.kind handling.
+export function convertYamlReferences(
+  schema: ZodType,
+  value: unknown,
+  direction: 'read' | 'write',
+): unknown {
+  return convert('root', schema, value, [], direction);
+}
+
+function projectRecordKind(family: Family, value: unknown, direction: 'read' | 'write'): unknown {
+  if (family === 'assets' || !object(value) || !object(value.data)) return value;
+  const data = { ...value.data };
+  if (direction === 'read') {
+    if (Object.hasOwn(data, 'kind'))
+      throw new Error(`Redundant data.kind is not supported in ${family} YAML.`);
+    data.kind = {
+      archetypes: 'archetype',
+      scripts: 'script-module',
+      animations: 'animation',
+      materials: 'material',
+      rooms: 'room',
+      stages: 'stage',
+      compositions: 'composition',
+      'motion-tracks': 'motion-track',
+      maps: 'map',
+      characters: 'character',
+      interactables: 'interactable',
+      verbs: 'verb',
+      interactions: 'interaction',
+      dialogues: 'dialogue',
+      scenes: 'scene',
+      tests: 'test',
+    }[family];
+  } else delete data.kind;
+  return { ...value, data };
 }
 
 /** Layout source metadata uses file/none selectors, but shares typed reference source spelling. */
@@ -617,7 +664,7 @@ export function decodeSparseRecordYaml(family: Family, text: string): unknown {
   if (family === 'tests') assertTestSourceIntent(source);
   // Admission belongs to the workspace projection so Zod errors retain their
   // normalized owner pointers, rather than becoming an opaque source-read error.
-  return convert(family, schema, source, [], 'read');
+  return convert(family, schema, projectRecordKind(family, source, 'read'), [], 'read');
 }
 
 export function encodeSparseRecordYaml(
@@ -634,15 +681,19 @@ export function encodeSparseRecordYaml(
     previousText === undefined
       ? undefined
       : schema.parse(decodeSparseRecordYaml(family, previousText));
-  const source = convert(
+  const source = projectRecordKind(
     family,
-    schema,
-    normalized,
-    [],
+    convert(
+      family,
+      schema,
+      normalized,
+      [],
+      'write',
+      previousSource,
+      previousEffective,
+      keepCommentedDefaults && previousText ? annotatedYamlPaths(previousText) : undefined,
+    ),
     'write',
-    previousSource,
-    previousEffective,
-    keepCommentedDefaults && previousText ? annotatedYamlPaths(previousText) : undefined,
   );
   if (family === 'rooms') assertCanonicalRoomSource(source);
   return encodeStructuredYaml(source, previousText);
@@ -653,16 +704,10 @@ export function stripSparseRecordYamlDefaults(family: Family, text: string): str
   const schema = authoringRecordSchemas[family];
   const before = schema.parse(decodeSparseRecordYaml(family, text));
   const source = decodeStructuredYaml(text);
-  const stripped = convert(
+  const stripped = projectRecordKind(
     family,
-    schema,
-    before,
-    [],
+    convert(family, schema, before, [], 'write', source, before, annotatedYamlPaths(text), true),
     'write',
-    source,
-    before,
-    annotatedYamlPaths(text),
-    true,
   );
   const result = encodeStructuredYaml(stripped, text);
   const after = schema.parse(decodeSparseRecordYaml(family, result));

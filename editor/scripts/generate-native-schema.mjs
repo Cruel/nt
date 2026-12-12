@@ -158,6 +158,35 @@ const scopedExportValidation = {
   caseIgnorableRanges,
 };
 const { types, ...contracts } = generateNativeContracts(nativeSchemaSources);
+// Projection is keyed by schema node, not by field name. A resource value with
+// a polymorphic collection enum deliberately has no single-target entry.
+function unwrapProjectionNode(id) {
+  for (;;) {
+    const node = contracts.nodes[id];
+    if (['lazy', 'optional', 'nullable', 'default'].includes(node.type)) id = node.children.inner;
+    else if (node.type === 'pipe') id = node.children.in;
+    else return node;
+  }
+}
+const singleTargetReferences = Object.fromEntries(
+  Object.entries(contracts.nodes).flatMap(([id, node]) => {
+    if (node.type !== 'object' || !node.children.$ref) return [];
+    if (Object.keys(node.children).some((key) => !['$ref', '$catchall'].includes(key))) return [];
+    const ref = unwrapProjectionNode(node.children.$ref);
+    if (ref.type !== 'object') return [];
+    for (const key of ['collection', 'registry']) {
+      if (!ref.children[key]) continue;
+      const target = unwrapProjectionNode(ref.children[key]);
+      if (
+        target.type === 'literal' &&
+        target.values.length === 1 &&
+        typeof target.values[0] === 'string'
+      )
+        return [[id, { key, target: target.values[0] }]];
+    }
+    return [];
+  }),
+);
 const outputIndex = process.argv.indexOf('--output');
 if (outputIndex !== -1 && !process.argv[outputIndex + 1])
   throw new Error('--output requires a directory');
@@ -173,6 +202,7 @@ const files = new Map([
     canonicalJson({
       schema: 'noveltea.native-authoring-contracts',
       ...contracts,
+      singleTargetReferences,
       sourceDefaults: {
         rooms: sparseRecordYamlSourceDefaults('rooms'),
         stages: sparseRecordYamlSourceDefaults('stages'),

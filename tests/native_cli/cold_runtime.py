@@ -173,8 +173,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-cold-runtime-") as temp
                                         "roomId": "starting-room"}}
     action = {"id": "open", "label": "Open menu", "input": "open-verb-menu",
               "subjectAction": {"subject": {"kind": "feature", "feature": {
-                  "ownerKind": "room", "room": {"$ref": {"collection": "rooms",
-                  "id": "starting-room"}}, "featureId": "door"}}}}
+                  "ownerKind": "room", "room": "starting-room", "featureId": "door"}}}}
     test = {"id": "spatial", "label": "Spatial", "data": {"displayName": "Spatial",
             "steps": [{"id": "start", "label": "Start", "input": "tick",
                        "expectations": [expectation]}, action]}}
@@ -191,7 +190,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-cold-runtime-") as temp
                for d in unreachable["diagnostics"]), unreachable
 
     target["visible"] = False
-    target["controller"] = {"script": {"$ref": {"collection": "scripts", "id": "bootstrap"}}}
+    target["controller"] = {"script": "bootstrap"}
     room_file.write_text(json.dumps(room), encoding="utf-8")
     validation = run("validate", expected=0)
     assert not any(d.get("code", "").startswith("test.spatial.")

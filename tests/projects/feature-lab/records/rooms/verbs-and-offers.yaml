@@ -99,7 +99,7 @@ data:
             markup: plain
           occupants:
             - id: primary
-              interactable: {$ref: {registry: interactableInstances, id: primary-target}}
+              interactable: primary-target
               condition: {kind: always}
         - node: [menu]
           placementId: menu
@@ -110,7 +110,7 @@ data:
             markup: plain
           occupants:
             - id: menu
-              interactable: {$ref: {registry: interactableInstances, id: menu-target}}
+              interactable: menu-target
               condition: {kind: always}
         - node: [ambiguous]
           placementId: ambiguous
@@ -121,7 +121,7 @@ data:
             markup: plain
           occupants:
             - id: ambiguous
-              interactable: {$ref: {registry: interactableInstances, id: ambiguous-target}}
+              interactable: ambiguous-target
               condition: {kind: always}
         - node: [exact]
           placementId: exact
@@ -132,7 +132,7 @@ data:
             markup: plain
           occupants:
             - id: exact
-              interactable: {$ref: {registry: interactableInstances, id: offer-exact}}
+              interactable: offer-exact
               condition: {kind: always}
         - node: [prefix]
           placementId: prefix
@@ -143,7 +143,7 @@ data:
             markup: plain
           occupants:
             - id: prefix
-              interactable: {$ref: {registry: interactableInstances, id: offer-prefix-one}}
+              interactable: offer-prefix-one
               condition: {kind: always}
         - node: [trait]
           placementId: trait
@@ -154,7 +154,7 @@ data:
             markup: plain
           occupants:
             - id: trait
-              interactable: {$ref: {registry: interactableInstances, id: offer-trait}}
+              interactable: offer-trait
               condition: {kind: always}
         - node: [definition]
           placementId: definition
@@ -165,7 +165,7 @@ data:
             markup: plain
           occupants:
             - id: definition
-              interactable: {$ref: {registry: interactableInstances, id: offer-definition}}
+              interactable: offer-definition
               condition: {kind: always}
         - node: [feature]
           placementId: feature
@@ -176,7 +176,7 @@ data:
             markup: plain
           occupants:
             - id: feature
-              interactable: {$ref: {registry: interactableInstances, id: offer-feature-owner}}
+              interactable: offer-feature-owner
               condition: {kind: always}
         - node: [rank]
           placementId: rank
@@ -187,7 +187,7 @@ data:
             markup: plain
           occupants:
             - id: rank
-              interactable: {$ref: {registry: interactableInstances, id: offer-ranked}}
+              interactable: offer-ranked
               condition: {kind: always}
         - node: [rule-derived]
           placementId: rule-derived
@@ -198,7 +198,7 @@ data:
             markup: plain
           occupants:
             - id: rule-derived
-              interactable: {$ref: {registry: interactableInstances, id: offer-rule-derived}}
+              interactable: offer-rule-derived
               condition: {kind: always}
         - node: [suppressed]
           placementId: suppressed
@@ -209,7 +209,7 @@ data:
             markup: plain
           occupants:
             - id: suppressed
-              interactable: {$ref: {registry: interactableInstances, id: offer-suppressed}}
+              interactable: offer-suppressed
               condition: {kind: always}
         - node: [self-parcel]
           placementId: self-parcel
@@ -220,7 +220,7 @@ data:
             markup: plain
           occupants:
             - id: self-parcel
-              interactable: {$ref: {registry: interactableInstances, id: builder-self-parcel}}
+              interactable: builder-self-parcel
               condition: {kind: always}
   description:
     source:

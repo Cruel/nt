@@ -71,8 +71,7 @@ profileProperties:
 
         scene = {"id": "seen-scene", "label": "Seen Scene", "data": {
             "displayName": "Seen Scene",
-            "stage": {"kind": "staged-room", "room": {
-                "$ref": {"collection": "rooms", "id": "hall"}}},
+            "stage": {"kind": "staged-room", "room": "hall"},
             "events": [choice("first", "second"), choice("second", "finish"),
                        event("finish", "show-text", text=content("Finish"),
                              speaker=None, wait="input")],

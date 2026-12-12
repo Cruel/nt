@@ -45,13 +45,13 @@ data:
           placementId: alpha-board
           occupants:
             - id: alpha-board
-              interactable: {$ref: {registry: interactableInstances, id: alpha-board}}
+              interactable: alpha-board
               condition: {kind: always}
         - node: [custom-board]
           placementId: custom-board
           occupants:
             - id: custom-board
-              interactable: {$ref: {registry: interactableInstances, id: custom-board}}
+              interactable: custom-board
               condition: {kind: always}
   regionBindings:
     - slotId: default

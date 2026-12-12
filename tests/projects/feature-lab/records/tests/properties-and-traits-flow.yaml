@@ -468,10 +468,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-typed-control
+              interactable: state-typed-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -688,10 +685,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-owner-control
+              interactable: state-owner-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -908,10 +902,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-precedence-control
+              interactable: state-precedence-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -984,10 +975,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-dynamic-control
+              interactable: state-dynamic-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1156,10 +1144,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-trait-control
+              interactable: state-trait-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1232,10 +1217,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-condition-control
+              interactable: state-condition-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1404,10 +1386,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-trait-control
+              interactable: state-trait-control
       saveSlot:
         slotId: autosave
       uiClick:

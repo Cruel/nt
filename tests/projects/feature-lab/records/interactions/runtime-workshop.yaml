@@ -10,10 +10,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workshop-archetype-control
+                interactable: workshop-archetype-control
       offer:
         slotId: target
         rank: 20
@@ -39,10 +36,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workshop-create-control
+                interactable: workshop-create-control
       offer:
         slotId: target
         rank: 20
@@ -68,10 +62,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workshop-config-control
+                interactable: workshop-config-control
       offer:
         slotId: target
         rank: 20
@@ -83,10 +74,7 @@ data:
             kind: set-enabled
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workshop-config-target
+              interactable: workshop-config-target
             enabled: false
           - id: replace-clear
             kind: run-lua
@@ -106,10 +94,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workshop-retarget-control
+                interactable: workshop-retarget-control
       offer:
         slotId: target
         rank: 20
@@ -135,10 +120,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workshop-destroy-control
+                interactable: workshop-destroy-control
       offer:
         slotId: target
         rank: 20

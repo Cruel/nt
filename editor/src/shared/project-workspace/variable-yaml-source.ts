@@ -2,6 +2,7 @@ import { authoringRecordSchemas } from '../project-schema/authoring-records';
 import { parseRestrictedYamlDocument } from './restricted-yaml-source';
 import { encodeStructuredYaml } from './structured-yaml-source';
 import { annotatedYamlPaths } from './yaml-comment-impact';
+import { convertYamlReferences } from './sparse-record-yaml-source';
 
 /** Restricted YAML is a source spelling of the existing strict Variable record, not a new model. */
 export const variableYamlSourceSchema = authoringRecordSchemas.variables.extend({
@@ -11,7 +12,11 @@ export const variableYamlSourceSchema = authoringRecordSchemas.variables.extend(
 });
 
 export function decodeVariableYaml(text: string): unknown {
-  const value = parseRestrictedYamlDocument(text).toJS();
+  const value = convertYamlReferences(
+    variableYamlSourceSchema,
+    parseRestrictedYamlDocument(text).toJS(),
+    'read',
+  );
   return authoringRecordSchemas.variables.parse(variableYamlSourceSchema.parse(value));
 }
 
@@ -46,7 +51,10 @@ export function encodeVariableYaml(
         data[key] = parsed.data[key];
     }
   }
-  return encodeStructuredYaml(target, previousText);
+  return encodeStructuredYaml(
+    convertYamlReferences(variableYamlSourceSchema, target, 'write'),
+    previousText,
+  );
 }
 
 /** Explicit opt-in removal of the two Variable source defaults. */

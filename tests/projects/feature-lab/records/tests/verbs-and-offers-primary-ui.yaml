@@ -173,10 +173,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []

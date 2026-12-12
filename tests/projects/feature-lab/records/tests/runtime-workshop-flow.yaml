@@ -276,10 +276,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workshop-archetype-control
+              interactable: workshop-archetype-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -352,10 +349,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workshop-create-control
+              interactable: workshop-create-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -524,10 +518,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workshop-config-control
+              interactable: workshop-config-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -600,10 +591,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workshop-destroy-control
+              interactable: workshop-destroy-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -676,10 +664,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workshop-retarget-control
+              interactable: workshop-retarget-control
       saveSlot:
         slotId: autosave
       uiClick:

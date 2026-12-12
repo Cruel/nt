@@ -1218,29 +1218,32 @@ public:
 // Source-only Room projection uses metadata generated from the TypeScript sparse
 // YAML contract and the same generated schema graph as the native validator.
 // No independent handwritten Room type hierarchy or default table lives here.
+struct BareReferenceError : std::runtime_error {
+    Diagnostic diagnostic;
+
+    BareReferenceError(std::string path, std::string_view target)
+        : std::runtime_error("Expected a bare " + std::string(target) + " reference at " + path),
+          diagnostic{std::move(path), "authoring.yaml.single_target_ref_wrapper", what()}
+    {
+    }
+};
+
 class SparseSourceProjection {
     const Contracts& contracts_;
     const Json& defaults_;
     const std::string root_id_;
     const std::string family_kind_;
     const std::string condition_id_;
+    const bool accept_normalized_;
+
+    static const Json& source_defaults(const Contracts& contracts, std::string_view family)
+    {
+        static const Json empty = Json::object();
+        const auto& defaults = contracts.document.at("sourceDefaults");
+        return defaults.contains(family) ? defaults.at(family) : empty;
+    }
 
     const Json& node(std::string_view id) const { return contracts_.node(id); }
-
-    std::string unwrap(std::string id) const
-    {
-        for (unsigned int i = 0; i < 64; ++i) {
-            const auto& current = node(id);
-            const auto kind = current.at("type").as<std::string>();
-            if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default")
-                id = current.at("children").at("inner").as<std::string>();
-            else if (kind == "pipe")
-                id = current.at("children").at("in").as<std::string>();
-            else
-                return id;
-        }
-        throw std::runtime_error("Room projection wrapper depth exceeded.");
-    }
 
     Value fallback(const std::vector<std::string>& path) const
     {
@@ -1267,28 +1270,19 @@ class SparseSourceProjection {
         return std::nullopt;
     }
 
-    std::optional<std::pair<std::string, std::string>>
-    reference_target(const Json& definition) const
+    std::optional<std::pair<std::string, std::string>> reference_target(std::string_view id) const
     {
-        if (definition.at("type") != "object" || !definition.at("children").contains("$ref"))
+        const auto& references = contracts_.document.at("singleTargetReferences");
+        if (!references.contains(id))
             return std::nullopt;
-        const auto& ref = node(unwrap(definition.at("children").at("$ref").as<std::string>()));
-        if (ref.at("type") != "object")
-            return std::nullopt;
-        for (const auto* key : {"collection", "registry"}) {
-            if (!ref.at("children").contains(key))
-                continue;
-            const auto& target = node(unwrap(ref.at("children").at(key).as<std::string>()));
-            if (target.at("type") == "literal" && target.at("values").size() == 1 &&
-                target.at("values").at(0).is_string())
-                return std::pair{std::string(key), target.at("values").at(0).as<std::string>()};
-        }
-        return std::nullopt;
+        const auto& reference = references.at(id);
+        return std::pair{reference.at("key").as<std::string>(),
+                         reference.at("target").as<std::string>()};
     }
 
     std::optional<std::string> union_choice(const Json& definition, const Json& value,
                                             const std::vector<std::string>& path,
-                                            unsigned int depth) const
+                                            unsigned int depth, const std::string& location) const
     {
         const auto branches = tagged_union_branches(contracts_, definition, value);
         if (!branches.invalid_tag.empty())
@@ -1299,10 +1293,17 @@ class SparseSourceProjection {
         // branch expects a $ref object. Validate the *projected* candidates,
         // not the bare source, just as the workspace's sparse YAML reader does.
         std::optional<std::string> selected;
+        std::optional<BareReferenceError> reference_error;
         for (const auto& id : branches.ids) {
             Value candidate = value;
             auto candidate_path = path;
-            project(candidate, id, candidate_path, depth + 1);
+            try {
+                project(candidate, id, candidate_path, depth + 1, location);
+            } catch (const BareReferenceError& error) {
+                if (!reference_error)
+                    reference_error = error;
+                continue;
+            }
             Validator validator(contracts_);
             std::vector<Diagnostic> errors;
             validator.parse(id, candidate, "", errors);
@@ -1312,11 +1313,13 @@ class SparseSourceProjection {
                 throw std::runtime_error("Ambiguous sparse YAML union variant.");
             selected = id;
         }
+        if (!selected && reference_error)
+            throw *reference_error;
         return selected;
     }
 
     void project(Value& value, const std::string& id, std::vector<std::string>& path,
-                 unsigned int depth) const
+                 unsigned int depth, const std::string& location) const
     {
         if (depth > 128)
             throw std::runtime_error("Sparse source projection depth exceeded.");
@@ -1335,8 +1338,12 @@ class SparseSourceProjection {
                     return;
             }
             value = fallback(path);
+            // Generated omission defaults already describe normalized values,
+            // not physical YAML authored by a user.
+            if (value)
+                return;
         }
-        if (!value)
+        if (!value || value->is_null())
             return;
         if (id == condition_id_ && value->is_string() && *value == "always") {
             value = Json::parse(R"({"kind":"always"})");
@@ -1347,14 +1354,19 @@ class SparseSourceProjection {
         const auto& children = current.at("children");
         if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
             if (!value->is_null())
-                project(value, children.at("inner").as<std::string>(), path, depth + 1);
+                project(value, children.at("inner").as<std::string>(), path, depth + 1, location);
             return;
         }
         if (kind == "pipe") {
-            project(value, children.at("in").as<std::string>(), path, depth + 1);
+            project(value, children.at("in").as<std::string>(), path, depth + 1, location);
             return;
         }
-        if (const auto target = reference_target(current); target && value->is_string()) {
+        if (const auto target = reference_target(id)) {
+            if (!value->is_string()) {
+                if (accept_normalized_)
+                    return;
+                throw BareReferenceError(location, target->second);
+            }
             Json reference = Json::object();
             reference[target->first] = target->second;
             reference["id"] = *value;
@@ -1364,13 +1376,11 @@ class SparseSourceProjection {
             return;
         }
         if (kind == "union") {
-            if (const auto branch = union_choice(current, *value, path, depth))
-                project(value, *branch, path, depth + 1);
+            if (const auto branch = union_choice(current, *value, path, depth, location))
+                project(value, *branch, path, depth + 1, location);
             return;
         }
         if (kind == "object" && value->is_object()) {
-            if (path.size() == 1 && path[0] == "data" && !value->contains("kind"))
-                value->insert_or_assign("kind", family_kind_);
             for (const auto& child : children.object_range()) {
                 if (child.key() == "$catchall")
                     continue;
@@ -1378,16 +1388,19 @@ class SparseSourceProjection {
                 if (value->contains(child.key()))
                     member = value->at(child.key());
                 path.emplace_back(child.key());
-                project(member, child.value().as<std::string>(), path, depth + 1);
+                project(member, child.value().as<std::string>(), path, depth + 1,
+                        location + "/" + pointer_token(child.key()));
                 path.pop_back();
                 if (member)
                     value->insert_or_assign(child.key(), *member);
             }
         } else if (kind == "array" && value->is_array()) {
             path.emplace_back("*");
+            std::size_t index = 0;
             for (auto& entry : value->array_range()) {
                 Value member = entry;
-                project(member, children.at("element").as<std::string>(), path, depth + 1);
+                project(member, children.at("element").as<std::string>(), path, depth + 1,
+                        location + "/" + std::to_string(index++));
                 if (member)
                     entry = *member;
             }
@@ -1396,7 +1409,8 @@ class SparseSourceProjection {
             path.emplace_back("*");
             for (auto& entry : value->object_range()) {
                 Value member = entry.value();
-                project(member, children.at("value").as<std::string>(), path, depth + 1);
+                project(member, children.at("value").as<std::string>(), path, depth + 1,
+                        location + "/" + pointer_token(entry.key()));
                 if (member)
                     entry.value() = *member;
             }
@@ -1404,22 +1418,84 @@ class SparseSourceProjection {
         }
     }
 
+    // Compaction runs on an editor patch candidate, which can mix already
+    // sparse values and normalized subtrees. Never coerce malformed wrappers.
+    void compact(Json& value, const std::string& id, std::vector<std::string>& path,
+                 unsigned int depth) const
+    {
+        if (depth > 128)
+            throw std::runtime_error("Sparse source compaction depth exceeded.");
+        if (value.is_null())
+            return;
+        const auto& current = node(id);
+        const auto kind = current.at("type").as<std::string>();
+        const auto& children = current.at("children");
+        if (kind == "lazy" || kind == "optional" || kind == "nullable" || kind == "default") {
+            compact(value, children.at("inner").as<std::string>(), path, depth + 1);
+        } else if (kind == "pipe") {
+            compact(value, children.at("in").as<std::string>(), path, depth + 1);
+        } else if (const auto target = reference_target(id)) {
+            if (value.is_object() && value.size() == 1 && value.contains("$ref")) {
+                const auto& ref = value.at("$ref");
+                if (ref.is_object() && ref.size() == 2 && ref.contains(target->first) &&
+                    ref.at(target->first) == target->second && ref.contains("id") &&
+                    ref.at("id").is_string()) {
+                    const auto identity = ref.at("id").as<std::string>();
+                    value = identity;
+                }
+            }
+        } else if (kind == "union") {
+            if (const auto branch = union_choice(current, value, path, depth, ""))
+                compact(value, *branch, path, depth + 1);
+        } else if (kind == "object" && value.is_object()) {
+            for (const auto& child : children.object_range()) {
+                if (child.key() == "$catchall" || !value.contains(child.key()))
+                    continue;
+                path.emplace_back(child.key());
+                compact(value.at(child.key()), child.value().as<std::string>(), path, depth + 1);
+                path.pop_back();
+            }
+        } else if (kind == "array" && value.is_array()) {
+            path.emplace_back("*");
+            for (auto& member : value.array_range())
+                compact(member, children.at("element").as<std::string>(), path, depth + 1);
+            path.pop_back();
+        } else if (kind == "record" && value.is_object()) {
+            path.emplace_back("*");
+            for (auto& member : value.object_range())
+                compact(member.value(), children.at("value").as<std::string>(), path, depth + 1);
+            path.pop_back();
+        }
+    }
+
 public:
     SparseSourceProjection(const Contracts& contracts, std::string_view family,
-                           std::string_view contract, std::string_view kind)
-        : contracts_(contracts), defaults_(contracts.document.at("sourceDefaults").at(family)),
+                           std::string_view contract, std::string_view kind,
+                           bool accept_normalized = false)
+        : contracts_(contracts), defaults_(source_defaults(contracts, family)),
           root_id_(contracts.document.at("roots").at(contract).as<std::string>()),
           family_kind_(kind),
-          condition_id_(contracts.document.at("roots").at("Condition").as<std::string>())
+          condition_id_(contracts.document.at("roots").at("Condition").as<std::string>()),
+          accept_normalized_(accept_normalized)
     {
     }
 
     Json project(Json source) const
     {
+        if (!family_kind_.empty() && source.is_object() && source.contains("data") &&
+            source.at("data").is_object() && !source.at("data").contains("kind"))
+            source["data"].insert_or_assign("kind", family_kind_);
         Value value = std::move(source);
         std::vector<std::string> path;
-        project(value, root_id_, path, 0);
+        project(value, root_id_, path, 0, "");
         return std::move(*value);
+    }
+
+    Json compact(Json source) const
+    {
+        std::vector<std::string> path;
+        compact(source, root_id_, path, 0);
+        return source;
     }
 };
 } // namespace
@@ -1456,6 +1532,30 @@ std::vector<Diagnostic> validate_profile_lua_references(std::string_view manifes
         }
     }
     return diagnostics;
+}
+
+ValidationResult validate_yaml_source(std::string_view contract, std::string_view source_json,
+                                      std::string_view family)
+{
+    try {
+        const auto& contracts = shared_contracts();
+        return validate_record(contract, SparseSourceProjection(contracts, family, contract, "")
+                                             .project(Json::parse(source_json))
+                                             .to_string());
+    } catch (const BareReferenceError& error) {
+        return {false, {}, {error.diagnostic}};
+    } catch (const std::exception& error) {
+        return {false, {}, {{"", "source.projection", error.what()}}};
+    }
+}
+
+std::string compact_yaml_references(std::string_view contract, std::string_view source_json,
+                                    std::string_view family)
+{
+    const auto& contracts = shared_contracts();
+    return SparseSourceProjection(contracts, family, contract, "", true)
+        .compact(Json::parse(source_json))
+        .to_string();
 }
 
 ValidationResult validate_record(std::string_view contract, std::string_view source_json)
@@ -1882,6 +1982,8 @@ ValidationResult validate_room_source(std::string_view source_json)
             result.effective_json.clear();
         }
         return result;
+    } catch (const BareReferenceError& error) {
+        return {false, {}, {error.diagnostic}};
     } catch (const std::exception& error) {
         ValidationResult invalid;
         invalid.diagnostics.push_back({"", "source.projection", error.what()});
@@ -1905,6 +2007,8 @@ ValidationResult validate_map_source(std::string_view source_json)
                                SparseSourceProjection(contracts, "maps", "MapsRecord", "map")
                                    .project(source)
                                    .to_string());
+    } catch (const BareReferenceError& error) {
+        return {false, {}, {error.diagnostic}};
     } catch (const std::exception& error) {
         ValidationResult invalid;
         invalid.diagnostics.push_back({"", "source.projection", error.what()});
@@ -1930,6 +2034,8 @@ ValidationResult validate_sparse_record_source(std::string_view source_json,
         return validate_record(contract, SparseSourceProjection(contracts, family, contract, kind)
                                              .project(std::move(source))
                                              .to_string());
+    } catch (const BareReferenceError& error) {
+        return {false, {}, {error.diagnostic}};
     } catch (const std::exception& error) {
         ValidationResult invalid;
         invalid.diagnostics.push_back({"", "source.projection", error.what()});
@@ -1972,7 +2078,7 @@ ValidationResult validate_animation_source(std::string_view source_json)
 ValidationResult validate_asset_source(std::string_view source_json)
 {
     // Unlike Animations, Asset kind is explicit physical metadata, not an inferred record kind.
-    return validate_record("AssetsRecord", source_json);
+    return validate_yaml_source("AssetsRecord", source_json, "assets");
 }
 
 ValidationResult validate_material_source(std::string_view source_json)
@@ -2260,6 +2366,10 @@ ValidationResult validate_layout_source(std::string_view source_json,
                                        [](const auto& issue) { return issue.severity == "error"; });
         if (!result.accepted)
             result.effective_json.clear();
+    } catch (const BareReferenceError& error) {
+        result.diagnostics.push_back(error.diagnostic);
+        result.accepted = false;
+        result.effective_json.clear();
     } catch (const std::exception& error) {
         add("/data", error.what());
         result.accepted = false;
@@ -2289,35 +2399,22 @@ std::optional<std::string> source_omission_defaults_json(std::string_view family
 ValidationResult normalize_compaction_source(std::string_view family, std::string_view source_json)
 {
     if (family == "variables") {
-        auto value = Json::parse(source_json);
-        if (value.is_object() && value.contains("data") && value.at("data").is_object() &&
-            !value.at("data").contains("kind"))
-            value["data"].insert_or_assign("kind", "variable");
-        return validate_record("VariablesRecord", value.to_string());
+        const auto physical =
+            validate_yaml_source("WorkspaceRecordsVariables", source_json, family);
+        if (!physical.accepted)
+            return physical;
+        return validate_record("VariablesRecord", physical.effective_json);
     }
     if (family == "project.yaml")
-        return validate_record("WorkspaceManifest", source_json);
+        return validate_yaml_source("WorkspaceManifest", source_json, family);
     if (family == "editor.yaml")
         return validate_record("WorkspaceTrackedEditor", source_json);
     if (family == "i18n/project.yaml")
-        return validate_record("WorkspaceLocalizationPolicy", source_json);
+        return validate_yaml_source("WorkspaceLocalizationPolicy", source_json, family);
     if (family == "layouts") {
-        auto value = Json::parse(source_json);
-        if (!value.is_object() || !value.contains("data") || !value.at("data").is_object())
-            return {};
         // File-backed companion sources are unchanged by metadata compaction;
-        // the full Project validator already checked them. Normalize the
-        // metadata with exactly the schema's generated omission defaults.
-        const auto defaults = Json::parse(*source_omission_defaults_json("layouts"));
-        for (const auto& field : defaults.object_range()) {
-            const auto path = std::string(field.key());
-            if (!path.starts_with("data.") || path.find('.', 5) != std::string::npos)
-                continue;
-            const auto name = path.substr(5);
-            if (!value.at("data").contains(name))
-                value["data"].insert_or_assign(name, field.value());
-        }
-        return {true, value.to_string(), {}};
+        // normalize their physical selectors independently of companion bytes.
+        return validate_yaml_source("WorkspaceRecordsLayouts", source_json, family);
     }
     if (family == "rooms")
         return validate_room_source(source_json);

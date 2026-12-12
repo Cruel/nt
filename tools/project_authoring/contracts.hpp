@@ -28,6 +28,13 @@ struct ValidationResult {
 std::string trim_ecmascript(std::string value);
 // Certification boundary, not Project Workspace admission or cross-record validation.
 ValidationResult validate_record(std::string_view contract, std::string_view source_json);
+// Physical YAML projection for owners without an inferred record discriminator.
+ValidationResult validate_yaml_source(std::string_view contract, std::string_view source_json,
+                                      std::string_view family = {});
+// Editor write boundary: compact only schema-declared single-target wrappers.
+// The input may contain already-sparse values; invalid values remain diagnosable.
+std::string compact_yaml_references(std::string_view contract, std::string_view source_json,
+                                    std::string_view family = {});
 // Scoped disk callers admit Project identity without unrelated manifest domains.
 ValidationResult validate_workspace_project_identity(std::string_view source_json);
 ValidationResult validate_workspace_export_settings(std::string_view source_json);

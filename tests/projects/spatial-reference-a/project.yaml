@@ -110,10 +110,7 @@ export:
       quality: development
   profiles: []
   assetMemoryPolicies: []
-bootstrapModule:
-  $ref:
-    collection: scripts
-    id: bootstrap
+bootstrapModule: bootstrap
 inventories:
   - id: inventory
     label: Inventory

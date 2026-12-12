@@ -36,14 +36,14 @@ export:
     localization: {locales: [en], defaultLocale: en, quality: development}
   profiles: []
   assetMemoryPolicies: []
-bootstrapModule: {$ref: {collection: scripts, id: bootstrap}}
+bootstrapModule: bootstrap
 inventories:
   - {id: inventory, label: Inventory}
 interactableInstances:
   controlled:
     id: controlled
-    definition: {$ref: {collection: interactables, id: controlled}}
-    location: {kind: room, room: {$ref: {collection: rooms, id: coverage-canvas}}}
+    definition: controlled
+    location: {kind: room, room: coverage-canvas}
     enabled: true
     visible: true
     quantity: 1
@@ -54,7 +54,7 @@ interactableInstances:
 entrypoint: {kind: room, id: hall}
 sessionStages:
   - slotId: compass
-    stage: {$ref: {collection: stages, id: compass}}
+    stage: compass
     order: 10
     bounds: {x: 0.75, "y": 0, width: 0.25, height: 0.25}
     duringModalActivity: hide

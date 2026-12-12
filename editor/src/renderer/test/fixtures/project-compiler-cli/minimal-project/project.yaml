@@ -109,10 +109,7 @@ export:
       quality: development
   profiles: []
   assetMemoryPolicies: []
-bootstrapModule:
-  $ref:
-    collection: scripts
-    id: bootstrap
+bootstrapModule: bootstrap
 entrypoint:
   kind: room
   id: start

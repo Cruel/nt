@@ -75,10 +75,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: menu-target
+          interactable: menu-target
       runInteraction:
         verb: null
         bindings: []

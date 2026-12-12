@@ -60,10 +60,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: builder-self-parcel
+            interactable: builder-self-parcel
       rank: 90
   defaultProgram:
     outcome: unhandled

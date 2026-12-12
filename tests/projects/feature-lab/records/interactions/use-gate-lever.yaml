@@ -10,10 +10,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: gate-lever-1
+                interactable: gate-lever-1
       offer:
         slotId: target
         rank: 10
@@ -44,10 +41,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: world-fit-control
+                interactable: world-fit-control
       offer:
         slotId: target
         rank: 10
@@ -73,10 +67,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: world-composition-sample
+                interactable: world-composition-sample
       offer:
         slotId: target
         rank: 10
@@ -105,10 +96,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: navigation-policy-button
+                interactable: navigation-policy-button
       offer:
         slotId: target
         rank: 10

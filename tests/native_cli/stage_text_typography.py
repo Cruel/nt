@@ -39,9 +39,9 @@ def main():
         typography = root / "typography.yaml"
         original = '''fontFamilies:
   caption-accent-family:
-    regular: {$ref: {collection: assets, id: dejavusans}}
+    regular: dejavusans
   caption-outside-family:
-    regular: {$ref: {collection: assets, id: ipag}}
+    regular: ipag
 styles:
   caption-normal:
     fontFamily: sys
@@ -49,11 +49,11 @@ styles:
   caption-accent:
     fontFamily: caption-accent-family
     size: 72
-    material: {material: {$ref: {collection: materials, id: caption-accent-fx}}, parameters: {}, textures: {}}
+    material: {material: caption-accent-fx, parameters: {}, textures: {}}
   caption-outside:
     fontFamily: caption-outside-family
     size: 80
-    material: {material: {$ref: {collection: materials, id: caption-outside-fx}}, parameters: {}, textures: {}}
+    material: {material: caption-outside-fx, parameters: {}, textures: {}}
 '''
         typography.write_text(original)
         caption = root / "records/compositions/caption.yaml"

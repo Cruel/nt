@@ -67,10 +67,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: rule-exact-target
+                interactable: rule-exact-target
       priority: 50
       program:
         instructions:
@@ -86,10 +83,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: guard-target
+                interactable: guard-target
       guard:
         kind: variable-comparison
         variable: commands-guard-narrow
@@ -123,10 +117,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: atomic-target
+                interactable: atomic-target
       priority: 100
       program:
         instructions:
@@ -149,10 +140,7 @@ data:
             - kind: exact
               subject:
                 kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: boundary-target
+                interactable: boundary-target
       priority: 100
       program:
         instructions:

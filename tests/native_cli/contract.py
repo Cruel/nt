@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     project_commands = {
         'validate', 'fmt', 'project create', 'project import', 'project export',
         'entity inspect', 'entity create', 'entity rename', 'entity delete',
-        'usages', 'asset audit', 'asset import', 'localization sync',
+        'usages', 'asset audit', 'asset inspect', 'asset import', 'localization sync',
         'localization view', 'localization reconcile', 'localization accept',
         'localization review', 'shaders compile', 'shaderc', 'texturec',
         'test run', 'test run-spec', 'test run-ui-spec', 'package export',
@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         'comfyui status', 'comfyui workflows', 'comfyui verify',
         'narrative coverage',
     }
-    render_commands = {'render status', 'render stage', 'render composition',
+    render_commands = {'render status', 'render model', 'render stage', 'render composition',
                        'render animation', 'render layout', 'render room', 'render text-style'}
     claimed_platform = {'comfyui run', 'platform profiles', 'platform export',
                         'platform template list', 'platform template inspect',
@@ -699,8 +699,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         '      target:\n        slotId: foreground\n        address:\n'
         '          compositionInstances: []\n          terminal: [group]\n'
         '      mode: once\n'
-        '      track:\n        kind: record\n        track:\n'
-        '          $ref: {collection: motion-tracks, id: scene-only}\n'
+        '      track:\n        kind: record\n        track: scene-only\n'
         '      persistence: commit\n      await: true\n      skippable: true\n'
         '      clock: gameplay\n      playbackRate: 1\n'
         '  terminal:\n    kind: return\n    outcome: null\n')
@@ -721,7 +720,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             assert stage_motion_inst['mode'] == 'once'
             assert stage_motion_inst['persistence'] == 'commit'
             assert stage_motion_inst['track'] == {'kind': 'record', 'id': 'scene-only'}
-    motion_scene.write_text(motion_scene_text.replace('id: scene-only', 'id: missing-track'))
+    motion_scene.write_text(motion_scene_text.replace('track: scene-only', 'track: missing-track'))
     missing_motion = envelope('--project', str(spatial), 'validate', code=4)
     assert missing_motion['diagnostics'], missing_motion
     motion_scene.unlink()

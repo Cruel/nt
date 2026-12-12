@@ -417,8 +417,11 @@ describe('compact schema reference', () => {
               typeof record.$ref === 'string'
                 ? (resolvePointer(document, record.$ref) as Record<string, unknown>)
                 : record;
-            const variants = Array.isArray(resolved.oneOf) ? resolved.oneOf : [];
-            const quantityBranch = variants.find((branch) => {
+            const structured = Array.isArray(resolved.anyOf)
+              ? resolved.anyOf.find((branch) => Array.isArray(branch?.oneOf))
+              : resolved;
+            const variants = Array.isArray(structured?.oneOf) ? structured.oneOf : [];
+            const quantityBranch = variants.find((branch: unknown) => {
               if (!branch || typeof branch !== 'object') return false;
               const properties = (branch as Record<string, unknown>).properties;
               if (!properties || typeof properties !== 'object') return false;
@@ -463,10 +466,8 @@ describe('compact schema reference', () => {
     expect(compact['records/rooms.md']).toContain('condition?: Condition = "always"');
     expect(compact['records/rooms.md']).toContain('stage: EntityId');
     expect(compact['records/rooms.md']).toContain('slotClaims?:');
-    expect(compact['records/rooms.md']).toContain('interactable: InteractableInstanceRef');
-    expect(compact['common.md']).toMatch(
-      /InteractableInstanceRef = \{\s+\$ref: \{\s+registry: "interactableInstances"/,
-    );
+    expect(compact['records/rooms.md']).toContain('interactable: EntityId');
+    expect(compact['common.md']).toMatch(/InteractableInstanceRef = (?:EntityId|string)/);
 
     const variables = JSON.parse(raw['records/variables.schema.json']!) as {
       properties: { data: { properties: Record<string, unknown>; required: string[] } };

@@ -399,10 +399,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: world-fit-control
+              interactable: world-fit-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -523,10 +520,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: world-composition-sample
+              interactable: world-composition-sample
       saveSlot:
         slotId: autosave
       uiClick:
@@ -599,10 +593,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: world-composition-sample
+              interactable: world-composition-sample
       saveSlot:
         slotId: autosave
       uiClick:

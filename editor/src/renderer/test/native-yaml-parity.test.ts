@@ -5,9 +5,14 @@ import { describe, expect, it } from 'vite-plus/test';
 import { roomRecordSchema } from '../../shared/project-schema/authoring-records';
 import { parseRestrictedYamlDocument } from '../../shared/project-workspace/restricted-yaml-source';
 import {
+  BareYamlReferenceError,
+  convertYamlReferences,
   decodeSparseRecordYaml,
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
+import { interactableInstanceRefSchema } from '../../shared/project-schema/authoring-flow';
+import { workspaceManifestSchema } from '../../shared/project-workspace/workspace-manifest-schema';
+import { localizationAssetTargetSchema } from '../../shared/project-schema/authoring-localization';
 import {
   decodeStructuredYaml,
   encodeStructuredYaml,
@@ -31,6 +36,96 @@ const runNative = (input: string, args: string[] = ['--open']) => {
     locations?: { path: string; begin: number; end: number; line: number; column: number }[];
   };
 };
+
+describe('canonical reference spelling', () => {
+  it('round-trips single registry IDs and preserves null on nullable fields', () => {
+    const reference = { $ref: { registry: 'interactableInstances', id: 'key' } };
+    expect(convertYamlReferences(interactableInstanceRefSchema, 'key', 'read')).toEqual(reference);
+    expect(convertYamlReferences(interactableInstanceRefSchema, reference, 'write')).toBe('key');
+    const nullable = interactableInstanceRefSchema.nullable();
+    expect(convertYamlReferences(nullable, null, 'read')).toBeNull();
+    expect(convertYamlReferences(nullable, null, 'write')).toBeNull();
+    expect(() => convertYamlReferences(nullable, reference, 'read')).toThrow(
+      BareYamlReferenceError,
+    );
+  });
+
+  it('rejects wrappers at physical root and localized asset paths', () => {
+    const reference = { $ref: { collection: 'scripts', id: 'bootstrap' } };
+    expect(
+      convertYamlReferences(workspaceManifestSchema, { bootstrapModule: 'bootstrap' }, 'read'),
+    ).toEqual({ bootstrapModule: reference });
+    expect(() =>
+      convertYamlReferences(workspaceManifestSchema, { bootstrapModule: reference }, 'read'),
+    ).toThrow(/\/bootstrapModule/);
+    expect(() =>
+      convertYamlReferences(
+        localizationAssetTargetSchema,
+        {
+          asset: { $ref: { collection: 'assets', id: 'localized' } },
+          origin: 'human',
+          review: 'reviewed',
+          sourceFingerprint: 'fnv1a:' + '0'.repeat(32),
+        },
+        'read',
+      ),
+    ).toThrow(/\/asset/);
+  });
+
+  it('keeps resource-valued composition inputs qualified while compacting typed node references', () => {
+    const source = `id: card
+label: Card
+data:
+  inputs:
+    image:
+      type: asset
+      allowedKinds: [image]
+      default: {$ref: {collection: assets, id: sprite}}
+  nodes:
+    - id: face
+      visual: {kind: image, image: sprite}
+`;
+    const normalized = decodeSparseRecordYaml('compositions', source);
+    const encoded = encodeSparseRecordYaml('compositions', normalized);
+    expect(encoded).toContain('image: sprite');
+    expect(encoded).toContain('$ref:');
+    expect(decodeSparseRecordYaml('compositions', encoded)).toEqual(
+      decodeSparseRecordYaml('compositions', source),
+    );
+    expect(() =>
+      decodeSparseRecordYaml(
+        'compositions',
+        source.replace('image: sprite}', 'image: {$ref: {collection: assets, id: sprite}}}'),
+      ),
+    ).toThrow(/\/data\/nodes\/0\/visual\/image/);
+  });
+
+  it('projects Model attachments and texture overrides with clip playback metadata intact', () => {
+    const source = `id: world
+label: World
+data:
+  space: world-3d
+  nodes:
+    - id: prop
+      model:
+        asset: door
+        scene: Main
+        textureOverrides: {Paint: blue}
+        clips: [{clip: Open, loopMode: loop}]
+`;
+    const normalized = decodeSparseRecordYaml('stages', source);
+    const encoded = encodeSparseRecordYaml('stages', normalized);
+    expect(encoded).not.toContain('$ref');
+    expect(encoded).toContain('Paint: blue');
+    expect(decodeSparseRecordYaml('stages', encoded)).toEqual(normalized);
+    expect(() =>
+      decodeSparseRecordYaml(
+        'stages',
+        source.replace('Paint: blue', 'Paint: {$ref: {collection: assets, id: blue}}'),
+      ),
+    ).toThrow(/\/data\/nodes\/0\/model\/textureOverrides\/Paint/);
+  });
+});
 
 describe.skipIf(!executable)('libfyaml native / Project Workspace YAML parity', () => {
   it('opens a real sparse Room with the same explicit values and leaves source bytes unchanged', () => {

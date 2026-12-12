@@ -180,8 +180,8 @@ Use Play to inspect the combined presentation until Phase 2 unifies the Room
 viewport with native Stage editing.
 
 Room and Map records use `records/rooms/<id>.yaml` and `records/maps/<id>.yaml`. Their
-restricted YAML omits the redundant `data.kind`; statically typed references use bare IDs,
-while registry and owner-qualified references remain explicit. A scalar `always` expands to
+restricted YAML omits the redundant `data.kind`; statically typed collection and registry
+references use bare IDs, while owner-qualified discriminators remain explicit. A scalar `always` expands to
 the default Condition. The shared source codec applies declared recursive omissions,
 including absent Room `background` or `lifecycle`, and absent Map `presentation` objects.
 Partial objects inherit only explicitly approved defaults. Non-default presentation,
@@ -202,15 +202,15 @@ Interactable Definition's `stackable` and `stackLimit` remain explicit gameplay 
 while empty visual presentation, Features and Inventories may be omitted. Feature-level
 empty Traits, local and default Properties, and Inventories have exact empty-array defaults;
 Character-local Properties and Interactable definition-default Properties must never be
-conflated. The source codec keeps typed reference IDs compact without collapsing
-registry-qualified or polymorphic identities. Optional Properties and explicit nulls
+conflated. The source codec keeps single-target reference IDs compact without collapsing
+polymorphic Composition resource values. Optional Properties and explicit nulls
 retain their normalized meaning; the generated Agent Kit lists every permitted omission.
 
 Verbs and Interaction Rules use `records/verbs/<id>.yaml` and
 `records/interactions/<id>.yaml`. Their redundant `data.kind` is inferred from the family.
 Typed refs such as `verb: inspect`, `trait: inspectable`, or a variable referenced by
-a Command use bare IDs; exact Interactable Instance and owner-qualified Feature
-subjects preserve their explicit registry and discriminators. Only a typed Condition
+a Command use bare IDs; exact Interactable Instance references likewise use bare IDs.
+Owner-qualified Feature subjects preserve their discriminators. Only a typed Condition
 accepts scalar `always`; arbitrary strings and subject/Command variants do not.
 
 Absent empty Verb slots/binding order/Offers and empty Interaction Rules are constant
@@ -236,8 +236,13 @@ The restricted profile admits YAML 1.2 finite JSON-compatible scalars only.
 YAML 1.1 directives, nonfinite numerics, and unknown keys (including keys
 named like JavaScript inherited properties) are rejected. Statically typed
 Asset references inside Material texture dictionaries and Layout dependency
-metadata/selectors use bare IDs. Archetype arbitrary-JSON override values
-are not automatically shortened.
+metadata/selectors use bare IDs. All statically single-target references, including those
+in Project manifests, Typography and localized Asset mappings, use bare string IDs;
+explicit nulls on nullable reference fields remain null. Physical single-target reference
+wrappers are rejected. The normalized model retains typed wrappers, including in
+Archetype arbitrary-JSON override values whose destination types are not statically
+declared by the override schema. Composition resource values retain their explicit
+collection discriminator because a bare string represents a literal string.
 
 Full Project Copy / Save As starts from the original YAML source documents,
 retaining comments, authored key ordering, and unchanged explicit defaults.

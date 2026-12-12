@@ -55,14 +55,14 @@ data:
 ''')
         (root / "typography.yaml").write_text('''fontFamilies:
   caption-family:
-    regular: {$ref: {collection: assets, id: dejavusans}}
-    bold: {$ref: {collection: assets, id: dejavusans-bold}}
+    regular: dejavusans
+    bold: dejavusans-bold
 styles:
   caption-style:
     fontFamily: caption-family
     size: 96
     color: "#ffffff"
-    material: {material: {$ref: {collection: materials, id: caption-fx}}, parameters: {}, textures: {}}
+    material: {material: caption-fx, parameters: {}, textures: {}}
 ''')
         (root / "i18n/messages.yaml").write_text('''messages:
   17111111-1111-4111-8111-111111111111:
@@ -84,7 +84,7 @@ data:
         style: caption-style
         content: {markup: active-text, source: {kind: localized, key: caption.sample}}
         bounds: {x: 0, "y": 0, width: 1500, height: 200}
-      motion: {track: {$ref: {collection: motion-tracks, id: reveal}}}
+      motion: {track: reveal}
 ''')
         tracks = root / "records/motion-tracks"
         tracks.mkdir(exist_ok=True)

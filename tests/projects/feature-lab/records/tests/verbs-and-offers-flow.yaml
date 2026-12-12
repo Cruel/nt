@@ -202,10 +202,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-exact
+          interactable: offer-exact
       runInteraction:
         verb: null
         bindings: []
@@ -276,10 +273,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []
@@ -350,10 +344,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-prefix-one
+          interactable: offer-prefix-one
       runInteraction:
         verb: null
         bindings: []
@@ -424,10 +415,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []
@@ -498,10 +486,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-trait
+          interactable: offer-trait
       runInteraction:
         verb: null
         bindings: []
@@ -572,10 +557,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []
@@ -646,10 +628,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-definition
+          interactable: offer-definition
       runInteraction:
         verb: null
         bindings: []
@@ -720,10 +699,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []
@@ -796,10 +772,7 @@ data:
           kind: feature
           feature:
             ownerKind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: offer-feature-owner
+            interactable: offer-feature-owner
             featureId: seal
       runInteraction:
         verb: null
@@ -871,10 +844,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []
@@ -1016,10 +986,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: primary-target
+          interactable: primary-target
       runInteraction:
         verb: null
         bindings: []
@@ -1090,10 +1057,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-ranked
+          interactable: offer-ranked
       runInteraction:
         verb: null
         bindings: []
@@ -1164,10 +1128,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-rule-derived
+          interactable: offer-rule-derived
       runInteraction:
         verb: null
         bindings: []
@@ -1238,10 +1199,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-suppressed
+          interactable: offer-suppressed
       runInteraction:
         verb: null
         bindings: []
@@ -1317,10 +1275,7 @@ data:
           - slotId: subject
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: offer-suppressed
+              interactable: offer-suppressed
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1393,17 +1348,11 @@ data:
           - slotId: parcel
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: builder-self-parcel
+              interactable: builder-self-parcel
           - slotId: recipient
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: builder-self-parcel
+              interactable: builder-self-parcel
       saveSlot:
         slotId: autosave
       uiClick:

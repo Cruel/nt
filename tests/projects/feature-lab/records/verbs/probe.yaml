@@ -34,10 +34,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: offer-ranked
+            interactable: offer-ranked
       rank: 5
     - id: rank-high
       slotId: subject
@@ -45,10 +42,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: offer-ranked
+            interactable: offer-ranked
       rank: 50
       primary: true
     - id: exact
@@ -57,10 +51,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: offer-exact
+            interactable: offer-exact
       rank: 40
       primary: true
     - id: prefix
@@ -106,10 +97,7 @@ data:
         - kind: exact
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: offer-suppressed
+            interactable: offer-suppressed
       condition:
         kind: variable-comparison
         variable: commands-offer-enabled

@@ -279,8 +279,8 @@ ValidationResult validate_asset_localizations(const std::filesystem::path& proje
                                     std::istreambuf_iterator<char>()};
             const auto opened = open_yaml_source(bytes);
             if (opened.accepted) {
-                const auto policy =
-                    validate_record("WorkspaceLocalizationPolicy", opened.source_json);
+                const auto policy = validate_yaml_source("WorkspaceLocalizationPolicy",
+                                                         opened.source_json, "i18n/project.yaml");
                 if (policy.accepted)
                     collect_audio_locales(Json::parse(policy.effective_json));
             }
@@ -305,7 +305,7 @@ ValidationResult validate_asset_localizations(const std::filesystem::path& proje
                 continue;
             }
             const auto normalized =
-                validate_record("WorkspaceLocalizationAssets", opened.source_json);
+                validate_yaml_source("WorkspaceLocalizationAssets", opened.source_json);
             if (!normalized.accepted) {
                 for (auto diagnostic : normalized.diagnostics) {
                     diagnostic.path = prefix + diagnostic.path;

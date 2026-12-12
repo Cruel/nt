@@ -399,10 +399,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-identity-control
+              interactable: workbench-identity-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -523,10 +520,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-containment-control
+              interactable: workbench-containment-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -743,10 +737,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-state-control
+              interactable: workbench-state-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -819,10 +810,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-create-control
+              interactable: workbench-create-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -895,10 +883,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-split-control
+              interactable: workbench-split-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1019,10 +1004,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-transfer-control
+              interactable: workbench-transfer-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1095,10 +1077,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-aggregate-control
+              interactable: workbench-aggregate-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1219,10 +1198,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-rejection-control
+              interactable: workbench-rejection-control
       saveSlot:
         slotId: autosave
       uiClick:
@@ -1295,10 +1271,7 @@ data:
           - slotId: target
             subject:
               kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: workbench-feature-control
+              interactable: workbench-feature-control
       saveSlot:
         slotId: autosave
       uiClick:

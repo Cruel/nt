@@ -1258,7 +1258,7 @@ bool fragment(ValidationResult& result, const std::filesystem::path& root,
             value = opened.source_json;
         }
     }
-    const auto valid = validate_record(contract, value);
+    const auto valid = validate_yaml_source(contract, value, name);
     if (!valid.accepted) {
         for (const auto& issue : valid.diagnostics)
             add(result, std::string(logical) + issue.path, issue.code, issue.message, name);

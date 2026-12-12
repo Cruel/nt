@@ -560,10 +560,17 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
         } else if (file.path == "project.yaml") {
             normalized = Json::parse(session.snapshot().normalized_json);
         } else if (file.path == "i18n/project.yaml") {
-            const auto admitted =
-                validate_record("WorkspaceLocalizationPolicy", opened.source_json);
+            const auto admitted = validate_yaml_source("WorkspaceLocalizationPolicy",
+                                                       opened.source_json, "i18n/project.yaml");
             if (admitted.accepted)
                 normalized = Json::parse(admitted.effective_json);
+        } else if (file.path == "typography.yaml" || file.path.starts_with("i18n/assets/")) {
+            const auto contract = file.path == "typography.yaml" ? "WorkspaceTypography"
+                                                                 : "WorkspaceLocalizationAssets";
+            const auto admitted = validate_yaml_source(contract, opened.source_json);
+            if (!admitted.accepted)
+                return failure("Native entity reference source is invalid: " + file.path);
+            normalized = Json::parse(admitted.effective_json);
         }
         if (!force)
             reference_rewrites(value, "", family, owner_family, id, rename ? to_id : std::string{},

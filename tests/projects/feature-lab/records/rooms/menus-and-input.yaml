@@ -29,7 +29,7 @@ data:
           placementId: world-button
           occupants:
             - id: world-button
-              interactable: {$ref: {registry: interactableInstances, id: input-world-button}}
+              interactable: input-world-button
               condition: {kind: always}
   description:
     source:

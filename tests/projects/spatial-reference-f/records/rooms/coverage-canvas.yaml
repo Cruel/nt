@@ -10,7 +10,7 @@ data:
         - node: [controlled-slot]
           placementId: controlled-slot
           occupants:
-            - {id: controlled, interactable: {$ref: {registry: interactableInstances, id: controlled}}, condition: always}
+            - {id: controlled, interactable: controlled, condition: always}
     - {slotId: coverage-overlay, stage: coverage-overlay}
   features:
     - {id: gap, label: gap, traits: [], localProperties: [], defaultProperties: [], inventories: []}

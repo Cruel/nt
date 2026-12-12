@@ -584,53 +584,6 @@ std::optional<Json> at_pointer(const Json& value, std::string_view pointer)
     }
 }
 
-// Spatial authoring uses compact, statically typed source references. Only
-// collapse an exact wrapper of the expected family; malformed references must
-// remain visible to validation rather than be silently repaired.
-void compact_spatial_reference(Json& value, std::string_view family)
-{
-    if (!value.is_object() || value.size() != 1 || !value.contains("$ref"))
-        return;
-    const auto& ref = value.at("$ref");
-    if (ref.is_object() && ref.size() == 2 && ref.contains("collection") &&
-        ref.at("collection") == family && ref.contains("id") && ref.at("id").is_string()) {
-        const auto id = ref.at("id").as<std::string>();
-        value = id;
-    }
-}
-
-void compact_spatial_fields(Json& value, std::string_view field, bool room_mount)
-{
-    // The inline definition is a Stage source tree, not mount metadata.
-    if (room_mount && field == "inline")
-        room_mount = false;
-    // Composition values are polymorphic, even when an input or payload field
-    // happens to have the same name as a statically typed spatial reference.
-    if (!room_mount &&
-        (field == "inputs" || field == "signals" || field == "signal" || field == "bindings"))
-        return;
-    if (room_mount) {
-        if (field == "stage")
-            compact_spatial_reference(value, "stages");
-    } else {
-        static const std::map<std::string_view, std::string_view> references{
-            {"composition", "compositions"}, {"image", "assets"},       {"animation", "animations"},
-            {"texture", "assets"},           {"alphaMask", "assets"},   {"mask", "assets"},
-            {"layout", "layouts"},           {"room", "rooms"},         {"character", "characters"},
-            {"track", "motion-tracks"},      {"material", "materials"}, {"source", "assets"},
-        };
-        if (const auto target = references.find(field); target != references.end())
-            compact_spatial_reference(value, target->second);
-    }
-    if (value.is_array()) {
-        for (auto& item : value.array_range())
-            compact_spatial_fields(item, {}, room_mount);
-    } else if (value.is_object() && !value.contains("$ref")) {
-        for (auto& item : value.object_range())
-            compact_spatial_fields(item.value(), item.key(), room_mount);
-    }
-}
-
 // A broad editor Replace contains an effective value, including schema defaults
 // that are omitted from authored YAML. Retain the existing source representation
 // of every effectively unchanged field instead of manufacturing those defaults.
@@ -1394,10 +1347,6 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
         // must never persist the editor-only representation as source YAML.
         if (value.contains("data") && value.at("data").is_object()) {
             auto& data = value.at("data");
-            if (family == "rooms" && data.contains("stages"))
-                compact_spatial_fields(data.at("stages"), {}, true);
-            else if ((family == "stages" || family == "compositions") && data.contains("nodes"))
-                compact_spatial_fields(data.at("nodes"), {}, false);
             if (family == "layouts") {
                 for (const char* channel : {"rml", "rcss", "lua"}) {
                     if (!data.contains(channel) || !data.at(channel).is_object())
@@ -1434,6 +1383,8 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
                 converted_effective_record = true;
             }
         }
+        value = Json::parse(
+            compact_yaml_references(record_contracts().at(family), value.to_string(), family));
         auto result = std::unique_ptr<RoomSession>(new RoomSession(path, id, "", "{}"));
         result->disk_revision_ = "absent";
         result->working_json_ = value.to_string();
@@ -1500,7 +1451,8 @@ RoomSession::open_project_source(const std::filesystem::path& project_root, std:
             error = "Invalid Project manifest YAML: " + opened.error;
             return nullptr;
         }
-        const auto validation = validate_record("WorkspaceManifest", opened.source_json);
+        const auto validation =
+            validate_yaml_source("WorkspaceManifest", opened.source_json, "project.yaml");
         if (!validation.accepted) {
             error = "Project manifest invalid: " +
                     (validation.diagnostics.empty() ? std::string("unknown error")
@@ -1508,8 +1460,8 @@ RoomSession::open_project_source(const std::filesystem::path& project_root, std:
                                                           validation.diagnostics.front().message);
             return nullptr;
         }
-        auto inventory = inventory_project(project_root, Json::parse(opened.source_json), error,
-                                           validation_only, repairable_records);
+        auto inventory = inventory_project(project_root, Json::parse(validation.effective_json),
+                                           error, validation_only, repairable_records);
         if (!inventory)
             return nullptr;
         auto result = std::unique_ptr<RoomSession>(
@@ -1719,7 +1671,8 @@ static std::vector<Diagnostic> invalid_manifest_diagnostics(const std::filesyste
         }
         return {std::move(issue)};
     }
-    const auto semantic = validate_record("WorkspaceManifest", source.source_json);
+    const auto semantic =
+        validate_yaml_source("WorkspaceManifest", source.source_json, "project.yaml");
     if (semantic.accepted)
         return {};
     auto issues = semantic.diagnostics;
@@ -5622,8 +5575,7 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
         if (!instance.is_object())
             return false;
         if (family == "interactables")
-            return instance.contains("definition") &&
-                   instance.at("definition").at("$ref").at("id") == owner_id;
+            return instance.contains("definition") && instance.at("definition") == owner_id;
         if (family == "project-inventory" && instance.contains("location")) {
             const auto& location = instance.at("location");
             if (!location.is_object() || !location.contains("kind") ||
@@ -5637,7 +5589,7 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
         if (family == "rooms" && instance.contains("location")) {
             const auto& location = instance.at("location");
             return location.is_object() && location.at("kind") == "room" &&
-                   location.at("room").at("$ref").at("id") == owner_id;
+                   location.at("room") == owner_id;
         }
         return false;
     };
@@ -7527,7 +7479,8 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                         it->second->disk_revision_ != "absent" &&
                         !staged_deletions.contains(destination->owner))
                         throw std::runtime_error("Localization source already exists.");
-                    const auto replacement = Json::parse(operation.value_json);
+                    const auto replacement = Json::parse(compact_yaml_references(
+                        it->second->validation_contract_, operation.value_json));
                     if (!replacement.is_object())
                         throw std::runtime_error("Localization fragment must be an object.");
                     if (staged_deletions.contains(destination->owner))
@@ -8220,7 +8173,7 @@ RoomSession::validate_source(std::string_view source_json,
                              const std::map<std::string, std::string>* layout_companions) const
 {
     if (is_project_)
-        return validate_record("WorkspaceManifest", source_json);
+        return validate_yaml_source("WorkspaceManifest", source_json, "project.yaml");
     if (is_editor_)
         return validate_record("WorkspaceTrackedEditor", source_json);
     if (record_family_ == "interactables")
@@ -8255,7 +8208,7 @@ RoomSession::validate_source(std::string_view source_json,
         if (projected.is_object() && projected.contains("data") &&
             projected.at("data").is_object() && !projected.at("data").contains("kind"))
             projected["data"].insert_or_assign("kind", "script-module");
-        return validate_record(validation_contract_, projected.to_string());
+        return validate_yaml_source(validation_contract_, projected.to_string(), record_family_);
     }
     if (record_family_ == "layouts") {
         if (layout_companions)
@@ -8269,8 +8222,10 @@ RoomSession::validate_source(std::string_view source_json,
         }
         return validate_layout_source(source_json, companions);
     }
+    if (record_family_ == "variables")
+        return normalize_compaction_source("variables", source_json);
     if (!validation_contract_.empty())
-        return validate_record(validation_contract_, source_json);
+        return validate_yaml_source(validation_contract_, source_json, record_family_);
     return is_map_ ? validate_map_source(source_json) : validate_room_source(source_json);
 }
 
@@ -8402,84 +8357,15 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
         for (const auto& operation : concrete_operations) {
             auto concrete = operation;
             concrete.path = resolve_id_pointer(next, operation.path);
-            if (concrete.operation != RoomPatch::Operation::Remove && !is_editor_ && !is_project_) {
-                // Normalization expands compact reference IDs into $ref
-                // objects. Editor commands can replace either the expanded
-                // reference or its ID child; the sparse YAML owns a string.
-                if (!previous.normalized_json.empty()) {
-                    const auto normalized = Json::parse(previous.normalized_json);
-                    const auto suffix = std::string("/$ref/id");
-                    if (concrete.path.ends_with(suffix)) {
-                        const auto parent =
-                            concrete.path.substr(0, concrete.path.size() - suffix.size());
-                        if (const auto raw = at_pointer(next, parent);
-                            raw && raw->is_string() &&
-                            at_pointer(normalized, parent + "/$ref/id")) {
-                            concrete.path = parent;
-                            concrete.operation = RoomPatch::Operation::Replace;
-                        }
-                    } else if (const auto raw = at_pointer(next, concrete.path);
-                               raw && raw->is_string()) {
-                        const auto expanded = at_pointer(normalized, concrete.path);
-                        const auto replacement = Json::parse(concrete.value_json);
-                        if (expanded && expanded->is_object() && expanded->contains("$ref") &&
-                            replacement.is_object() && replacement.contains("$ref")) {
-                            const auto& expected = expanded->at("$ref");
-                            const auto& next_ref = replacement.at("$ref");
-                            if (!next_ref.is_object() || !next_ref.contains("id") ||
-                                !next_ref.at("id").is_string() ||
-                                !next_ref.contains("collection") ||
-                                next_ref.at("collection") != expected.at("collection"))
-                                throw std::runtime_error(
-                                    "Normalized reference has an incompatible collection or ID.");
-                            concrete.value_json = next_ref.at("id").to_string();
-                        }
-                    }
-                }
-                // A multi-patch union-variant edit can be temporarily invalid
-                // between changing its discriminator and adding the new typed
-                // reference. Projection of a newly added collection reference
-                // must not depend on snapshot() being normalizable mid-batch.
-                // These three families encode typed collection references as
-                // bare IDs in physical YAML; explicit registry refs stay as
-                // objects. The existing-raw Replace path above is unchanged.
-                if (concrete.operation == RoomPatch::Operation::Add &&
-                    (record_family_ == "interactions" || record_family_ == "verbs" ||
-                     record_family_ == "tests")) {
-                    const auto replacement = Json::parse(concrete.value_json);
-                    if (replacement.is_object() && replacement.contains("$ref")) {
-                        const auto& ref = replacement.at("$ref");
-                        if (ref.is_object() && ref.contains("collection") && ref.contains("id") &&
-                            ref.at("id").is_string())
-                            concrete.value_json = ref.at("id").to_string();
-                    }
-                }
-                const bool room_mount =
-                    record_family_ == "rooms" &&
-                    (concrete.path == "/data/stages" || concrete.path.starts_with("/data/stages/"));
-                const bool spatial_node =
-                    (record_family_ == "stages" || record_family_ == "compositions") &&
-                    (concrete.path == "/data/nodes" || concrete.path.starts_with("/data/nodes/"));
-                const auto contract_value = [](std::string_view path) {
-                    for (const auto key : {"/inputs", "/signals", "/signal", "/bindings"}) {
-                        const auto position = path.find(key);
-                        if (position != std::string_view::npos) {
-                            const auto end = position + std::string_view(key).size();
-                            if (end == path.size() || path[end] == '/')
-                                return true;
-                        }
-                    }
-                    return false;
-                };
-                const bool inline_node =
-                    room_mount && concrete.path.find("/inline/") != std::string::npos;
-                if ((room_mount && !inline_node) ||
-                    ((spatial_node || inline_node) && !contract_value(concrete.path))) {
-                    auto replacement = Json::parse(concrete.value_json);
-                    compact_spatial_fields(replacement,
-                                           concrete.path.substr(concrete.path.rfind('/') + 1),
-                                           room_mount && !inline_node);
-                    concrete.value_json = replacement.to_string();
+            // Normalized reference ID paths target the scalar source owner.
+            if (concrete.operation != RoomPatch::Operation::Remove &&
+                concrete.path.ends_with("/$ref/id") && !previous.normalized_json.empty()) {
+                const auto parent = concrete.path.substr(0, concrete.path.size() - 8);
+                if (const auto raw = at_pointer(next, parent);
+                    raw && raw->is_string() &&
+                    at_pointer(Json::parse(previous.normalized_json), concrete.path)) {
+                    concrete.path = parent;
+                    concrete.operation = RoomPatch::Operation::Replace;
                 }
             }
             if (concrete.operation == RoomPatch::Operation::Add && !is_project_) {
@@ -8539,6 +8425,27 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                 }
             }
             apply_patch(next, concrete);
+            if (concrete.operation != RoomPatch::Operation::Remove &&
+                concrete.value_json.find("\"$ref\"") != std::string::npos) {
+                const auto contract = is_project_ ? std::string("WorkspaceManifest")
+                                      : record_contracts().contains(record_family_)
+                                          ? record_contracts().at(record_family_)
+                                          : validation_contract_;
+                if (!contract.empty()) {
+                    const auto projected = Json::parse(
+                        compact_yaml_references(contract, next.to_string(), record_family_));
+                    auto path = concrete.path;
+                    if (path.ends_with("/-")) {
+                        const auto parent = path.substr(0, path.size() - 2);
+                        path = parent + "/" + std::to_string(at_pointer(next, parent)->size() - 1);
+                    }
+                    if (const auto replacement = at_pointer(projected, path)) {
+                        concrete.value_json = replacement->to_string();
+                        jsoncons::jsonpointer::replace(
+                            next, jsoncons::jsonpointer::json_pointer(path), *replacement);
+                    }
+                }
+            }
             if (baseline_effective && !is_project_)
                 omit_restored_default_parents(next, baseline, *baseline_effective, concrete.path);
             if (is_editor_ && concrete.operation == RoomPatch::Operation::Remove)
@@ -8763,7 +8670,8 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
         for (const auto& edit : target.edits)
             if (at_pointer(merged_json, edit.path) != at_pointer(working, edit.path))
                 return result(false, "Rebased YAML source does not preserve the local mutation.");
-        if (is_project_ && !validate_record("WorkspaceManifest", merged.source_json).accepted)
+        if (is_project_ &&
+            !validate_yaml_source("WorkspaceManifest", merged.source_json, "project.yaml").accepted)
             return result(false, "Rebased Project manifest failed validation.");
         if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
             (!merged_json.is_object() || !merged_json.contains("id") ||

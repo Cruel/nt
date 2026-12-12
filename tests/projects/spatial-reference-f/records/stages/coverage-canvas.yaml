@@ -166,7 +166,7 @@ data:
       transform: {position: [1400, 550, 0]}
       bounds: {x: 0, "y": 0, width: 100, height: 100}
       controller:
-        script: {$ref: {collection: scripts, id: unknown}}
+        script: unknown
   outputs:
     - camera: {compositionInstances: [], terminal: [camera]}
       target: {kind: viewport}

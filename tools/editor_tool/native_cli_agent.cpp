@@ -213,7 +213,7 @@ bool matches_context_source(const fs::path& file, std::string_view kind)
                value.value("recordMetadata", Json()).is_object();
     if (kind == "typography")
         return !value.empty() &&
-               authoring::validate_record("WorkspaceTypography", value.dump()).accepted;
+               authoring::validate_yaml_source("WorkspaceTypography", value.dump()).accepted;
     if (kind == "traits") {
         if (value.empty())
             return false;

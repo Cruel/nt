@@ -20,12 +20,8 @@ data:
   dependencies:
     images: []
     fonts:
-      - $ref:
-          collection: assets
-          id: body-font
-      - $ref:
-          collection: assets
-          id: alternate-font
+      - body-font
+      - alternate-font
     stylesheets: []
     materials: []
     scripts: []

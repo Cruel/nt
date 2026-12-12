@@ -30,7 +30,7 @@ function pointer(root: JsonObject, ref: string): JsonObject | undefined {
   return object(result) ? result : undefined;
 }
 
-function referenceCollection(value: JsonObject, root: JsonObject): JsonObject | undefined {
+function singleTargetReference(value: JsonObject, root: JsonObject): JsonObject | undefined {
   const resolved = typeof value.$ref === 'string' ? (pointer(root, value.$ref) ?? value) : value;
   const fields = object(resolved.properties) ? resolved.properties : undefined;
   const nested = fields?.$ref;
@@ -39,11 +39,10 @@ function referenceCollection(value: JsonObject, root: JsonObject): JsonObject | 
       ? (pointer(root, nested.$ref) ?? nested)
       : nested;
   if (!object(ref) || !object(ref.properties)) return undefined;
-  const collection = ref.properties.collection;
+  const target = sourceObject(root, ref.properties.collection ?? ref.properties.registry);
   const id = ref.properties.id;
-  if (!object(collection) || typeof collection.const !== 'string' || !object(id)) return undefined;
-  // Only the collection-qualified reference has a bare source spelling. Registry
-  // references and owner-qualified/polymorphic references remain structured.
+  if (!target || typeof target.const !== 'string' || !object(id)) return undefined;
+  // Only single-target reference wrappers have a bare source spelling.
   if (!fields || Object.keys(fields).some((key) => key !== '$ref')) return undefined;
   return id;
 }
@@ -270,6 +269,7 @@ function authoredCharacterRequirements(root: JsonObject): void {
 export interface SourceReferenceOptions {
   readonly family?: SparseRecordFamily | 'layouts';
   readonly sharedType?: boolean;
+  readonly rootSource?: boolean;
 }
 
 /**
@@ -317,7 +317,7 @@ export function sourceSchemaReferenceJson(
     if (
       Object.keys(value).length === 1 &&
       object(value.$ref) &&
-      typeof value.$ref.collection === 'string' &&
+      (typeof value.$ref.collection === 'string' || typeof value.$ref.registry === 'string') &&
       typeof value.$ref.id === 'string'
     )
       return value.$ref.id;
@@ -328,8 +328,11 @@ export function sourceSchemaReferenceJson(
 
   function visit(value: unknown, path: string[], active = new Set<string>()): unknown {
     if (!object(value)) return value;
-    if ((family || options.sharedType) && referenceCollection(value, root)) {
-      const id = referenceCollection(value, root)!;
+    if (
+      (family || options.sharedType || options.rootSource) &&
+      singleTargetReference(value, root)
+    ) {
+      const id = singleTargetReference(value, root)!;
       return visit(id, path, active);
     }
     if (typeof value.$ref === 'string' && hasChildren(path) && !active.has(value.$ref)) {
@@ -370,7 +373,7 @@ export function sourceSchemaReferenceJson(
       result.$defs = Object.fromEntries(
         Object.entries(value.$defs).map(([key, item]) => [key, visit(item, [], new Set())]),
       );
-    if ((family || options.sharedType) && conditionUnion(value)) {
+    if ((family || options.sharedType || options.rootSource) && conditionUnion(value)) {
       // The source reader also accepts the scalar spelling of the always variant.
       result.anyOf = [{ const: 'always', type: 'string' }, { oneOf: result.oneOf }];
       delete result.oneOf;

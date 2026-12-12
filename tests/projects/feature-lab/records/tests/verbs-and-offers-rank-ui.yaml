@@ -124,10 +124,7 @@ data:
       subjectAction:
         subject:
           kind: interactable
-          interactable:
-            $ref:
-              registry: interactableInstances
-              id: offer-ranked
+          interactable: offer-ranked
       runInteraction:
         verb: null
         bindings: []

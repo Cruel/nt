@@ -278,7 +278,10 @@ export function createNovelTeaRawSchemaFiles(): Readonly<Record<string, string>>
         relativePath,
         `${JSON.stringify(
           canonicalizeJson(
-            sourceSchemaReferenceJson(schema, { family: sourceFamily(relativePath) }),
+            sourceSchemaReferenceJson(schema, {
+              family: sourceFamily(relativePath),
+              rootSource: true,
+            }),
           ),
           null,
           2,
@@ -300,7 +303,7 @@ export function createNovelTeaSchemaReferenceDocuments(): readonly NovelTeaSchem
           .split(' ')
           .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
           .join(''),
-        sourceSchemaReferenceJson(schema, { family: sourceFamily(relativePath) }),
+        sourceSchemaReferenceJson(schema, { family: sourceFamily(relativePath), rootSource: true }),
       ),
     })),
   );
@@ -415,7 +418,7 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
       '',
       'Notation describes tracked YAML source, not TypeScript or normalized runtime JSON. `?` permits omission; `?` without `= value` means absent, while `?` with `= value` uses that typed source default. Unmarked keys are required. Numbers are finite; objects reject unknown keys unless an index signature is shown. Source codecs expand declared defaults into the effective record during project reads, including validation, without writing them into authored YAML.',
       '',
-      'Copy the checked YAML source examples, not the annotated normalized JSON fragments (which illustrate semantics but are not source templates). Statically collection-qualified references in record YAML are bare IDs; registry and polymorphic references remain qualified. Typed Conditions may use the scalar `always`. Referenced IDs still require matching Project declarations. Run read-only `noveltea validate` for cross-record and contextual constraints that structural schemas cannot express.',
+      'Copy the checked YAML source examples, not the annotated normalized JSON fragments (which illustrate semantics but are not source templates). Single-target collection and registry references in Project YAML are bare IDs; polymorphic Composition resource values remain qualified. Typed Conditions may use the scalar `always`. Referenced IDs still require matching Project declarations. Run read-only `noveltea validate` for cross-record and contextual constraints that structural schemas cannot express.',
       '',
       '- [Shared authoring types](common.md) — reusable IDs, references, conditions, commands, and other vocabulary used by multiple domains',
       ...documents.map((document) => `- [${document.title}](${document.id}.md)`),
@@ -617,7 +620,7 @@ export function createNovelTeaCompactReferenceFiles(): Readonly<Record<string, s
       lines.push(
         '## Minimal YAML source',
         '',
-        `A ${family} YAML owner uses \`records/${family}/<id>.yaml\`. This checked example expands to the strict normalized record. The record ID must match the filename; \`data.kind\` is implicit. Collection-qualified references use bare IDs; registry and polymorphic references remain qualified. A scalar \`always\` is accepted only for typed Conditions. The shape above shows source omissions and defaults, without UI starter placeholders. Identity, discriminators, typed Property values, and Character-local versus Interactable definition-default Properties remain explicit when required. For Verbs and Interactions, named slots, priority tiers and rule/Command order are semantic; Offer discovery is independent of direct execution and Guards, and \`unhandled\` must remain explicit to preserve fallback.`,
+        `A ${family} YAML owner uses \`records/${family}/<id>.yaml\`. This checked example expands to the strict normalized record. The record ID must match the filename; \`data.kind\` is implicit. Single-target collection and registry references use bare IDs; polymorphic Composition resource values remain qualified. A scalar \`always\` is accepted only for typed Conditions. The shape above shows source omissions and defaults, without UI starter placeholders. Identity, discriminators, typed Property values, and Character-local versus Interactable definition-default Properties remain explicit when required. For Verbs and Interactions, named slots, priority tiers and rule/Command order are semantic; Offer discovery is independent of direct execution and Guards, and \`unhandled\` must remain explicit to preserve fallback.`,
         '',
         '```yaml',
         example.trimEnd(),

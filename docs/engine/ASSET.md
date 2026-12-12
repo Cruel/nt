@@ -212,6 +212,10 @@ Many component schemas reference assets directly with `$ref` objects, for exampl
 
 Asset aliases are scanned separately by the authoring asset reference helpers. Alias rename operations rewrite known alias usages across the project.
 
+The example above is normalized TypeScript/JSON. Physical Project YAML spells
+single-target Asset references as bare IDs; the source projection restores the
+typed wrapper for reference indexing and compilation.
+
 Direct asset references currently appear in layouts, material textures, characters, rooms, scenes, and tests. Shader stages use normalized shader source-file paths rather than Asset references. Additional components should use direct `$ref` records when delete/rename/reference safety matters.
 
 ## Defaults

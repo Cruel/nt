@@ -4927,10 +4927,11 @@ int main(int argc, char** argv)
         // differential driver still compares every record independently, but
         // no longer pays for hundreds of instrumented process startups.
         if (argc >= 3 && std::string_view(argv[1]) == "--normalized-records") {
-            constexpr std::array families{"archetypes",    "scripts", "assets",       "animations",
-                                          "materials",     "rooms",   "maps",         "characters",
-                                          "interactables", "verbs",   "interactions", "dialogues",
-                                          "scenes",        "tests"};
+            constexpr std::array families{
+                "archetypes",   "scripts",       "assets",     "animations",    "materials",
+                "rooms",        "maps",          "characters", "interactables", "verbs",
+                "interactions", "dialogues",     "scenes",     "tests",         "stages",
+                "compositions", "motion-tracks", "layouts",    "variables"};
             Json result = Json::object();
             const auto root = std::filesystem::path(argv[2]);
             for (int i = 3; i < argc; ++i)
@@ -4948,9 +4949,13 @@ int main(int argc, char** argv)
                 if (!std::filesystem::exists(directory))
                     continue;
                 for (const auto& file : std::filesystem::directory_iterator(directory)) {
-                    if (!file.is_regular_file() || file.path().extension() != ".yaml")
+                    const bool layout = std::string_view(family) == "layouts";
+                    if (layout ? !file.is_directory() ||
+                                     !std::filesystem::is_regular_file(file.path() / "layout.yaml")
+                               : !file.is_regular_file() || file.path().extension() != ".yaml")
                         continue;
-                    const auto id = file.path().stem().string();
+                    const auto id =
+                        layout ? file.path().filename().string() : file.path().stem().string();
                     std::string error;
                     auto record = RoomSession::open_record(root, family, id, error);
                     if (!record)
@@ -5053,8 +5058,9 @@ int main(int argc, char** argv)
                 std::string_view(argv[1]) == "--validate-traits"   ? "WorkspaceTraitDeclarations"
                 : std::string_view(argv[1]) == "--validate-editor" ? "WorkspaceTrackedEditor"
                                                                    : "WorkspaceManifest";
-            const auto result = decoded.accepted ? validate_record(contract, decoded.source_json)
-                                                 : ValidationResult{};
+            const auto result = decoded.accepted
+                                    ? validate_yaml_source(contract, decoded.source_json)
+                                    : ValidationResult{};
             Json response = Json::object();
             response.insert_or_assign("valid", result.accepted);
             if (result.accepted)

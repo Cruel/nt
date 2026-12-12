@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { decodeStructuredYaml } from '../../shared/project-workspace/structured-yaml-source';
+import { assertWorkspaceYamlReferences } from '../../shared/project-workspace/workspace-reference-source';
 import {
   WORKING_SOURCE_ROOT,
   workingSourceBaselinePath,
@@ -370,6 +371,9 @@ export async function planOfflineWorkingSourceImport(
         warn(sourcePath, 'Native owner has no recoverable source mapping.');
         continue;
       }
+      // Do not let the normalized editor patch writer silently compact a
+      // noncanonical reference introduced by an external physical YAML edit.
+      assertWorkspaceYamlReferences(sourcePath, agent);
       const agentDiff = diffs(previous, agent);
       const nativeDiff = diffs(previous, native.source);
       const nativeEdits = nativeDiff.filter((edit) =>

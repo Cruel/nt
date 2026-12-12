@@ -32,7 +32,7 @@ data:
             markup: plain
           occupants:
             - id: container
-              interactable: {$ref: {registry: interactableInstances, id: workbench-container}}
+              interactable: workbench-container
               condition: {kind: always}
   description:
     source:

@@ -110,18 +110,15 @@ export:
       quality: development
   profiles: []
   assetMemoryPolicies: []
-bootstrapModule:
-  $ref:
-    collection: scripts
-    id: bootstrap
+bootstrapModule: bootstrap
 inventories:
   - id: inventory
     label: Inventory
 interactableInstances:
   hidden-crate:
     id: hidden-crate
-    definition: {$ref: {collection: interactables, id: crate}}
-    location: {kind: room, room: {$ref: {collection: rooms, id: dining}}}
+    definition: crate
+    location: {kind: room, room: dining}
     enabled: true
     visible: true
     quantity: 1
@@ -131,8 +128,8 @@ interactableInstances:
     featureOverrides: []
   scenery:
     id: scenery
-    definition: {$ref: {collection: interactables, id: crate}}
-    location: {kind: room, room: {$ref: {collection: rooms, id: dining}}}
+    definition: crate
+    location: {kind: room, room: dining}
     enabled: true
     visible: true
     quantity: 1
@@ -142,7 +139,7 @@ interactableInstances:
     featureOverrides: []
   parcel:
     id: parcel
-    definition: {$ref: {collection: interactables, id: crate}}
+    definition: crate
     location: {kind: inventory, inventory: {owner: {kind: project}, inventoryId: inventory}}
     enabled: true
     visible: true

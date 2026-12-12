@@ -55,12 +55,7 @@ data:
       mode: once
       track: {
           kind: record,
-          track: {
-            $ref: {
-              collection: motion-tracks,
-              id: signal-cue
-            }
-          }
+          track: signal-cue
         }
       persistence: commit
       await: false

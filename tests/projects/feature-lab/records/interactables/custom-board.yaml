@@ -85,10 +85,7 @@ data:
           kind: subject
           subject:
             kind: interactable
-            interactable:
-              $ref:
-                registry: interactableInstances
-                id: alpha-board
+            interactable: alpha-board
         shape:
           kind: rect
           bounds:

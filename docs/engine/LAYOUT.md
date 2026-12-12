@@ -408,7 +408,9 @@ Layout refs use:
 { $ref: { collection: 'layouts', id: 'layout-id' } }
 ```
 
-Asset and material refs use the standard `$ref` collection/id shape.
+Asset and material refs use the standard `$ref` collection/id shape in the
+normalized model. Physical Layout and Project YAML use bare IDs for these
+single-target references.
 
 ## Defaults
 

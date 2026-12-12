@@ -7,4 +7,4 @@ data:
     fragment: {kind: project, path: shaders/texture-style.fs.sc}
   parameters: {}
   textures:
-    s_pattern: {source: {$ref: {collection: assets, id: red}}, address: clamp, filter: nearest}
+    s_pattern: {source: red, address: clamp, filter: nearest}

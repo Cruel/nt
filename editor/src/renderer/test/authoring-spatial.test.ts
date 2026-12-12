@@ -180,7 +180,7 @@ data:
             source: {kind: inline, text: Key slot}
           occupants:
             - id: key
-              interactable: {$ref: {registry: interactableInstances, id: key}}
+              interactable: key
               condition: {kind: always}
 `;
     const project = createAuthoringProject();

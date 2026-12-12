@@ -719,10 +719,7 @@ data:
                 - kind: trait-presence
                   owner:
                     kind: interactable
-                    interactable:
-                      $ref:
-                        registry: interactableInstances
-                        id: state-specimen-instance
+                    interactable: state-specimen-instance
                   trait: lab-layered
                   present: true
                 - kind: location-comparison
@@ -740,10 +737,7 @@ data:
                     kind: owner-inventory
                     owner:
                       kind: interactable
-                      interactable:
-                        $ref:
-                          registry: interactableInstances
-                          id: workbench-aggregate-bin
+                      interactable: workbench-aggregate-bin
                     inventoryId: pocket
                   matcher:
                     definition: lab-supply
@@ -1106,7 +1100,7 @@ while True:
         maps = project / "i18n/assets"
         maps.mkdir(exist_ok=True)
         (maps / "fr.yaml").write_text(
-            "red:\n  asset: {$ref: {collection: assets, id: localized-red}}\n"
+            "red:\n  asset: localized-red\n"
             "  origin: ai\n  review: needs-review\n"
             "  sourceFingerprint: fnv1a:ecfefeb37b02a0df67014ef9f7e899c3\n")
         (maps / "fr-CA.yaml").write_text("red:\n  useSource: true\n")
@@ -1143,7 +1137,7 @@ while True:
         assert not typography_path.exists()
         typography_path.write_text(
             "fontFamilies:\n  dejavusans:\n"
-            "    regular: {$ref: {collection: assets, id: dejavusans}}\n")
+            "    regular: dejavusans\n")
         font = source_root / "tests/projects/feature-lab"
         (world_project / "assets/fonts").mkdir(exist_ok=True)
         shutil.copy2(font / "assets/fonts/DejaVuSans.ttf", world_project / "assets/fonts")

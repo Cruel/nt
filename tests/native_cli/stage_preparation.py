@@ -125,7 +125,7 @@ data:
         manifest.write_text(baseline_manifest.replace(
             "      kind: cut\n      durationMs: 0\n      color: null",
             "      kind: material\n      durationMs: 300\n      color: null\n"
-            "      material: {$ref: {collection: materials, id: wipe}}",
+            "      material: wipe",
             1))
 
         call("validate")
@@ -144,8 +144,7 @@ data:
         rejected("validate", fragment="drop")
         stage.write_text(authored_stage)
         project_source = manifest.read_text()
-        manifest.write_text(project_source.replace("collection: materials, id: wipe",
-                                                   "collection: materials, id: tint", 1))
+        manifest.write_text(project_source.replace("material: wipe", "material: tint", 1))
         rejected("validate", fragment="transition")
         manifest.write_text(project_source)
         call("validate")

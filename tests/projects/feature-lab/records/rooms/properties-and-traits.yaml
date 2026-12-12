@@ -95,7 +95,7 @@ data:
             markup: plain
           occupants:
             - id: typed-control
-              interactable: {$ref: {registry: interactableInstances, id: state-typed-control}}
+              interactable: state-typed-control
               condition: {kind: always}
         - node: [owner-control]
           placementId: owner-control
@@ -106,7 +106,7 @@ data:
             markup: plain
           occupants:
             - id: owner-control
-              interactable: {$ref: {registry: interactableInstances, id: state-owner-control}}
+              interactable: state-owner-control
               condition: {kind: always}
         - node: [precedence-control]
           placementId: precedence-control
@@ -117,7 +117,7 @@ data:
             markup: plain
           occupants:
             - id: precedence-control
-              interactable: {$ref: {registry: interactableInstances, id: state-precedence-control}}
+              interactable: state-precedence-control
               condition: {kind: always}
         - node: [dynamic-control]
           placementId: dynamic-control
@@ -128,7 +128,7 @@ data:
             markup: plain
           occupants:
             - id: dynamic-control
-              interactable: {$ref: {registry: interactableInstances, id: state-dynamic-control}}
+              interactable: state-dynamic-control
               condition: {kind: always}
         - node: [trait-control]
           placementId: trait-control
@@ -139,7 +139,7 @@ data:
             markup: plain
           occupants:
             - id: trait-control
-              interactable: {$ref: {registry: interactableInstances, id: state-trait-control}}
+              interactable: state-trait-control
               condition: {kind: always}
         - node: [condition-control]
           placementId: condition-control
@@ -150,7 +150,7 @@ data:
             markup: plain
           occupants:
             - id: condition-control
-              interactable: {$ref: {registry: interactableInstances, id: state-condition-control}}
+              interactable: state-condition-control
               condition: {kind: always}
         - node: [instance-layer]
           placementId: instance-layer
@@ -161,7 +161,7 @@ data:
             markup: plain
           occupants:
             - id: instance-layer
-              interactable: {$ref: {registry: interactableInstances, id: state-specimen-instance}}
+              interactable: state-specimen-instance
               condition: {kind: always}
         - node: [definition-layer]
           placementId: definition-layer
@@ -172,7 +172,7 @@ data:
             markup: plain
           occupants:
             - id: definition-layer
-              interactable: {$ref: {registry: interactableInstances, id: state-definition-instance}}
+              interactable: state-definition-instance
               condition: {kind: always}
         - node: [archetype-layer]
           placementId: archetype-layer
@@ -183,7 +183,7 @@ data:
             markup: plain
           occupants:
             - id: archetype-layer
-              interactable: {$ref: {registry: interactableInstances, id: state-archetype-instance}}
+              interactable: state-archetype-instance
               condition: {kind: always}
         - node: [trait-layer]
           placementId: trait-layer
@@ -194,7 +194,7 @@ data:
             markup: plain
           occupants:
             - id: trait-layer
-              interactable: {$ref: {registry: interactableInstances, id: state-trait-instance}}
+              interactable: state-trait-instance
               condition: {kind: always}
         - node: [dynamic-specimen]
           placementId: dynamic-specimen
@@ -205,7 +205,7 @@ data:
             markup: plain
           occupants:
             - id: dynamic-specimen
-              interactable: {$ref: {registry: interactableInstances, id: state-dynamic-instance}}
+              interactable: state-dynamic-instance
               condition: {kind: always}
   description:
     source:

@@ -44,12 +44,7 @@ data:
       mode: once
       track: {
           kind: record,
-          track: {
-            $ref: {
-              collection: motion-tracks,
-              id: finite-shift
-            }
-          }
+          track: finite-shift
         }
       persistence: commit
       await: true
