@@ -61,6 +61,32 @@ ModelBindingResult finish(const IndexResult& index, ModelBindingKind kind,
 }
 } // namespace
 
+Diagnostic model_binding_diagnostic(ModelBindingError error)
+{
+    switch (error) {
+    case ModelBindingError::StaleRevision:
+        return {"model.binding_stale",
+                "Ordinal Model Binding needs review after source revision change."};
+    case ModelBindingError::Missing:
+        return {"model.binding_missing",
+                "Model Binding target no longer exists; repair its selector."};
+    case ModelBindingError::Ambiguous:
+        return {"model.binding_ambiguous",
+                "Model Binding selector matches multiple or unnamed targets."};
+    case ModelBindingError::InvalidOccurrence:
+        return {"model.binding_occurrence",
+                "Model Binding occurrence no longer identifies a duplicate or unnamed target."};
+    case ModelBindingError::InvalidKey:
+        return {"model.binding_key", "Invalid or duplicate Model Binding key."};
+    case ModelBindingError::WrongKind:
+    case ModelBindingError::WrongScene:
+        return {"model.binding_target", "Model Binding target has the wrong kind or scene."};
+    case ModelBindingError::OverlappingRoots:
+        return {"model.roots_overlap", "Model root selections overlap."};
+    }
+    return {"model.binding_invalid", "Invalid Model Binding."};
+}
+
 ModelBindingResult resolve_model_binding(const ModelBindingSource& source,
                                          const ModelBinding& binding)
 {
@@ -174,6 +200,62 @@ ModelBindingResult resolve_model_name(const ModelBindingSource& source,
     }
     return finish(select(selector, nodes, [&](auto i) { return source.nodes[i].name; }), kind,
                   scene);
+}
+
+Result<std::uint32_t, ModelBindingError>
+resolve_model_scene(const ModelBindingSource& source, std::optional<std::uint32_t> default_scene,
+                    std::optional<std::string_view> scene)
+{
+    if (scene)
+        return select_all({std::string(*scene), {}}, source.scenes.size(),
+                          [&](auto i) { return source.scenes[i].name; });
+    if (default_scene) {
+        if (*default_scene >= source.scenes.size())
+            return IndexResult::failure(ModelBindingError::WrongScene);
+        return IndexResult::success(*default_scene);
+    }
+    if (source.scenes.size() == 1)
+        return IndexResult::success(0);
+    return IndexResult::failure(source.scenes.empty() ? ModelBindingError::Missing
+                                                      : ModelBindingError::Ambiguous);
+}
+
+Result<ResolvedModelSubtrees, ModelBindingError>
+resolve_model_subtrees(const ModelBindingSource& source, std::span<const ModelBinding> bindings,
+                       std::uint32_t scene, const std::optional<std::vector<std::string>>& roots)
+{
+    using SubtreeResult = Result<ResolvedModelSubtrees, ModelBindingError>;
+    if (scene >= source.scenes.size())
+        return SubtreeResult::failure(ModelBindingError::WrongScene);
+    ResolvedModelSubtrees selection;
+    if (roots) {
+        if (roots->empty())
+            return SubtreeResult::failure(ModelBindingError::Missing);
+        for (const auto& root : *roots) {
+            const auto resolved =
+                resolve_model_name(source, bindings, ModelBindingKind::Node, scene, root);
+            if (!resolved)
+                return SubtreeResult::failure(resolved.error());
+            selection.roots.push_back(resolved.value().index);
+        }
+    } else {
+        selection.roots = source.scenes[scene].roots;
+    }
+    std::set<std::uint32_t> visited;
+    // One traversal catches duplicate aliases, ancestor/descendant overlap, and malformed cycles.
+    auto pending = std::vector<std::uint32_t>(selection.roots.rbegin(), selection.roots.rend());
+    while (!pending.empty()) {
+        const auto node = pending.back();
+        pending.pop_back();
+        if (node >= source.nodes.size())
+            return SubtreeResult::failure(ModelBindingError::Missing);
+        if (!visited.insert(node).second)
+            return SubtreeResult::failure(ModelBindingError::OverlappingRoots);
+        selection.nodes.push_back(node);
+        const auto& children = source.nodes[node].children;
+        pending.insert(pending.end(), children.rbegin(), children.rend());
+    }
+    return SubtreeResult::success(std::move(selection));
 }
 
 } // namespace noveltea::core

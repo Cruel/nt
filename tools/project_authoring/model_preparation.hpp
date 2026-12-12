@@ -77,6 +77,36 @@ struct ModelPreparation {
     core::Diagnostics diagnostics;
 };
 
+enum class ModelRootTransformMode {
+    ModelOwned,
+    StageOwned
+};
+
+// Authoring selectors are resolved once against the host preparation metadata.
+// The runtime will consume resolved indices, not glTF names or ordinals.
+struct ModelOccurrenceSelectors {
+    std::optional<std::string> scene;
+    std::optional<std::vector<std::string>> roots;
+    ModelRootTransformMode root_transform_mode = ModelRootTransformMode::ModelOwned;
+    std::vector<std::string> excluded_clips;
+    std::vector<std::string> node_overrides;
+    std::vector<std::string> texture_overrides;
+};
+
+struct ResolvedModelOccurrence {
+    std::uint32_t scene;
+    core::ResolvedModelSubtrees subtrees;
+    std::optional<std::uint32_t> locked_root;
+    std::vector<std::uint32_t> excluded_clips;
+    std::vector<std::uint32_t> node_overrides;
+    std::vector<std::uint32_t> texture_overrides;
+};
+
+[[nodiscard]] core::DiagnosticResult<ResolvedModelOccurrence>
+resolve_model_occurrence(const ModelPreparation& model,
+                         std::span<const core::ModelBinding> bindings,
+                         const ModelOccurrenceSelectors& selectors);
+
 // No project mutation. Source and dependency bytes must stay inside the supplied boundary.
 // An importer can stage the exact consumed dependency bytes without reopening the files.
 [[nodiscard]] core::DiagnosticResult<ModelPreparation>

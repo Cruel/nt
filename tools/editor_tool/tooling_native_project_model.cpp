@@ -63,30 +63,6 @@ ModelBinding binding(const Json& value)
     return result;
 }
 
-std::pair<std::string, std::string> binding_error(ModelBindingError error)
-{
-    switch (error) {
-    case ModelBindingError::StaleRevision:
-        return {"model.binding_stale",
-                "Ordinal Model Binding needs review after source revision change."};
-    case ModelBindingError::Missing:
-        return {"model.binding_missing",
-                "Model Binding target no longer exists; repair its selector."};
-    case ModelBindingError::Ambiguous:
-        return {"model.binding_ambiguous",
-                "Model Binding selector matches multiple or unnamed targets."};
-    case ModelBindingError::InvalidOccurrence:
-        return {"model.binding_occurrence",
-                "Model Binding occurrence no longer identifies a duplicate or unnamed target."};
-    case ModelBindingError::InvalidKey:
-        return {"model.binding_key", "Invalid or duplicate Model Binding key."};
-    case ModelBindingError::WrongKind:
-    case ModelBindingError::WrongScene:
-        return {"model.binding_target", "Model Binding target has the wrong kind or scene."};
-    }
-    return {"model.binding_invalid", "Invalid Model Binding."};
-}
-
 template<class T> Json nullable(const std::optional<T>& value)
 {
     return value ? Json(*value) : Json(nullptr);
@@ -261,8 +237,8 @@ Json native_project_model_inspection(const fs::path& root, const Json& record)
                 diagnostic(diagnostics, "model.texture_binding_conflict", path,
                            "More than one image binding targets the same material slot.");
         } else {
-            const auto [code, message] = binding_error(result.error());
-            diagnostic(diagnostics, code, path, message);
+            const auto error = model_binding_diagnostic(result.error());
+            diagnostic(diagnostics, error.code, path, error.message);
         }
         metadata["bindings"].push_back(std::move(item));
     }

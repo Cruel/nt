@@ -76,7 +76,8 @@ enum class ModelBindingError {
     InvalidOccurrence,
     InvalidKey,
     WrongKind,
-    WrongScene
+    WrongScene,
+    OverlappingRoots
 };
 
 struct ResolvedModelBinding {
@@ -87,6 +88,7 @@ struct ResolvedModelBinding {
 
 using ModelBindingResult = Result<ResolvedModelBinding, ModelBindingError>;
 
+[[nodiscard]] Diagnostic model_binding_diagnostic(ModelBindingError error);
 [[nodiscard]] ModelBindingResult resolve_model_binding(const ModelBindingSource& source,
                                                        const ModelBinding& binding);
 [[nodiscard]] Result<void, ModelBindingError>
@@ -95,5 +97,20 @@ validate_model_bindings(const ModelBindingSource& source, std::span<const ModelB
                                                     std::span<const ModelBinding> bindings,
                                                     ModelBindingKind kind, std::uint32_t scene,
                                                     std::string_view key_or_name);
+
+// An explicit scene name never falls back to the declared default.
+[[nodiscard]] Result<std::uint32_t, ModelBindingError>
+resolve_model_scene(const ModelBindingSource& source, std::optional<std::uint32_t> default_scene,
+                    std::optional<std::string_view> scene);
+
+struct ResolvedModelSubtrees {
+    std::vector<std::uint32_t> roots;
+    std::vector<std::uint32_t> nodes;
+};
+
+// An omitted selection means the whole scene; an explicitly empty selection is invalid.
+[[nodiscard]] Result<ResolvedModelSubtrees, ModelBindingError>
+resolve_model_subtrees(const ModelBindingSource& source, std::span<const ModelBinding> bindings,
+                       std::uint32_t scene, const std::optional<std::vector<std::string>>& roots);
 
 } // namespace noveltea::core

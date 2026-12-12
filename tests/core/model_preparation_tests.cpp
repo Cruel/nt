@@ -74,6 +74,58 @@ TEST_CASE("Host model preparation accepts multiple scenes without default", "[mo
     CHECK_FALSE(fixture.prepare(source));
 }
 
+TEST_CASE("Static Model occurrence admission locks only the promoted root", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["children"] = Json::array({2, 3});
+    source["nodes"].push_back({{"name", "Door"}});
+    source["nodes"].push_back(
+        {{"name", "Sheared"}, {"matrix", {1, 0, 0, 0, .5, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}});
+    fixture.write("clips.bin", float_bytes({0, 1, 0, 0, 0, 1, 0, 0}));
+    source["buffers"] = Json::parse(R"([{"uri":"clips.bin","byteLength":32}])");
+    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":24}])");
+    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
+        "type":"SCALAR","min":[0],"max":[1]},
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])");
+    source["animations"] = Json::parse(R"([{"name":"MoveRoot","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]},
+        {"name":"OpenDoor","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}]}])");
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    ModelOccurrenceSelectors selectors;
+    const auto admit = [&] { return resolve_model_occurrence(prepared.value(), {}, selectors); };
+    CHECK(admit().error().code == "model.scene_selection");
+    selectors.scene = "One";
+    selectors.roots = std::vector<std::string>{"Root"};
+    REQUIRE(admit());
+    selectors.root_transform_mode = ModelRootTransformMode::StageOwned;
+    CHECK(admit().error().code == "model.stage_owned_root_clip");
+    selectors.excluded_clips = {"MoveRoot"};
+    selectors.node_overrides = {"Door"};
+    const auto admitted = admit();
+    REQUIRE(admitted);
+    CHECK(admitted.value().locked_root == 0);
+    CHECK(admitted.value().excluded_clips == std::vector<std::uint32_t>{0});
+    CHECK(admitted.value().node_overrides == std::vector<std::uint32_t>{2});
+    selectors.node_overrides = {"Root"};
+    CHECK(admit().error().code == "model.stage_owned_root_override");
+    selectors.node_overrides = {"Sheared"};
+    CHECK(admit().error().code == "model.node_override_matrix");
+    selectors.roots = std::vector<std::string>{"Sheared"};
+    selectors.node_overrides.clear();
+    CHECK(admit().error().code == "model.stage_owned_root_matrix");
+    selectors.roots = std::vector<std::string>{"Door", "Sheared"};
+    CHECK(admit().error().code == "model.stage_owned_root_count");
+    selectors.root_transform_mode = ModelRootTransformMode::ModelOwned;
+    selectors.node_overrides = {"Root"};
+    CHECK(admit().error().code == "model.node_override_outside_roots");
+    selectors.roots = std::vector<std::string>{"Root", "Door"};
+    CHECK(admit().error().code == "model.roots_overlap");
+}
+
 TEST_CASE("Host model preparation hashes dependencies and normalizes triangle strips", "[model]")
 {
     Fixture fixture;
@@ -167,6 +219,12 @@ TEST_CASE("Swapped duplicate Open clips invalidate ordinal bindings from actual 
     CHECK(swapped.value().binding_source.source_revision != old.source_revision);
     CHECK(resolve_model_binding(swapped.value().binding_source, binding).error() ==
           ModelBindingError::StaleRevision);
+    ModelOccurrenceSelectors selectors;
+    selectors.scene = "One";
+    selectors.excluded_clips = {"door-open"};
+    CHECK(
+        resolve_model_occurrence(swapped.value(), std::span(&binding, 1), selectors).error().code ==
+        "model.binding_stale");
     CHECK(resolve_model_name(swapped.value().binding_source, {}, ModelBindingKind::Clip, 1, "Open")
               .value()
               .index == 0);

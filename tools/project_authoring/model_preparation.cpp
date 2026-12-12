@@ -1041,6 +1041,84 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
 }
 } // namespace
 
+core::DiagnosticResult<ResolvedModelOccurrence>
+resolve_model_occurrence(const ModelPreparation& model,
+                         std::span<const core::ModelBinding> bindings,
+                         const ModelOccurrenceSelectors& selectors)
+{
+    using Output = core::DiagnosticResult<ResolvedModelOccurrence>;
+    const auto failure = [](std::string code, std::string message) {
+        return Output::failure({std::move(code), std::move(message)});
+    };
+    const auto& source = model.binding_source;
+    const auto scene = resolve_model_scene(source, model.model.default_scene, selectors.scene);
+    if (!scene)
+        return failure("model.scene_selection",
+                       "Model scene is missing or ambiguous; select a unique glTF scene.");
+    auto subtrees = resolve_model_subtrees(source, bindings, scene.value(), selectors.roots);
+    if (!subtrees)
+        return Output::failure(model_binding_diagnostic(subtrees.error()));
+    ResolvedModelOccurrence result{scene.value(), std::move(subtrees.value()), {}, {}, {}, {}};
+    const std::set<std::uint32_t> selected(result.subtrees.nodes.begin(),
+                                           result.subtrees.nodes.end());
+    const auto resolve = [&](ModelBindingKind kind, const std::vector<std::string>& keys,
+                             std::vector<std::uint32_t>& indices) -> std::optional<Diagnostic> {
+        std::set<std::uint32_t> unique;
+        for (const auto& key : keys) {
+            const auto target = resolve_model_name(source, bindings, kind, result.scene, key);
+            if (!target)
+                return model_binding_diagnostic(target.error());
+            if (!unique.insert(target.value().index).second)
+                return model_binding_diagnostic(ModelBindingError::InvalidKey);
+            indices.push_back(target.value().index);
+        }
+        return std::nullopt;
+    };
+    if (auto error =
+            resolve(ModelBindingKind::Clip, selectors.excluded_clips, result.excluded_clips))
+        return Output::failure(std::move(*error));
+    if (auto error =
+            resolve(ModelBindingKind::Node, selectors.node_overrides, result.node_overrides))
+        return Output::failure(std::move(*error));
+    if (auto error = resolve(ModelBindingKind::Texture, selectors.texture_overrides,
+                             result.texture_overrides))
+        return Output::failure(std::move(*error));
+
+    if (selectors.root_transform_mode == ModelRootTransformMode::StageOwned) {
+        if (result.subtrees.roots.size() != 1)
+            return failure("model.stage_owned_root_count",
+                           "A stage-owned Model must select exactly one root.");
+        const auto root = result.subtrees.roots.front();
+        if (root >= model.nodes.size() || !model.nodes[root].decomposable)
+            return failure("model.stage_owned_root_matrix",
+                           "A stage-owned Model root must have a decomposable rest transform.");
+        for (const auto clip : source.scenes[result.scene].clips) {
+            if (std::find(result.excluded_clips.begin(), result.excluded_clips.end(), clip) !=
+                result.excluded_clips.end())
+                continue;
+            if (clip >= model.clips.size())
+                return failure("model.clip_invalid", "Model clip metadata is incomplete.");
+            for (const auto& channel : model.clips[clip].channels)
+                if (channel.node == root)
+                    return failure("model.stage_owned_root_clip",
+                                   "A non-excluded Model Clip targets the stage-owned root.");
+        }
+        result.locked_root = root;
+    }
+    for (const auto node : result.node_overrides) {
+        if (!selected.contains(node))
+            return failure("model.node_override_outside_roots",
+                           "A Model Node override targets an unselected subtree.");
+        if (node == result.locked_root)
+            return failure("model.stage_owned_root_override",
+                           "A Model Node override targets the stage-owned root.");
+        if (node >= model.nodes.size() || !model.nodes[node].decomposable)
+            return failure("model.node_override_matrix",
+                           "A Model Node override targets a non-decomposable rest transform.");
+    }
+    return Output::success(std::move(result));
+}
+
 core::DiagnosticResult<ModelPreparation> prepare_model_source(const fs::path& source,
                                                               const fs::path& boundary)
 {

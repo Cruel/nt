@@ -65,3 +65,41 @@ TEST_CASE("Model name lookup is scene scoped and binding keys never fall through
     REQUIRE(resolve_model_name(source, {}, ModelBindingKind::Clip, 2, "Open").error() ==
             ModelBindingError::WrongScene);
 }
+
+TEST_CASE("Model occurrences resolve scenes without implicit first-scene fallback", "[model]")
+{
+    ModelBindingSource source;
+    source.scenes = {{"First", {}}, {"Second", {}}};
+    REQUIRE(resolve_model_scene(source, {}, {}).error() == ModelBindingError::Ambiguous);
+    REQUIRE(resolve_model_scene(source, 1, {}).value() == 1);
+    REQUIRE(resolve_model_scene(source, 1, "First").value() == 0);
+    REQUIRE(resolve_model_scene(source, 1, "Missing").error() == ModelBindingError::Missing);
+    source.scenes[1].name = "First";
+    REQUIRE(resolve_model_scene(source, 1, "First").error() == ModelBindingError::Ambiguous);
+    source.scenes.pop_back();
+    REQUIRE(resolve_model_scene(source, {}, {}).value() == 0);
+}
+
+TEST_CASE("Model occurrence root selections reject overlapping subtrees and aliases", "[model]")
+{
+    ModelBindingSource source;
+    source.scenes = {{"Room", {0, 3}}, {"Other", {4}}};
+    source.nodes = {{"Cabinet", {1, 2}}, {"Door", {}}, {"Shelf", {}}, {"Chair", {}}, {"Lamp", {}}};
+    const std::vector<ModelBinding> bindings{
+        {"door-alias", ModelNodeSelector{{"Room", {}}, {{"Cabinet", {}}, {"Door", {}}}}, {}}};
+    const auto resolve = [&](std::vector<std::string> roots) {
+        return resolve_model_subtrees(source, bindings, 0, roots);
+    };
+    const auto whole = resolve_model_subtrees(source, bindings, 0, {});
+    REQUIRE(whole);
+    CHECK(whole.value().roots == std::vector<std::uint32_t>{0, 3});
+    CHECK(whole.value().nodes == std::vector<std::uint32_t>{0, 1, 2, 3});
+    const auto nested = resolve({"door-alias", "Chair"});
+    REQUIRE(nested);
+    CHECK(nested.value().nodes == std::vector<std::uint32_t>{1, 3});
+    CHECK(resolve({"Cabinet", "Door"}).error() == ModelBindingError::OverlappingRoots);
+    CHECK(resolve({"Door", "Cabinet"}).error() == ModelBindingError::OverlappingRoots);
+    CHECK(resolve({"Door", "door-alias"}).error() == ModelBindingError::OverlappingRoots);
+    CHECK(resolve({"Lamp"}).error() == ModelBindingError::Missing);
+    CHECK(resolve({}).error() == ModelBindingError::Missing);
+}
