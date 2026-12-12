@@ -1,0 +1,253 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ModelAssetInspector } from '@/editors/assets/ModelAssetInspector';
+import { useCommandStore } from '@/commands/command-store';
+import { useProjectStore } from '@/project/project-store';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { parseAssetData, type ModelBinding } from '../../shared/project-schema/authoring-assets';
+import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
+import type { ModelAssetInspection } from '../../shared/model-asset-inspection';
+
+// The native WebGL2 witness independently checks the real host; this fixture
+// observes the renderer's requested scene and its CommandBus boundary.
+vi.mock('@/preview/DerivedPreviewPane', () => ({
+  DerivedPreviewPane: ({ inputs }: { inputs: { sceneIndex: number } }) => (
+    <output data-testid="model-preview-scene">{inputs.sceneIndex}</output>
+  ),
+}));
+
+const oldRevision = `sha256:${'a'.repeat(64)}`;
+const sourceRevision = `sha256:${'b'.repeat(64)}`;
+const oldBinding: ModelBinding = {
+  kind: 'node',
+  bindingKey: 'door',
+  scene: { name: 'Main' },
+  path: [{ name: 'Door', occurrence: 0 }],
+  sourceRevision: oldRevision,
+};
+const metadata: NonNullable<ModelAssetInspection['model']> = {
+  sourceRevision,
+  defaultScene: null,
+  scenes: [
+    { name: 'Main', roots: [0, 1] },
+    { name: 'Other', roots: [2] },
+  ],
+  nodes: ['Door', 'Door', 'Window'].map((name) => ({
+    name,
+    children: [],
+    mesh: 0,
+    camera: null,
+    decomposable: true,
+  })),
+  clips: [
+    {
+      name: 'Open',
+      durationSeconds: 1,
+      channels: [{ node: 0, path: 'rotation', interpolation: 'linear', keyCount: 2 }],
+    },
+  ],
+  materials: [
+    { name: 'Wood', alphaMode: 'opaque', doubleSided: false, baseColorTexture: { image: 0 } },
+  ],
+  images: [
+    { name: 'Grain', mimeType: 'image/png', dependency: null, hasAlpha: false, byteSize: 100 },
+  ],
+  cameras: [],
+  dependencies: [{ path: 'assets/models/source.bin', contentHash: sourceRevision, byteSize: 36 }],
+  bindings: [],
+};
+
+function InspectorFixture() {
+  const document = useProjectStore((state) => state.document);
+  const data = isAuthoringProjectView(document)
+    ? parseAssetData(document.assets.cabinet?.data)
+    : null;
+  return (
+    data && (
+      <ModelAssetInspector
+        assetId="cabinet"
+        data={data}
+        ownerTabId="cabinet"
+        graphRevision={null}
+      />
+    )
+  );
+}
+
+beforeEach(() => {
+  useCommandStore.getState().resetCommandHistory();
+  useProjectStore.getState().clearProject();
+});
+
+describe('Model Asset Inspector', () => {
+  it('edits the existing Image binding when multiple public keys address one texture slot', async () => {
+    const project = createAuthoringProject();
+    const alias: ModelBinding = {
+      kind: 'texture',
+      bindingKey: 'wood-alias',
+      material: { name: 'Wood' },
+    };
+    const imageBinding: ModelBinding = {
+      kind: 'texture',
+      bindingKey: 'wood-image',
+      material: { name: 'Wood' },
+      image: { $ref: { collection: 'assets', id: 'grain' } },
+    };
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [alias, imageBinding],
+      },
+    };
+    for (const id of ['grain', 'paint']) {
+      project.assets[id] = {
+        id,
+        label: id === 'grain' ? 'Grain Image' : 'Paint Image',
+        data: {
+          kind: 'image',
+          source: { type: 'project-file', path: `assets/images/${id}.png` },
+          aliases: [],
+          imageMetadata: { width: 1, height: 1, hasAlpha: false, orientation: 1 },
+        },
+      };
+    }
+    const fixture = admitNativeRendererCommandFixture(project);
+    const inspection = vi.fn<typeof window.noveltea.nativeProjectInspectModelAsset>(async () => ({
+      ok: true,
+      diagnostics: [],
+      model: {
+        ...metadata,
+        bindings: [
+          { bindingKey: 'wood-alias', resolvedIndex: 0 },
+          { bindingKey: 'wood-image', resolvedIndex: 0 },
+        ],
+      },
+    }));
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: inspection,
+    });
+    render(<InspectorFixture />);
+    const user = userEvent.setup();
+    expect(await screen.findByText('Image Asset: Grain Image')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Bind image' }));
+    expect(screen.getByDisplayValue('wood-image')).toBeDisabled();
+    await user.click(screen.getAllByRole('combobox')[2]!);
+    await user.click(screen.getByRole('option', { name: 'Paint Image' }));
+    await user.click(screen.getByRole('button', { name: 'Apply / confirm' }));
+    await waitFor(() => expect(fixture.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(useProjectStore.getState().document).toMatchObject({
+        assets: {
+          cabinet: {
+            data: {
+              modelBindings: [
+                alias,
+                { ...imageBinding, image: { $ref: { collection: 'assets', id: 'paint' } } },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(await screen.findByText('Image Asset: Paint Image')).toBeInTheDocument();
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(await screen.findByText('Image Asset: Grain Image')).toBeInTheDocument();
+  });
+
+  it('switches scenes without a command and explicitly reconfirms an ordinal without changing its public key', async () => {
+    const project = createAuthoringProject();
+    project.assets.cabinet = {
+      id: 'cabinet',
+      label: 'Cabinet',
+      data: {
+        kind: 'model',
+        source: { type: 'project-file', path: 'assets/models/cabinet.glb' },
+        aliases: [],
+        imageMetadata: null,
+        modelBindings: [oldBinding],
+      },
+    };
+    const fixture = admitNativeRendererCommandFixture(project);
+    const inspection = vi.fn<typeof window.noveltea.nativeProjectInspectModelAsset>(async () => {
+      const document = useProjectStore.getState().document;
+      const data = isAuthoringProjectView(document)
+        ? parseAssetData(document.assets.cabinet?.data)
+        : null;
+      const stale = data?.modelBindings?.[0]?.sourceRevision !== sourceRevision;
+      return {
+        ok: !stale,
+        diagnostics: stale
+          ? [
+              {
+                code: 'model.binding_stale',
+                severity: 'error',
+                path: '/assets/cabinet/data/modelBindings/0',
+                message: 'Source revision requires review.',
+              },
+            ]
+          : [],
+        model: {
+          ...metadata,
+          bindings: [
+            { bindingKey: 'door', ...(stale ? {} : { resolvedIndex: 0, resolvedScene: 0 }) },
+          ],
+        },
+      };
+    });
+    Object.defineProperty(window.noveltea, 'nativeProjectInspectModelAsset', {
+      configurable: true,
+      value: inspection,
+    });
+    render(<InspectorFixture />);
+    const user = userEvent.setup();
+    expect(await screen.findByTestId('model-preview-scene')).toHaveTextContent('0');
+    const hierarchy = within(screen.getByText('Node hierarchy').closest('details')!);
+    expect(hierarchy.getByText('Main / Door [1]')).toBeInTheDocument();
+    expect(hierarchy.getByText('Main / Door [2]')).toBeInTheDocument();
+    expect(screen.getByText('Open · 1 s')).toBeInTheDocument();
+    expect(screen.getByText('Wood · opaque')).toBeInTheDocument();
+    expect(screen.getByText('assets/models/source.bin')).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox'));
+    await user.click(screen.getByRole('option', { name: 'Other [2]' }));
+    expect(screen.getByTestId('model-preview-scene')).toHaveTextContent('1');
+    expect(screen.getByText('Other / Window')).toBeInTheDocument();
+    expect(hierarchy.queryByText('Main / Door [1]')).not.toBeInTheDocument();
+    expect(fixture.patch).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Edit / repair' }));
+    const apply = screen.getByRole('button', { name: 'Apply / confirm' });
+    expect(apply).toBeDisabled();
+    expect(screen.getByDisplayValue('door')).toBeDisabled();
+    await user.click(screen.getAllByRole('combobox')[1]!);
+    await user.click(screen.getByRole('option', { name: 'node · Main / Door [1]' }));
+    await user.click(apply);
+    await waitFor(() => expect(fixture.patch).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(useProjectStore.getState().document).toMatchObject({
+        assets: { cabinet: { data: { modelBindings: [{ ...oldBinding, sourceRevision }] } } },
+      }),
+    );
+    expect(await screen.findByTestId('model-preview-scene')).toHaveTextContent('1');
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().document).toMatchObject({
+      assets: { cabinet: { data: { modelBindings: [oldBinding] } } },
+    });
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().document).toMatchObject({
+      assets: { cabinet: { data: { modelBindings: [{ ...oldBinding, sourceRevision }] } } },
+    });
+  });
+});

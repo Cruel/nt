@@ -137,14 +137,23 @@ int main(int argc, char** argv)
             authoring::ProjectAssetTransition restore;
             restore.kind = authoring::ProjectAssetTransition::Kind::Restore;
             restore.moves = undone.asset_trash_moves;
+            const auto reverted_yaml = read(model_file);
+            auto wrong_restore = restore;
+            wrong_restore.moves.front().second += ".invalid";
+            require(!save(wrong_restore).accepted && read(model_file) == reverted_yaml &&
+                        !fs::exists(image_file) && !fs::exists(root / image_path) &&
+                        read(trash_path) == bytes,
+                    "Invalid restore identity must not publish either owner or consume trash.");
             const auto redone = save(restore);
             require(redone.accepted && fs::exists(image_file) && !fs::exists(trash_path) &&
                         read(root / image_path) == bytes,
                     "Redo must restore exact bytes and both records: " + redone.error);
             const auto restored =
-                nlohmann::json::parse(project->record_snapshots().at(model_owner).source_json);
+                nlohmann::json::parse(project->record_snapshots().at(model_owner).normalized_json);
             require(restored.at("data").at("modelBindings") == bindings,
-                    "Redo must restore the binding key and image reference.");
+                    "Redo must restore the binding key and image reference: " +
+                        restored.at("data").at("modelBindings").dump() + " expected " +
+                        bindings.dump());
             std::cout << "{\"ok\":true}";
             return 0;
         }

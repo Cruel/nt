@@ -309,13 +309,18 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
             {model.materials.map((material, index) => {
               const slot = material.baseColorTexture;
               const image = slot ? model.images[slot.image] : undefined;
-              const bound = model.bindings.find(
-                (binding) =>
-                  binding.resolvedIndex === index &&
-                  bindings.some(
-                    (item) => item.kind === 'texture' && item.bindingKey === binding.bindingKey,
+              const slotBindings = bindings.filter(
+                (binding): binding is Extract<ModelBinding, { kind: 'texture' }> =>
+                  binding.kind === 'texture' &&
+                  model.bindings.some(
+                    (resolved) =>
+                      resolved.bindingKey === binding.bindingKey &&
+                      resolved.resolvedIndex === index,
                   ),
               );
+              // Multiple public aliases can address a slot. Prefer its actual
+              // Image binding so a per-slot edit never creates a second override.
+              const bound = slotBindings.find((binding) => binding.image) ?? slotBindings[0];
               return (
                 <div key={index} className="space-y-1 py-2 text-xs">
                   <div>
@@ -326,6 +331,13 @@ export function ModelAssetInspector({ assetId, data, ownerTabId, graphRevision }
                       <span>
                         {t('modelInspector.baseColor')} ·{' '}
                         {image?.name || image?.mimeType || `#${slot.image}`}
+                        {bound?.image && (
+                          <span className="block text-muted-foreground">
+                            {t('modelInspector.image')}:{' '}
+                            {imageAssets.find((asset) => asset.id === bound.image?.$ref.id)
+                              ?.label ?? bound.image.$ref.id}
+                          </span>
+                        )}
                       </span>
                       <Button
                         size="sm"

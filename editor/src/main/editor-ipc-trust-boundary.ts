@@ -30,6 +30,7 @@ import {
   isSafeProjectAttachmentPath,
 } from '../shared/project-schema/authoring-assets';
 import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
+import { entityIdSchema } from '../shared/project-schema/authoring-common';
 import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
 import {
   editorPendingRawInputSchema,
@@ -904,11 +905,7 @@ export const nativeProjectDiscardModelTextureArgumentsSchema = z.tuple([
 export const nativeProjectInspectModelAssetArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative().safe(),
-  z
-    .string()
-    .min(1)
-    .max(256)
-    .regex(/^[a-z][a-z0-9-]*$/u),
+  entityIdSchema.max(256),
 ]);
 export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   projectSessionIdSchema,

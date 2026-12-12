@@ -6381,6 +6381,12 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                 return std::any_of(
                     assets->publications.begin(), assets->publications.end(),
                     [&](const auto& file) { return file.project_relative_path == path; });
+            // Restore moves are stored as (original destination, trash source),
+            // unlike ordinary moves. The journal below still checks the exact
+            // trash identity, containment and destination absence.
+            if (assets->kind == ProjectAssetTransition::Kind::Restore)
+                return std::any_of(assets->moves.begin(), assets->moves.end(),
+                                   [&](const auto& move) { return move.first == path; });
             if (assets->kind == ProjectAssetTransition::Kind::Move)
                 return std::any_of(assets->moves.begin(), assets->moves.end(),
                                    [&](const auto& move) { return move.second == path; });

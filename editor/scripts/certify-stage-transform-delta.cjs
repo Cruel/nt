@@ -1002,6 +1002,29 @@ async function main() {
       assert.equal(ack.recordId, document.recordId);
       const nextRoot = positional[2];
       if (nextRoot) {
+        // This witness uses two differently sampled slots from the same
+        // texture. Require visible geometry, not merely successful protocol
+        // acknowledgments. Exact cross-target pixels are certified separately.
+        const visibleScene = async (blue) => {
+          for (let attempt = 0; attempt < 60; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const pixels = (await win.webContents.capturePage()).toBitmap();
+            let expected = 0;
+            let other = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+              const [b, g, r] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+              const isBlue = b > r + 40 && g > r + 30;
+              const isOrange = r > b + 50 && r > g + 20;
+              expected += Number(blue ? isBlue : isOrange);
+              other += Number(blue ? isOrange : isBlue);
+            }
+            if (expected > 100 && expected > other * 4) return expected;
+          }
+          throw new Error(
+            `Model scene did not render the expected ${blue ? 'blue' : 'orange'} texture.`,
+          );
+        };
+        const firstPixels = await visibleScene(true);
         // Switch scenes in the same live focused host, without creating a
         // new Project identity or relying on Stage edit overlays.
         fixtureRoot = path.resolve(nextRoot);
@@ -1031,11 +1054,14 @@ async function main() {
         assert.equal(switched.revision, next.revision);
         assert.equal(switched.recordId, document.recordId);
         assert.equal(switched.projectInstanceId, document.projectInstanceId);
+        const secondPixels = await visibleScene(false);
         console.log(
           JSON.stringify({
             phase: 'model-scene-switch-wasm',
             first: ack.revision,
             second: switched.revision,
+            firstPixels,
+            secondPixels,
           }),
         );
       }
