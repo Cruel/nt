@@ -229,9 +229,24 @@ void certify_implicit_text(const std::filesystem::path& project)
     const auto restored = room->patch(localized.snapshot.working_revision,
                                       {{RoomPatch::Operation::Replace, "/data/description/source",
                                         original.at("description").at("source").to_string()}});
-    require(restored.accepted && restored.snapshot.valid && !restored.snapshot.dirty,
+    require(restored.accepted && restored.snapshot.valid && !restored.snapshot.dirty &&
+                !Json::parse(restored.snapshot.source_json).at("data").contains("description"),
             "Source-kind inverse restores the complete default rather than deleting its required "
-            "discriminator");
+            "discriminator: " +
+                restored.error + " dirty=" + std::to_string(restored.snapshot.dirty) +
+                " valid=" + std::to_string(restored.snapshot.valid));
+    auto changed_kind = original;
+    changed_kind["description"]["source"] =
+        Json::parse(R"({"kind":"localized","key":"intro.hello"})");
+    const auto broad =
+        room->patch(restored.snapshot.working_revision,
+                    {{RoomPatch::Operation::Replace, "/data", changed_kind.to_string()}});
+    require(broad.accepted && broad.snapshot.valid, "Whole-data source kind switch admits");
+    const auto broad_inline =
+        room->patch(broad.snapshot.working_revision,
+                    {{RoomPatch::Operation::Replace, "/data", changed.to_string()}});
+    require(broad_inline.accepted && broad_inline.snapshot.valid,
+            "Whole-data source kind switch between authored values is atomic");
 }
 
 void certify_project_owner(const std::filesystem::path& feature_lab)

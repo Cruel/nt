@@ -109,7 +109,8 @@ int main(int argc, char** argv)
             require(at && at->line == line && at->column == column,
                     "Exact YAML coordinates for " + std::string(path));
         };
-        check("/lines/@first/text/source/text", 3, 11);
+        // Quoted scalar provenance points to its payload, not the opening quote.
+        check("/lines/@first/text/source/text", 3, 12);
         check("/lines/1/text/source/text", 6, 13);
         check("/lines/2/text/source/key", 8, 18);
         check("/lines/3/text/source/source", 10, 12);

@@ -768,6 +768,13 @@ void projected_authored_delta(const Json* base, const Json* next, const std::str
 {
     if (base && next && *base == *next)
         return;
+    if (base && next && normalized_text_value(*base) && normalized_text_value(*next) &&
+        base->at("source").at("kind") != next->at("source").at("kind")) {
+        // Switching a discriminated TextContent variant is atomic, even
+        // when the editor sent a broad effective record replacement.
+        result.push_back({RoomPatch::Operation::Replace, path, next->to_string()});
+        return;
+    }
     if (base && next && base->is_object() && next->is_object()) {
         for (const auto& field : base->object_range()) {
             const auto child = path + "/" + pointer_token(field.key());
@@ -877,7 +884,17 @@ void omit_restored_default_parents(Json& working, const Json& baseline_source,
             continue;
         const auto effective = at_pointer(baseline_effective, *it);
         const auto current = at_pointer(working, *it);
-        if (effective && current && *effective == *current)
+        if (!effective || !current)
+            continue;
+        // Generated defaults have canonical sorted keys, whereas expansion
+        // preserves the logical source/markup insertion order. Ordered JSON
+        // equality must not turn a semantically restored TextContent default
+        // into an explicitly authored YAML value merely due to key order.
+        const bool restored_text = normalized_text_value(*effective) &&
+                                   normalized_text_value(*current) &&
+                                   jsoncons::json::parse(effective->to_string()) ==
+                                       jsoncons::json::parse(current->to_string());
+        if (*effective == *current || restored_text)
             jsoncons::jsonpointer::remove(working, jsoncons::jsonpointer::json_pointer(*it));
     }
 }
@@ -8364,7 +8381,16 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
             if (replacement.is_object() || replacement.is_array()) {
                 const auto path = resolve_id_pointer(next, operations.front().path);
                 const auto authored = at_pointer(next, path);
-                if (authored &&
+                // A normalized TextSource is a discriminated union. Replacing
+                // it must be atomic: emitting separate kind/key/text patches
+                // temporarily creates an invalid value, and the default
+                // omission logic must compare the complete restored value.
+                const auto text_owner = path.ends_with("/source") && edit_text
+                                            ? at_pointer(next, path.substr(0, path.size() - 7))
+                                            : std::nullopt;
+                const bool atomic_text = (authored && normalized_text_value(*authored)) ||
+                                         (text_owner && normalized_text_value(*text_owner));
+                if (!atomic_text && authored &&
                     ((authored->is_object() && replacement.is_object()) ||
                      (authored->is_array() && replacement.is_array())) &&
                     *authored != replacement) {
