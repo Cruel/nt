@@ -158,6 +158,7 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
     using Result = core::Result<void, core::Diagnostics>;
     StageMotionNodeSamples samples;
     samples.eval.models = frame.ambient_samples.eval.models;
+    samples.eval.model_pose_inputs = frame.ambient_samples.eval.model_pose_inputs;
     for (const auto& [key, text] : frame.texts)
         samples.eval.text_effect_padding.emplace(key.node, text.effect_padding);
     for (auto& [occ, motion] : frame.ambient_motions) {
@@ -493,6 +494,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     }
                     candidate->ambient_samples.eval.models.emplace(node.occurrence,
                                                                    std::move(parts));
+                    auto pin = std::make_shared<assets::AssetLease<assets::ModelAsset>>(
+                        resource.value().geometry);
+                    candidate->ambient_samples.eval.model_pose_inputs.emplace(
+                        node.occurrence,
+                        std::make_shared<core::ModelPoseInputs>(core::ModelPoseInputs{
+                            std::shared_ptr<const core::PreparedModel>(pin, &asset.model),
+                            std::shared_ptr<
+                                const std::vector<std::optional<core::PreparedModelBounds>>>(
+                                pin, &asset.mesh_bounds),
+                            std::move(samples), std::move(desired)}));
                     candidate->models.emplace(node.occurrence, std::move(resource).value());
 #else
                     return failure<std::shared_ptr<RealizedStageFrame>>(
@@ -534,7 +545,14 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     entry.prepared = prev->second.prepared;
                 }
             }
-            if (!entry.prepared) {
+            const auto channels = core::motion_track_channels(entry.track);
+            if (!channels)
+                return Result::failure(channels.error());
+            const bool model_targeted = std::ranges::any_of(
+                channels.value(), [](const auto& c) { return c.model_node.has_value(); });
+            if (model_targeted)
+                entry.prepared = {}; // Selector resolution is occurrence-specific.
+            if (!entry.prepared && !model_targeted) {
                 const auto [begin, end] = prepared_tracks.equal_range(entry.track.id);
                 for (auto it = begin; it != end; ++it) {
                     if (it->second->track == entry.track) {
@@ -544,7 +562,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 }
             }
             if (!entry.prepared) {
-                auto prepared = core::prepare_motion_track(entry.track);
+                auto prepared =
+                    core::prepare_mounted_motion_track(stage, node.occurrence, kind, entry.track);
                 if (!prepared)
                     return Result::failure(std::move(prepared).error());
                 entry.prepared = std::move(prepared).value();

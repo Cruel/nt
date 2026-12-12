@@ -14,6 +14,32 @@ Quaternion multiply_quaternions(Quaternion a, Quaternion b) noexcept
     return slerp(product, product, 0.0f);
 }
 
+void accumulate_transform_channel(TransformOverride& target, MotionProperty property,
+                                  const MotionValue& value, MotionBlend blend)
+{
+    const bool add = blend == MotionBlend::Additive;
+    if (property == MotionProperty::Position) {
+        const auto v = std::get<Vec3>(value);
+        if (add && target.position) {
+            const auto base = *target.position;
+            target.position = Vec3{base.x + v.x, base.y + v.y, base.z + v.z};
+        } else
+            target.position = v;
+    } else if (property == MotionProperty::Rotation) {
+        const auto q = std::get<Quaternion>(value);
+        target.rotation = add && target.rotation ? multiply_quaternions(*target.rotation, q) : q;
+    } else if (property == MotionProperty::Scale) {
+        const auto v = std::get<Vec3>(value);
+        if (add && target.scale) {
+            const auto base = *target.scale;
+            target.scale = Vec3{base.x * v.x, base.y * v.y, base.z * v.z};
+        } else
+            target.scale = v;
+    } else if (property == MotionProperty::Pivot && !add) {
+        target.pivot = std::get<Vec3>(value);
+    }
+}
+
 } // namespace
 
 Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>
@@ -93,7 +119,7 @@ sample_static_stage_motion(const StageSnapshot& snapshot, const MountedStage& st
         auto targets = validate_text_reveal_targets(stage, occurrence, kind, track);
         if (!targets)
             return Result::failure(std::move(targets).error());
-        auto prepared = prepare_motion_track(track);
+        auto prepared = prepare_mounted_motion_track(stage, occurrence, kind, track);
         if (!prepared)
             return Result::failure(std::move(prepared).error());
         auto sampled = prepared.value().sample_at(elapsed_ms);
@@ -162,6 +188,35 @@ Result<void, Diagnostics> validate_text_reveal_targets(const MountedStage& stage
     return Result::success();
 }
 
+namespace {
+std::optional<std::pair<std::size_t, std::uint32_t>>
+resolve_model_channel(const MountedStage& stage, StageOccurrenceId binding_node,
+                      MotionTrackRefKind track_kind, const MotionChannel& channel)
+{
+    const auto target =
+        resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
+    if (!target || !channel.model_node)
+        return std::nullopt;
+    const auto found = std::ranges::find(stage.nodes, *target, &MountedStageNode::occurrence);
+    if (found == stage.nodes.end())
+        return std::nullopt;
+    for (const auto& attachment : found->attachments)
+        if (const auto* model = std::get_if<Model>(&attachment))
+            if (const auto index = model->resolve_writable_node(*channel.model_node))
+                return std::pair{static_cast<std::size_t>(found - stage.nodes.begin()), *index};
+    return std::nullopt;
+}
+} // namespace
+
+Result<PreparedMotionTrack, Diagnostics>
+prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId binding_node,
+                             MotionTrackRefKind track_kind, const MotionTrack& track)
+{
+    return prepare_motion_track(track, [&](const MotionChannel& channel) {
+        return resolve_model_channel(stage, binding_node, track_kind, channel);
+    });
+}
+
 void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId binding_node,
                                     MotionTrackRefKind track_kind,
                                     const MotionTrackSampleView& sample, bool as_finite,
@@ -174,6 +229,17 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
         if (!resolved)
             continue;
         const auto occ = *resolved;
+        if (channel.model_node) {
+            const auto model = resolve_model_channel(stage, binding_node, track_kind, channel);
+            if (!model)
+                continue; // Mounted preparation rejects unresolved channels.
+            auto& target = sample.blend == MotionBlend::Additive
+                               ? out.eval.model_motion_additive[occ][model->second]
+                           : as_finite ? out.eval.model_motion_finite[occ][model->second]
+                                       : out.eval.model_motion_replace[occ][model->second];
+            accumulate_transform_channel(target, channel.property, ch_sample.value, sample.blend);
+            continue;
+        }
         if (channel.property == MotionProperty::Visible) {
             out.eval.visibility[occ] = std::get<bool>(ch_sample.value);
             continue;
@@ -211,37 +277,10 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             }
             continue;
         }
-        if (sample.blend == MotionBlend::Replace) {
-            auto& target = as_finite ? out.eval.finite[occ] : out.eval.motion_replace[occ];
-            if (channel.property == MotionProperty::Position)
-                target.position = std::get<Vec3>(ch_sample.value);
-            else if (channel.property == MotionProperty::Rotation)
-                target.rotation = std::get<Quaternion>(ch_sample.value);
-            else if (channel.property == MotionProperty::Scale)
-                target.scale = std::get<Vec3>(ch_sample.value);
-            else if (channel.property == MotionProperty::Pivot)
-                target.pivot = std::get<Vec3>(ch_sample.value);
-        } else {
-            auto& target = out.eval.motion_additive[occ];
-            if (channel.property == MotionProperty::Position) {
-                const auto v = std::get<Vec3>(ch_sample.value);
-                if (target.position)
-                    target.position = Vec3{target.position->x + v.x, target.position->y + v.y,
-                                           target.position->z + v.z};
-                else
-                    target.position = v;
-            } else if (channel.property == MotionProperty::Rotation) {
-                const auto q = std::get<Quaternion>(ch_sample.value);
-                target.rotation = target.rotation ? multiply_quaternions(*target.rotation, q) : q;
-            } else if (channel.property == MotionProperty::Scale) {
-                const auto s = std::get<Vec3>(ch_sample.value);
-                if (target.scale)
-                    target.scale =
-                        Vec3{target.scale->x * s.x, target.scale->y * s.y, target.scale->z * s.z};
-                else
-                    target.scale = s;
-            }
-        }
+        auto& target = sample.blend == MotionBlend::Additive ? out.eval.motion_additive[occ]
+                       : as_finite                           ? out.eval.finite[occ]
+                                                             : out.eval.motion_replace[occ];
+        accumulate_transform_channel(target, channel.property, ch_sample.value, sample.blend);
     }
 }
 
@@ -274,18 +313,27 @@ void LogicalStageMotionTimeline::reconcile(const StageSnapshot* snapshot,
             auto& [track, kind] = *resolved.value();
             const auto now = logical_motion_time(clock, track.clock);
             const auto old = previous.find(node.occurrence);
-            if (old != previous.end() && old->second.mount == stage.key &&
-                old->second.track == track && old->second.kind == kind &&
-                now >= old->second.started_at) {
+            const bool retained = old != previous.end() && old->second.mount == stage.key &&
+                                  old->second.track == track && old->second.kind == kind &&
+                                  now >= old->second.started_at;
+            const auto channels = motion_track_channels(track);
+            if (!channels) {
+                append_diagnostics(m_diagnostics, channels.error());
+                continue;
+            }
+            const bool model_targeted = std::ranges::any_of(
+                channels.value(), [](const auto& c) { return c.model_node.has_value(); });
+            if (retained && !model_targeted) {
                 m_tracks.emplace(node.occurrence, std::move(old->second));
                 continue;
             }
-            auto prepared = prepare_motion_track(track);
+            auto prepared = prepare_mounted_motion_track(stage, node.occurrence, kind, track);
             if (!prepared) {
                 append_diagnostics(m_diagnostics, std::move(prepared).error());
                 continue;
             }
-            m_tracks.emplace(node.occurrence, Entry{stage.key, std::move(track), kind, now,
+            m_tracks.emplace(node.occurrence, Entry{stage.key, std::move(track), kind,
+                                                    retained ? old->second.started_at : now,
                                                     std::move(prepared).value()});
         }
     }

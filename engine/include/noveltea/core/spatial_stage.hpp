@@ -154,6 +154,14 @@ struct Model {
             return found->second;
         return std::nullopt;
     }
+    [[nodiscard]] std::optional<std::uint32_t> resolve_writable_node(std::string_view key) const
+    {
+        const auto node = resolve_node(key);
+        if (!node || !playback_catalog || *node >= playback_catalog->writable.size() ||
+            !playback_catalog->writable[*node])
+            return std::nullopt;
+        return node;
+    }
     bool operator==(const Model&) const = default;
 };
 
@@ -834,9 +842,24 @@ struct WorldModelPrimitive {
     bool blended;
 };
 
+// Immutable candidate-owned pose inputs. Geometry is borrowed from the same
+// retained prepared Model lease that owns the draw buffers.
+struct ModelPoseInputs {
+    std::shared_ptr<const PreparedModel> model;
+    std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> mesh_bounds;
+    ModelClipPose clips;
+    std::map<std::uint32_t, ModelNodeOverride> desired;
+};
+
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
         {};
+    std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>> model_pose_inputs = {};
+    using ModelMotionSamples =
+        std::map<StageOccurrenceId, std::map<std::uint32_t, TransformOverride>>;
+    ModelMotionSamples model_motion_replace = {};
+    ModelMotionSamples model_motion_finite = {};
+    ModelMotionSamples model_motion_additive = {};
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
@@ -906,6 +929,7 @@ struct WorldStageOutputFrame {
     std::vector<WorldDraw> draws;
     std::vector<WorldInputTarget> regions;
     std::vector<EvaluatedStageNode> evaluated_nodes = {};
+    std::map<StageOccurrenceId, PreparedModelStaticPose> model_poses = {};
 };
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics>

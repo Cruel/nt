@@ -72,6 +72,37 @@ TEST_CASE("Motion sequence holds completed channels and rejects overlapping writ
     CHECK_FALSE(validate_motion_track(motion));
 }
 
+TEST_CASE("Model Motion Track aliases share one resolved timeline channel", "[model-motion]")
+{
+    auto first = translation(100, 0, 10);
+    auto second = translation(100, 30, 40);
+    std::get<MotionKeyframes>(first.body).channel.model_node = "door-binding";
+    std::get<MotionKeyframes>(second.body).channel.model_node = "Door";
+    auto motion = track({200, MotionSequence{{first, second}}});
+    const ModelMotionTargetResolver resolve =
+        [](const MotionChannel& channel) -> std::optional<std::pair<std::size_t, std::uint32_t>> {
+        if (channel.model_node == "Door" || channel.model_node == "door-binding")
+            return std::pair{0u, 3u};
+        return std::nullopt;
+    };
+    auto prepared = prepare_motion_track(motion, resolve);
+    REQUIRE(prepared);
+    for (const auto [time, value] : {std::pair{50, 5.f}, {100, 30.f}, {150, 35.f}, {50, 5.f}}) {
+        auto sampled = prepared.value().sample_at(time);
+        REQUIRE(sampled);
+        REQUIRE(sampled.value().channels.size() == 1);
+        CHECK(std::get<Vec3>(sampled.value().channels.front().sample.value).x == Approx(value));
+    }
+    motion.root.body = MotionParallel{{first, second}};
+    CHECK_FALSE(prepare_motion_track(motion, resolve));
+    std::get<MotionKeyframes>(second.body).channel.model_node = "missing";
+    motion.root.body = MotionSequence{{first, second}};
+    CHECK_FALSE(prepare_motion_track(motion, resolve));
+    std::get<MotionKeyframes>(first.body).channel.property = MotionProperty::Pivot;
+    motion.root.body = MotionSequence{{first, second}};
+    CHECK_FALSE(validate_motion_track(motion));
+}
+
 TEST_CASE("Text reveal Motion Track is seekable and replace only", "[motion-track][stage-text]")
 {
     const MotionChannel reveal{{}, MotionProperty::TextReveal, {}};

@@ -178,6 +178,11 @@ struct Schedule {
     {
         if (channel.channel.target.size() > 128)
             return fail("motion.invalid_target", "Motion Track target path exceeds its limit");
+        if (channel.channel.model_node && (channel.channel.model_node->empty() ||
+                                           (channel.channel.property != MotionProperty::Position &&
+                                            channel.channel.property != MotionProperty::Rotation &&
+                                            channel.channel.property != MotionProperty::Scale)))
+            return fail("motion.model_target_invalid", "Model Node channels require local TRS");
         if (blend == MotionBlend::Additive &&
             (channel.channel.property == MotionProperty::Pivot ||
              channel.channel.property == MotionProperty::Visible ||
@@ -342,6 +347,40 @@ Schedule schedule_track(const MotionTrack& track)
     }
     schedule.walk(track.root, 0, 1);
     return schedule;
+}
+
+// Canonicalize aliases before building the timeline so nonoverlapping
+// segments share the same channel and terminal-hold semantics.
+bool resolve_model_channels(Schedule& schedule, const ModelMotionTargetResolver& resolve)
+{
+    using Key = std::tuple<std::size_t, std::uint32_t, MotionProperty>;
+    struct Writers {
+        MotionChannel representative;
+        std::vector<std::pair<std::int64_t, std::int64_t>> intervals;
+    };
+    std::map<Key, Writers> writers;
+    for (auto& entry : schedule.channels) {
+        if (!entry.channel.model_node)
+            continue;
+        const auto target = resolve ? resolve(entry.channel) : std::nullopt;
+        if (!target)
+            return schedule.fail("motion.model_target_invalid",
+                                 "Model Node target is missing, ambiguous or locked");
+        auto& group = writers
+                          .try_emplace(Key{target->first, target->second, entry.channel.property},
+                                       Writers{entry.channel, {}})
+                          .first->second;
+        for (const auto& [start, end] : group.intervals) {
+            const bool overlap = entry.start < end && start < entry.end;
+            const bool instant = entry.start == entry.end || start == end;
+            if (overlap || (instant && entry.start <= end && start <= entry.end))
+                return schedule.fail("motion.simultaneous_writers",
+                                     "Overlapping resolved Model Node Motion Track channels");
+        }
+        group.intervals.emplace_back(entry.start, entry.end);
+        entry.channel = group.representative;
+    }
+    return true;
 }
 
 struct MotionInterpolation {
@@ -536,6 +575,16 @@ Result<std::set<MotionChannel>, Diagnostics> motion_track_channels(const MotionT
     return Result<std::set<MotionChannel>, Diagnostics>::success(std::move(channels));
 }
 
+Result<void, Diagnostics> validate_model_motion_targets(const MotionTrack& track,
+                                                        const ModelMotionTargetResolver& resolve)
+{
+    using R = Result<void, Diagnostics>;
+    auto schedule = schedule_track(track);
+    if (!schedule.errors.empty() || !resolve_model_channels(schedule, resolve))
+        return R::failure(std::move(schedule.errors));
+    return R::success();
+}
+
 Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
                                                     const MotionValue& base,
                                                     const MotionValue& sample, MotionBlend blend)
@@ -624,11 +673,12 @@ PreparedMotionTrack::PreparedMotionTrack(PreparedMotionTrack&&) noexcept = defau
 PreparedMotionTrack& PreparedMotionTrack::operator=(PreparedMotionTrack&&) noexcept = default;
 PreparedMotionTrack::operator bool() const noexcept { return bool(m_definition); }
 
-Result<PreparedMotionTrack, Diagnostics> prepare_motion_track(const MotionTrack& track)
+Result<PreparedMotionTrack, Diagnostics>
+prepare_motion_track(const MotionTrack& track, const ModelMotionTargetResolver& resolve)
 {
     using R = Result<PreparedMotionTrack, Diagnostics>;
     auto schedule = schedule_track(track);
-    if (!schedule.errors.empty())
+    if (!schedule.errors.empty() || (resolve && !resolve_model_channels(schedule, resolve)))
         return R::failure(std::move(schedule.errors));
     auto definition = std::make_shared<PreparedMotionTrack::Definition>();
     definition->blend = track.blend;

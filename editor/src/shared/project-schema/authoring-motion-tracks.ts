@@ -66,6 +66,7 @@ const keyframes = strict({
     'materialParameter',
   ]),
   parameter: z.string().min(1).optional(),
+  modelNode: z.string().min(1).optional(),
   frames: z
     .array(strict({ timeMs, value, easing: easing.optional() }))
     .min(1)

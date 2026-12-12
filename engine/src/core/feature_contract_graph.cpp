@@ -282,6 +282,23 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
                 return graph_error<void>("motion.text_reveal_target",
                                          "textReveal requires a Stage Text attachment");
         }
+        std::map<const StageNode*, std::size_t> targets;
+        auto resolved = validate_model_motion_targets(
+            track,
+            [&](const MotionChannel& channel)
+                -> std::optional<std::pair<std::size_t, std::uint32_t>> {
+                const auto* target = local_target(nodes, channel.target);
+                if (!target)
+                    return std::nullopt;
+                for (const auto& attachment : target->attachments)
+                    if (const auto* model = std::get_if<Model>(&attachment))
+                        if (const auto node = model->resolve_writable_node(*channel.model_node))
+                            return std::pair{
+                                targets.try_emplace(target, targets.size()).first->second, *node};
+                return std::nullopt;
+            });
+        if (!resolved)
+            return resolved;
     }
     return Result<void, Diagnostics>::success();
 }

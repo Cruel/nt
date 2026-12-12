@@ -485,9 +485,8 @@ private:
                 }
                 found = channels_by_track.emplace(track, std::move(channels).value()).first;
             }
-            for (const auto& channel : found->second) {
-                if (channel.property != MotionProperty::TextReveal)
-                    continue;
+            const auto target_index =
+                [&](const MotionChannel& channel) -> std::optional<std::size_t> {
                 std::size_t target = i;
                 if (!channel.target.empty() && !children) {
                     children.emplace();
@@ -499,11 +498,40 @@ private:
                 for (const auto& segment : channel.target) {
                     const auto child = children->find({target, segment});
                     if (child == children->end())
-                        return error("motion.text_reveal_target", "textReveal target is missing");
+                        return std::nullopt;
                     target = child->second;
                 }
+                return target;
+            };
+            if (std::ranges::any_of(found->second,
+                                    [](const auto& c) { return c.model_node.has_value(); })) {
+                auto checked = validate_model_motion_targets(
+                    *track,
+                    [&](const MotionChannel& channel)
+                        -> std::optional<std::pair<std::size_t, std::uint32_t>> {
+                        const auto target = target_index(channel);
+                        if (!target)
+                            return std::nullopt;
+                        for (const auto& attachment : m_nodes[*target].effective().attachments)
+                            if (const auto* model = std::get_if<Model>(&attachment))
+                                if (const auto node =
+                                        model->resolve_writable_node(*channel.model_node))
+                                    return std::pair{*target, *node};
+                        return std::nullopt;
+                    });
+                if (!checked) {
+                    m_errors = std::move(checked).error();
+                    return false;
+                }
+            }
+            for (const auto& channel : found->second) {
+                if (channel.property != MotionProperty::TextReveal)
+                    continue;
+                const auto target = target_index(channel);
+                if (!target)
+                    return error("motion.text_reveal_target", "textReveal target is missing");
                 if (std::ranges::none_of(
-                        m_nodes[target].effective().attachments,
+                        m_nodes[*target].effective().attachments,
                         [](const auto& a) { return std::holds_alternative<StageText>(a); }))
                     return error("motion.text_reveal_target",
                                  "textReveal requires a Stage Text attachment");
@@ -2700,11 +2728,72 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     append_draw(i, *visual, b, visual->transparent,
                                 {b.x + b.width / 2, b.y + b.height / 2, 0});
                 }
-            } else if (std::holds_alternative<Model>(attachment)) {
+            } else if (const auto* model = std::get_if<Model>(&attachment)) {
                 const auto parts = samples.models.find(node.occurrence);
                 if (parts == samples.models.end())
                     continue;
-                for (const auto& part : *parts->second) {
+                std::map<std::uint32_t, Mat4> local_poses;
+                if (const auto input = samples.model_pose_inputs.find(node.occurrence);
+                    input != samples.model_pose_inputs.end()) {
+                    if (!input->second || !input->second->model || !input->second->mesh_bounds)
+                        return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                           "Missing Model pose inputs.");
+                    const auto& source = *input->second;
+                    const auto layer = [&](const StageEvaluationSamples::ModelMotionSamples& values)
+                        -> std::map<std::uint32_t, TransformOverride> {
+                        const auto found = values.find(node.occurrence);
+                        return found == values.end() ? std::map<std::uint32_t, TransformOverride>{}
+                                                     : found->second;
+                    };
+                    auto replace = layer(samples.model_motion_replace);
+                    for (const auto& [index, finite] : layer(samples.model_motion_finite)) {
+                        auto& value = replace[index];
+                        if (finite.position)
+                            value.position = finite.position;
+                        if (finite.rotation)
+                            value.rotation = finite.rotation;
+                        if (finite.scale)
+                            value.scale = finite.scale;
+                    }
+                    const auto pose =
+                        evaluate_model_pose(*source.model, *source.mesh_bounds, model->occurrence,
+                                            identity_matrix, source.clips, source.desired, replace,
+                                            layer(samples.model_motion_additive));
+                    if (!pose)
+                        return Result::failure({pose.error()});
+                    PreparedModelStaticPose world_pose;
+                    for (const auto& local : pose.value().nodes) {
+                        local_poses.emplace(local.node, local.world);
+                        auto& sample = world_pose.nodes.emplace_back(PreparedModelNodePose{
+                            local.node, multiply(*world, local.world), {}, false});
+                        if (!inverse_affine(sample.world))
+                            return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                               "Invalid Model world matrix.");
+                        sample.mirrored = model_transform_mirrored(sample.world);
+                        if (const auto mesh = source.model->nodes[local.node].mesh) {
+                            sample.world_bounds =
+                                transform_model_bounds(*(*source.mesh_bounds)[*mesh], sample.world);
+                            if (!sample.world_bounds)
+                                return fail<WorldStageOutputFrame>("model.pose_invalid",
+                                                                   "Invalid Model bounds.");
+                            if (!world_pose.world_bounds)
+                                world_pose.world_bounds = sample.world_bounds;
+                            else
+                                for (std::size_t axis = 0; axis < 3; ++axis) {
+                                    world_pose.world_bounds->min[axis] =
+                                        std::min(world_pose.world_bounds->min[axis],
+                                                 sample.world_bounds->min[axis]);
+                                    world_pose.world_bounds->max[axis] =
+                                        std::max(world_pose.world_bounds->max[axis],
+                                                 sample.world_bounds->max[axis]);
+                                }
+                        }
+                    }
+                    frame.model_poses.emplace(node.occurrence, std::move(world_pose));
+                }
+                for (auto part : *parts->second) {
+                    if (const auto pose = local_poses.find(part.node); pose != local_poses.end())
+                        part.local = pose->second;
                     const auto& a = part.bounds.min;
                     const auto& b = part.bounds.max;
                     const auto matrix = multiply(*world, part.local);
@@ -2923,10 +3012,11 @@ Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track)
         !track.markers.empty() || channels.value().empty() ||
         !valid_segment(valid_segment, track.root) ||
         !std::ranges::all_of(channels.value(), [](const auto& channel) {
-            return channel.target.empty() && (channel.property == MotionProperty::Position ||
-                                              channel.property == MotionProperty::Rotation ||
-                                              channel.property == MotionProperty::Scale ||
-                                              channel.property == MotionProperty::Pivot);
+            return !channel.model_node && channel.target.empty() &&
+                   (channel.property == MotionProperty::Position ||
+                    channel.property == MotionProperty::Rotation ||
+                    channel.property == MotionProperty::Scale ||
+                    channel.property == MotionProperty::Pivot);
         }))
         return fail<void>("room_navigation.camera_track_invalid",
                           "Camera Track must be a pure, finite replacement track of local self "

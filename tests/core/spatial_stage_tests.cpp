@@ -3,6 +3,7 @@
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -490,6 +491,69 @@ TEST_CASE("Model Node channels compose before hierarchy and bounds", "[model-mot
     model.nodes[1].local[4] = .5f;
     CHECK(evaluate_model_pose(model, bounds, occurrence, stage, {}, {}, replace).error().code ==
           "model.locked_node");
+}
+
+TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the Stage Node",
+          "[model-motion]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto prop = node("prop");
+    prop.transform.position = {0, 0, -6};
+    Model model{id<AssetId>("prop"), {.scene = 0}, {}, {}};
+    model.playback_catalog = ModelPlaybackCatalog{{}, {}, {false, true}};
+    model.node_keys = {{"Door", 1}, {"door-binding", 1}, {"Root", 0}};
+    prop.attachments.emplace_back(model);
+    const MotionChannel channel{{}, MotionProperty::Position, {}, "door-binding"};
+    MotionTrack track{id<MotionTrackId>("open"),
+                      1000,
+                      {1000, MotionKeyframes{channel, {{0, Vec3{}}, {1000, Vec3{4, 0, 0}}}}}};
+    prop.ambient_motion = track;
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, prop},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto key = occurrences.resolve({mounted.key, address({"prop"})})->occurrence;
+    auto prepared = std::make_shared<PreparedModel>();
+    prepared->scenes = {{"world", {0}}};
+    prepared->nodes.resize(2);
+    prepared->nodes[0].children = {1};
+    prepared->nodes[1].mesh = 0;
+    prepared->meshes.resize(1);
+    const PreparedModelBounds bounds{{-1, -1, -1}, {1, 1, 1}};
+    auto mesh_bounds = std::make_shared<std::vector<std::optional<PreparedModelBounds>>>(1, bounds);
+    auto parts = std::make_shared<std::vector<WorldModelPrimitive>>(
+        std::vector<WorldModelPrimitive>{{1, 0, 0, identity_matrix, bounds, false}});
+    const auto sample_at = [&](double time) {
+        auto samples = sample_static_stage_motion(snapshot, snapshot.stages.front(), time);
+        REQUIRE(samples);
+        auto& eval = samples.value().eval;
+        eval.models[key] = parts;
+        eval.model_pose_inputs[key] =
+            std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+        auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                           {0, 0, 100, 100}, {}, eval);
+        REQUIRE(frame);
+        return frame.value();
+    };
+    auto frame = sample_at(500);
+    REQUIRE(frame.draws.size() == 1);
+    CHECK(frame.draws[0].world[12] == Approx(2));
+    CHECK(frame.draws[0].world[14] == Approx(-6));
+    CHECK(frame.model_poses.at(key).world_bounds == PreparedModelBounds{{1, -1, -7}, {3, 1, -5}});
+    CHECK(sample_at(1000).draws[0].world[12] == Approx(4));
+    CHECK(sample_at(500).draws[0].world == frame.draws[0].world);
+    const auto& stage = snapshot.stages.front();
+    std::get<MotionKeyframes>(track.root.body).channel.model_node = "Root";
+    CHECK_FALSE(prepare_mounted_motion_track(stage, key, MotionTrackRefKind::Record, track));
+    std::get<MotionKeyframes>(track.root.body).channel.model_node = "Missing";
+    CHECK_FALSE(prepare_mounted_motion_track(stage, key, MotionTrackRefKind::Record, track));
 }
 
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",

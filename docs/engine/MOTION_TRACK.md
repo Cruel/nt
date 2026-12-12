@@ -44,6 +44,12 @@ define the typed domain boundary.
   `value`, and optional outgoing `easing`. Material channels also name the
   `parameter`. Rotation values are Euler degrees in the source and become
   quaternions for domain evaluation. A material color uses an RGBA object.
+  A Model Node keyframe additionally sets `modelNode` to a Model binding or
+  unambiguous imported node name on the selected Stage Node's Model attachment.
+  Only `position`, `rotationDeg` and `scale` are valid for this selector; all
+  samples are local to the Model Node. Locked promoted roots and sheared rest
+  matrices cannot be animated. A binding and name that resolve to the same node
+  share one timeline channel, including overlap validation and terminal holds.
 - `sequence` and `parallel` contain ordered `children`; `stagger` additionally
   requires `stepMs` and may supply an ordered `targets` list with a single leaf.
 - `oscillate` has `kind`, `amplitude`, `periodMs`, optional `phaseOffsetMs`,
@@ -82,7 +88,8 @@ The owning one-shot domain API remains available for infrequent callers.
 
 Ambient realization retains compatible definitions and occurrence-local epochs
 across snapshot updates; equal resolved authored tracks in a snapshot share
-definitions. Changed bindings or edited tracks are prepared anew. Finite operations
+definitions except when Model Node resolution depends on the mounted occurrence.
+Changed bindings or edited tracks are prepared anew. Finite operations
 prepare at admission and retain the definition through completion or cancellation.
 Resident editor timeline seeks use the same prepared pose path. No Twink playback
 object or prepared representation is serialized.

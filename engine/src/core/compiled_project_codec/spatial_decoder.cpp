@@ -1767,8 +1767,9 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                              {"viewport", MotionSpace::Viewport}}),
                                 motion_clock(decoder, value, path)}};
         }
-        if (!decoder.object(value, path,
-                            {"type", "durationMs", "target", "property", "parameter", "frames"}))
+        if (!decoder.object(
+                value, path,
+                {"type", "durationMs", "target", "property", "parameter", "frames", "modelNode"}))
             return std::nullopt;
         const auto* property_value = decoder.member(value, "property", path);
         const auto* frames_value = decoder.member(value, "frames", path);
@@ -1795,6 +1796,9 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
         std::string parameter;
         if (const auto* item = field(value, "parameter"))
             parameter = decoder.string(*item, pointer_child(path, "parameter"), true).value_or("");
+        std::optional<std::string> model_node;
+        if (const auto* item = field(value, "modelNode"))
+            model_node = decoder.string(*item, pointer_child(path, "modelNode"), true);
         auto frames = decoder.array<MotionKeyframe>(
             *frames_value, pointer_child(path, "frames"),
             [&](const Json& frame, const std::string& p) -> std::optional<MotionKeyframe> {
@@ -1816,7 +1820,8 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
         if (!frames)
             return std::nullopt;
         return MotionSegment{duration,
-                             MotionKeyframes{{std::move(*target), *property, std::move(parameter)},
+                             MotionKeyframes{{std::move(*target), *property, std::move(parameter),
+                                              std::move(model_node)},
                                              std::move(*frames)}};
     }
     const bool stagger = *type == "stagger";

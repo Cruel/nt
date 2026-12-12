@@ -3242,6 +3242,13 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         auto terminal = core::evaluate_motion_track_at(*resolved_track, end_time);
                         if (!terminal)
                             return fault(terminal.error());
+                        if (std::ranges::any_of(terminal.value().channels, [](const auto& entry) {
+                                return entry.first.model_node.has_value();
+                            }))
+                            return fault(execution_error(
+                                "motion.model_commit_unavailable",
+                                "Committed Model Node Motion Tracks require durable Model Node "
+                                "override composition"));
                         std::map<core::StageNodeAddress, core::TransformOverride> updates;
                         for (const auto& [channel, sample] : terminal.value().channels) {
                             core::StageNodeAddress channel_address = value.target.address;

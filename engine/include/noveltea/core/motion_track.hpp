@@ -8,6 +8,7 @@
 #include "noveltea/core/spatial_math.hpp"
 
 #include <map>
+#include <functional>
 #include <memory>
 #include <set>
 #include <span>
@@ -86,6 +87,8 @@ struct MotionChannel {
     StageNodePath target;
     MotionProperty property;
     std::string parameter;
+    // A binding or unambiguous imported node name on the target Model.
+    std::optional<std::string> model_node = std::nullopt;
     auto operator<=>(const MotionChannel&) const = default;
 };
 using MotionValue =
@@ -179,6 +182,8 @@ struct MotionTrackSampleView {
     MotionBlend blend;
     std::span<const MotionTrackContribution> channels;
 };
+using ModelMotionTargetResolver =
+    std::function<std::optional<std::pair<std::size_t, std::uint32_t>>(const MotionChannel&)>;
 
 // Copies share an immutable definition, but own independent lazy evaluation storage.
 // A view remains valid until the next sample, assignment, move or destruction of its evaluator.
@@ -201,15 +206,20 @@ private:
     struct Scratch;
     std::shared_ptr<const Definition> m_definition;
     mutable std::unique_ptr<Scratch> m_scratch;
-    friend Result<PreparedMotionTrack, Diagnostics> prepare_motion_track(const MotionTrack&);
+    friend Result<PreparedMotionTrack, Diagnostics>
+    prepare_motion_track(const MotionTrack&, const ModelMotionTargetResolver&);
 };
 
 [[nodiscard]] Result<PreparedMotionTrack, Diagnostics>
-prepare_motion_track(const MotionTrack& track);
+prepare_motion_track(const MotionTrack& track, const ModelMotionTargetResolver& resolve = {});
 
 [[nodiscard]] Result<void, Diagnostics> validate_motion_track(const MotionTrack& track);
 [[nodiscard]] Result<std::set<MotionChannel>, Diagnostics>
 motion_track_channels(const MotionTrack& track);
+// Repeat overlap validation after selectors resolve, including aliases of the
+// same Model Node and stagger-expanded Stage targets.
+[[nodiscard]] Result<void, Diagnostics>
+validate_model_motion_targets(const MotionTrack& track, const ModelMotionTargetResolver& resolve);
 // Compose a sampled non-transform channel with its preceding layer.
 [[nodiscard]] Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
                                                                   const MotionValue& base,

@@ -419,7 +419,7 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
 {
     for (const auto& [channel_ptr, ch_sample] : sample.channels) {
         const auto& channel = *channel_ptr;
-        if (ch_sample.space != core::MotionSpace::Local)
+        if (channel.model_node || ch_sample.space != core::MotionSpace::Local)
             continue;
         if (channel.property != core::MotionProperty::Position &&
             channel.property != core::MotionProperty::Rotation &&
@@ -998,11 +998,6 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                "Finite stage-motion requires a once-mode Motion Track")};
                 return std::nullopt;
             }
-            auto checked = core::prepare_motion_track(value.track);
-            if (!checked) {
-                preparation_failure = std::move(checked).error();
-                return std::nullopt;
-            }
             for (const auto& stage : target->snapshot->stages) {
                 const auto* target_node = operation_node(*target, stage, *selected);
                 if (!target_node)
@@ -1011,6 +1006,12 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                     stage, target_node->occurrence, value.track_kind, value.track);
                 if (!targets) {
                     preparation_failure = std::move(targets).error();
+                    return std::nullopt;
+                }
+                auto checked = core::prepare_mounted_motion_track(stage, target_node->occurrence,
+                                                                  value.track_kind, value.track);
+                if (!checked) {
+                    preparation_failure = std::move(checked).error();
                     return std::nullopt;
                 }
                 StageMotionEffect effect{*selected,

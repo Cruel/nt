@@ -978,6 +978,31 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
                                                      0, 0, 1, 0, 4, 5, 6, 1};
         CHECK_FALSE(decode_compiled_project(document));
     }
+    SECTION("Model Motion Track targets bind to writable imported nodes")
+    {
+        raw["model"]["nodeKeys"] = {{"door-binding", 3}, {"Door", 3}, {"Root", 2}};
+        raw["model"]["playbackCatalog"] =
+            nlohmann::json::parse(R"({"nodeCount":4,"writableNodes":[3],"clips":[]})");
+        raw["motion"] =
+            nlohmann::json::parse(R"({"track":{"kind":"motion-track","id":"open-door"}})");
+        document["motionTracks"] = nlohmann::json::parse(R"([
+          {"id":"open-door","durationMs":1000,"root":{"type":"keyframes",
+           "durationMs":1000,"target":"self","modelNode":"door-binding","property":"position",
+           "frames":[{"timeMs":0,"value":[0,0,0]},{"timeMs":1000,"value":[1,0,0]}]}}
+        ])");
+        const auto bound = decode_compiled_project(document);
+        if (!bound)
+            for (const auto& error : bound.error())
+                WARN(error.code << ": " << error.message);
+        REQUIRE(bound);
+        auto& root = document["motionTracks"][0]["root"];
+        root["modelNode"] = "Root";
+        CHECK_FALSE(decode_compiled_project(document));
+        root["modelNode"] = "Missing";
+        CHECK_FALSE(decode_compiled_project(document));
+        root["modelNode"] = "Door";
+        CHECK(decode_compiled_project(document));
+    }
     SECTION("Duplicate roots")
     {
         raw["model"]["roots"] = {2, 2};
