@@ -83,6 +83,17 @@ texture loader reserves the selected mip chain and prepares sRGB RGB channels in
 leaving alpha linear. Model dependency collection and realization will consume this same request
 seam as part of #779.
 
+Prepared Model geometry has a typed AssetManager request and lease, shared by logical path and
+source generation. A bounded worker reads and validates the prepared artifact, computes mesh
+bounds and measures retained CPU allocations; bgfx creates immutable per-primitive vertex and
+16-bit index buffers on the owner thread. The residency manager checks the exact resident cost
+before upload, permitting eligible eviction but never displacing a pinned predecessor or
+admitting a Model over the resident budget. Other mandatory media retain their established
+over-budget policy. Source bytes are released after decode; retained geometry, metadata and
+encoded images are charged to prepared CPU memory. The Stage dependency graph collects the
+shared geometry request independently of occurrence transforms. Prepared-path staging and
+slot-specific texture collection remain part of the #779 integration.
+
 Image preparation parses encoded dimensions before decode,
 atomically expands its temporary reservation for encoded input, decoder output, upload copies, mip
 storage, and scratch, and rejects unsupported or overflowing dimensions before allocating those

@@ -2024,6 +2024,64 @@ TEST_CASE("Model textures resolve occurrence and asset bindings before slot samp
           assets::make_texture_cache_key(wrapped.value(), {42}));
 }
 
+TEST_CASE("Model geometry participates in mounted readiness and speculative prefetch", "[model]")
+{
+    auto document = read_comprehensive_project();
+    for (const auto* asset : {"prop", "unused-model"}) {
+        document["resources"]["assets"].push_back(
+            {{"aliases", nlohmann::json::array()},
+             {"id", asset},
+             {"kind", "model"},
+             {"path", "assets/.prepared-models/" + std::string(asset) + "/model.ntpm"}});
+    }
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d"}},
+        {"id":"first","model":{"asset":{"kind":"asset","id":"prop"},"scene":0}},
+        {"id":"second","model":{"asset":{"kind":"asset","id":"prop"},"scene":1}}
+      ]}
+    ])");
+    auto package = package_from_document(std::move(document), "model-admission.json");
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("world")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto mandatory = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(mandatory.diagnostics.empty());
+    const auto residency = collector.collect_spatial_residency(nullptr, snapshot.stages.get());
+    REQUIRE(residency.diagnostics.empty());
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency =
+             core::compiled::FlowPredictionRoomDependency{.room = id<core::RoomId>("start")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto speculative = assets::resolve_flow_prediction(index, projection);
+    const auto verify = [](const auto& descriptors) {
+        std::size_t count = 0;
+        for (const auto& descriptor : descriptors)
+            if (const auto* model = std::get_if<assets::ModelAssetRequest>(&descriptor.request)) {
+                ++count;
+                CHECK(model->path == "project:/assets/.prepared-models/prop/model.ntpm");
+                CHECK(descriptor.cache_key == assets::make_model_cache_key(*model, {42}));
+            }
+        CHECK(count == 1);
+    };
+    verify(mandatory.requests);
+    verify(residency.requests);
+    std::vector<assets::StructuredAssetRequestDescriptor> descriptors;
+    for (const auto& candidate : speculative.candidates)
+        descriptors.push_back(candidate.descriptor);
+    verify(descriptors);
+}
+
 TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region dependencies",
           "[assets][structured-prefetch][spatial]")
 {

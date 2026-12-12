@@ -210,6 +210,25 @@ struct TextureAsset {
     std::optional<ModelTextureSampling> model_sampling = std::nullopt;
 };
 
+struct ModelAssetRequest {
+    std::string path;
+};
+
+struct ModelPrimitiveBuffers {
+    std::uint16_t vertices = invalid_typed_asset_handle;
+    std::uint16_t indices = invalid_typed_asset_handle;
+};
+
+// Shared immutable geometry, indexed identically to the prepared catalogue.
+// Retain CPU geometry for bounds and future editor picking; instances carry
+// only their own transforms and texture leases.
+struct ModelAsset {
+    std::string path;
+    core::PreparedModel model;
+    std::vector<std::optional<core::PreparedModelBounds>> mesh_bounds;
+    std::vector<std::vector<ModelPrimitiveBuffers>> buffers;
+};
+
 class VideoTextureResidencyPin {
 public:
     virtual ~VideoTextureResidencyPin() = default;
@@ -342,6 +361,13 @@ public:
     virtual ~TextureAssetLoader() = default;
     [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<TextureAsset>>
     create_texture_preparation_task(const TextureAssetRequest& request) = 0;
+};
+
+class ModelAssetLoader {
+public:
+    virtual ~ModelAssetLoader() = default;
+    [[nodiscard]] virtual std::unique_ptr<AssetPreparationTask<ModelAsset>>
+    create_model_preparation_task(const ModelAssetRequest& request) = 0;
 };
 
 class HotspotMaskAssetLoader {

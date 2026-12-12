@@ -34,6 +34,38 @@ struct PreparedHotspotMaskUpload {
     std::vector<std::uint8_t> bytes;
 };
 
+struct PreparedModelUpload {
+    assets::ModelAsset asset;
+    assets::ResidencyCost cost;
+};
+
+class ModelPreparationOwner {
+public:
+    virtual ~ModelPreparationOwner() = default;
+    [[nodiscard]] virtual core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
+    finalize_model_on_owner(PreparedModelUpload prepared) noexcept = 0;
+};
+
+class ModelPreparationTask final : public assets::AssetPreparationTask<assets::ModelAsset> {
+public:
+    ModelPreparationTask(const assets::AssetManager& assets, ModelPreparationOwner& owner,
+                         assets::ModelAssetRequest request);
+    ~ModelPreparationTask() override;
+    [[nodiscard]] bool requires_strict_residency_on_owner() const noexcept override { return true; }
+    [[nodiscard]] assets::ResidencyCost estimated_cost_on_owner() const noexcept override;
+    [[nodiscard]] bool reservation_update_required_on_owner() const noexcept override;
+    void reservation_update_granted_on_owner() noexcept override;
+    [[nodiscard]] assets::AssetCacheState cache_state_for_next_step() const noexcept override;
+    [[nodiscard]] assets::AssetPreparationTelemetry telemetry_on_owner() const noexcept override;
+    [[nodiscard]] jobs::JobStepOutcome step(jobs::JobContext& context) noexcept override;
+    [[nodiscard]] core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
+    finalize_on_owner() noexcept override;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
 struct PreparedShaderProgram {
     assets::ShaderProgramAssetRequest request;
     assets::AssetBytes vertex_bytes;
@@ -73,6 +105,7 @@ public:
     TexturePreparationTask(const assets::AssetManager& assets, TexturePreparationOwner& owner,
                            assets::TextureAssetRequest request);
     ~TexturePreparationTask() override;
+    [[nodiscard]] bool requires_strict_residency_on_owner() const noexcept override;
 
     [[nodiscard]] assets::AssetPreparationCapabilities
     requested_capabilities_on_owner() const noexcept override;
@@ -166,10 +199,12 @@ build_rgba8_mip_chain(std::span<const std::uint8_t> base_level, std::uint16_t wi
                       assets::TextureColorSpace color_space = assets::TextureColorSpace::Linear);
 
 class BgfxTypedAssetLoader final : public assets::TextureAssetLoader,
+                                   public assets::ModelAssetLoader,
                                    public assets::HotspotMaskAssetLoader,
                                    public assets::ShaderProgramAssetLoader,
                                    public assets::MaterialAssetLoader,
                                    private TexturePreparationOwner,
+                                   private ModelPreparationOwner,
                                    private HotspotMaskPreparationOwner,
                                    private ShaderMaterialPreparationOwner {
 public:
@@ -181,6 +216,8 @@ public:
 
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
     create_texture_preparation_task(const assets::TextureAssetRequest& request) override;
+    [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::ModelAsset>>
+    create_model_preparation_task(const assets::ModelAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::HotspotMaskAsset>>
     create_hotspot_mask_preparation_task(const assets::HotspotMaskAssetRequest& request) override;
     [[nodiscard]] std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>
@@ -190,6 +227,8 @@ public:
     create_material_preparation_task(const assets::MaterialAssetRequest& request) override;
 
 private:
+    [[nodiscard]] core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
+    finalize_model_on_owner(PreparedModelUpload prepared) noexcept override;
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>
     finalize_texture_on_owner(PreparedTextureUpload prepared) noexcept override;
     [[nodiscard]] core::Result<assets::PreparedAsset<assets::HotspotMaskAsset>, core::Diagnostics>

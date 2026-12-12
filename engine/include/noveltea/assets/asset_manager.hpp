@@ -87,6 +87,7 @@ public:
     [[nodiscard]] const ResourceAliasRegistry& resource_aliases() const noexcept;
     void bind_font_loader(FontAssetLoader* loader) const;
     void bind_texture_loader(TextureAssetLoader* loader) const;
+    void bind_model_loader(ModelAssetLoader* loader) const;
     void bind_hotspot_mask_loader(HotspotMaskAssetLoader* loader) const;
     void bind_shader_program_loader(ShaderProgramAssetLoader* loader) const;
     void bind_material_loader(MaterialAssetLoader* loader) const;
@@ -123,6 +124,9 @@ public:
     [[nodiscard]] core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>
     request_texture(const TextureAssetRequest& request, AssetRequestReason reason,
                     AssetRequestUrgency urgency = AssetRequestUrgency::Blocking) const noexcept;
+    [[nodiscard]] core::Result<AssetRequestHandle<ModelAsset>, core::Diagnostic>
+    request_model(const ModelAssetRequest& request, AssetRequestReason reason,
+                  AssetRequestUrgency urgency = AssetRequestUrgency::Blocking) const noexcept;
     [[nodiscard]] core::Result<AssetRequestHandle<HotspotMaskAsset>, core::Diagnostic>
     request_hotspot_mask(const HotspotMaskAssetRequest& request, AssetRequestReason reason,
                          AssetRequestUrgency urgency = AssetRequestUrgency::Blocking) noexcept;
@@ -141,6 +145,9 @@ public:
     [[nodiscard]] core::Result<PrefetchTicket, core::Diagnostic>
     prefetch_texture(const TextureAssetRequest& request,
                      PrefetchGenerationId generation) const noexcept;
+    [[nodiscard]] core::Result<PrefetchTicket, core::Diagnostic>
+    prefetch_model(const ModelAssetRequest& request,
+                   PrefetchGenerationId generation) const noexcept;
     [[nodiscard]] core::Result<PrefetchTicket, core::Diagnostic>
     prefetch_hotspot_mask(const HotspotMaskAssetRequest& request,
                           PrefetchGenerationId generation) noexcept;
@@ -170,6 +177,9 @@ public:
         AssetLeaseLookupScope scope = AssetLeaseLookupScope::Runtime) const noexcept;
     [[nodiscard]] const AssetLease<TextureAsset>* leased_texture_on_owner(
         const TextureAssetRequest& request,
+        AssetLeaseLookupScope scope = AssetLeaseLookupScope::Runtime) const noexcept;
+    [[nodiscard]] const AssetLease<ModelAsset>* leased_model_on_owner(
+        const ModelAssetRequest& request,
         AssetLeaseLookupScope scope = AssetLeaseLookupScope::Runtime) const noexcept;
     [[nodiscard]] const AssetLease<HotspotMaskAsset>* leased_hotspot_mask_on_owner(
         const HotspotMaskAssetRequest& request,
@@ -233,6 +243,7 @@ private:
     ResourceAliasRegistry m_resource_aliases{};
     mutable FontAssetLoader* m_font_loader = nullptr;
     mutable TextureAssetLoader* m_texture_loader = nullptr;
+    mutable ModelAssetLoader* m_model_loader = nullptr;
     mutable HotspotMaskAssetLoader* m_hotspot_mask_loader = nullptr;
     mutable ShaderProgramAssetLoader* m_shader_program_loader = nullptr;
     mutable MaterialAssetLoader* m_material_loader = nullptr;

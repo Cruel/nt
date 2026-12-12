@@ -4,6 +4,7 @@
 
 #include "assets/asset_preparation_io.hpp"
 #include "noveltea/render/material_contract.hpp"
+#include "noveltea/core/prepared_model_codec.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 
 #include <bimg/bimg.h>
@@ -725,6 +726,11 @@ TexturePreparationTask::requested_capabilities_on_owner() const noexcept
     return m_impl->requested_capabilities();
 }
 
+bool TexturePreparationTask::requires_strict_residency_on_owner() const noexcept
+{
+    return m_impl->request.model_sampling.has_value();
+}
+
 bool TexturePreparationTask::request_additional_capabilities(
     assets::AssetPreparationCapabilities capabilities) noexcept
 {
@@ -1291,6 +1297,207 @@ ShaderMaterialPreparationTask<assets::MaterialAsset>::finalize_on_owner() noexce
         std::move(m_impl->request), std::move(*m_impl->material), m_impl->prepared_cpu_bytes);
 }
 
+namespace {
+template<class T> std::uint64_t allocated_vector_bytes(const std::vector<T>& values)
+{
+    return static_cast<std::uint64_t>(values.capacity()) * sizeof(T);
+}
+
+std::uint64_t model_cpu_bytes(const assets::ModelAsset& asset)
+{
+    // Account for the owned catalogue, including unused capacity. String
+    // storage inside SSO objects is already part of sizeof(T).
+    const auto string_bytes = [](const std::string& value) -> std::uint64_t {
+        const auto begin = reinterpret_cast<std::uintptr_t>(&value);
+        const auto data = reinterpret_cast<std::uintptr_t>(value.data());
+        return data >= begin && data - begin < sizeof(value) ? 0 : value.capacity() + 1;
+    };
+    const auto& model = asset.model;
+    std::uint64_t bytes =
+        sizeof(asset) + string_bytes(asset.path) + allocated_vector_bytes(model.scenes) +
+        allocated_vector_bytes(model.nodes) + allocated_vector_bytes(model.meshes) +
+        allocated_vector_bytes(model.materials) + allocated_vector_bytes(model.images) +
+        allocated_vector_bytes(asset.mesh_bounds) + allocated_vector_bytes(asset.buffers);
+    for (const auto& scene : model.scenes)
+        bytes += string_bytes(scene.name) + allocated_vector_bytes(scene.roots);
+    for (const auto& node : model.nodes)
+        bytes += string_bytes(node.name) + allocated_vector_bytes(node.children);
+    for (const auto& mesh : model.meshes) {
+        bytes += allocated_vector_bytes(mesh.primitives);
+        for (const auto& primitive : mesh.primitives)
+            bytes += allocated_vector_bytes(primitive.vertices) +
+                     allocated_vector_bytes(primitive.indices);
+    }
+    for (const auto& material : model.materials)
+        bytes += string_bytes(material.name);
+    for (const auto& image : model.images)
+        bytes += string_bytes(image.mime_type) + allocated_vector_bytes(image.bytes);
+    for (const auto& mesh : asset.buffers)
+        bytes += allocated_vector_bytes(mesh);
+    return bytes;
+}
+
+void destroy_model_buffers(assets::ModelAsset& asset)
+{
+    for (auto& mesh : asset.buffers)
+        for (auto& primitive : mesh) {
+            const bgfx::VertexBufferHandle vertices{primitive.vertices};
+            const bgfx::IndexBufferHandle indices{primitive.indices};
+            if (bgfx::isValid(vertices))
+                bgfx::destroy(vertices);
+            if (bgfx::isValid(indices))
+                bgfx::destroy(indices);
+            primitive = {};
+        }
+}
+} // namespace
+
+struct ModelPreparationTask::Impl {
+    enum class Stage {
+        Reading,
+        Decode,
+        AdmitUpload,
+        Ready,
+        Finalized
+    };
+    ModelPreparationOwner& owner;
+    assets::ModelAssetRequest request;
+    const std::uint64_t source_size;
+    assets::detail::IncrementalAssetRead read;
+    assets::ResidencyCost estimate;
+    std::optional<PreparedModelUpload> prepared;
+    Stage stage = Stage::Reading;
+    bool awaiting = false;
+
+    Impl(const assets::AssetManager& assets, ModelPreparationOwner& owner,
+         assets::ModelAssetRequest request)
+        : owner(owner), request(std::move(request)),
+          source_size(assets::detail::estimated_source_size(assets, this->request.path)),
+          read(assets, this->request.path, "assets.model_preparation",
+               std::min(source_size,
+                        static_cast<std::uint64_t>(core::prepared_model_max_artifact_bytes)))
+    {
+        estimate.temporary_bytes = std::min(
+            source_size, static_cast<std::uint64_t>(core::prepared_model_max_artifact_bytes));
+    }
+};
+
+ModelPreparationTask::ModelPreparationTask(const assets::AssetManager& assets,
+                                           ModelPreparationOwner& owner,
+                                           assets::ModelAssetRequest request)
+    : m_impl(std::make_unique<Impl>(assets, owner, std::move(request)))
+{
+}
+ModelPreparationTask::~ModelPreparationTask() = default;
+
+assets::ResidencyCost ModelPreparationTask::estimated_cost_on_owner() const noexcept
+{
+    return m_impl->estimate;
+}
+
+bool ModelPreparationTask::reservation_update_required_on_owner() const noexcept
+{
+    return m_impl->awaiting;
+}
+
+void ModelPreparationTask::reservation_update_granted_on_owner() noexcept
+{
+    m_impl->awaiting = false;
+}
+
+assets::AssetCacheState ModelPreparationTask::cache_state_for_next_step() const noexcept
+{
+    return m_impl->stage == Impl::Stage::Reading ? assets::AssetCacheState::Reading
+                                                 : assets::AssetCacheState::Preparing;
+}
+
+assets::AssetPreparationTelemetry ModelPreparationTask::telemetry_on_owner() const noexcept
+{
+    return {.compressed_bytes = m_impl->read.compressed_bytes(),
+            .uncompressed_bytes = m_impl->read.uncompressed_bytes()};
+}
+
+jobs::JobStepOutcome ModelPreparationTask::step(jobs::JobContext& context) noexcept
+{
+    using Stage = Impl::Stage;
+    using Status = jobs::JobStepStatus;
+    const auto fail = [](std::string code, std::string message) -> jobs::JobStepOutcome {
+        return {.status = Status::Failed, .diagnostics = {{std::move(code), std::move(message)}}};
+    };
+    auto& state = *m_impl;
+    if (context.cancellation_requested())
+        return {.status = Status::Completed, .diagnostics = {}};
+    if (state.awaiting)
+        return fail("assets.model_preparation.reservation", "Model resumed without admission.");
+    switch (state.stage) {
+    case Stage::Reading: {
+        if (!state.source_size || state.source_size > core::prepared_model_max_artifact_bytes)
+            return fail("assets.model_preparation.source_size", "Invalid prepared Model size.");
+        auto outcome = state.read.step(context);
+        if (outcome.status == Status::Failed || !state.read.ready())
+            return outcome;
+        if (state.read.total_bytes() != state.source_size)
+            return fail("assets.model_preparation.source_changed", "Prepared Model size changed.");
+        // The decoder grows nested vectors of fixed-width records. Reserve a
+        // conservative upper bound before parsing untrusted bytes; replace it
+        // with measured retained and GPU costs before owner-side allocation.
+        state.estimate.temporary_bytes = saturating_add(4096u, state.source_size * 16u);
+        state.stage = Stage::Decode;
+        state.awaiting = true;
+        return {.status = Status::Completed, .diagnostics = {}};
+    }
+    case Stage::Decode: {
+        auto model = core::decode_prepared_model(std::as_bytes(std::span(state.read.bytes())));
+        if (!model)
+            return {.status = Status::Failed, .diagnostics = {model.error()}};
+        auto& upload = state.prepared.emplace();
+        auto& asset = upload.asset;
+        asset.path = state.request.path;
+        asset.model = std::move(model).value();
+        asset.mesh_bounds = core::prepared_model_geometry_bounds(asset.model);
+        asset.buffers.resize(asset.model.meshes.size());
+        std::uint64_t gpu = 0;
+        std::uint64_t scratch = 0;
+        for (std::size_t i = 0; i < asset.model.meshes.size(); ++i) {
+            const auto& mesh = asset.model.meshes[i];
+            asset.buffers[i].resize(mesh.primitives.size());
+            for (const auto& primitive : mesh.primitives) {
+                const auto index_bytes = primitive.indices.size() * sizeof(std::uint16_t);
+                gpu += primitive.vertices.size() * sizeof(core::PreparedModelVertex) + index_bytes;
+                scratch = std::max(scratch, static_cast<std::uint64_t>(index_bytes));
+            }
+        }
+        upload.cost = {.prepared_cpu_bytes = model_cpu_bytes(asset), .gpu_bytes = gpu};
+        state.estimate = upload.cost;
+        // bgfx::copy retains upload copies until the render thread consumes
+        // the commands. Reserve those bytes and one conversion scratch buffer.
+        state.estimate.temporary_bytes = upload.cost.prepared_cpu_bytes + gpu + scratch;
+        (void)state.read.take_bytes();
+        state.stage = Stage::AdmitUpload;
+        state.awaiting = true;
+        return {.status = Status::Completed, .diagnostics = {}};
+    }
+    case Stage::AdmitUpload:
+        state.stage = Stage::Ready;
+        return {.status = Status::Completed, .diagnostics = {}};
+    case Stage::Ready:
+        return {.status = Status::Completed, .diagnostics = {}};
+    case Stage::Finalized:
+        return fail("assets.model_preparation.finalized", "Model preparation already finalized.");
+    }
+    return fail("assets.model_preparation.invalid_state", "Invalid Model preparation state.");
+}
+
+core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
+ModelPreparationTask::finalize_on_owner() noexcept
+{
+    if (m_impl->stage != Impl::Stage::Ready || !m_impl->prepared)
+        return preparation_failure<assets::ModelAsset>("assets.model_preparation.not_ready",
+                                                       "Model upload is not admitted.");
+    m_impl->stage = Impl::Stage::Finalized;
+    return m_impl->owner.finalize_model_on_owner(std::move(*m_impl->prepared));
+}
+
 BgfxTypedAssetLoader::BgfxTypedAssetLoader(const assets::AssetManager& assets)
     : m_assets(assets), m_native_video(std::make_unique<NativeVideoTextureLoader>(assets))
 {
@@ -1300,6 +1507,7 @@ BgfxTypedAssetLoader::~BgfxTypedAssetLoader()
 {
     m_assets.bind_hotspot_mask_loader(nullptr);
     m_assets.bind_texture_loader(nullptr);
+    m_assets.bind_model_loader(nullptr);
     m_assets.bind_shader_program_loader(nullptr);
     m_assets.bind_material_loader(nullptr);
 }
@@ -1334,6 +1542,61 @@ BgfxTypedAssetLoader::create_hotspot_mask_preparation_task(
 {
     auto& owner = static_cast<HotspotMaskPreparationOwner&>(*this);
     return std::make_unique<HotspotMaskPreparationTask>(owner, request);
+}
+
+std::unique_ptr<assets::AssetPreparationTask<assets::ModelAsset>>
+BgfxTypedAssetLoader::create_model_preparation_task(const assets::ModelAssetRequest& request)
+{
+    return std::make_unique<ModelPreparationTask>(
+        m_assets, static_cast<ModelPreparationOwner&>(*this), request);
+}
+
+core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
+BgfxTypedAssetLoader::finalize_model_on_owner(PreparedModelUpload prepared) noexcept
+{
+    auto& asset = prepared.asset;
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .end();
+    static_assert(sizeof(core::PreparedModelVertex) == 12 * sizeof(float));
+    if (layout.getStride() != sizeof(core::PreparedModelVertex))
+        return preparation_failure<assets::ModelAsset>("assets.model_preparation.vertex_layout",
+                                                       "Unsupported Model vertex layout.");
+    for (std::size_t i = 0; i < asset.model.meshes.size(); ++i)
+        for (std::size_t j = 0; j < asset.model.meshes[i].primitives.size(); ++j) {
+            const auto& primitive = asset.model.meshes[i].primitives[j];
+            auto& buffers = asset.buffers[i][j];
+            const auto vertices = bgfx::createVertexBuffer(
+                bgfx::copy(primitive.vertices.data(),
+                           static_cast<std::uint32_t>(primitive.vertices.size() *
+                                                      sizeof(core::PreparedModelVertex))),
+                layout);
+            buffers.vertices = vertices.idx;
+            if (bgfx::isValid(vertices)) {
+                std::vector<std::uint16_t> indices(primitive.indices.begin(),
+                                                   primitive.indices.end());
+                buffers.indices =
+                    bgfx::createIndexBuffer(
+                        bgfx::copy(indices.data(), static_cast<std::uint32_t>(
+                                                       indices.size() * sizeof(std::uint16_t))))
+                        .idx;
+            }
+            if (!bgfx::isValid(vertices) ||
+                !bgfx::isValid(bgfx::IndexBufferHandle{buffers.indices})) {
+                destroy_model_buffers(asset);
+                return preparation_failure<assets::ModelAsset>(
+                    "assets.model_preparation.buffer_create_failed",
+                    "Could not create immutable Model geometry buffers.");
+            }
+        }
+    using Output = core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>;
+    return Output::success({.asset = std::move(asset),
+                            .cost = prepared.cost,
+                            .destroy_on_owner = destroy_model_buffers});
 }
 
 std::unique_ptr<assets::AssetPreparationTask<assets::ShaderProgramAsset>>

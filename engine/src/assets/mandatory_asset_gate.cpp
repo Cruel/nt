@@ -21,7 +21,8 @@ namespace {
 using StructuredAssetRequestHandle =
     std::variant<AssetRequestHandle<FontAsset>, AssetRequestHandle<TextureAsset>,
                  AssetRequestHandle<HotspotMaskAsset>, AssetRequestHandle<ShaderProgramAsset>,
-                 AssetRequestHandle<MaterialAsset>, AssetRequestHandle<AudioAsset>>;
+                 AssetRequestHandle<MaterialAsset>, AssetRequestHandle<AudioAsset>,
+                 AssetRequestHandle<ModelAsset>>;
 
 struct PendingRecord {
     StructuredAssetRequestDescriptor descriptor;
@@ -277,6 +278,8 @@ submit_request(AssetManager& assets, const StructuredAssetRequestDescriptor& des
                 return wrap(assets.request_font(request, reason));
             else if constexpr (std::is_same_v<T, TextureAssetRequest>)
                 return wrap(assets.request_texture(request, reason));
+            else if constexpr (std::is_same_v<T, ModelAssetRequest>)
+                return wrap(assets.request_model(request, reason));
             else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>)
                 return wrap(assets.request_hotspot_mask(request, reason));
             else if constexpr (std::is_same_v<T, ShaderProgramAssetRequest>)
@@ -380,6 +383,18 @@ const AssetLease<TextureAsset>*
 StructuredAssetLeaseSet::find_texture_by_identity(std::string_view stable_identity) const noexcept
 {
     return find_lease_by_identity<TextureAsset>(m_records, stable_identity);
+}
+
+const AssetLease<ModelAsset>*
+StructuredAssetLeaseSet::find_model(const AssetCacheKey& key) const noexcept
+{
+    return find_lease<ModelAsset>(m_records, key);
+}
+
+const AssetLease<ModelAsset>*
+StructuredAssetLeaseSet::find_model_by_identity(std::string_view stable_identity) const noexcept
+{
+    return find_lease_by_identity<ModelAsset>(m_records, stable_identity);
 }
 
 const AssetLease<HotspotMaskAsset>*

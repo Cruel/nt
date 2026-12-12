@@ -1127,6 +1127,7 @@ function AssetsView() {
     'font',
     'shader',
     'material',
+    'model',
   ];
   const sorts: AssetProfilerAssetSort[] = [
     'default',

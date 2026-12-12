@@ -20,7 +20,7 @@ function unique<T>(values: T[]): T | null {
 function assetRecordId(
   project: AuthoringProject,
   displayIdentity: string,
-  kind: 'image' | 'audio',
+  kind: 'image' | 'audio' | 'model',
 ) {
   const expectedPath = projectPath(displayIdentity);
   return unique(
@@ -52,6 +52,7 @@ export function resolveAssetProfilerIdentityTarget(
   switch (assetType) {
     case 'image':
     case 'audio':
+    case 'model':
       collection = 'assets';
       id = assetRecordId(project, displayIdentity, assetType);
       break;

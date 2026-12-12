@@ -90,7 +90,7 @@ export interface AssetProfilerOutcomeTotals {
   assetWaitTimeNs: CanonicalDecimal;
 }
 
-export type AssetProfilerAssetType = 'image' | 'audio' | 'font' | 'shader' | 'material';
+export type AssetProfilerAssetType = 'image' | 'audio' | 'font' | 'shader' | 'material' | 'model';
 export type AssetProfilerAssetState =
   | 'loading'
   | 'finishing'
@@ -561,7 +561,7 @@ function isAssetEntry(value: unknown): value is AssetProfilerWireEntry {
       'diagnostics',
     ]) &&
     isCacheKey(value.cacheKey) &&
-    isEnum(value.assetType, ['image', 'audio', 'font', 'shader', 'material']) &&
+    isEnum(value.assetType, ['image', 'audio', 'font', 'shader', 'material', 'model']) &&
     typeof value.displayIdentity === 'string' &&
     isEnum(value.state, [
       'loading',

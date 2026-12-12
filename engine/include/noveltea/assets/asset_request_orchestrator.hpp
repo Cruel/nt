@@ -111,6 +111,9 @@ struct AssetOrchestratorProfilerEntry {
 template<class T> class AssetPreparationTask {
 public:
     virtual ~AssetPreparationTask() = default;
+    // Some resource families require a hard resident budget, unlike legacy
+    // mandatory media which may exceed the configured target.
+    [[nodiscard]] virtual bool requires_strict_residency_on_owner() const noexcept { return false; }
     // Occurrence-owned samples cannot be reused once their last lease is released.
     [[nodiscard]] virtual bool cache_after_release_on_owner() const noexcept { return true; }
     // Dependency handles are owner-only; implementations must not mutate worker-read state here.
@@ -1297,6 +1300,21 @@ template<class T> struct AsyncAssetState : std::enable_shared_from_this<AsyncAss
         record(core::AssetTelemetryEventKind::PreparationCompleted, entry.get(), nullptr,
                std::nullopt, std::nullopt, {}, active_prefetch.get(), preparation,
                preparation.preparation_duration);
+        if (task->requires_strict_residency_on_owner()) {
+            auto capacity = residency->ensure_strict_capacity_on_owner(
+                entry->key, task->estimated_cost_on_owner(), effective_reason(*entry));
+            if (!capacity) {
+                release_preparation_reservation(entry);
+                entry->state = AssetCacheState::Failed;
+                entry->diagnostics = {capacity.error()};
+                record_terminal_for_consumers(core::AssetTelemetryEventKind::RequestFailed, *entry,
+                                              capacity.error().code, active_prefetch.get(),
+                                              preparation);
+                fail_consumers(*entry, entry->diagnostics, AssetRequestState::Failed);
+                invalidate_tickets(*entry);
+                return;
+            }
+        }
         entry->state = AssetCacheState::WaitingForOwnerFinalization;
         const auto finalization_started_at = std::chrono::steady_clock::now();
         auto finalized = task->finalize_on_owner();
@@ -1348,7 +1366,8 @@ template<class T> struct AsyncAssetState : std::enable_shared_from_this<AsyncAss
             .profiler_reload_count = entry->reload_count + (entry->policy_evicted ? 1u : 0u),
 #endif
             .estimated_cost = prepared.cost,
-            .resident_control = std::move(resident_control)};
+            .resident_control = std::move(resident_control),
+            .strict_budget = task->requires_strict_residency_on_owner()};
         auto admission = residency->admit_on_owner(std::move(admission_request));
         if (admission.admission == ResidencyAdmission::RejectedPrefetch) {
             discard_prepared(prepared);

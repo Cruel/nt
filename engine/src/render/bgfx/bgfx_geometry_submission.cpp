@@ -903,6 +903,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_render_host->typed_asset_loader->set_fallback_texture(bgfx::TextureHandle{m_checker_texture});
     m_render_host->typed_asset_loader->set_shader_material_project(m_shader_materials);
     assets->bind_texture_loader(m_render_host->typed_asset_loader.get());
+    assets->bind_model_loader(m_render_host->typed_asset_loader.get());
     assets->bind_hotspot_mask_loader(m_render_host->typed_asset_loader.get());
     assets->bind_shader_program_loader(m_render_host->typed_asset_loader.get());
     assets->bind_material_loader(m_render_host->typed_asset_loader.get());
@@ -916,6 +917,7 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
 {
     if (assets) {
         assets->bind_texture_loader(nullptr);
+        assets->bind_model_loader(nullptr);
         assets->bind_hotspot_mask_loader(nullptr);
         assets->bind_shader_program_loader(nullptr);
         assets->bind_material_loader(nullptr);

@@ -323,6 +323,13 @@ struct StructuredAssetDependencyIndex::Impl {
                                 12u * 1024u * 1024u + 256u +
                                     RasterCoverageIndex::estimate_bytes(2048, 2048, true));
                     }
+                } else if constexpr (std::is_same_v<T, ModelAssetRequest>) {
+                    // Geometry and retained CPU catalogue are bounded by the
+                    // prepared bytes; the loader reserves exact costs before upload.
+                    const auto size =
+                        package_entry_size(request.path).value_or(16u * 1024u * 1024u);
+                    estimate.cost.prepared_cpu_bytes = saturating_multiply(size, 2u);
+                    estimate.cost.gpu_bytes = size;
                 } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {
                     if (request.width != 0 && request.height != 0) {
                         estimate.cost.prepared_cpu_bytes =
@@ -388,6 +395,11 @@ struct StructuredAssetDependencyIndex::Impl {
             output.add(descriptor);
         } else if (expected == core::compiled::AssetKind::Font)
             output.add(font_descriptor(*asset, source_generation));
+        else if (expected == core::compiled::AssetKind::Model) {
+            ModelAssetRequest request{.path = logical_project_path(asset->path)};
+            output.add({.request = request,
+                        .cache_key = make_model_cache_key(request, source_generation)});
+        }
     }
 
     void append_audio(DescriptorAccumulator& output, const core::AssetId& id,
@@ -1593,7 +1605,12 @@ PrefetchPlan resolve_flow_prediction(const StructuredAssetDependencyIndex& index
             descriptor = texture_descriptor(*asset, index.m_impl->source_generation);
         else if (asset->kind == core::compiled::AssetKind::Font)
             descriptor = font_descriptor(*asset, index.m_impl->source_generation);
-        else if (asset->kind == core::compiled::AssetKind::Audio) {
+        else if (asset->kind == core::compiled::AssetKind::Model) {
+            ModelAssetRequest request{.path = logical_project_path(asset->path)};
+            descriptor = StructuredAssetRequestDescriptor{
+                .request = request,
+                .cache_key = make_model_cache_key(request, index.m_impl->source_generation)};
+        } else if (asset->kind == core::compiled::AssetKind::Audio) {
             AudioAssetRequest request{.path = logical_project_path(asset->path),
                                       .mode = AudioLoadMode::Auto,
                                       .kind = AudioClipKind::Auto};
@@ -1638,6 +1655,8 @@ namespace {
                 return make_font_cache_key(value, generation);
             else if constexpr (std::is_same_v<T, TextureAssetRequest>)
                 return make_texture_cache_key(value, generation);
+            else if constexpr (std::is_same_v<T, ModelAssetRequest>)
+                return make_model_cache_key(value, generation);
             else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>)
                 return make_hotspot_mask_cache_key(value, generation);
             else if constexpr (std::is_same_v<T, ShaderProgramAssetRequest>)
@@ -1661,6 +1680,8 @@ dispatch_prefetch(AssetManager& assets, const StructuredAssetRequest& request,
                 return assets.prefetch_font(value, generation);
             else if constexpr (std::is_same_v<T, TextureAssetRequest>)
                 return assets.prefetch_texture(value, generation);
+            else if constexpr (std::is_same_v<T, ModelAssetRequest>)
+                return assets.prefetch_model(value, generation);
             else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>)
                 return assets.prefetch_hotspot_mask(value, generation);
             else if constexpr (std::is_same_v<T, ShaderProgramAssetRequest>)

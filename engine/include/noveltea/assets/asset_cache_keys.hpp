@@ -75,6 +75,12 @@ namespace noveltea::assets {
     return {.stable_identity = std::move(identity), .source_generation = generation};
 }
 
+[[nodiscard]] inline AssetCacheKey make_model_cache_key(const ModelAssetRequest& request,
+                                                        AssetSourceGeneration generation)
+{
+    return {.stable_identity = "model|" + request.path, .source_generation = generation};
+}
+
 [[nodiscard]] inline AssetCacheKey
 make_hotspot_mask_cache_key(const HotspotMaskAssetRequest& request,
                             AssetSourceGeneration generation)

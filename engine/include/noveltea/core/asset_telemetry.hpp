@@ -239,6 +239,7 @@ enum class AssetProfilerAssetType : std::uint8_t {
     Font,
     Shader,
     Material,
+    Model,
 };
 
 enum class AssetProfilerState : std::uint8_t {

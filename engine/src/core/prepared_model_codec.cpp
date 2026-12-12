@@ -18,7 +18,7 @@ namespace noveltea::core {
 namespace {
 constexpr std::uint32_t magic = 0x4d50544e; // NTPM in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
-constexpr std::size_t max_artifact_bytes = 256 * 1024 * 1024;
+constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 
 Diagnostic malformed(std::string message) { return {"model.prepared_invalid", std::move(message)}; }
 

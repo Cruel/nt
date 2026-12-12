@@ -1382,7 +1382,8 @@
       "audio": "Áudio",
       "font": "Fonte",
       "shader": "Shader",
-      "material": "Material"
+      "material": "Material",
+      "model": "Modelo"
     },
     "outcomes": {
       "readyBeforeUse": "Pronto antes do uso",

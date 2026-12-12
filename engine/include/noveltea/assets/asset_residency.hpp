@@ -303,6 +303,7 @@ struct ResidencyAdmissionRequest {
 #endif
     ResidencyCost estimated_cost;
     std::shared_ptr<ResidentAssetControl> resident_control;
+    bool strict_budget = false;
 };
 
 struct ResidencyAdmissionResult {
@@ -352,6 +353,11 @@ public:
                                 AssetRequestReason reason) noexcept;
     [[nodiscard]] ResidencyAdmissionResult
     admit_on_owner(ResidencyAdmissionRequest request) noexcept;
+    // Owner-only capacity check used immediately before immutable GPU upload.
+    // Never evicts pinned predecessor resources or displaces Warm work for prefetch.
+    [[nodiscard]] core::DiagnosticResult<void>
+    ensure_strict_capacity_on_owner(const AssetCacheKey& key, ResidencyCost cost,
+                                    AssetRequestReason reason) noexcept;
     [[nodiscard]] ResidencyAdmissionResult
     enrich_resident_on_owner(const AssetCacheKey& cache_key, ResidencyCost additional_cost,
                              AssetRequestReason reason) noexcept;

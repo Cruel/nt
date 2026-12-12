@@ -28,7 +28,8 @@ struct PrefetchPlan;
 
 using StructuredAssetRequest =
     std::variant<FontAssetRequest, TextureAssetRequest, HotspotMaskAssetRequest,
-                 ShaderProgramAssetRequest, MaterialAssetRequest, AudioAssetRequest>;
+                 ShaderProgramAssetRequest, MaterialAssetRequest, AudioAssetRequest,
+                 ModelAssetRequest>;
 
 struct StructuredAssetRequestDescriptor {
     StructuredAssetRequest request;

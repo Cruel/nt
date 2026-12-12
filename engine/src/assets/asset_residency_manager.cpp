@@ -785,6 +785,34 @@ PreparationReservationResizeResult AssetResidencyManager::resize_preparation_on_
             .diagnostics = std::move(diagnostics)};
 }
 
+core::DiagnosticResult<void>
+AssetResidencyManager::ensure_strict_capacity_on_owner(const AssetCacheKey& key, ResidencyCost cost,
+                                                       AssetRequestReason reason) noexcept
+{
+    m_impl->assert_owner();
+    cost.temporary_bytes = 0;
+    const bool prefetch = reason == AssetRequestReason::Prefetch;
+    const auto reject = [&]() {
+        m_impl->record_telemetry(core::AssetTelemetryEventKind::BudgetPressure, &key,
+                                 "assets.strict_residency_over_budget");
+        return core::DiagnosticResult<void>::failure(
+            {.code = "assets.strict_residency_over_budget",
+             .message =
+                 "Asset cannot fit the resident memory budget without evicting pinned resources."});
+    };
+    if (resident_addition_exceeds({}, cost, m_impl->budget) ||
+        (prefetch && !prefetch_fits_warm_budget(m_impl->warm_cost(), cost, m_impl->budget)))
+        return reject();
+    while (resident_addition_exceeds(m_impl->accounting.current, cost, m_impl->budget)) {
+        auto candidate = m_impl->eviction_candidate();
+        if (candidate == m_impl->residents.end() ||
+            (prefetch && m_impl->classification(candidate->second) != ResidencyClass::Cold))
+            return reject();
+        (void)m_impl->evict_record(candidate, ResidencyEvictionReason::BudgetPressure);
+    }
+    return core::DiagnosticResult<void>::success();
+}
+
 ResidencyAdmissionResult
 AssetResidencyManager::admit_on_owner(ResidencyAdmissionRequest request) noexcept
 {
@@ -803,6 +831,17 @@ AssetResidencyManager::admit_on_owner(ResidencyAdmissionRequest request) noexcep
         return {.admission = ResidencyAdmission::Admitted,
                 .committed_cost = existing->second.cost,
                 .diagnostics = {}};
+    }
+
+    if (request.strict_budget) {
+        auto capacity =
+            ensure_strict_capacity_on_owner(request.cache_key, committed, request.reason);
+        if (!capacity)
+            return {.admission = request.reason == AssetRequestReason::Prefetch
+                                     ? ResidencyAdmission::RejectedPrefetch
+                                     : ResidencyAdmission::Deferred,
+                    .committed_cost = {},
+                    .diagnostics = {capacity.error()}};
     }
 
     if (request.reason == AssetRequestReason::Prefetch) {

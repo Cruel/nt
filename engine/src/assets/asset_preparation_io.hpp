@@ -18,9 +18,10 @@ inline constexpr std::size_t asset_preparation_read_chunk_bytes = 256u * 1024u;
 class IncrementalAssetRead {
 public:
     IncrementalAssetRead(const AssetManager& assets, std::string path,
-                         std::string diagnostic_prefix)
+                         std::string diagnostic_prefix,
+                         std::uint64_t byte_limit = std::numeric_limits<std::uint64_t>::max())
         : m_assets(assets), m_path(std::move(path)),
-          m_diagnostic_prefix(std::move(diagnostic_prefix))
+          m_diagnostic_prefix(std::move(diagnostic_prefix)), m_byte_limit(byte_limit)
     {
         const auto metadata = m_assets.stat(m_path);
         if (metadata) {
@@ -51,7 +52,8 @@ public:
                 return fail("size_failed",
                             "failed to determine size of '" + m_path + "': " + size.error.message);
             }
-            if (*size.value > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
+            if (*size.value > m_byte_limit ||
+                *size.value > static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
                 return fail("too_large",
                             "asset exceeds addressable preparation memory: '" + m_path + "'");
             }
@@ -110,6 +112,7 @@ private:
     const AssetManager& m_assets;
     std::string m_path;
     std::string m_diagnostic_prefix;
+    std::uint64_t m_byte_limit;
     AssetReaderPtr m_reader;
     AssetBytes m_bytes;
     core::Diagnostics m_diagnostics;

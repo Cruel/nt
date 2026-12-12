@@ -90,6 +90,8 @@ const char* asset_type_name(AssetProfilerAssetType value)
         return "shader";
     case AssetProfilerAssetType::Material:
         return "material";
+    case AssetProfilerAssetType::Model:
+        return "model";
     }
     return "image";
 }

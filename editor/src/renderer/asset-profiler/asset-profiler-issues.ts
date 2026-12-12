@@ -89,6 +89,8 @@ function fallbackAssetIdentity(stableIdentity: string): {
     };
   }
   const font = strip('font-source|');
+  const model = strip('model|');
+  if (model !== null) return { displayIdentity: model, assetType: 'model' };
   if (font !== null) return { displayIdentity: font, assetType: 'font' };
   const shader = strip('shader-material|program|');
   if (shader !== null) return { displayIdentity: shader, assetType: 'shader' };

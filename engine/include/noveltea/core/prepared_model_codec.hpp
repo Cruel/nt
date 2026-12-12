@@ -9,6 +9,7 @@
 namespace noveltea::core {
 
 inline constexpr std::uint32_t prepared_model_version = 1;
+inline constexpr std::size_t prepared_model_max_artifact_bytes = 256 * 1024 * 1024;
 
 // Encoded texture headers are validated before either host or player decodes
 // pixels. The independent raster budget also covers highly compressed images.

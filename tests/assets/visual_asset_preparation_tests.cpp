@@ -2,6 +2,8 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/core/prepared_model_codec.hpp"
 #include "noveltea/jobs/cooperative_job_executor.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/jobs/sdl_thread_pool_job_executor.hpp"
@@ -225,6 +227,66 @@ private:
     assets::AssetBytes m_bytes;
     std::shared_ptr<PreparationProbe> m_probe;
 };
+
+class TestModelLoader final : public assets::ModelAssetLoader,
+                              public bgfx_backend::ModelPreparationOwner {
+public:
+    TestModelLoader(const assets::AssetManager& assets, std::shared_ptr<PreparationProbe> probe)
+        : m_assets(assets), m_probe(std::move(probe))
+    {
+    }
+
+    std::unique_ptr<assets::AssetPreparationTask<assets::ModelAsset>>
+    create_model_preparation_task(const assets::ModelAssetRequest& request) override
+    {
+        return std::make_unique<bgfx_backend::ModelPreparationTask>(m_assets, *this, request);
+    }
+
+    core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>
+    finalize_model_on_owner(bgfx_backend::PreparedModelUpload prepared) noexcept override
+    {
+        if (std::this_thread::get_id() != m_probe->owner_thread)
+            m_probe->wrong_owner_thread.store(true);
+        m_probe->finalizations.fetch_add(1);
+        m_probe->prepared_bytes.store(prepared.cost.prepared_cpu_bytes);
+        for (auto& mesh : prepared.asset.buffers)
+            for (auto& primitive : mesh)
+                primitive = {71, 72};
+        return core::Result<assets::PreparedAsset<assets::ModelAsset>, core::Diagnostics>::success(
+            {.asset = std::move(prepared.asset),
+             .cost = prepared.cost,
+             .destroy_on_owner = [probe = m_probe](assets::ModelAsset&) {
+                 if (std::this_thread::get_id() != probe->owner_thread)
+                     probe->wrong_owner_thread.store(true);
+                 probe->destructions.fetch_add(1);
+             }});
+    }
+
+private:
+    const assets::AssetManager& m_assets;
+    std::shared_ptr<PreparationProbe> m_probe;
+};
+
+assets::AssetBytes prepared_triangle_bytes(std::size_t primitive_count = 1)
+{
+    core::PreparedModel model;
+    model.default_scene = 0;
+    model.scenes = {{"main", {0}}};
+    model.nodes = {{"triangle", core::identity_matrix, 0, {}}};
+    core::PreparedModelPrimitive triangle;
+    triangle.vertices.resize(3);
+    triangle.vertices[1].position = {1, 0, 0};
+    triangle.vertices[2].position = {0, 1, 0};
+    triangle.indices = {0, 1, 2};
+    model.meshes.resize(1);
+    model.meshes[0].primitives.resize(primitive_count, triangle);
+    const auto encoded = core::encode_prepared_model(model);
+    REQUIRE(encoded);
+    const auto& bytes = encoded.value();
+    assets::AssetBytes result(bytes.size());
+    std::memcpy(result.data(), bytes.data(), bytes.size());
+    return result;
+}
 
 class TestTextureLoader final : public assets::TextureAssetLoader,
                                 public bgfx_backend::TexturePreparationOwner {
@@ -1324,6 +1386,142 @@ TEST_CASE("Representative hotspot preparation measurements retain exact residenc
 
     measure(1920, 1080);
     measure(3840, 2160);
+}
+
+TEST_CASE("Prepared Model leases share geometry and preserve the published sample over budget",
+          "[model][mandatory-assets][residency]")
+{
+    jobs::InlineJobExecutor executor;
+    auto budget = generous_budget();
+    // Three float vertices (48 bytes each) and three uint16 indices (6 bytes).
+    // A second small Model cannot fit with the original lease pinned.
+    constexpr std::uint64_t triangle_gpu = 150;
+    budget.gpu_bytes = 2 * triangle_gpu - 1;
+    budget.warm_gpu_bytes = budget.gpu_bytes;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(budget);
+    auto probe = std::make_shared<PreparationProbe>();
+    probe->owner_thread = std::this_thread::get_id();
+    {
+        assets::AssetManager manager;
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "models/first.ntpm", prepared_triangle_bytes(), probe));
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "models/second.ntpm", prepared_triangle_bytes(), probe));
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "models/oversized.ntpm", prepared_triangle_bytes(2), probe));
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "models/invalid.ntpm", assets::AssetBytes{1, 2, 3}, probe));
+        TestModelLoader loader(manager, probe);
+        manager.bind_model_loader(&loader);
+        REQUIRE(manager.configure_async_requests(executor, residency));
+        assets::MandatoryPublicationScope publication(manager,
+                                                      assets::AssetLeaseLookupScope::Runtime);
+        const auto generation = manager.source_generation_on_owner();
+        const assets::ModelAssetRequest first{.path = "project:/models/first.ntpm"};
+        const assets::ModelAssetRequest second{.path = "project:/models/second.ntpm"};
+        const assets::ModelAssetRequest oversized{.path = "project:/models/oversized.ntpm"};
+        const assets::ModelAssetRequest invalid{.path = "project:/models/invalid.ntpm"};
+        const auto descriptor = [&](const assets::ModelAssetRequest& request) {
+            return assets::StructuredAssetRequestDescriptor{
+                .request = request, .cache_key = assets::make_model_cache_key(request, generation)};
+        };
+        assets::MandatoryAssetRequestGroup group(manager, {descriptor(first)});
+        REQUIRE(drive_until(executor, [&] {
+            group.poll_on_owner();
+            return group.state_on_owner() == assets::MandatoryAssetGroupState::Ready;
+        }));
+        auto leases = group.take_ready_leases_on_owner();
+        REQUIRE(leases);
+        auto transaction = publication.begin_transaction_on_owner(std::move(*leases), generation);
+        REQUIRE(transaction.commit_on_owner(false));
+        const auto* original = manager.leased_model_on_owner(first);
+        REQUIRE(original);
+        CHECK((*original)->model.meshes[0].primitives[0].vertices.size() == 3);
+        CHECK((*original)->mesh_bounds[0] == core::PreparedModelBounds{{0, 0, 0}, {1, 1, 0}});
+        auto repeated = manager.request_model(first, assets::AssetRequestReason::Demand);
+        REQUIRE(repeated);
+        REQUIRE(repeated.value().state() == assets::AssetRequestState::Ready);
+        auto shared = std::move(repeated).value().take_ready();
+        REQUIRE(shared);
+        CHECK(shared->cache_key() == original->cache_key());
+        CHECK((*shared)->buffers[0][0].vertices == (*original)->buffers[0][0].vertices);
+        CHECK(probe->finalizations.load() == 1);
+        const auto resident = residency->accounting_on_owner().current;
+        CHECK(resident.gpu_bytes == triangle_gpu);
+        CHECK(resident.prepared_cpu_bytes == probe->prepared_bytes.load());
+        CHECK(resident.prepared_cpu_bytes >= 3 * sizeof(core::PreparedModelVertex));
+        CHECK(resident.source_bytes == 0);
+        CHECK(resident.temporary_bytes == 0);
+        for (const auto& candidate : {second, oversized, invalid}) {
+            assets::MandatoryAssetRequestGroup rejected(manager, {descriptor(candidate)});
+            REQUIRE(drive_until(executor, [&] {
+                rejected.poll_on_owner();
+                return rejected.state_on_owner() == assets::MandatoryAssetGroupState::Failed;
+            }));
+            CHECK(manager.leased_model_on_owner(first) == original);
+            CHECK_FALSE(manager.leased_model_on_owner(candidate));
+            CHECK(residency->accounting_on_owner().current == resident);
+            CHECK(probe->finalizations.load() == 1);
+        }
+        CHECK_FALSE(probe->wrong_owner_thread.load());
+        shared.reset();
+        publication.clear_on_owner();
+        CHECK(residency->evict_on_owner(descriptor(first).cache_key,
+                                        assets::ResidencyEvictionReason::ExplicitRelease));
+        CHECK(probe->destructions.load() == 1);
+        CHECK(residency->accounting_on_owner().current == assets::ResidencyCost{});
+    }
+    shutdown(executor);
+}
+
+TEST_CASE("Prepared Model upload creates shared immutable bgfx handles", "[model][model-render]")
+{
+    bgfx::Init init;
+    init.type = bgfx::RendererType::Noop;
+    init.swapChain.width = 0;
+    init.swapChain.height = 0;
+    REQUIRE(bgfx::init(init));
+    struct ShutdownBgfx {
+        ~ShutdownBgfx() { bgfx::shutdown(); }
+    } bgfx_scope;
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(generous_budget());
+    auto probe = std::make_shared<PreparationProbe>();
+    probe->owner_thread = std::this_thread::get_id();
+    {
+        assets::AssetManager manager;
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "model.ntpm", prepared_triangle_bytes(), probe));
+        bgfx_backend::BgfxTypedAssetLoader loader(manager);
+        manager.bind_model_loader(&loader);
+        REQUIRE(manager.configure_async_requests(executor, residency));
+        const assets::ModelAssetRequest request{.path = "project:/model.ntpm"};
+        auto first = manager.request_model(request, assets::AssetRequestReason::Demand);
+        auto second = manager.request_model(request, assets::AssetRequestReason::Demand);
+        REQUIRE(first);
+        REQUIRE(second);
+        REQUIRE(drive_until(executor, [&] {
+            return first.value().state() == assets::AssetRequestState::Ready &&
+                   second.value().state() == assets::AssetRequestState::Ready;
+        }));
+        auto a = std::move(first).value().take_ready();
+        auto b = std::move(second).value().take_ready();
+        REQUIRE(a);
+        REQUIRE(b);
+        const auto& buffers = (*a)->buffers[0][0];
+        CHECK(bgfx::isValid(bgfx::VertexBufferHandle{buffers.vertices}));
+        CHECK(bgfx::isValid(bgfx::IndexBufferHandle{buffers.indices}));
+        CHECK(buffers.vertices == (*b)->buffers[0][0].vertices);
+        CHECK(buffers.indices == (*b)->buffers[0][0].indices);
+        CHECK(residency->accounting_on_owner().current.gpu_bytes == 150);
+        const auto key = a->cache_key();
+        a.reset();
+        b.reset();
+        CHECK(residency->evict_on_owner(key, assets::ResidencyEvictionReason::ExplicitRelease));
+        CHECK(residency->accounting_on_owner().current == assets::ResidencyCost{});
+        bgfx::frame();
+    }
+    shutdown(executor);
 }
 
 TEST_CASE("Model texture leases share identical sampling and separate incompatible slots",

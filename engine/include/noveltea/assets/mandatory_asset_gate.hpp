@@ -21,7 +21,8 @@ namespace noveltea::assets {
 
 using StructuredAssetLease =
     std::variant<AssetLease<FontAsset>, AssetLease<TextureAsset>, AssetLease<HotspotMaskAsset>,
-                 AssetLease<ShaderProgramAsset>, AssetLease<MaterialAsset>, AssetLease<AudioAsset>>;
+                 AssetLease<ShaderProgramAsset>, AssetLease<MaterialAsset>, AssetLease<AudioAsset>,
+                 AssetLease<ModelAsset>>;
 
 struct StructuredAssetLeaseRecord {
     StructuredAssetRequestDescriptor descriptor;
@@ -49,6 +50,9 @@ public:
     find_texture(const AssetCacheKey& key) const noexcept;
     [[nodiscard]] const AssetLease<TextureAsset>*
     find_texture_by_identity(std::string_view stable_identity) const noexcept;
+    [[nodiscard]] const AssetLease<ModelAsset>* find_model(const AssetCacheKey& key) const noexcept;
+    [[nodiscard]] const AssetLease<ModelAsset>*
+    find_model_by_identity(std::string_view stable_identity) const noexcept;
     [[nodiscard]] const AssetLease<HotspotMaskAsset>*
     find_hotspot_mask(const AssetCacheKey& key) const noexcept;
     [[nodiscard]] const AssetLease<HotspotMaskAsset>*

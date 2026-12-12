@@ -1382,7 +1382,8 @@
       "audio": "⟦Audio⟧",
       "font": "⟦Font⟧",
       "shader": "⟦Shader⟧",
-      "material": "⟦Material⟧"
+      "material": "⟦Material⟧",
+      "model": "⟦Model⟧"
     },
     "outcomes": {
       "readyBeforeUse": "⟦Ready before use⟧",

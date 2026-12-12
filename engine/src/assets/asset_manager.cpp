@@ -412,6 +412,8 @@ struct AssetManager::AsyncState {
           fonts(executor, this->residency, telemetry, [this] { progress_wakeup_requested = true; }),
           textures(executor, this->residency, telemetry,
                    [this] { progress_wakeup_requested = true; }),
+          models(executor, this->residency, telemetry,
+                 [this] { progress_wakeup_requested = true; }),
           hotspot_masks(executor, this->residency, telemetry,
                         [this] { progress_wakeup_requested = true; }),
           shaders(executor, this->residency, telemetry,
@@ -426,6 +428,7 @@ struct AssetManager::AsyncState {
     {
         fonts.invalidate_generation_on_owner(generation);
         textures.invalidate_generation_on_owner(generation);
+        models.invalidate_generation_on_owner(generation);
         hotspot_masks.invalidate_generation_on_owner(generation);
         shaders.invalidate_generation_on_owner(generation);
         materials.invalidate_generation_on_owner(generation);
@@ -435,8 +438,9 @@ struct AssetManager::AsyncState {
     std::size_t retry_deferred_on_owner() noexcept
     {
         return fonts.retry_deferred_on_owner() + textures.retry_deferred_on_owner() +
-               hotspot_masks.retry_deferred_on_owner() + shaders.retry_deferred_on_owner() +
-               materials.retry_deferred_on_owner() + audio.retry_deferred_on_owner();
+               models.retry_deferred_on_owner() + hotspot_masks.retry_deferred_on_owner() +
+               shaders.retry_deferred_on_owner() + materials.retry_deferred_on_owner() +
+               audio.retry_deferred_on_owner();
     }
 
     [[nodiscard]] AssetRequestProgress progress_on_owner() const noexcept
@@ -449,6 +453,7 @@ struct AssetManager::AsyncState {
         };
         merge(fonts.progress_on_owner());
         merge(textures.progress_on_owner());
+        merge(models.progress_on_owner());
         merge(hotspot_masks.progress_on_owner());
         merge(shaders.progress_on_owner());
         merge(materials.progress_on_owner());
@@ -460,6 +465,7 @@ struct AssetManager::AsyncState {
     {
         return fonts.retry_deferred_requests_on_owner() +
                textures.retry_deferred_requests_on_owner() +
+               models.retry_deferred_requests_on_owner() +
                hotspot_masks.retry_deferred_requests_on_owner() +
                shaders.retry_deferred_requests_on_owner() +
                materials.retry_deferred_requests_on_owner() +
@@ -478,6 +484,7 @@ struct AssetManager::AsyncState {
     bool progress_wakeup_requested = false;
     AssetRequestOrchestrator<FontAsset> fonts;
     AssetRequestOrchestrator<TextureAsset> textures;
+    AssetRequestOrchestrator<ModelAsset> models;
     AssetRequestOrchestrator<HotspotMaskAsset> hotspot_masks;
     AssetRequestOrchestrator<ShaderProgramAsset> shaders;
     AssetRequestOrchestrator<MaterialAsset> materials;
@@ -1236,6 +1243,14 @@ void AssetManager::bind_texture_loader(TextureAssetLoader* loader) const
     bump_source_generation_on_owner();
 }
 
+void AssetManager::bind_model_loader(ModelAssetLoader* loader) const
+{
+    if (m_model_loader == loader)
+        return;
+    m_model_loader = loader;
+    bump_source_generation_on_owner();
+}
+
 void AssetManager::bind_hotspot_mask_loader(HotspotMaskAssetLoader* loader) const
 {
     m_hotspot_mask_loader = loader;
@@ -1395,6 +1410,8 @@ std::vector<core::AssetProfilerEntry> AssetManager::asset_profiler_inventory_on_
         }
         if (auto value = strip_prefix("hotspot-mask|"))
             return std::pair{Type::Image, std::move(*value)};
+        if (auto value = strip_prefix("model|"))
+            return std::pair{Type::Model, std::move(*value)};
         if (auto value = strip_prefix("audio|")) {
             for (int suffix_count = 0; suffix_count < 2; ++suffix_count) {
                 const auto suffix = value->rfind('|');
@@ -1492,6 +1509,7 @@ std::vector<core::AssetProfilerEntry> AssetManager::asset_profiler_inventory_on_
 
     add_orchestrator(Type::Font, m_async->fonts.profiler_entries_on_owner());
     add_orchestrator(Type::Image, m_async->textures.profiler_entries_on_owner());
+    add_orchestrator(Type::Model, m_async->models.profiler_entries_on_owner());
     add_orchestrator(Type::Image, m_async->hotspot_masks.profiler_entries_on_owner());
     add_orchestrator(Type::Shader, m_async->shaders.profiler_entries_on_owner());
     add_orchestrator(Type::Material, m_async->materials.profiler_entries_on_owner());
@@ -1672,6 +1690,12 @@ constexpr AsyncDispatchDiagnostics kTextureDispatch{
     "assets.texture_preparation_unavailable",
     "bound texture loader cannot create asynchronous preparation tasks",
 };
+constexpr AsyncDispatchDiagnostics kModelDispatch{
+    "assets.async_model_unavailable",
+    "no typed model loader is bound",
+    "assets.model_preparation_unavailable",
+    "bound model loader cannot create asynchronous preparation tasks",
+};
 constexpr AsyncDispatchDiagnostics kHotspotMaskDispatch{
     "assets.hotspot_mask.unavailable",
     "no hotspot mask loader is bound",
@@ -1736,6 +1760,17 @@ AssetManager::request_texture(const TextureAssetRequest& request, AssetRequestRe
                        ? request.video_session->create_texture_preparation_task(request)
                        : m_texture_loader->create_texture_preparation_task(request);
         });
+}
+
+core::Result<AssetRequestHandle<ModelAsset>, core::Diagnostic>
+AssetManager::request_model(const ModelAssetRequest& request, AssetRequestReason reason,
+                            AssetRequestUrgency urgency) const noexcept
+{
+    const auto key = make_model_cache_key(request, m_source_generation);
+    return dispatch_typed_request<ModelAsset>(
+        m_async != nullptr, m_model_loader, m_async ? &m_async->models : nullptr, key, reason,
+        urgency, kModelDispatch,
+        [&] { return m_model_loader->create_model_preparation_task(request); });
 }
 
 core::Result<AssetRequestHandle<HotspotMaskAsset>, core::Diagnostic>
@@ -1828,6 +1863,16 @@ AssetManager::prefetch_texture(const TextureAssetRequest& request,
         m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key,
         generation, kTextureDispatch,
         [&] { return m_texture_loader->create_texture_preparation_task(request); });
+}
+
+core::Result<PrefetchTicket, core::Diagnostic>
+AssetManager::prefetch_model(const ModelAssetRequest& request,
+                             PrefetchGenerationId generation) const noexcept
+{
+    const auto key = make_model_cache_key(request, m_source_generation);
+    return dispatch_typed_prefetch(
+        m_async != nullptr, m_model_loader, m_async ? &m_async->models : nullptr, key, generation,
+        kModelDispatch, [&] { return m_model_loader->create_model_preparation_task(request); });
 }
 
 core::Result<PrefetchTicket, core::Diagnostic>
@@ -2038,6 +2083,19 @@ AssetManager::leased_texture_on_owner(const TextureAssetRequest& request,
         m_leases->slot(scope), m_leases->supplemental,
         [&](const auto& set) { return set.find_texture(key); },
         [&](const auto& set) { return set.find_texture_by_identity(key.stable_identity); });
+}
+
+const AssetLease<ModelAsset>*
+AssetManager::leased_model_on_owner(const ModelAssetRequest& request,
+                                    AssetLeaseLookupScope scope) const noexcept
+{
+    const auto key = make_model_cache_key(request, m_source_generation);
+    if (m_leases == nullptr)
+        return nullptr;
+    return find_leased_asset<AssetLease<ModelAsset>>(
+        m_leases->slot(scope), m_leases->supplemental,
+        [&](const auto& set) { return set.find_model(key); },
+        [&](const auto& set) { return set.find_model_by_identity(key.stable_identity); });
 }
 
 const AssetLease<HotspotMaskAsset>*
