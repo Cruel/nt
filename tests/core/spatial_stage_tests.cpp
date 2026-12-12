@@ -575,6 +575,47 @@ TEST_CASE("Mounted Model Motion Track scrubs mesh and bounds without moving the 
     CHECK_FALSE(prepare_mounted_motion_track(stage, key, MotionTrackRefKind::Record, track));
     std::get<MotionKeyframes>(track.root.body).channel.model_node = "Missing";
     CHECK_FALSE(prepare_mounted_motion_track(stage, key, MotionTrackRefKind::Record, track));
+
+    // A durable binding uses the published phase, not either sampler's local
+    // epoch. Restore into a new occurrence registry with unrelated clock time.
+    const StageMount durable{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")},
+                             stage_id};
+    StageOccurrences restored;
+    REQUIRE(restored.recompose(source, {durable}));
+    const StageNodeKey binding{durable.key, address({"prop"})};
+    REQUIRE(restored.bind_model_motion_phases({}));
+    const auto zero = restored.snapshot().model_motion_phases.at(binding);
+    CHECK(zero.elapsed_us == 0);
+    auto phase = zero;
+    phase.elapsed_us = 500000;
+    REQUIRE(restored.bind_model_motion_phases({{binding, phase}}));
+    LogicalStageMotionTimeline timeline;
+    const LogicalStageMotionClock clock{std::chrono::seconds{120}, std::chrono::seconds{300}};
+    timeline.reconcile(&restored.snapshot(), clock);
+    auto sampled = timeline.sample(restored.snapshot(), clock);
+    REQUIRE(sampled);
+    auto& eval = sampled.value();
+    const auto occurrence = restored.resolve(binding)->occurrence;
+    eval.models[occurrence] = parts;
+    eval.model_pose_inputs[occurrence] =
+        std::make_shared<ModelPoseInputs>(ModelPoseInputs{prepared, mesh_bounds, {}, {}});
+    const auto restored_frame =
+        evaluate_world_output(restored.snapshot().stages.front(),
+                              restored.snapshot().outputs.front(), {0, 0, 100, 100}, {}, eval);
+    REQUIRE(restored_frame);
+    CHECK(restored_frame.value().regions.front().world == frame.regions.front().world);
+    CHECK(restored_frame.value().model_poses.at(occurrence).world_bounds ==
+          frame.model_poses.at(key).world_bounds);
+    phase.track.id = id<MotionTrackId>("stale");
+    CHECK_FALSE(restored.bind_model_motion_phases({{binding, phase}}));
+    CHECK(restored.snapshot().model_motion_phases.at(binding).elapsed_us == 500000);
+    auto& authored = source.stages.at(stage_id).nodes[1];
+    authored.ambient_motion->clock = LayoutClockDomain::UnscaledPresentation;
+    StageOccurrences rejected;
+    const auto invalid = rejected.recompose(source, {durable});
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "motion.model_ambient_tracked_region");
 }
 
 TEST_CASE("World output evaluates camera, billboards, draw order and occluded ray hits",
@@ -2466,6 +2507,26 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     CHECK_FALSE(decode_save_state_wire(model_wire, "invalid-model-phase.json"));
     model_row["modelPlayback"] = nullptr;
     CHECK_FALSE(decode_save_state_wire(model_wire, "null-model-playback.json"));
+
+    auto phase_wire = encoded.value();
+    auto& phase_row = phase_wire["presentation"]["stageNodes"][0];
+    phase_row["motion"] = nullptr;
+    phase_row["modelMotionPhase"] = {
+        {"mode", "track"},
+        {"track", {{"kind", "record"}, {"id", "missing-model-motion"}}},
+        {"enabled", true},
+        {"playbackRate", 1.0},
+        {"elapsedUs", 1234567}};
+    auto phase_decoded = decode_save_state_wire(phase_wire, "model-phase.json");
+    REQUIRE(phase_decoded);
+    REQUIRE(phase_decoded.value().model_motion_phases.size() == 1);
+    CHECK(phase_decoded.value().model_motion_phases.begin()->second.elapsed_us == 1234567);
+    CHECK_FALSE(decode_save_state(project, phase_wire, "stale-model-phase.json"));
+    phase_row["modelMotionPhase"]["elapsedUs"] = -1;
+    CHECK_FALSE(decode_save_state_wire(phase_wire, "negative-model-phase.json"));
+    phase_row["modelMotionPhase"]["elapsedUs"] = 1;
+    phase_row["modelMotionPhase"]["enabled"] = false;
+    CHECK_FALSE(decode_save_state_wire(phase_wire, "disabled-model-phase.json"));
 
     // Reject invalid playbackRate (<= 0 or > 64) and unknown motion mode.
     auto bad_rate = encoded.value();

@@ -39,6 +39,16 @@ struct StageNodeKey {
 
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
 using StageMotionState = std::map<StageNodeKey, DesiredStageNodeMotion>;
+// Only gameplay-clock Model-targeted bound tracks carry durable elapsed phase.
+// Store the binding identity as well as phase so a replacement cannot inherit
+// the predecessor's elapsed time.
+struct ModelMotionPhase {
+    MotionTrackRef track;
+    double playback_rate = 1.0;
+    std::int64_t elapsed_us = 0;
+    bool operator==(const ModelMotionPhase&) const = default;
+};
+using ModelMotionPhaseState = std::map<StageNodeKey, ModelMotionPhase>;
 using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
 
 // Semantic feature state belongs to the same durable node address as spatial

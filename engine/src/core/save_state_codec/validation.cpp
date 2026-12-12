@@ -2482,25 +2482,19 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                   "value outside the declared contract.");
     }
 
-    for (const auto& [key, saved] : save.model_playback) {
+    const auto saved_stage_id = [&](const SavedStageNodeKey& key) -> std::optional<StageId> {
         const auto* spatial = project.spatial();
-        const StageNode* target = nullptr;
         if (spatial) {
-            bool explicit_mount = false;
             for (const auto& mount : save.desired_mounted_stages)
                 if (mount.owner == key.owner && mount.slot == key.slot) {
-                    explicit_mount = true;
-                    target = find_mounted_stage_node(
-                        *spatial, RoomStageMount{key.slot, mount.stage}, key.address);
-                    break;
+                    return mount.stage;
                 }
             // An explicit replacement must not fall through to an authored
             // Room mount with the same slot when its Model target disappeared.
-            if (!explicit_mount) {
+            {
                 if (const auto* continuous =
                         std::get_if<SavedContinuousStagePresentationOwner>(&key.owner))
-                    target = find_mounted_stage_node(
-                        *spatial, RoomStageMount{key.slot, continuous->stage}, key.address);
+                    return continuous->stage;
                 else {
                     std::optional<RoomId> room;
                     if (const auto* current =
@@ -2525,12 +2519,113 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                             const auto mount =
                                 std::ranges::find(*mounts, key.slot, &RoomStageMount::slot);
                             if (mount != mounts->end())
-                                target = find_mounted_stage_node(*spatial, *mount, key.address);
+                                return mount->stage;
                         }
                     }
                 }
             }
         }
+        return std::nullopt;
+    };
+    const auto aliases_phase_mount = [&](const SavedStageNodeKey& alias,
+                                         const SavedStageNodeKey& physical,
+                                         const StageId& stage_id) {
+        const auto* spatial = project.spatial();
+        const auto* scene = std::get_if<SavedScenePresentationOwner>(&alias.owner);
+        if (!spatial || !scene || alias.address != physical.address ||
+            !valid_saved_owner(project, save, alias.owner) ||
+            std::ranges::any_of(save.desired_mounted_stages, [&](const auto& mount) {
+                return mount.owner == alias.owner && mount.slot == alias.slot;
+            }))
+            return false;
+        std::optional<RoomId> room;
+        std::optional<SavedPresentationOwner> owner;
+        bool found = false;
+        for (auto it = save.flow_stack.rbegin(); it != save.flow_stack.rend(); ++it) {
+            const auto* frame = std::get_if<SavedSceneFrame>(&*it);
+            if (!frame)
+                continue;
+            if (frame->snapshot_id == scene->invocation)
+                found = true;
+            if (!found)
+                continue;
+            const auto* definition = project.find_scene(frame->scene);
+            if (!definition)
+                return false;
+            if (const auto* staged =
+                    std::get_if<compiled::StagedRoomSceneStage>(&definition->stage)) {
+                room = staged->room;
+                owner = SavedScenePresentationOwner{frame->snapshot_id, frame->scene};
+                break;
+            }
+            if (std::holds_alternative<compiled::BlankSceneStage>(definition->stage))
+                return false;
+        }
+        if (!found)
+            return false;
+        if (!room && save.active_room_visit) {
+            room = save.active_room_visit->room;
+            owner = SavedCurrentRoomPresentationOwner{*room};
+        }
+        if (!room || !owner)
+            return false;
+        const auto configuration = resolved_room(project, save, *room);
+        const auto* mounts =
+            room_configuration_mounts(*spatial, *room, configuration ? &*configuration : nullptr);
+        if (!mounts)
+            return false;
+        const auto mount = std::ranges::find(*mounts, alias.slot, &RoomStageMount::slot);
+        if (mount == mounts->end() || mount->stage != stage_id)
+            return false;
+        auto slot = mount->slot;
+        if (find_configured_continuous_mount(*spatial, mounts, stage_id)) {
+            owner = SavedContinuousStagePresentationOwner{stage_id};
+            slot = continuous_stage_mount_key(stage_id).slot;
+        }
+        return *owner == physical.owner && slot == physical.slot;
+    };
+    for (const auto& [key, phase] : save.model_motion_phases) {
+        const auto* spatial = project.spatial();
+        const auto stage_id = saved_stage_id(key);
+        bool valid =
+            valid_saved_stage_key(project, save, key) && valid_stage_node_address(key.address) &&
+            valid_stage_node_motion(BoundStageNodeMotion{phase.track, true, phase.playback_rate}) &&
+            phase.elapsed_us >= 0 && spatial && stage_id;
+        if (valid) {
+            // Re-expand the exact authored occurrence to validate the binding,
+            // including nested Composition targets and selector aliases.
+            const StageMountKey mount{
+                SessionPresentationOwner{PresentationSessionId::from_number(1)}, key.slot};
+            StageOccurrences occurrences;
+            auto expanded = occurrences.recompose(*spatial, {{mount, *stage_id}});
+            const StageNodeKey binding{mount, key.address};
+            valid = expanded.has_value() && occurrences.resolve(binding);
+            if (valid) {
+                StageMotionState desired;
+                if (const auto found = save.stage_motion.find(key);
+                    found != save.stage_motion.end())
+                    desired.emplace(binding, found->second);
+                for (const auto& [alias, motion] : save.stage_motion)
+                    if (alias != key && aliases_phase_mount(alias, key, *stage_id))
+                        desired.insert_or_assign(binding, motion);
+                auto bound = occurrences.bind_desired_motion(desired);
+                auto phases = bound ? occurrences.bind_model_motion_phases({{binding, phase}})
+                                    : Result<void, Diagnostics>::failure(bound.error());
+                valid = phases.has_value() &&
+                        occurrences.snapshot().model_motion_phases.contains(binding);
+            }
+        }
+        if (!valid)
+            error("save_codec.invalid_presentation_record",
+                  "Model Motion phase has a stale owner, track, target or invalid elapsed time.");
+    }
+    for (const auto& [key, saved] : save.model_playback) {
+        const auto* spatial = project.spatial();
+        const auto stage = saved_stage_id(key);
+        const auto* target =
+            spatial && stage
+                ? find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address)
+                : nullptr;
         const Model* model = nullptr;
         if (target)
             for (const auto& attachment : target->attachments)

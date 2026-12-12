@@ -176,6 +176,7 @@ protected:
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
+    ModelMotionPhaseState m_model_motion_phases;
     ModelPlaybackState m_model_playback;
     CompositionDesiredInputs m_stage_composition_inputs;
     std::vector<DesiredMotionSelection> m_motion_selections;
@@ -411,6 +412,11 @@ public:
     {
         return m_model_playback;
     }
+    [[nodiscard]] const ModelMotionPhaseState& model_motion_phases() const noexcept
+    {
+        return m_model_motion_phases;
+    }
+    bool advance_model_motion_phases(std::chrono::microseconds elapsed);
     // Null erases the record; stopped entries retain their identity sequence.
     // Catalog validation happens against the mounted Model.
     [[nodiscard]] Result<void, Diagnostics> set_model_playback(const CompiledProject& project,

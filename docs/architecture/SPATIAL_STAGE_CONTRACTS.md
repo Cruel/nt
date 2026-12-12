@@ -485,6 +485,12 @@ Inherited Scene and Dialogue invocation aliases resolve to the same physical Sta
 therefore share its durable Model writer set. Semantic Skip retains its policy across an untimed
 Model admission cut; accepted finite `once` clips hold their terminal channels while loops keep
 their existing phase.
+Gameplay-clock bound Motion Tracks with Model Node channels instead publish their
+elapsed phase with the admitted Stage snapshot. The optional `modelMotionPhase`
+row payload records the binding identity, rate and integer microsecond elapsed
+time; renderer and logical picking use that same phase. Ordinary non-Model
+ambient tracks retain their phase-free binding contract. An unscaled bound
+Motion Track cannot write to gameplay-tracked Model ancestry.
 The strict V1 codec rejects retired 5-key rows, unknown keys,
 all-null rows, and former family arrays.
 

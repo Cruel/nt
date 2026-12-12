@@ -4,6 +4,7 @@
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -2568,6 +2569,37 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!model_playback)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(model_playback).error());
+        // Invocation-local overrides resolve onto a physical mount. If a
+        // retained occurrence receives a different effective binding, reset
+        // its elapsed phase instead of inheriting the previous track's time.
+        // Initial restoration has no predecessor and remains strict.
+        auto phase_inputs = state.model_motion_phases();
+        const auto& predecessor = stages->previous.snapshot();
+        const auto& next = candidate.value_if()->snapshot();
+        std::erase_if(phase_inputs, [&](const auto& entry) {
+            const auto& [key, phase] = entry;
+            if (!predecessor.model_motion_phases.contains(key))
+                return false;
+            const auto* old_node = stages->previous.resolve(key);
+            const auto* new_node = candidate.value_if()->resolve(key);
+            if (!old_node || !new_node || old_node->occurrence != new_node->occurrence)
+                return true;
+            const auto stage = std::ranges::find(next.stages, key.mount, &MountedStage::key);
+            if (stage == next.stages.end())
+                return true;
+            const auto resolved = resolve_node_ambient_motion(next, *stage, *new_node);
+            if (!resolved)
+                return false; // Binding validation reports the actual error below.
+            if (!resolved.value())
+                return true;
+            const auto& [track, kind] = *resolved.value();
+            return phase.track != MotionTrackRef{kind, track.id} ||
+                   phase.playback_rate != track.playback_rate;
+        });
+        auto model_phases = candidate.value_if()->bind_model_motion_phases(phase_inputs);
+        if (!model_phases)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(model_phases).error());
         stages->missing_desired = std::move(desired).value();
         stages->missing_desired_motion = std::move(desired_motion).value();
         stages->candidate = std::move(*candidate.value_if());

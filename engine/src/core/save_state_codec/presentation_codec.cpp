@@ -2369,6 +2369,8 @@ nlohmann::json encode_stage_nodes(const SaveState& save)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_motion)
         keys.insert(key);
+    for (const auto& [key, value] : save.model_motion_phases)
+        keys.insert(key);
     for (const auto& [key, value] : save.model_playback)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_composition_inputs)
@@ -2378,6 +2380,7 @@ nlohmann::json encode_stage_nodes(const SaveState& save)
         const auto transform = save.stage_desired.find(key);
         const auto feature = save.stage_features.find(key);
         const auto motion = save.stage_motion.find(key);
+        const auto phase = save.model_motion_phases.find(key);
         const auto playback = save.model_playback.find(key);
         const auto inputs = save.stage_composition_inputs.find(key);
         records.push_back(
@@ -2397,6 +2400,12 @@ nlohmann::json encode_stage_nodes(const SaveState& save)
                                        : encode_composition_inputs(inputs->second)}});
         if (playback != save.model_playback.end())
             records.back()["modelPlayback"] = encode_model_playback(playback->second);
+        if (phase != save.model_motion_phases.end()) {
+            auto encoded = encode_stage_motion(
+                BoundStageNodeMotion{phase->second.track, true, phase->second.playback_rate});
+            encoded["elapsedUs"] = phase->second.elapsed_us;
+            records.back()["modelMotionPhase"] = std::move(encoded);
+        }
     }
     return records;
 }
@@ -2405,6 +2414,7 @@ struct SavedStageRecords {
     SavedStageDesiredState desired;
     SavedStageFeatureState features;
     SavedStageMotionState motion;
+    SavedModelMotionPhases phases;
     SavedModelPlaybackState playback;
     SavedStageCompositionInputs inputs;
 };
@@ -2423,7 +2433,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         const auto path = child(pointer, std::to_string(i));
         if (!d.object(entry, path,
                       {"owner", "slot", "address", "transform", "feature", "motion",
-                       "modelPlayback", "compositionInputs"}))
+                       "modelPlayback", "modelMotionPhase", "compositionInputs"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -2433,6 +2443,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         const auto* motion_value = d.member(entry, "motion", path);
         const auto playback_it = entry.find("modelPlayback");
         const auto* playback_value = playback_it == entry.end() ? nullptr : &*playback_it;
+        const auto phase_it = entry.find("modelMotionPhase");
         const auto* composition_inputs_value = d.member(entry, "compositionInputs", path);
         if (!owner_value || !slot_value || !address_value || !transform_value || !feature_value ||
             !motion_value || !composition_inputs_value)
@@ -2445,7 +2456,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
         SavedStageNodeKey key{std::move(*owner), std::move(*slot), std::move(*address)};
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
-             !playback_value && composition_inputs_value->is_null())) {
+             !playback_value && phase_it == entry.end() && composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
         }
@@ -2477,6 +2488,26 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const nlohmann::
             if (!playback)
                 return std::nullopt;
             result.playback.emplace(key, std::move(*playback));
+        }
+        if (phase_it != entry.end()) {
+            const auto pp = child(path, "modelMotionPhase");
+            if (!d.object(*phase_it, pp, {"mode", "track", "enabled", "playbackRate", "elapsedUs"}))
+                return std::nullopt;
+            const auto* elapsed = d.member(*phase_it, "elapsedUs", pp);
+            auto micros = elapsed
+                              ? d.unsigned_integer<std::uint64_t>(*elapsed, child(pp, "elapsedUs"))
+                              : std::nullopt;
+            auto binding = *phase_it;
+            binding.erase("elapsedUs");
+            auto motion = decode_stage_motion(d, binding, pp);
+            const auto* bound = motion ? std::get_if<BoundStageNodeMotion>(&*motion) : nullptr;
+            if (!bound || !bound->enabled || !micros ||
+                *micros > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                d.error(k_value, "Invalid durable Model Motion phase.", pp);
+                return std::nullopt;
+            }
+            result.phases.emplace(key, ModelMotionPhase{bound->track, bound->playback_rate,
+                                                        static_cast<std::int64_t>(*micros)});
         }
         if (!composition_inputs_value->is_null()) {
             auto inputs = decode_composition_inputs(d, *composition_inputs_value,
@@ -3297,22 +3328,16 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
         !postprocess_effects || !mounted_stages || !layouts || !layout_state_slots ||
         !desired_audio || !desired_audio_filters || !presented_text || !active_choice)
         return std::nullopt;
-    return SavedPresentationRecords{std::move(stage_records->desired),
-                                    std::move(stage_records->features),
-                                    std::move(stage_records->motion),
-                                    std::move(stage_records->playback),
-                                    std::move(stage_records->inputs),
-                                    std::move(*motion_selections),
-                                    std::move(*material_selections),
-                                    std::move(*material_parameters),
-                                    std::move(*postprocess_effects),
-                                    std::move(*mounted_stages),
-                                    std::move(*layouts),
-                                    std::move(*layout_state_slots),
-                                    std::move(*desired_audio),
-                                    std::move(*desired_audio_filters),
-                                    std::move(*presented_text),
-                                    std::move(*active_choice)};
+    return SavedPresentationRecords{
+        std::move(stage_records->desired),  std::move(stage_records->features),
+        std::move(stage_records->motion),   std::move(stage_records->phases),
+        std::move(stage_records->playback), std::move(stage_records->inputs),
+        std::move(*motion_selections),      std::move(*material_selections),
+        std::move(*material_parameters),    std::move(*postprocess_effects),
+        std::move(*mounted_stages),         std::move(*layouts),
+        std::move(*layout_state_slots),     std::move(*desired_audio),
+        std::move(*desired_audio_filters),  std::move(*presented_text),
+        std::move(*active_choice)};
 }
 
 } // namespace noveltea::core::save_state_codec

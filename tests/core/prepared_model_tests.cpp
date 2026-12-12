@@ -39,11 +39,15 @@ TEST_CASE("Prepared models round trip multiple scenes without a default", "[mode
     corrupted.push_back(std::byte{0});
     REQUIRE_FALSE(decode_prepared_model(corrupted));
     corrupted = encoded.value();
-    corrupted[4] = std::byte{1};
+    corrupted[4] = std::byte{2};
+    REQUIRE_FALSE(decode_prepared_model(corrupted));
+    corrupted = encoded.value();
+    // An earlier development V1 without the mandatory layout discriminator is rejected.
+    corrupted.erase(corrupted.begin() + 8, corrupted.begin() + 12);
     REQUIRE_FALSE(decode_prepared_model(corrupted));
     corrupted = encoded.value();
     // Scene count cannot be allocated from an untrusted count.
-    for (std::size_t i = 12; i < 16; ++i)
+    for (std::size_t i = 16; i < 20; ++i)
         corrupted[i] = std::byte{0xff};
     REQUIRE_FALSE(decode_prepared_model(corrupted));
 }

@@ -217,6 +217,62 @@ prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId bindin
     });
 }
 
+Result<void, Diagnostics>
+StageOccurrences::bind_model_motion_phases(const ModelMotionPhaseState& phases)
+{
+    using R = Result<void, Diagnostics>;
+    ModelMotionPhaseState mounted;
+    for (const auto& stage : m_snapshot.stages)
+        for (const auto& node : stage.nodes) {
+            auto resolved = resolve_node_ambient_motion(m_snapshot, stage, node);
+            if (!resolved)
+                return R::failure(resolved.error());
+            if (!resolved.value())
+                continue;
+            const auto& [track, kind] = *resolved.value();
+            const auto channels = motion_track_channels(track);
+            if (!channels)
+                return R::failure(channels.error());
+            bool model_targeted = false;
+            for (const auto& channel : channels.value()) {
+                if (!channel.model_node)
+                    continue;
+                model_targeted = true;
+                const auto target = resolve_model_channel(stage, node.occurrence, kind, channel);
+                if (!target)
+                    return R::failure({{"motion.model_target_invalid",
+                                        "Model Motion Track target is unavailable."}});
+                if (track.clock != LayoutClockDomain::Gameplay)
+                    for (const auto& attachment : stage.nodes[target->first].attachments)
+                        if (const auto* model = std::get_if<Model>(&attachment);
+                            model && model->playback_catalog &&
+                            model->playback_catalog->gameplay_tracked_ancestors.contains(
+                                target->second))
+                            return R::failure({{"motion.model_ambient_tracked_region",
+                                                "Unscaled Model Motion Track targets "
+                                                "gameplay-tracked ancestry."}});
+            }
+            if (!model_targeted || track.clock != LayoutClockDomain::Gameplay)
+                continue;
+            // Modal activity and Shell mounts have no durable owner in Save V1.
+            if ((m_snapshot.activity && m_snapshot.activity->mount == node.key.mount) ||
+                std::holds_alternative<ShellPresentationOwner>(node.key.mount.owner))
+                continue;
+            ModelMotionPhase phase{{kind, track.id}, track.playback_rate, 0};
+            if (const auto found = phases.find(node.key); found != phases.end()) {
+                if (found->second.track != phase.track ||
+                    found->second.playback_rate != phase.playback_rate ||
+                    found->second.elapsed_us < 0)
+                    return R::failure({{"motion.model_phase_invalid",
+                                        "Saved Model Motion phase does not match the binding."}});
+                phase = found->second;
+            }
+            mounted.emplace(node.key, std::move(phase));
+        }
+    m_snapshot.model_motion_phases = std::move(mounted);
+    return R::success();
+}
+
 void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId binding_node,
                                     MotionTrackRefKind track_kind,
                                     const MotionTrackSampleView& sample, bool as_finite,
@@ -351,7 +407,13 @@ LogicalStageMotionTimeline::sample(const StageSnapshot& snapshot,
         const auto stage = std::ranges::find(snapshot.stages, entry.mount, &MountedStage::key);
         if (stage == snapshot.stages.end())
             continue;
-        const auto elapsed = logical_motion_time(clock, entry.track.clock) - entry.started_at;
+        auto elapsed = logical_motion_time(clock, entry.track.clock) - entry.started_at;
+        const auto node =
+            std::ranges::find(stage->nodes, occurrence, &MountedStageNode::occurrence);
+        if (node != stage->nodes.end())
+            if (const auto phase = snapshot.model_motion_phases.find(node->key);
+                phase != snapshot.model_motion_phases.end())
+                elapsed = std::chrono::microseconds{phase->second.elapsed_us};
         auto sampled = entry.prepared.sample_at(
             std::max(0.0, std::chrono::duration<double, std::milli>(elapsed).count()));
         if (!sampled)

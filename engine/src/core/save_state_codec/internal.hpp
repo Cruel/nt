@@ -114,6 +114,7 @@ struct SavedPresentationRecords {
     SavedStageDesiredState stage_desired;
     SavedStageFeatureState stage_features;
     SavedStageMotionState stage_motion;
+    SavedModelMotionPhases model_motion_phases;
     SavedModelPlaybackState model_playback;
     SavedStageCompositionInputs stage_composition_inputs;
     std::vector<SavedMotionSelection> motion_selections;

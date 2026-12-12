@@ -177,6 +177,12 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
                     std::chrono::duration<double, std::milli>(elapsed_since(now, motion.started_at))
                         .count();
         }
+        const auto binding = std::ranges::find(stage->nodes, motion.binding_node,
+                                               &core::MountedStageNode::occurrence);
+        if (binding != stage->nodes.end())
+            if (const auto phase = frame.snapshot->model_motion_phases.find(binding->key);
+                phase != frame.snapshot->model_motion_phases.end())
+                elapsed_ms = static_cast<double>(phase->second.elapsed_us) / 1000.0;
         auto evaluated = motion.prepared.sample_at(elapsed_ms);
         if (!evaluated)
             return Result::failure(std::move(evaluated).error());
@@ -550,8 +556,14 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 return Result::failure(channels.error());
             const bool model_targeted = std::ranges::any_of(
                 channels.value(), [](const auto& c) { return c.model_node.has_value(); });
-            if (model_targeted)
-                entry.prepared = {}; // Selector resolution is occurrence-specific.
+            if (model_targeted && previous) {
+                // A retained physical mount may reuse its prepared selectors
+                // on phase-only revisions, but not after topology changes.
+                const auto old_stage = std::ranges::find(previous->snapshot->stages, stage.key,
+                                                         &core::MountedStage::key);
+                if (old_stage == previous->snapshot->stages.end() || *old_stage != stage)
+                    entry.prepared = {};
+            }
             if (!entry.prepared && !model_targeted) {
                 const auto [begin, end] = prepared_tracks.equal_range(entry.track.id);
                 for (auto it = begin; it != end; ++it) {

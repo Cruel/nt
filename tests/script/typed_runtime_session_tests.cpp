@@ -7517,12 +7517,25 @@ void bind_test_model_pose_source(FakePresentationRuntime& presentation)
 TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semantic Replay",
           "[model-motion]")
 {
-    const auto amend = [](nlohmann::json& document) {
+    bool bound_track = false;
+    SECTION("Durable gameplay Model Clip") {}
+    SECTION("Durable gameplay Model Motion Track") { bound_track = true; }
+    const auto amend = [&](nlohmann::json& document) {
         add_model_playback_stage(document);
         auto& prop = document["stages"].back()["nodes"][0];
         prop["transform"] = {{"position", {0, 0, -6}}};
         prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
         prop["model"]["clips"][0]["loopMode"] = "once";
+        if (bound_track) {
+            prop["model"].erase("clips");
+            document["motionTracks"] = nlohmann::json::parse(R"([
+                {"id":"open-door","durationMs":2000,"loop":"ping-pong","clock":"gameplay",
+                 "root":{"type":"keyframes","durationMs":2000,"target":"self","modelNode":"door",
+                    "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+                                                   {"timeMs":2000,"value":[2,0,0]}]}}
+            ])");
+            prop["motion"] = {{"track", {{"kind", "motion-track"}, {"id", "open-door"}}}};
+        }
         prop["inputRegions"] = nlohmann::json::parse(R"([
             {"id":"handle","modelNode":"door","shape":"rect",
              "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
@@ -7560,10 +7573,28 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
                            core::AdvanceTimeInput{std::chrono::milliseconds{1000}}));
     const auto live = witness(*fixture.session);
     CHECK(live.x > initial.x);
+    REQUIRE(execute_session_lua(fixture, "assert(Game.pause())", "model-motion-pause"));
+    check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    check(
+        dispatch_settled(*fixture.session, core::AdvanceTimeInput{std::chrono::milliseconds{500}}));
+    CHECK(witness(*fixture.session) == live);
+    REQUIRE(execute_session_lua(fixture, "assert(Game.resume())", "model-motion-resume"));
+    check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    if (bound_track) {
+        const auto& phases = fixture.session->presentation_state().model_motion_phases();
+        REQUIRE(phases.size() == 1);
+        CHECK(phases.begin()->second.elapsed_us == 1000000);
+        CHECK(phases.begin()->second.track.id.text() == "open-door");
+    }
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
     commit_load_candidate(fixture, slot);
     CHECK(witness(*fixture.session) == live);
+    if (bound_track)
+        CHECK(fixture.session->presentation_state()
+                  .model_motion_phases()
+                  .begin()
+                  ->second.elapsed_us == 1000000);
     check(dispatch_settled(
         *fixture.session,
         core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(target).exit_id}));
@@ -7578,6 +7609,10 @@ TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semant
         check(dispatch_settled(*replay.session,
                                core::AdvanceTimeInput{std::chrono::milliseconds{250}}));
     CHECK(witness(*replay.session) == live);
+    if (bound_track)
+        CHECK(
+            replay.session->presentation_state().model_motion_phases().begin()->second.elapsed_us ==
+            1000000);
     check(dispatch_settled(
         *replay.session,
         core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(target).exit_id}));
@@ -7676,10 +7711,23 @@ TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration
 
 TEST_CASE(
     "Inherited Scene Model commands arbitrate on the foreground occurrence and restore checkpoints",
-    "[model-ozz]")
+    "[model-ozz][model-motion]")
 {
     Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
         add_model_playback_stage(document);
+        auto& prop = document["stages"].back()["nodes"][0];
+        prop["transform"] = {{"position", {0, 0, -6}}};
+        prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
+        prop["inputRegions"] = nlohmann::json::parse(R"([
+            {"id":"handle","modelNode":"door","shape":"rect",
+             "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
+        ])");
+        document["motionTracks"] = nlohmann::json::parse(R"([
+            {"id":"nudge-door","durationMs":1000,"loop":"once","clock":"gameplay","blend":"additive",
+             "root":{"type":"keyframes","durationMs":1000,"target":"self","modelNode":"door",
+                      "property":"position","frames":[{"timeMs":0,"value":[0,0,0]},
+                                                     {"timeMs":1000,"value":[1,0,0]}]}}
+        ])");
         auto& mounts = document["roomStageMounts"]["start"];
         for (const auto& mount : model_playback_mounts())
             mounts.push_back(mount);
@@ -7697,6 +7745,12 @@ TEST_CASE(
         skip_play["id"] = "skip-play";
         auto skip_replace = play;
         skip_replace["id"] = "skip-replace";
+        auto nudge = nlohmann::json::parse(R"({
+            "id":"commit-model-motion","kind":"stage-motion","mode":"once","owner":"invocation",
+            "target":{"slotId":"left","address":{"compositionInstances":[],"terminal":["prop"]}},
+            "track":{"kind":"record","id":"nudge-door"},"persistence":"commit",
+            "await":true,"skippable":true,"playbackRate":1,"clock":"gameplay"
+        })");
         child["program"]["events"] = scene_events(nlohmann::json::array({seek}));
         auto text = [](const char* id) {
             return nlohmann::json{
@@ -7718,6 +7772,7 @@ TEST_CASE(
             {{"id", "delay"}, {"kind", "wait-duration"}, {"durationMs", 1000}, {"skippable", true}},
             skip_play,
             skip_replace,
+            nudge,
             {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}},
             text("second"),
         }));
@@ -7728,6 +7783,34 @@ TEST_CASE(
         for (const auto& diagnostic : result.diagnostics)
             UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
         REQUIRE(result.diagnostics.empty());
+    };
+    bind_test_model_pose_source(fixture.presentation);
+    const auto hit_geometry = [](const FakePresentationRuntime& port) {
+        REQUIRE_FALSE(port.reconciled_snapshots.empty());
+        const auto& snapshot = *port.reconciled_snapshots.back().stages;
+        const auto stage = std::ranges::find_if(
+            snapshot.stages, [](const auto& mounted) { return mounted.key.slot.text() == "left"; });
+        REQUIRE(stage != snapshot.stages.end());
+        const auto output =
+            std::ranges::find(snapshot.outputs, stage->key, &core::StageOutputSnapshot::stage);
+        REQUIRE(output != snapshot.outputs.end());
+        core::StageEvaluationSamples samples;
+        samples.model_pose_inputs = port.model_pose_inputs(snapshot);
+        // Staged Scenes intentionally disable exploration input. Inspect the same
+        // geometry in a local copy without changing the admitted runtime snapshot.
+        CHECK_FALSE(std::get<core::ViewportOutput>(output->target).admits_input);
+        auto geometry_stage = *stage;
+        auto geometry_output = *output;
+        std::get<core::ViewportOutput>(geometry_output.target).admits_input = true;
+        for (auto& node : geometry_stage.nodes)
+            for (auto& attachment : node.attachments)
+                if (auto* region = std::get_if<core::InputRegion>(&attachment))
+                    region->admits_input = true;
+        auto frame = core::evaluate_world_output(geometry_stage, geometry_output, {0, 0, 100, 100},
+                                                 snapshot.desired, samples);
+        REQUIRE(frame);
+        REQUIRE(frame.value().regions.size() == 1);
+        return frame.value().regions.front().world;
     };
     check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
     const auto settle = [&](std::uint64_t id) {
@@ -7743,6 +7826,7 @@ TEST_CASE(
     CHECK(first.time(*first.find_clip(0)) == 0.25);
     CHECK(first.last_id() == 2);
     const auto saved = first.save_snapshot();
+    const auto saved_hit = hit_geometry(fixture.presentation);
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
@@ -7754,7 +7838,13 @@ TEST_CASE(
     const auto& loop = playback_at(*fixture.session, "right");
     REQUIRE(loop.find_clip(0));
     CHECK(loop.time(*loop.find_clip(0)) == 0.0);
+    const auto loop_entry = *loop.find_clip(0);
     const auto terminal = finished.save_snapshot();
+    REQUIRE(terminal.overrides.contains(0));
+    CHECK(terminal.overrides.at(0).additive);
+    CHECK(terminal.overrides.at(0).transform.position == Vec3{1, 0, 0});
+    const auto terminal_hit = hit_geometry(fixture.presentation);
+    CHECK(terminal_hit[12] == Catch::Approx(3));
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
     settle(2);
     const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
@@ -7768,30 +7858,36 @@ TEST_CASE(
     prepare_staged_room_scripts(rollback_runtime);
     RecordingScriptPort rollback_scripts{rollback_runtime};
     FakePresentationRuntime rollback_presentation;
+    bind_test_model_pose_source(rollback_presentation);
     auto rewound = fixture.session->prepare_rollback_candidate(
         target->id, rollback_scripts, rollback_presentation, fixture.saves);
     REQUIRE(rewound);
     check(rewound.value()->publish_initial_state());
     CHECK(playback_at(*rewound.value(), "left").save_snapshot() == saved);
+    CHECK(hit_geometry(rollback_presentation) == saved_hit);
     const auto* future = rewound.value()->rollback_target(core::RollforwardInput{1});
     REQUIRE(future);
     ScriptRuntime forward_runtime;
     prepare_staged_room_scripts(forward_runtime);
     RecordingScriptPort forward_scripts{forward_runtime};
     FakePresentationRuntime forward_presentation;
+    bind_test_model_pose_source(forward_presentation);
     auto forwarded = rewound.value()->prepare_rollback_candidate(
         future->id, forward_scripts, forward_presentation, fixture.saves);
     REQUIRE(forwarded);
     check(forwarded.value()->publish_initial_state());
     CHECK(playback_at(*forwarded.value(), "left").save_snapshot() == terminal);
+    CHECK(hit_geometry(forward_presentation) == terminal_hit);
     check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
     check(dispatch_settled(*rewound.value(), core::ContinueInput{}));
     check(dispatch_settled(*rewound.value(), core::FastForwardInput{}));
     CHECK(playback_at(*rewound.value(), "left").save_snapshot() == terminal);
-    CHECK(playback_at(*rewound.value(), "right").time(*loop.find_clip(0)) == 0.0);
+    CHECK(hit_geometry(rollback_presentation) == terminal_hit);
+    CHECK(playback_at(*rewound.value(), "right").time(loop_entry) == 0.0);
     check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
     commit_load_candidate(fixture, slot);
     CHECK(playback_at(*fixture.session, "left").save_snapshot() == saved);
+    CHECK(hit_geometry(fixture.presentation) == saved_hit);
 }
 
 TEST_CASE("Dialogue Model cues share foreground arbitration and atomically cross reveal boundaries",

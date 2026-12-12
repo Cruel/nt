@@ -119,7 +119,11 @@ initial definition/buffer preparation is excluded from the prepared timing.
   analytic oscillation). Elapsed phase is strictly `Disposable` in occurrence-local
   epochs: compatible unchanged bindings retain phase across snapshot republishes,
   incompatible replacements and Save/Load/Rollback restart at phase `0`, and phase
-  never enters save files. Ambient looping track markers never dispatch gameplay signals.
+  never enters save files, except for gameplay-clock tracks with Model Node
+  channels: these publish and serialize their elapsed phase so a tracked
+  Input Region reconstructs exactly. Unscaled bound Model Node tracks cannot
+  write to gameplay-tracked Model ancestry. Ambient looping track markers never
+  dispatch gameplay signals.
 - **Canonical `stage-motion` Scene cue:**
   - `mode: 'ambient'` (`action: 'set' | 'disable' | 'clear'`, `track`, `enabled`,
     `playbackRate`) updates desired node motion bindings in `SessionState`.

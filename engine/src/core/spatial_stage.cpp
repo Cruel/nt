@@ -525,6 +525,21 @@ private:
                 }
             }
             for (const auto& channel : found->second) {
+                if (channel.model_node && track->clock != LayoutClockDomain::Gameplay) {
+                    const auto target = target_index(channel);
+                    if (target)
+                        for (const auto& attachment : m_nodes[*target].effective().attachments)
+                            if (const auto* model = std::get_if<Model>(&attachment);
+                                model && model->playback_catalog) {
+                                const auto index = model->resolve_node(*channel.model_node);
+                                if (index &&
+                                    model->playback_catalog->gameplay_tracked_ancestors.contains(
+                                        *index))
+                                    return error("motion.model_ambient_tracked_region",
+                                                 "Unscaled Model Motion Track targets "
+                                                 "gameplay-tracked ancestry.");
+                            }
+                }
                 if (channel.property != MotionProperty::TextReveal)
                     continue;
                 const auto target = target_index(channel);

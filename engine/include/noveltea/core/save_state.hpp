@@ -206,6 +206,7 @@ struct SavedStageNodeKey {
 
 using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
 using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredStageNodeMotion>;
+using SavedModelMotionPhases = std::map<SavedStageNodeKey, ModelMotionPhase>;
 using SavedModelPlaybackState = std::map<SavedStageNodeKey, SavedModelPlayback>;
 using SavedStageCompositionInputs = std::map<SavedStageNodeKey, CompositionInputs>;
 
@@ -476,6 +477,7 @@ struct SaveState {
     SavedStageDesiredState stage_desired;
     SavedStageFeatureState stage_features;
     SavedStageMotionState stage_motion;
+    SavedModelMotionPhases model_motion_phases;
     SavedModelPlaybackState model_playback;
     SavedStageCompositionInputs stage_composition_inputs;
     std::vector<SavedMotionSelection> motion_selections;

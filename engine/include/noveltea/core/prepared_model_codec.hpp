@@ -15,7 +15,7 @@ struct ModelClipSections {
 [[nodiscard]] std::optional<ModelClipSections> inspect_model_clip(std::span<const std::byte> bytes,
                                                                   std::uint32_t nodes);
 
-inline constexpr std::uint32_t prepared_model_version = 2;
+inline constexpr std::uint32_t prepared_model_version = 1;
 inline constexpr std::size_t prepared_model_max_artifact_bytes = 256 * 1024 * 1024;
 
 // Encoded texture headers are validated before either host or player decodes

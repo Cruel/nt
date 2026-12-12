@@ -16,7 +16,8 @@
 
 namespace noveltea::core {
 namespace {
-constexpr std::uint32_t magic = 0x4d50544e; // NTPM in little endian
+constexpr std::uint32_t magic = 0x4d50544e;           // NTPM in little endian
+constexpr std::uint32_t rest_trs_layout = 0x5352544e; // NTRS in little endian
 constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = prepared_model_max_artifact_bytes;
 
@@ -439,6 +440,7 @@ DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedMod
     Writer writer;
     writer.word(magic);
     writer.word(prepared_model_version);
+    writer.word(rest_trs_layout);
     writer.optional(model.default_scene);
     writer.size(model.scenes.size());
     for (const auto& scene : model.scenes) {
@@ -515,8 +517,9 @@ DiagnosticResult<PreparedModel> decode_prepared_model(std::span<const std::byte>
     if (bytes.size() > max_artifact_bytes)
         return Output::failure(malformed("Prepared model exceeds artifact byte budget."));
     Reader reader(bytes);
-    if (reader.word() != magic || reader.word() != prepared_model_version)
-        return Output::failure(malformed("Invalid prepared model magic or version."));
+    if (reader.word() != magic || reader.word() != prepared_model_version ||
+        reader.word() != rest_trs_layout)
+        return Output::failure(malformed("Invalid prepared model magic, version or layout."));
     PreparedModel model;
     model.default_scene = reader.optional();
     const auto scenes = reader.count(8);

@@ -695,6 +695,7 @@ struct StageSnapshot {
     // state remains in SessionState, including dormant Room-owned values.
     StageDesiredState desired = {};
     StageMotionState desired_motion = {};
+    ModelMotionPhaseState model_motion_phases = {};
     ModelPlaybackState model_playback = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
     // Semantic authoring instructions resolve to mounted addresses at the
@@ -1188,6 +1189,8 @@ public:
     bind_desired(const StageDesiredState& desired);
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired_motion(const StageMotionState& desired_motion);
+    [[nodiscard]] Result<void, Diagnostics>
+    bind_model_motion_phases(const ModelMotionPhaseState& phases);
     [[nodiscard]] Result<void, Diagnostics>
     bind_model_playback(const ModelPlaybackState& model_playback);
     void bind_operation_aliases(std::map<StageNodeKey, StageNodeKey> aliases)

@@ -19,9 +19,10 @@ Android templates advertise Model support when built with `NOVELTEA_ENABLE_MODEL
 
 Focused preview, Play and package export use the same pinned source revisions.
 The compiled Model path is `assets/.prepared-models/<asset-id>/model.ntpm`.
-NTPM v2 contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
+NTPM V1 (current rest-TRS layout) contains geometry, hierarchy (including exact signed glTF rest TRS where authored),
 materials, image metadata and a required trailing clip count followed by length-prefixed clip
-sections. Static Models write zero. Earlier development artifacts must be regenerated.
+sections. Static Models write zero. A required layout discriminator rejects earlier development
+artifacts, which must be regenerated rather than migrated.
 Compiled Model attachments preserve sparse authored TRS channels and their blend, rather than
 baking an override into a rest-relative matrix. They carry an Asset-wide
 `ozzClipCount` and a `structureHash` over bindings, scenes, rest hierarchy and clip curves.

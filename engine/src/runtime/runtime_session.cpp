@@ -642,7 +642,13 @@ void RuntimeSession::commit_logical_stage_sample()
 {
     const auto snapshot = m_current_publication ? m_current_publication->stages : nullptr;
     if (snapshot != m_logical_stage_snapshot) {
-        m_logical_stage_motion.reconcile(snapshot.get(), m_logical_clock);
+        // A durable phase tick republishes geometry, but not track definitions
+        // or resolved targets. Retain prepared timelines across those revisions.
+        if (!snapshot || !m_logical_stage_snapshot ||
+            snapshot->stages != m_logical_stage_snapshot->stages ||
+            snapshot->desired_motion != m_logical_stage_snapshot->desired_motion ||
+            snapshot->motion_tracks != m_logical_stage_snapshot->motion_tracks)
+            m_logical_stage_motion.reconcile(snapshot.get(), m_logical_clock);
         m_logical_stage_snapshot = snapshot;
     }
     m_committed_stage_clock = m_logical_clock;
@@ -2080,6 +2086,11 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
         }
+        if (published_stages &&
+            m_kernel->state().m_model_motion_phases != published_stages->model_motion_phases) {
+            m_kernel->state().m_model_motion_phases = published_stages->model_motion_phases;
+            record_structural_mutation();
+        }
         m_kernel->commit_pending_presentation(awaiting_admission);
         if (!awaiting_admission)
             finish_controller_recording(true);
@@ -2094,6 +2105,11 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             }
         }
         m_kernel->state() = std::move(seeded_state);
+    }
+    if (!pending && published_stages &&
+        m_kernel->state().m_model_motion_phases != published_stages->model_motion_phases) {
+        m_kernel->state().m_model_motion_phases = published_stages->model_motion_phases;
+        record_structural_mutation();
     }
     if (!initial_model_playback.empty())
         record_structural_mutation();
@@ -3250,6 +3266,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                     ? 0.0
                                     : std::chrono::duration<double>(value.elapsed).count(),
                                 std::chrono::duration<double>(unscaled).count()))
+                            record_structural_mutation();
+                        if (m_kernel->state().advance_model_motion_phases(value.elapsed))
                             record_structural_mutation();
                         if (m_logical_stage_motion.active() &&
                             m_logical_clock != m_committed_stage_clock)

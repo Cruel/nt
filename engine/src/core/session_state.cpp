@@ -1280,6 +1280,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_motion,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_model_motion_phases,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_model_playback,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_composition_inputs,
@@ -1348,6 +1350,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_desired_mounted_stages, [&](const auto& mount) { return mount.key == key; });
     std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_model_motion_phases,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_model_playback, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_composition_inputs,
                   [&](const auto& entry) { return entry.first.mount == key; });
@@ -1378,6 +1382,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_stage_desired,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_motion,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_model_motion_phases,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_model_playback,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -1448,6 +1454,7 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
         return Result<void, Diagnostics>::failure(
             feature_error("spatial.invalid_desired_motion", "Invalid Stage Node address"));
     if (!value) {
+        m_model_motion_phases.erase(key);
         m_stage_motion.erase(key);
         return Result<void, Diagnostics>::success();
     }
@@ -1462,6 +1469,9 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
                 feature_error("motion.missing_track",
                               "Unknown standalone Motion Track: " + bound->track.id.text()));
     }
+    const auto previous = m_stage_motion.find(key);
+    if (previous == m_stage_motion.end() || previous->second != *value)
+        m_model_motion_phases.erase(key);
     m_stage_motion.insert_or_assign(std::move(key), std::move(*value));
     return Result<void, Diagnostics>::success();
 }
@@ -1483,6 +1493,23 @@ Result<void, Diagnostics> SessionState::set_model_playback(const CompiledProject
     }
     m_model_playback.insert_or_assign(std::move(key), std::move(*value));
     return Result<void, Diagnostics>::success();
+}
+
+bool SessionState::advance_model_motion_phases(std::chrono::microseconds elapsed)
+{
+    if (elapsed.count() <= 0 || gameplay_paused())
+        return false;
+    bool changed = false;
+    for (auto& [key, phase] : m_model_motion_phases) {
+        if (!presentation_owner_is_active(key.mount.owner))
+            continue;
+        const auto next =
+            phase.elapsed_us +
+            std::min(elapsed.count(), std::numeric_limits<std::int64_t>::max() - phase.elapsed_us);
+        changed |= next != phase.elapsed_us;
+        phase.elapsed_us = next;
+    }
+    return changed;
 }
 
 bool SessionState::advance_model_playback(double gameplay_seconds, double ambient_seconds)
