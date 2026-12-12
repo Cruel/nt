@@ -830,6 +830,10 @@ TEST_CASE("ScriptRuntime synchronizes detached locale catalogs with runtime resi
     RuntimeFixture fixture;
     REQUIRE(fixture.runtime.initialize({&fixture.sources}));
     auto resident = load_compiled_fixture("scene-program.json", [](nlohmann::json& document) {
+        // A resident detached catalog still has its reloadable package path.
+        for (auto& locale : document["localization"]["locales"])
+            if (locale["locale"] == "es")
+                locale["catalogPath"] = "localization/es.json";
         document["localization"]["catalogs"][1]["entries"].push_back(
             {{"messageId", 0}, {"value", "Moneda"}});
     });
@@ -855,6 +859,23 @@ TEST_CASE("ScriptRuntime synchronizes detached locale catalogs with runtime resi
         "Text.__message(0)", "managed-message-after-catalog-retention");
     REQUIRE(retained_source_only);
     CHECK(retained_source_only.value() == "Coin");
+}
+
+TEST_CASE("Inline locale catalogs remain resident for later profile locale selection")
+{
+    RuntimeFixture fixture;
+    REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+    auto project = load_compiled_fixture("scene-program.json", [](nlohmann::json& document) {
+        document["localization"]["catalogs"][1]["entries"].push_back(
+            {{"messageId", 0}, {"value", "Moneda"}});
+    });
+    project.retain_runtime_localization_catalogs("en");
+    REQUIRE(project.find_localization_catalog("es") != nullptr);
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    fixture.runtime.set_runtime_locale("es");
+    auto text = fixture.runtime.evaluate_string("Text.__message(0)", "retained-inline-catalog");
+    REQUIRE(text);
+    CHECK(text.value() == "Moneda");
 }
 
 TEST_CASE("Text.msg_ref realizes only typed Message references returned by admitted runtime APIs")

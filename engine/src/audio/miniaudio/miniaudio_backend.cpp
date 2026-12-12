@@ -898,7 +898,8 @@ public:
 
         auto filters = std::unique_ptr<miniaudio_detail::AudioFilterChain>(
             new (std::nothrow) miniaudio_detail::AudioFilterChain());
-        if (!filters || filters->initialize(m_engine) != MA_SUCCESS ||
+        if (!filters ||
+            filters->initialize(m_engine, nullptr, headless_filter_blocks()) != MA_SUCCESS ||
             ma_node_get_output_channels(&voice.sound, 0) !=
                 ma_node_get_input_channels(filters->node(), 0) ||
             ma_node_get_output_channels(filters->node(), 0) !=
@@ -1523,11 +1524,21 @@ private:
         return core::DiagnosticResult<void>::success();
     }
 
+    std::array<std::uint64_t, 3>* headless_filter_blocks() noexcept
+    {
+        return !m_config.enable_device && m_resource_manager_no_threading
+                   ? &m_stats.headless_filter_blocks
+                   : nullptr;
+    }
+
     core::DiagnosticResult<void> init_group(AudioBus bus, ma_sound_group* parent)
     {
         Group& group = m_groups[index_for(bus)];
+        // Bus groups never change pitch. Bypass their resampler so a predecessor
+        // sample cannot enter freshly reconstructed DSP after checkpoint replacement.
         ma_result result =
-            ma_sound_group_init(&m_engine, MA_SOUND_FLAG_NO_SPATIALIZATION, parent, &group.group);
+            ma_sound_group_init(&m_engine, MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH,
+                                parent, &group.group);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             group.initialized = false;
@@ -1539,12 +1550,13 @@ private:
         if (filterable_bus(bus)) {
             group.filters = std::unique_ptr<miniaudio_detail::AudioFilterChain>(
                 new (std::nothrow) miniaudio_detail::AudioFilterChain());
-            result = group.filters
-                         ? group.filters->initialize(m_engine, bus == AudioBus::Music ||
+            result = group.filters ? group.filters->initialize(m_engine,
+                                                               bus == AudioBus::Music ||
                                                                        bus == AudioBus::Ambience
                                                                    ? &m_qualifying_voices
-                                                                   : nullptr)
-                         : MA_OUT_OF_MEMORY;
+                                                                   : nullptr,
+                                                               headless_filter_blocks())
+                                   : MA_OUT_OF_MEMORY;
             if (result == MA_SUCCESS) {
                 result = ma_node_attach_output_bus(
                     group.filters->node(), 0,

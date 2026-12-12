@@ -211,10 +211,10 @@ public:
 
     [[nodiscard]] bool active() const noexcept { return m_wet.value() != 0.0F || m_wet.running(); }
 
-    void process(float* samples, ma_uint32 frames) noexcept
+    bool process(float* samples, ma_uint32 frames) noexcept
     {
-        if (!active())
-            return;
+        if (!active() || frames == 0)
+            return false;
         std::array<float, MA_MAX_CHANNELS> order2;
         std::array<float, MA_MAX_CHANNELS> order4;
         for (ma_uint32 frame = 0; frame < frames; ++frame) {
@@ -239,6 +239,7 @@ public:
                 break;
             }
         }
+        return true;
     }
 
 private:
@@ -263,15 +264,25 @@ private:
 
     void clear_history() noexcept
     {
+        // Pinned miniaudio's ma_biquad_clear_cache clears only channel zero.
+        // Both supported orders consist exclusively of f32 biquad sections.
+        // Reset every preallocated channel without allocating on the audio thread.
+        const auto clear_biquad = [](ma_biquad& biquad) noexcept {
+            for (ma_uint32 channel = 0; channel < biquad.channels; ++channel) {
+                biquad.pR1[channel].f32 = 0.0F;
+                biquad.pR2[channel].f32 = 0.0F;
+            }
+        };
         for (auto& filter : m_filters) {
             if constexpr (HighPass) {
-                // The pinned HPF API has no aggregate clear; both supported orders are biquads.
                 for (ma_uint32 i = 0; i < filter.hpf2Count; ++i)
-                    (void)ma_biquad_clear_cache(&filter.pHPF2[i].bq);
+                    clear_biquad(filter.pHPF2[i].bq);
             } else {
-                (void)ma_lpf_clear_cache(&filter);
+                for (ma_uint32 i = 0; i < filter.lpf2Count; ++i)
+                    clear_biquad(filter.pLPF2[i].bq);
             }
         }
+        m_coefficient_tick = 0;
     }
 
     static void process_one(Filter& filter, float* output, const float* input) noexcept
@@ -412,10 +423,10 @@ public:
 
     [[nodiscard]] bool active() const noexcept { return m_wet.value() != 0.0F || m_wet.running(); }
 
-    void process(float* samples, ma_uint32 frames) noexcept
+    bool process(float* samples, ma_uint32 frames) noexcept
     {
-        if (!active())
-            return;
+        if (!active() || frames == 0)
+            return false;
         for (ma_uint32 frame = 0; frame < frames; ++frame) {
             const float feedback = 0.65F + 0.30F * m_room.advance();
             const float damping = m_damping.advance() * 0.9F;
@@ -442,6 +453,7 @@ public:
                 break;
             }
         }
+        return true;
     }
 
 private:
@@ -472,13 +484,14 @@ public:
     }
 
     [[nodiscard]] ma_result
-    initialize(ma_engine& engine,
-               const std::atomic<std::uint32_t>* qualifying_voices = nullptr) noexcept
+    initialize(ma_engine& engine, const std::atomic<std::uint32_t>* qualifying_voices = nullptr,
+               std::array<std::uint64_t, 3>* headless_filter_blocks = nullptr) noexcept
     {
         m_channels = ma_engine_get_channels(&engine);
         const auto sample_rate = ma_engine_get_sample_rate(&engine);
         m_sample_rate = sample_rate;
         m_qualifying_voices = qualifying_voices;
+        m_headless_filter_blocks = headless_filter_blocks;
         if (const auto result = m_high_pass.initialize(m_channels, sample_rate);
             result != MA_SUCCESS)
             return result;
@@ -554,9 +567,14 @@ private:
         if (self.m_commands[2].consume(command))
             self.m_reverb.apply(command);
 
-        self.m_high_pass.process(samples, frames);
-        self.m_low_pass.process(samples, frames);
-        self.m_reverb.process(samples, frames);
+        const bool high_pass = self.m_high_pass.process(samples, frames);
+        const bool low_pass = self.m_low_pass.process(samples, frames);
+        const bool reverb = self.m_reverb.process(samples, frames);
+        if (self.m_headless_filter_blocks) {
+            (*self.m_headless_filter_blocks)[0] += high_pass;
+            (*self.m_headless_filter_blocks)[1] += low_pass;
+            (*self.m_headless_filter_blocks)[2] += reverb;
+        }
         if (self.m_qualifying_voices) {
             if (self.m_ducking_commands.consume(command))
                 self.m_ducking.configure(
@@ -592,6 +610,7 @@ private:
     PassFilterStage<true> m_high_pass;
     PassFilterStage<false> m_low_pass;
     ReverbFilterStage m_reverb;
+    std::array<std::uint64_t, 3>* m_headless_filter_blocks = nullptr;
     const std::atomic<std::uint32_t>* m_qualifying_voices = nullptr;
     ma_uint32 m_sample_rate = 0;
     FilterMailbox m_ducking_commands;

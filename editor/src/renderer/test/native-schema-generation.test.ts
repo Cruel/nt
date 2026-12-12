@@ -14,7 +14,9 @@ describe('native Project schema generation', () => {
     const contracts = generateNativeContracts(nativeSchemaSources);
     expect(Object.keys(contracts.roots).sort()).toEqual(Object.keys(nativeSchemaSources).sort());
     expect(contracts.schemas.Project).toHaveProperty('properties.rooms');
-  });
+    // Like the generation/reproducibility check below, this compiles the entire
+    // Project schema graph; parallel test workers can contend for CPU time.
+  }, 30000);
   it('preserves unchanged generated file timestamps and detects stale build outputs', () => {
     const output = mkdtempSync(path.join(tmpdir(), 'nt-schema-'));
     const script = path.resolve('scripts/generate-native-schema.mjs');

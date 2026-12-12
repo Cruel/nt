@@ -8782,6 +8782,146 @@ TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
     }));
 }
 
+TEST_CASE("Phase 5B semantic checkpoint restores scoped filters and loop intent across rollback",
+          "[phase5b][rollback]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        auto& opening = document["definitions"]["scenes"][1];
+        const auto text = [](const char* id) {
+            return nlohmann::json{
+                {"id", id},
+                {"kind", "show-text"},
+                {"text", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", id}}}}},
+                {"speaker", nullptr},
+                {"autosaveSafePoint", false},
+                {"wait", "input"}};
+        };
+        const auto lua = [](const char* id, const char* source) {
+            return nlohmann::json{{"id", id},
+                                  {"kind", "run-lua"},
+                                  {"autosaveSafePoint", false},
+                                  {"mayYield", false},
+                                  {"source", source}};
+        };
+        opening["program"]["events"] = scene_events(nlohmann::json::array({
+            lua("first-audio", R"(
+                assert(audio.set_loop('radio', 'audio-voice', 'ambience',
+                    {owner='session', start_ms=40, loop_range={startMs=100,endMs=900}}))
+                local bus = {kind='bus', purpose='ambience'}
+                assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=1800}, {owner='session'}))
+                assert(audio.set_filter(bus, {kind='low-pass', cutoff_hz=400}, {owner='scene', fade_ms=200}))
+                assert(audio.set_filter({kind='instance', instance_id='radio', instance_owner='session'},
+                    {kind='high-pass', cutoff_hz=120}, {owner='scene'}))
+            )"),
+            lua("first-seek", R"(
+                assert(audio.seek('radio', 300))
+                assert(audio.play_ui('audio-voice'))
+            )"),
+            text("first"),
+            lua("second-audio", R"(
+                assert(audio.clear_filter({kind='bus', purpose='ambience'}, 'low-pass',
+                    {owner='scene', fade_ms=300}))
+                assert(audio.set_filter({kind='instance', instance_id='radio', instance_owner='session'},
+                    {kind='high-pass', cutoff_hz=240}, {owner='scene', fade_ms=200}))
+                assert(audio.set_loop('radio', 'audio-voice', 'ambience',
+                    {owner='session', loop_range={startMs=200,endMs=800}}))
+            )"),
+            lua("second-seek", R"(
+                assert(audio.seek('radio', 500))
+            )"),
+            text("second"),
+        }));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    const core::AudioFilterTarget bus =
+        core::AudioFilterBusTarget{core::compiled::AudioPurpose::Ambience};
+    const auto radio_id = make_id<core::DesiredAudioInstanceTag>("radio");
+    const auto check_state = [&](const TypedRuntimeSession& session, bool first) {
+        const auto& state = session.presentation_state();
+        const core::PresentationOwner owner = state.session_presentation_owner();
+        const core::AudioFilterTarget radio = core::AudioFilterInstanceTarget{owner, radio_id};
+        const auto* bus_filter = state.effective_audio_filter(bus, core::AudioFilterKind::LowPass);
+        REQUIRE(bus_filter);
+        CHECK(std::get<core::AudioPassFilter>(bus_filter->params).cutoff_hz ==
+              (first ? 400 : 1800));
+        const auto* radio_filter =
+            state.effective_audio_filter(radio, core::AudioFilterKind::HighPass);
+        REQUIRE(radio_filter);
+        CHECK(std::get<core::AudioPassFilter>(radio_filter->params).cutoff_hz ==
+              (first ? 120 : 240));
+        CHECK(std::holds_alternative<core::ScenePresentationOwner>(radio_filter->owner));
+        const auto* loop = state.desired_audio(radio_id, owner);
+        REQUIRE(loop);
+        CHECK((loop->loop_range == core::compiled::AudioLoopOverride{
+                                       first ? core::compiled::AudioLoopRange{100, 900}
+                                             : core::compiled::AudioLoopRange{200, 800}}));
+    };
+    const auto check_dispatch = [](const runtime::RuntimeDispatchResult& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto settle_checkpoint = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check_dispatch(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    check_dispatch(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    settle_checkpoint(1);
+    check_state(*fixture.session, true);
+    REQUIRE(fixture.presentation.audio_seeks.size() == 1);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check_dispatch(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    check_dispatch(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle_checkpoint(2);
+    check_state(*fixture.session, false);
+    REQUIRE(fixture.presentation.audio_seeks.size() == 2);
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    REQUIRE(rewound.value()->publish_initial_state().diagnostics.empty());
+    check_state(*rewound.value(), true);
+    CHECK(rollback_presentation.audio_seeks.empty());
+    CHECK(rollback_presentation.audio_operations.empty());
+    const auto* future = rewound.value()->rollback_target(core::RollforwardInput{1});
+    REQUIRE(future);
+
+    ScriptRuntime forward_runtime;
+    REQUIRE(forward_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(forward_runtime, fixture.project);
+    RecordingScriptPort forward_scripts{forward_runtime};
+    FakePresentationRuntime forward_presentation;
+    auto forwarded = rewound.value()->prepare_rollback_candidate(
+        future->id, forward_scripts, forward_presentation, fixture.saves);
+    REQUIRE(forwarded);
+    REQUIRE(forwarded.value()->publish_initial_state().diagnostics.empty());
+    check_state(*forwarded.value(), false);
+    CHECK(forward_presentation.audio_seeks.empty());
+    CHECK(forward_presentation.audio_operations.empty());
+
+    fixture.presentation.audio_seeks.clear();
+    fixture.presentation.audio_operations.clear();
+    commit_load_candidate(fixture, slot);
+    check_state(*fixture.session, true);
+    CHECK(fixture.presentation.audio_seeks.empty());
+    CHECK(fixture.presentation.audio_operations.empty());
+    const auto& loaded_state = fixture.session->presentation_state();
+    const auto* loaded_loop =
+        loaded_state.desired_audio(radio_id, loaded_state.session_presentation_owner());
+    REQUIRE(loaded_loop);
+    CHECK_FALSE(loaded_loop->start_ms);
+}
+
 TEST_CASE("Dialogue Audio Filter cues publish before later audio and roll back a rejected cue")
 {
     auto project = make_dialogue_cue_project(

@@ -203,7 +203,9 @@ claims audible quality, backend completion, decoder position, stereo pan or orph
 normal Lua expose no interactive master/Purpose controls. Voice duck/release is playable; instance
 gain is not a substitute for that missing authoring surface. Desired reconstruction after
 save/load remains a manual listening workflow; `sound-desk-flow` protects exact logical replacement
-and clearing, not decoder resumption.
+and clearing, including the scoped instance low-pass filter's application and removal and desired
+loop identities, not decoder resumption. Phase 5B's PCM, rollback, speech and pause-clock
+certification is tracked separately in the V2 integration ledger.
 
 The three new `*-ui` Tests click real catalog category/launch controls and reopen the catalog without
 changing the current Room. Their catalog links are **launch witnesses**, not automated visual/audio

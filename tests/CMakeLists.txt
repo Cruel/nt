@@ -311,6 +311,7 @@ add_executable(noveltea_host_tests
     host/stage_controller_runtime_tests.cpp
     host/layout_realizer_tests.cpp
     host/miniaudio_build_mode_tests.cpp
+    ${CMAKE_SOURCE_DIR}/apps/sandbox/tests/audio_dsp_smoke.cpp
     host/screenshot_capture_tests.cpp
     host/static_focused_render_tests.cpp
     script/compiled_runtime_tests.cpp

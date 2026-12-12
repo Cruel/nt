@@ -66,10 +66,57 @@ data:
     - id: filter
       input: continue
       label: Apply scoped music filter
+      expectations:
+        - id: scoped-filter
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            target:
+              kind: instance
+              instanceId: background-music
+              instanceOwner:
+                kind: session
+            filterKind: low-pass
+            absent: false
+            cutoffHz: 400
+            order: 4
+            wet: 1
+            declaringOwner:
+              kind: scene
+              scene: sound-desk
     - id: replace
       input: continue
       label: Replace music without clearing ambience
       expectations:
+        - id: dry-music
+          type: expect-audio-filter
+          operator: eq
+          audioFilter:
+            target:
+              kind: instance
+              instanceId: background-music
+              instanceOwner:
+                kind: session
+            filterKind: any
+            absent: true
+        - id: retained-music
+          type: expect-desired-audio
+          operator: eq
+          desiredAudio:
+            instanceId: background-music
+            instanceOwner:
+              kind: session
+            absent: false
+            asset: music-loop
+            purpose: music
+        - id: removed-right
+          type: expect-desired-audio
+          operator: eq
+          desiredAudio:
+            instanceId: right
+            instanceOwner:
+              kind: session
+            absent: true
         - id: music
           type: event
           operator: present

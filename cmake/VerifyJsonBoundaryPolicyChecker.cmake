@@ -14,6 +14,8 @@ file(WRITE "${temp_root}/engine/include/noveltea/core/compiled_project_codec.hpp
     "#include <nlohmann/json_fwd.hpp>\nnamespace noveltea { void codec(nlohmann::json); }\n")
 file(WRITE "${temp_root}/engine/src/core/compiled_package_codec.cpp"
     "#include <nlohmann/json.hpp>\nnamespace noveltea { nlohmann::json codec(); }\n")
+file(WRITE "${temp_root}/engine/src/core/editor_playback_expectations.cpp"
+    "#include <nlohmann/json.hpp>\nnamespace noveltea { nlohmann::json report(); }\n")
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -DSOURCE_ROOT=${temp_root}
         -DALLOWLIST=${temp_root}/cmake/json-boundary-allowlist.txt -P "${checker}"

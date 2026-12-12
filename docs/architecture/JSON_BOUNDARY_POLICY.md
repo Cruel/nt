@@ -21,6 +21,11 @@ include a nlohmann header, name a JSON type, define ADL `to_json`/`from_json`, o
 serialization macro. `JsonValue`, `JsonObject`, `SerializedPayload`, `JsonPayload`, and `JsonWrapper`
 are prohibited wrapper names in shipped headers.
 
+The exact `engine/src/core/editor_playback_expectations.cpp` implementation is also an editor
+protocol adapter: it reads admitted playback expectation fields and emits mismatch reports through
+`editor_runtime_protocol.hpp`, querying typed session state and presentation snapshots without
+adding JSON to domain or runtime state. No additional JSON-visible header is authorized.
+
 The policy checker also maintains the exact shipped `.cpp` paths that are allowed to mention
 nlohmann. Host-only protocol tools such as `tools/editor_tool/font_coverage_tool.cpp`,
 `tools/editor_tool/tooling_native_scriptc.cpp`, `tools/editor_tool/tooling_bridge.cpp`, and

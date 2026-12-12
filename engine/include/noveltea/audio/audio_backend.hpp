@@ -7,6 +7,7 @@
 #include "noveltea/jobs/job_types.hpp"
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -32,6 +33,8 @@ struct AudioBackendStats {
     uint32_t voices_finished = 0;
     uint32_t backend_errors = 0;
     uint32_t stream_underruns = 0;
+    // Cooperative noDevice oracle only: blocks that entered HPF, LPF and reverb DSP.
+    std::array<std::uint64_t, 3> headless_filter_blocks{};
 };
 
 class AudioBackend {

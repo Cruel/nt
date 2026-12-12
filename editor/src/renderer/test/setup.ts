@@ -52,6 +52,21 @@ if (!HTMLElement.prototype.scrollIntoView) {
   });
 }
 
+// CodeMirror measures text ranges during deferred layout. JSDOM has no layout
+// engine, so expose the same empty geometry used for unlaid-out elements.
+if (!Range.prototype.getClientRects) {
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    value: () => Object.assign([], { item: () => null }),
+    configurable: true,
+  });
+}
+if (!Range.prototype.getBoundingClientRect) {
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    value: () => new DOMRect(),
+    configurable: true,
+  });
+}
+
 Object.defineProperty(window, 'matchMedia', {
   value: vi.fn().mockImplementation((query: string) => ({
     matches: false,

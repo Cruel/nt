@@ -151,7 +151,16 @@ try {
     fail(`audio failure diagnostic observed: ${consoleLines.join(' | ')}`);
   }
 
-  console.log(`[web-audio-smoke] ok (${options.expectedMode}): browser audio voice started`);
+  const dspPassed = await page.evaluate(() => Module._noveltea_phase5b_audio_smoke());
+  if (dspPassed !== 1) {
+    fail(`WASM DSP/ducking/RMS PCM witness failed; recent console: ${consoleLines.slice(-30).join(' | ')}`);
+  }
+  if (pageErrors.length > 0) fail(`page errors: ${pageErrors.join(' | ')}`);
+  if (consoleLines.some((line) => /audio\.[a-z0-9_.-]+.*failed/i.test(line))) {
+    fail(`audio failure diagnostic observed: ${consoleLines.join(' | ')}`);
+  }
+
+  console.log(`[web-audio-smoke] ok (${options.expectedMode}): browser voice, active WASM HPF/LPF/Freeverb, smooth ducking and pre-filter Voice RMS`);
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

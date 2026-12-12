@@ -34,6 +34,7 @@ set(NOVELTEA_RUNTIME_ASSET_STAMP "${CMAKE_BINARY_DIR}/generated-assets/runtime-a
 
 # Emscripten output settings
 if(EMSCRIPTEN)
+    target_sources(noveltea-sandbox PRIVATE tests/audio_dsp_smoke.cpp)
     set_target_properties(noveltea-sandbox PROPERTIES
         OUTPUT_NAME "index"
         SUFFIX ".html"
@@ -49,7 +50,7 @@ if(EMSCRIPTEN)
         -sSTACK_SIZE=131072
         -sEXIT_RUNTIME=0
         -sFORCE_FILESYSTEM=1
-        "-sEXPORTED_FUNCTIONS=['_main','_noveltea_preview_resize','_noveltea_preview_backbuffer_width','_noveltea_preview_backbuffer_height']"
+        "-sEXPORTED_FUNCTIONS=['_main','_noveltea_preview_resize','_noveltea_preview_backbuffer_width','_noveltea_preview_backbuffer_height','_noveltea_phase5b_audio_smoke']"
         -sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','FS']
         -lidbfs.js
         --shell-file "${SHELL_FILE}"

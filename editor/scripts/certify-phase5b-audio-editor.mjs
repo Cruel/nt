@@ -229,6 +229,7 @@ try {
   const paths = {};
   const before = {};
   for (const [family, recordId, label, data] of records) {
+    if (typeof recordId !== 'string') throw new Error('Expected a string record ID');
     const directory = path.join(project, 'records', family);
     await mkdir(directory, { recursive: true });
     paths[family] = path.join(directory, recordId + '.yaml');

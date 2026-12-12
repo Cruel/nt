@@ -1993,6 +1993,22 @@ TEST_CASE("Speech-reactive Stage output holds gameplay clock and never changes p
     CHECK(backend.pick({20, 20}) == base_hit);
     CHECK_FALSE(backend.pick({40, 20}));
     CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base);
+    // The focused renderer shares the static-sample path with the editor.
+    // Enter it while both clocks have nonzero live Speech Signal offsets.
+    CHECK(sample(300ms, 400ms, speech).x == Catch::Approx(20));
+    const auto* published = backend.snapshot(*backend.revision());
+    REQUIRE(published);
+    auto fixed = backend.prepare_replacement(resources, *published, {100, 100}, {}, 125);
+    REQUIRE(fixed);
+    backend.adopt_replacement(*fixed.value());
+    for (const auto time : {125U, 0U, 125U}) {
+        REQUIRE(backend.set_focused_preview_sample_time(time));
+        RuntimeClockUpdate clock;
+        clock.gameplay_time = clock.unscaled_presentation_time = 500ms;
+        CHECK_FALSE(
+            backend.sample_reactive(*backend.frame(), backend.frame()->outputs, clock, {}, speech));
+        CHECK(backend.frame()->outputs.front().geometry.sprites.front().corners == base);
+    }
 }
 
 TEST_CASE("Controller geometry is the logical base for post-pick Reactive Drivers",
@@ -3231,17 +3247,22 @@ TEST_CASE("Character Visual layers retain independent phase while choreography o
     snapshot.actors[0].automatic_animations.speaking =
         compiled::CharacterAutomaticSpeaking{id<CharacterAnimationClipId>("speaking"), "body"};
     snapshot.actors[0].speaking = true;
+    SpeechSignalFrame speech;
+    speech.include_voice(snapshot.actors[0].character, 0.5);
     snapshot.publication.revision = PresentationSnapshotRevision::from_number(3);
     REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     backend.realize(clock);
+    backend.sample_character_speech(clock, speech);
     CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 21);
     clock.gameplay_time += std::chrono::milliseconds{60};
     backend.realize(clock);
+    backend.sample_character_speech(clock, speech);
     CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 22);
     CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 22);
     backend.reset();
     REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     backend.realize(clock);
+    backend.sample_character_speech(clock, speech);
     CHECK(backend.frame()->outputs.front().batch.commands()[0].texture.handle == 21);
     CHECK(backend.frame()->outputs.front().batch.commands()[1].texture.handle == 21);
 }
@@ -3410,6 +3431,17 @@ TEST_CASE("Automatic Character speaking selects live speech tracks without remou
     REQUIRE(fixed);
     CHECK(fixed.value()->frame()->outputs.front().batch.commands()[1].material.value() ==
           "expression-material");
+    for (const auto time : {125U, 0U, 125U}) {
+        REQUIRE(fixed.value()->set_focused_preview_sample_time(time));
+        // Authored non-speech blinking still samples its own static clock.
+        const auto neutral =
+            fixed.value()->frame()->outputs.front().batch.commands()[1].material.value();
+        CHECK(neutral != "mouth-open");
+        CHECK(neutral != "mouth-closed");
+        fixed.value()->sample_character_speech(clock, voice);
+        CHECK(fixed.value()->frame()->outputs.front().batch.commands()[1].material.value() ==
+              neutral);
+    }
 
     auto live_signal = voice;
     live_signal.include_text(hero, .8);
