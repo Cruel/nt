@@ -42,8 +42,18 @@ namespace noveltea::assets {
 [[nodiscard]] inline AssetCacheKey make_texture_cache_key(const TextureAssetRequest& request,
                                                           AssetSourceGeneration generation)
 {
-    std::string identity = "texture|" + request.path + "|" +
-                           std::to_string(static_cast<std::uint32_t>(request.sampler));
+    std::string identity = "texture|" + request.path + "|";
+    if (request.model_sampling) {
+        const auto& sampling = *request.model_sampling;
+        identity += "model-" + std::to_string(static_cast<unsigned>(sampling.wrap_u)) + "-" +
+                    std::to_string(static_cast<unsigned>(sampling.wrap_v)) + "-" +
+                    std::to_string(static_cast<unsigned>(sampling.min_filter)) + "-" +
+                    std::to_string(static_cast<unsigned>(sampling.mag_filter)) + "-" +
+                    std::to_string(static_cast<unsigned>(sampling.mip_filter)) + "-" +
+                    std::to_string(static_cast<unsigned>(sampling.color_space));
+    } else {
+        identity += std::to_string(static_cast<std::uint32_t>(request.sampler));
+    }
     if (request.retain_region_mask_coverage)
         identity += "|region-mask";
     if (request.region_highlight) {

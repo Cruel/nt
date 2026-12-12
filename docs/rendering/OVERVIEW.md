@@ -129,6 +129,15 @@ contract. It need not alter Canvas painter ordering, revision retention or input
 Backend-neutral evaluation and the Feature Contract dependency graph remain separate and
 authoritative. No new production library or render pass is implied by these seams.
 
+The static Model pose seam in `prepared_model.hpp` consumes a validated Prepared Model,
+resolved subtree indices and local matrices. Immutable mesh bounds are computed once and
+shared; occurrence evaluation transforms the eight corners of those bounds, derives winding
+parity from the composed transform, and excludes the promoted root's rest transform when
+Stage-owned. Host preparation retains the authored signed TRS axes for sparse override
+lowering rather than inferring them from the matrix. This is an intermediate static evaluation
+contract, not the authored or compiled wire; Stage admission and render realization are
+tracked by #779 and animated channel composition by #780.
+
 ## Agent Rules
 
 Keep backend-neutral text/layout/state separate from bgfx submission and platform windowing details.

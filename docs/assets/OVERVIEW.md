@@ -74,8 +74,16 @@ prefetch can union or enrich that resident ahead of use. If Demand joins an in-f
 enrichment, the same job is promoted to blocking priority rather than restarting preparation. Texture
 cache identity remains the resolved runtime path plus sampler and `AssetSourceGeneration`; source
 generation is the sole runtime content invalidation generation. Export-time compression, resize, and
-transcode policy are upstream packaging concerns rather than runtime preparation identity. Image
-preparation parses encoded dimensions before decode,
+transcode policy are upstream packaging concerns rather than runtime preparation identity.
+The Model texture request seam resolves occurrence overrides before Asset slot bindings and
+embedded textures, then uses the active physical Image Asset's filter/mip policy when linked.
+Explicit Model sampling encodes independent U/V addressing, min/mag and mip filtering, and
+semantic color space into the cache identity; existing 2D identities stay unchanged. The bgfx
+texture loader reserves the selected mip chain and prepares sRGB RGB channels in linear light,
+leaving alpha linear. Model dependency collection and realization will consume this same request
+seam as part of #779.
+
+Image preparation parses encoded dimensions before decode,
 atomically expands its temporary reservation for encoded input, decoder output, upload copies, mip
 storage, and scratch, and rejects unsupported or overflowing dimensions before allocating those
 buffers. Audio requests now

@@ -1715,6 +1715,12 @@ core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>
 AssetManager::request_texture(const TextureAssetRequest& request, AssetRequestReason reason,
                               AssetRequestUrgency urgency) const noexcept
 {
+    if (request.model_sampling &&
+        (request.path.empty() || request.video_sample || request.video_session ||
+         request.retain_region_mask_coverage || request.region_highlight))
+        return core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>::failure(
+            {.code = "assets.model_texture.invalid_request",
+             .message = "Model texture sampling requires a standalone image realization"});
     if (request.region_highlight &&
         (request.path.empty() || request.sampler != MaterialTextureSampler::ClampNearest ||
          request.video_sample || request.video_session || request.retain_alpha_coverage ||
@@ -1804,6 +1810,12 @@ core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_texture(const TextureAssetRequest& request,
                                PrefetchGenerationId generation) const noexcept
 {
+    if (request.model_sampling &&
+        (request.path.empty() || request.video_sample || request.video_session ||
+         request.retain_region_mask_coverage || request.region_highlight))
+        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
+            {.code = "assets.model_texture.invalid_request",
+             .message = "Model texture sampling requires a standalone image realization"});
     if (request.region_highlight &&
         (request.path.empty() || request.sampler != MaterialTextureSampler::ClampNearest ||
          request.video_sample || request.video_session || request.retain_alpha_coverage ||

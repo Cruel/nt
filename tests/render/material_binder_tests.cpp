@@ -205,6 +205,30 @@ TEST_CASE("linear mip generation includes odd trailing texels")
     CHECK(chain.bytes[15] == 255);
 }
 
+TEST_CASE("Model sampler flags and sRGB mipmaps preserve slot semantics", "[model-render]")
+{
+    using namespace noveltea;
+    const assets::ModelTextureSampling sampling{.wrap_u = core::ModelWrap::MirroredRepeat,
+                                                .wrap_v = core::ModelWrap::ClampToEdge,
+                                                .min_filter = core::ModelFilter::Nearest,
+                                                .mag_filter = core::ModelFilter::Linear,
+                                                .mip_filter = core::ModelMipFilter::Nearest};
+    CHECK(bgfx_backend::model_texture_sampler_flags(sampling) ==
+          (BGFX_SAMPLER_U_MIRROR | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_MIN_POINT |
+           BGFX_SAMPLER_MIP_POINT));
+    const std::array<std::uint8_t, 8> pixels{0, 0, 0, 0, 255, 255, 255, 255};
+    const auto linear = bgfx_backend::build_rgba8_mip_chain(pixels, 2, 1);
+    const auto srgb =
+        bgfx_backend::build_rgba8_mip_chain(pixels, 2, 1, assets::TextureColorSpace::Srgb);
+    REQUIRE(srgb.mip_count == 2);
+    REQUIRE(srgb.bytes.size() == 12);
+    CHECK(linear.bytes[8] == 128);
+    CHECK(srgb.bytes[8] == 188);
+    CHECK(srgb.bytes[9] == 188);
+    CHECK(srgb.bytes[10] == 188);
+    CHECK(srgb.bytes[11] == 128);
+}
+
 TEST_CASE("material binder validates requested shader role before bgfx program loading")
 {
     noveltea::assets::AssetManager assets;

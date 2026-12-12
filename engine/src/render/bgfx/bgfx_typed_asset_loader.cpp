@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -195,6 +196,36 @@ probe_encoded_image_dimensions(std::span<const std::uint8_t> bytes) noexcept
     return total;
 }
 
+double srgb_to_linear(double value)
+{
+    return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+}
+
+double srgb_byte_to_linear(std::uint8_t value)
+{
+    static const auto values = [] {
+        std::array<double, 256> table{};
+        for (std::size_t i = 0; i < table.size(); ++i)
+            table[i] = srgb_to_linear(static_cast<double>(i) / 255);
+        return table;
+    }();
+    return values[value];
+}
+
+std::uint8_t linear_to_srgb_byte(double value)
+{
+    // Round in encoded sRGB space; precompute the corresponding linear thresholds.
+    static const auto thresholds = [] {
+        std::array<double, 255> table{};
+        for (std::size_t i = 0; i < table.size(); ++i)
+            table[i] = srgb_to_linear((static_cast<double>(i) + 0.5) / 255);
+        return table;
+    }();
+    return static_cast<std::uint8_t>(std::upper_bound(thresholds.begin(), thresholds.end(), value) -
+                                     thresholds.begin());
+}
+
+template<bool Srgb>
 [[nodiscard]] std::vector<std::uint8_t> build_next_rgba8_mip(std::span<const std::uint8_t> previous,
                                                              std::uint16_t previous_width,
                                                              std::uint16_t previous_height)
@@ -214,6 +245,7 @@ probe_encoded_image_dimensions(std::span<const std::uint8_t> bytes) noexcept
                 static_cast<std::uint32_t>(x + 1) * previous_width / next_width);
             for (std::size_t channel = 0; channel < 4; ++channel) {
                 std::uint32_t sum = 0;
+                double linear_sum = 0;
                 std::uint32_t samples = 0;
                 for (std::uint16_t sample_y = source_y_begin; sample_y < source_y_end; ++sample_y) {
                     for (std::uint16_t sample_x = source_x_begin; sample_x < source_x_end;
@@ -222,16 +254,35 @@ probe_encoded_image_dimensions(std::span<const std::uint8_t> bytes) noexcept
                             (static_cast<std::size_t>(sample_y) * previous_width + sample_x) * 4u +
                             channel;
                         sum += previous[source_index];
+                        if constexpr (Srgb)
+                            if (channel < 3)
+                                linear_sum += srgb_byte_to_linear(previous[source_index]);
                         ++samples;
                     }
                 }
                 const std::size_t destination_index =
                     (static_cast<std::size_t>(y) * next_width + x) * 4u + channel;
+                if constexpr (Srgb) {
+                    if (channel < 3) {
+                        next[destination_index] = linear_to_srgb_byte(linear_sum / samples);
+                        continue;
+                    }
+                }
                 next[destination_index] = static_cast<std::uint8_t>((sum + samples / 2u) / samples);
             }
         }
     }
     return next;
+}
+
+[[nodiscard]] std::vector<std::uint8_t> build_next_rgba8_mip(std::span<const std::uint8_t> previous,
+                                                             std::uint16_t previous_width,
+                                                             std::uint16_t previous_height,
+                                                             assets::TextureColorSpace color_space)
+{
+    return color_space == assets::TextureColorSpace::Srgb
+               ? build_next_rgba8_mip<true>(previous, previous_width, previous_height)
+               : build_next_rgba8_mip<false>(previous, previous_width, previous_height);
 }
 
 [[nodiscard]] std::uint64_t material_prepared_size(const MaterialDefinition& material) noexcept
@@ -304,8 +355,42 @@ bool texture_sampler_uses_linear_filtering(MaterialTextureSampler sampler) noexc
            sampler == MaterialTextureSampler::RepeatLinear;
 }
 
+std::uint64_t model_texture_sampler_flags(const assets::ModelTextureSampling& sampling) noexcept
+{
+    std::uint64_t flags = 0;
+    if (sampling.wrap_u == core::ModelWrap::ClampToEdge)
+        flags |= BGFX_SAMPLER_U_CLAMP;
+    else if (sampling.wrap_u == core::ModelWrap::MirroredRepeat)
+        flags |= BGFX_SAMPLER_U_MIRROR;
+    if (sampling.wrap_v == core::ModelWrap::ClampToEdge)
+        flags |= BGFX_SAMPLER_V_CLAMP;
+    else if (sampling.wrap_v == core::ModelWrap::MirroredRepeat)
+        flags |= BGFX_SAMPLER_V_MIRROR;
+    if (sampling.min_filter == core::ModelFilter::Nearest)
+        flags |= BGFX_SAMPLER_MIN_POINT;
+    if (sampling.mag_filter == core::ModelFilter::Nearest)
+        flags |= BGFX_SAMPLER_MAG_POINT;
+    if (sampling.mip_filter != core::ModelMipFilter::Linear)
+        flags |= BGFX_SAMPLER_MIP_POINT;
+    return flags;
+}
+
+namespace {
+bool texture_request_uses_mips(const assets::TextureAssetRequest& request) noexcept
+{
+    return request.model_sampling ? request.model_sampling->mip_filter != core::ModelMipFilter::None
+                                  : texture_sampler_uses_linear_filtering(request.sampler);
+}
+
+assets::TextureColorSpace texture_request_color_space(const assets::TextureAssetRequest& request)
+{
+    return request.model_sampling ? request.model_sampling->color_space
+                                  : assets::TextureColorSpace::Linear;
+}
+} // namespace
+
 Rgba8MipChain build_rgba8_mip_chain(std::span<const std::uint8_t> base_level, std::uint16_t width,
-                                    std::uint16_t height)
+                                    std::uint16_t height, assets::TextureColorSpace color_space)
 {
     Rgba8MipChain result;
     const std::size_t base_size = static_cast<std::size_t>(width) * height * 4u;
@@ -320,7 +405,7 @@ Rgba8MipChain build_rgba8_mip_chain(std::span<const std::uint8_t> base_level, st
     while (previous_width > 1 || previous_height > 1) {
         const std::uint16_t next_width = std::max<std::uint16_t>(1, previous_width / 2);
         const std::uint16_t next_height = std::max<std::uint16_t>(1, previous_height / 2);
-        auto next = build_next_rgba8_mip(previous, previous_width, previous_height);
+        auto next = build_next_rgba8_mip(previous, previous_width, previous_height, color_space);
         result.bytes.insert(result.bytes.end(), next.begin(), next.end());
         previous = std::move(next);
         previous_width = next_width;
@@ -723,7 +808,7 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                                             m_impl->request.path + "'"}}};
         }
         const bool mipmapped = !m_impl->request.region_highlight &&
-                               texture_sampler_uses_linear_filtering(m_impl->request.sampler) &&
+                               texture_request_uses_mips(m_impl->request) &&
                                (dimensions->width > 1u || dimensions->height > 1u);
         const std::uint64_t base_bytes =
             saturating_multiply(saturating_multiply(dimensions->width, dimensions->height), 4u);
@@ -859,7 +944,7 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
         m_impl->source_bytes.clear();
         m_impl->source_bytes.shrink_to_fit();
 
-        if (texture_sampler_uses_linear_filtering(m_impl->request.sampler) &&
+        if (texture_request_uses_mips(m_impl->request) &&
             (m_impl->current_width > 1 || m_impl->current_height > 1)) {
             m_impl->stage = Impl::Stage::Mipmaps;
             return {.status = jobs::JobStepStatus::Yielded, .diagnostics = {}};
@@ -868,8 +953,9 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
         return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
     }
     case Impl::Stage::Mipmaps: {
-        auto next = build_next_rgba8_mip(m_impl->current_mip, m_impl->current_width,
-                                         m_impl->current_height);
+        auto next =
+            build_next_rgba8_mip(m_impl->current_mip, m_impl->current_width, m_impl->current_height,
+                                 texture_request_color_space(m_impl->request));
         m_impl->prepared.bytes.insert(m_impl->prepared.bytes.end(), next.begin(), next.end());
         m_impl->current_mip = std::move(next);
         m_impl->current_width = std::max<std::uint16_t>(1, m_impl->current_width / 2);
@@ -1313,7 +1399,13 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
         prepared.region_mask_coverage ? prepared.region_mask_coverage->retained_bytes() : 0u;
     const auto format =
         prepared.request.region_highlight ? bgfx::TextureFormat::R8 : bgfx::TextureFormat::RGBA8;
-    const auto sampler = bgfx_sampler_flags(prepared.request.sampler);
+    const auto sampler = prepared.request.model_sampling
+                             ? model_texture_sampler_flags(*prepared.request.model_sampling)
+                             : bgfx_sampler_flags(prepared.request.sampler);
+    const auto flags =
+        sampler | (texture_request_color_space(prepared.request) == assets::TextureColorSpace::Srgb
+                       ? BGFX_TEXTURE_SRGB
+                       : 0u);
     if (prepared.request.region_highlight &&
         (prepared.request.sampler != MaterialTextureSampler::ClampNearest ||
          prepared.bytes.size() != static_cast<std::size_t>(prepared.width) * prepared.height ||
@@ -1321,9 +1413,12 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
         return preparation_failure<assets::TextureAsset>(
             "assets.region_highlight.invalid_upload",
             "Input Region mask requires a valid Nearest-sampled R8 texture");
+    if (prepared.request.model_sampling && !bgfx::isTextureValid(0, false, 1, format, flags))
+        return preparation_failure<assets::TextureAsset>(
+            "assets.model_texture.unsupported_sampling",
+            "Model texture sampling or color space is unsupported on this device.");
     const bgfx::TextureHandle handle = bgfx::createTexture2D(
-        prepared.width, prepared.height, prepared.mip_count > 1, 1, format,
-        bgfx_sampler_flags(prepared.request.sampler),
+        prepared.width, prepared.height, prepared.mip_count > 1, 1, format, flags,
         bgfx::copy(prepared.bytes.data(), static_cast<std::uint32_t>(prepared.bytes.size())));
     if (!bgfx::isValid(handle)) {
         return preparation_failure<assets::TextureAsset>(
@@ -1341,7 +1436,8 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
                                   .mip_count = prepared.mip_count,
                                   .alpha_coverage = std::move(prepared.alpha_coverage),
                                   .region_mask_coverage = std::move(prepared.region_mask_coverage),
-                                  .region_highlight = prepared.request.region_highlight},
+                                  .region_highlight = prepared.request.region_highlight,
+                                  .model_sampling = prepared.request.model_sampling},
          .cost = {.prepared_cpu_bytes = saturating_add(alpha_bytes, mask_bytes),
                   .gpu_bytes = gpu_bytes},
          .destroy_on_owner = [](assets::TextureAsset& asset) {

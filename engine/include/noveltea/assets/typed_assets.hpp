@@ -5,6 +5,7 @@
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/input_region_mask.hpp"
+#include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/shader_manifest.hpp"
@@ -104,6 +105,38 @@ struct PreparedVideoTextureSample {
     std::uint64_t revision = 0;
 };
 
+enum class TextureColorSpace : std::uint8_t {
+    Linear,
+    Srgb
+};
+
+// Explicit Model material-slot policy, independent of the legacy 2D sampler.
+struct ModelTextureSampling {
+    core::ModelWrap wrap_u = core::ModelWrap::Repeat;
+    core::ModelWrap wrap_v = core::ModelWrap::Repeat;
+    core::ModelFilter min_filter = core::ModelFilter::Linear;
+    core::ModelFilter mag_filter = core::ModelFilter::Linear;
+    core::ModelMipFilter mip_filter = core::ModelMipFilter::Linear;
+    TextureColorSpace color_space = TextureColorSpace::Srgb;
+    bool operator==(const ModelTextureSampling&) const = default;
+};
+
+[[nodiscard]] inline ModelTextureSampling
+model_texture_sampling(const core::PreparedModelTextureSlot& slot,
+                       std::optional<core::compiled::ImageSampling> image_sampling = std::nullopt,
+                       TextureColorSpace color_space = TextureColorSpace::Srgb)
+{
+    ModelTextureSampling result{slot.wrap_u,     slot.wrap_v,     slot.min_filter,
+                                slot.mag_filter, slot.mip_filter, color_space};
+    if (image_sampling) {
+        const bool nearest = *image_sampling == core::compiled::ImageSampling::Nearest;
+        result.min_filter = result.mag_filter =
+            nearest ? core::ModelFilter::Nearest : core::ModelFilter::Linear;
+        result.mip_filter = nearest ? core::ModelMipFilter::None : core::ModelMipFilter::Linear;
+    }
+    return result;
+}
+
 struct TextureAssetRequest {
     std::string path;
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
@@ -113,7 +146,38 @@ struct TextureAssetRequest {
     // Separate immutable cache realization, not an upgrade of ordinary visual alpha.
     bool retain_region_mask_coverage = false;
     std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
+    std::optional<ModelTextureSampling> model_sampling = std::nullopt;
 };
+
+// Resolve the winning Image Asset first, then combine its physical sampling
+// with the slot's address mode and semantic color space.
+[[nodiscard]] inline core::DiagnosticResult<TextureAssetRequest>
+resolve_model_texture_request(const core::CompiledProject& project, std::string_view locale,
+                              const core::PreparedModelTextureSlot& slot,
+                              std::string_view embedded_path,
+                              const std::optional<core::AssetId>& asset_binding,
+                              const std::optional<core::AssetId>& occurrence_override,
+                              TextureColorSpace color_space = TextureColorSpace::Srgb)
+{
+    using Output = core::DiagnosticResult<TextureAssetRequest>;
+    const auto& selected = occurrence_override ? occurrence_override : asset_binding;
+    std::optional<core::compiled::ImageSampling> sampling;
+    std::string_view path = embedded_path;
+    if (selected) {
+        const auto* image = project.resolve_asset(*selected, locale);
+        if (!image || image->kind != core::compiled::AssetKind::Image || !image->sampling)
+            return Output::failure({"assets.model_texture.invalid_image",
+                                    "Model texture must resolve to an Image Asset."});
+        path = image->path;
+        sampling = image->sampling;
+    }
+    const auto parsed = AssetPath::parse_with_default_namespace(path);
+    if (!parsed || parsed->empty() || parsed->namespace_name() != "project")
+        return Output::failure({"assets.model_texture.invalid_path",
+                                "Model texture requires a valid project resource path."});
+    return Output::success({.path = parsed->logical_path(),
+                            .model_sampling = model_texture_sampling(slot, sampling, color_space)});
+}
 
 struct TextureAlphaCoverage {
     std::uint16_t width = 0;
@@ -143,6 +207,7 @@ struct TextureAsset {
     std::shared_ptr<VideoTextureResidencyPin> video_residency_pin = nullptr;
     std::shared_ptr<const RegionMaskCoverage> region_mask_coverage = nullptr;
     std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
+    std::optional<ModelTextureSampling> model_sampling = std::nullopt;
 };
 
 class VideoTextureResidencyPin {

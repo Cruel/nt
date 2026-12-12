@@ -1983,6 +1983,47 @@ TEST_CASE("Text Style sampler residency and projection resolve the same localize
         }));
 }
 
+TEST_CASE("Model textures resolve occurrence and asset bindings before slot sampling", "[model]")
+{
+    auto package = collector_package(true);
+    const auto& project = package.project();
+    const auto current = id<core::AssetId>("image-current");
+    const auto main = id<core::AssetId>("image-main");
+    core::PreparedModelTextureSlot slot{.image = 0,
+                                        .wrap_u = core::ModelWrap::MirroredRepeat,
+                                        .wrap_v = core::ModelWrap::ClampToEdge,
+                                        .min_filter = core::ModelFilter::Nearest,
+                                        .mag_filter = core::ModelFilter::Linear,
+                                        .mip_filter = core::ModelMipFilter::Nearest};
+    const auto embedded = assets::resolve_model_texture_request(
+        project, "fr", slot, "assets/.prepared-models/example/texture.png", {}, {});
+    REQUIRE(embedded);
+    CHECK(embedded.value().model_sampling == assets::model_texture_sampling(slot));
+    const auto bound = assets::resolve_model_texture_request(project, "fr", slot, "", current, {});
+    REQUIRE(bound);
+    CHECK(bound.value().path == "project:/assets/images/current-fr.png");
+    REQUIRE(project.resolve_asset(current, "fr")->sampling);
+    CHECK(bound.value().model_sampling ==
+          assets::model_texture_sampling(slot, project.resolve_asset(current, "fr")->sampling));
+    const auto overridden =
+        assets::resolve_model_texture_request(project, "fr", slot, "", current, main);
+    REQUIRE(overridden);
+    CHECK(overridden.value().path == "project:/assets/images/main.png");
+    const auto missing = id<core::AssetId>("missing-image");
+    CHECK_FALSE(assets::resolve_model_texture_request(project, "fr", slot, "", current, missing));
+    const auto linear = assets::resolve_model_texture_request(project, "fr", slot, "", current, {},
+                                                              assets::TextureColorSpace::Linear);
+    REQUIRE(linear);
+    CHECK(assets::make_texture_cache_key(bound.value(), {42}) !=
+          assets::make_texture_cache_key(linear.value(), {42}));
+    slot.wrap_v = core::ModelWrap::Repeat;
+    const auto wrapped =
+        assets::resolve_model_texture_request(project, "fr", slot, "", current, {});
+    REQUIRE(wrapped);
+    CHECK(assets::make_texture_cache_key(bound.value(), {42}) !=
+          assets::make_texture_cache_key(wrapped.value(), {42}));
+}
+
 TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region dependencies",
           "[assets][structured-prefetch][spatial]")
 {

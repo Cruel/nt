@@ -1326,6 +1326,58 @@ TEST_CASE("Representative hotspot preparation measurements retain exact residenc
     measure(3840, 2160);
 }
 
+TEST_CASE("Model texture leases share identical sampling and separate incompatible slots",
+          "[model]")
+{
+    jobs::InlineJobExecutor executor;
+    auto probe = std::make_shared<PreparationProbe>();
+    probe->owner_thread = std::this_thread::get_id();
+    auto residency = std::make_shared<assets::AssetResidencyManager>(generous_budget());
+    {
+        assets::AssetManager manager;
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "textures/slot.png", compressible_32_pixel_png(), probe));
+        TestTextureLoader loader(manager, probe);
+        manager.bind_texture_loader(&loader);
+        REQUIRE(manager.configure_async_requests(executor, residency));
+        core::PreparedModelTextureSlot slot{.image = 0};
+        assets::TextureAssetRequest nearest{.path = "project:/textures/slot.png",
+                                            .model_sampling = assets::model_texture_sampling(
+                                                slot, core::compiled::ImageSampling::Nearest)};
+        auto linear = nearest;
+        linear.model_sampling =
+            assets::model_texture_sampling(slot, core::compiled::ImageSampling::Linear);
+        auto different = linear;
+        different.model_sampling->wrap_v = core::ModelWrap::MirroredRepeat;
+        auto linear_color = linear;
+        linear_color.model_sampling->color_space = assets::TextureColorSpace::Linear;
+        const auto acquire = [&](const auto& request) {
+            auto result = manager.request_texture(request, assets::AssetRequestReason::Demand);
+            REQUIRE(result);
+            auto handle = std::move(result).value();
+            REQUIRE(drive_until(
+                executor, [&] { return handle.state() == assets::AssetRequestState::Ready; }));
+            auto lease = std::move(handle).take_ready();
+            REQUIRE(lease);
+            return std::move(*lease);
+        };
+        auto first = acquire(nearest);
+        auto shared = acquire(nearest);
+        CHECK(first.cache_key() == shared.cache_key());
+        CHECK(probe->finalizations.load(std::memory_order_relaxed) == 1);
+        CHECK(first->mip_count == 1);
+        auto mipmapped = acquire(linear);
+        CHECK(mipmapped->mip_count == 6);
+        auto wrapped = acquire(different);
+        auto color = acquire(linear_color);
+        CHECK(mipmapped.cache_key() != wrapped.cache_key());
+        CHECK(mipmapped.cache_key() != color.cache_key());
+        CHECK(probe->finalizations.load(std::memory_order_relaxed) == 4);
+        CHECK(residency->accounting_on_owner().current.gpu_bytes == 4096 + 3 * 5460);
+    }
+    shutdown(executor);
+}
+
 TEST_CASE("Visual asset cache-key builders include options and source generations")
 {
     const assets::AssetSourceGeneration first{41};

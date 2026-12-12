@@ -158,8 +158,12 @@ private:
 };
 
 [[nodiscard]] bool texture_sampler_uses_linear_filtering(MaterialTextureSampler sampler) noexcept;
-[[nodiscard]] Rgba8MipChain build_rgba8_mip_chain(std::span<const std::uint8_t> base_level,
-                                                  std::uint16_t width, std::uint16_t height);
+[[nodiscard]] std::uint64_t
+model_texture_sampler_flags(const assets::ModelTextureSampling& sampling) noexcept;
+[[nodiscard]] Rgba8MipChain
+build_rgba8_mip_chain(std::span<const std::uint8_t> base_level, std::uint16_t width,
+                      std::uint16_t height,
+                      assets::TextureColorSpace color_space = assets::TextureColorSpace::Linear);
 
 class BgfxTypedAssetLoader final : public assets::TextureAssetLoader,
                                    public assets::HotspotMaskAssetLoader,
