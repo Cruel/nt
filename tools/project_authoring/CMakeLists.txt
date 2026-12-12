@@ -147,7 +147,16 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
     target_compile_features(noveltea_model_preparation PUBLIC cxx_std_20)
     target_include_directories(noveltea_model_preparation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_include_directories(noveltea_model_preparation SYSTEM PRIVATE "${noveltea_cgltf_SOURCE_DIR}")
-    target_link_libraries(noveltea_model_preparation PUBLIC noveltea_content)
+    target_link_libraries(noveltea_model_preparation PUBLIC noveltea_content PRIVATE PNG::PNG)
+    # Reuse the existing native image decoder; no renderer or graphics types
+    # enter the prepared model contract or its consumers.
+    if(TARGET bgfx::bimg_decode)
+        target_link_libraries(noveltea_model_preparation PRIVATE bgfx::bimg_decode)
+    elseif(TARGET bimg_decode)
+        target_link_libraries(noveltea_model_preparation PRIVATE bimg_decode)
+    else()
+        message(FATAL_ERROR "Native model preparation requires the existing bimg decoder")
+    endif()
     noveltea_apply_policy_warnings(noveltea_model_preparation)
     # Semantic lowering lives with the resident native tooling owner, which
     # needs to validate and cache it without a CLI round trip.

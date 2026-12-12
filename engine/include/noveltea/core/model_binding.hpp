@@ -48,6 +48,9 @@ struct ModelNamedNode {
 struct ModelNamedScene {
     std::string name;
     std::vector<std::uint32_t> roots;
+    // Asset-wide clip and material indices reachable from this scene.
+    std::vector<std::uint32_t> clips{};
+    std::vector<std::uint32_t> texture_materials{};
 };
 
 // Populated from structurally validated model metadata, independent of the source parser.
@@ -58,6 +61,7 @@ struct ModelBindingSource {
     std::vector<std::string> clips;
     // One entry per material, including materials without a base-color texture.
     std::vector<std::string> materials;
+    std::vector<bool> material_has_texture{};
 };
 
 enum class ModelBindingKind {

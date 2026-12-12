@@ -221,6 +221,9 @@ codec instead. Native players have no link edge to the host target. The parser r
 `cgltf_result` and releases its allocation arena on every completed parse; the host wrapper owns
 bounded source/dependency reads and returns diagnostics. The host wrapper uses the ordinary host
 exception/RTTI policy; no parser code or header enters runtime compilation.
+Model image admission reuses the already admitted libpng and bimg decoders on the host,
+after backend-neutral PNG/JPEG structural and raster-budget checks. This does
+not introduce a new image library or a renderer dependency into domain/content.
 
 ## Admission gate
 

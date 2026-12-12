@@ -1834,11 +1834,18 @@ int inspect(const Arguments& args)
                 if (item.at("code") == "WORKSPACE_TRANSACTION_RECOVERY_CONFLICT")
                     code = 5;
         }
-        return emit({{"success", false},
-                     {"exitCode", code},
-                     {"diagnostics", errors},
-                     {"projectRoot", root_text}},
-                    args.json, message);
+        Json failed{{"success", false},
+                    {"exitCode", code},
+                    {"diagnostics", errors},
+                    {"projectRoot", root_text}};
+        // A stale authored binding is a validation failure, not a failure to
+        // inspect the underlying model. Retain the new revision and selectors
+        // so the author can explicitly repair the binding.
+        if (response.contains("fields") && response.at("fields").contains("model")) {
+            failed.update(response.at("fields"));
+            return emit(std::move(failed), args.json, response.at("fields").dump(2));
+        }
+        return emit(std::move(failed), args.json, message);
     }
     const auto& fields = response.at("fields");
     Json result{{"success", true},

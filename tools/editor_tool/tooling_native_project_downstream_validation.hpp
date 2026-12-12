@@ -162,6 +162,7 @@ struct NativeDownstreamValidationCache {
     DropMaskInspectionCache drop_mask_inspections;
     ModelInspectionCache model_inspections;
     std::optional<Json> model_inputs;
+    SourceRevisions model_input_sources;
     std::map<std::string, std::string> complete_project_compiler_sources;
     // The result, not the complete compiled Project, crosses the CLI boundary.
     // Keep independent source evidence: restoring other stages cannot stamp
@@ -186,6 +187,7 @@ struct NativeDownstreamValidationCache {
         drop_mask_inspections.clear();
         model_inspections.clear();
         model_inputs.reset();
+        model_input_sources.clear();
         complete_project_compiler_sources.clear();
         spatial_diagnostics.reset();
         spatial_mask_inputs.reset();

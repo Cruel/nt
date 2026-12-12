@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 
 binary, repo = map(lambda path: Path(path).resolve(), sys.argv[1:3])
@@ -117,6 +118,52 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
     second = command("asset", "inspect", model["assetId"])
     assert first["model"]["sourceRevision"] != second["model"]["sourceRevision"], second
 
+    # Two in-Project models can consume the same physical buffer and image in
+    # one import transaction, including a separately requested Image Asset.
+    shared = project / "assets/models/shared"
+    (shared / "tex").mkdir(parents=True)
+    (shared / "mesh.bin").write_bytes(positions)
+    (shared / "tex/color.png").write_bytes(image)
+    for name in ("a.gltf", "b.gltf"):
+        (shared / name).write_text(json.dumps(document), encoding="utf-8")
+    batch = command("asset", "import", shared / "a.gltf", shared / "b.gltf",
+                    shared / "tex/color.png")
+    images = [entry for entry in batch["assets"] if entry["kind"] == "image"]
+    models = [entry for entry in batch["assets"] if entry["kind"] == "model"]
+    assert len(images) == 1 and len(models) == 2, batch
+    for entry in models:
+        binding = command("asset", "inspect", entry["assetId"])["model"]["bindings"][0]
+        assert binding["image"]["$ref"]["id"] == images[0]["assetId"], binding
+    assert command("asset", "audit")["untrackedFiles"] == []
+
+    # Interrupt extraction on both sides of YAML publication. Recovery must
+    # distinguish the old Model record revision from the committed one.
+    crash_input = root / "crash.glb"
+    crash_input.write_bytes(embedded.read_bytes())
+    crash_model = command("asset", "import", crash_input)["assets"][0]
+    crash_source = project / crash_model["projectRelativePath"]
+    crash_record = project / "records/assets" / (crash_model["assetId"] + ".yaml")
+    old_source = crash_record.read_bytes()
+    extraction = command("asset", "import", crash_source, "--extract-textures", "--dry-run")
+    expected_image = next(entry for entry in extraction["assets"] if entry["kind"] == "image")
+    extracted_file = project / expected_image["projectRelativePath"]
+    extracted_record = project / "records/assets" / (expected_image["assetId"] + ".yaml")
+    for phase in ("after-output", "after-commit"):
+        crash_env = {**env, "NOVELTEA_TEST_ONLY": "1", "NOVELTEA_TEST_MODEL_IMPORT_EXIT_AT": phase}
+        result = subprocess.run([str(binary), "--json", "--project", str(project),
+                                 "asset", "import", str(crash_source), "--extract-textures"],
+                                env=crash_env, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 93, result
+        command("asset", "import", crash_source)
+        assert not (project / ".noveltea/asset-import.lock").exists()
+        if phase == "after-output":
+            assert crash_record.read_bytes() == old_source
+            assert not extracted_file.exists() and not extracted_record.exists()
+        else:
+            assert crash_record.read_bytes() != old_source
+            assert extracted_file.read_bytes() == image and extracted_record.exists()
+            assert command("asset", "inspect", crash_model["assetId"])["model"]["bindings"]
+
     # Reject before creating any visible project file or record.
     before = {path.relative_to(project) for path in project.rglob("*") if path.is_file()
               and ".noveltea" not in path.relative_to(project).parts}
@@ -131,4 +178,63 @@ with tempfile.TemporaryDirectory(prefix="noveltea-model-cli-") as directory:
     after = {path.relative_to(project) for path in project.rglob("*") if path.is_file()
              and ".noveltea" not in path.relative_to(project).parts}
     assert before == after, (before, after)
+    # A plausible signature and intact CRCs do not prove that an image can be
+    # decoded. Reject bad compressed data and a tiny decompression bomb before
+    # either the model or dependency records are installed.
+    def png_chunk(kind, payload):
+        return (struct.pack(">I", len(payload)) + kind + payload
+                + struct.pack(">I", zlib.crc32(kind + payload)))
+
+    document["buffers"][0]["uri"] = "mesh.bin"
+    external.write_text(json.dumps(document), encoding="utf-8")
+    for width, height, payload in ((1, 1, b"not zlib"),
+                                   (16384, 16384, zlib.compress(b"\0"))):
+        bad_png = (b"\x89PNG\r\n\x1a\n"
+                   + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+                   + png_chunk(b"IDAT", payload)
+                   + png_chunk(b"IEND", b""))
+        (root / "tex/color.png").write_bytes(bad_png)
+        command("asset", "import", external, success=False)
+        assert before == {path.relative_to(project) for path in project.rglob("*") if path.is_file()
+                          and ".noveltea" not in path.relative_to(project).parts}
+
+    # Exercise source revision pinning through the public inspection and full
+    # validation commands, not just the standalone binding resolver.
+    clip_data = struct.pack("<8f", 0, 1, 0, 0, 0, 1, 0, 0)
+    clip_doc = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"name": "Left", "nodes": [0]}, {"name": "Right", "nodes": [1]}],
+        "nodes": [{"name": "Door"}, {"name": "Door"}],
+        "buffers": [{"byteLength": len(clip_data)}],
+        "bufferViews": [{"buffer": 0, "byteLength": 8},
+                        {"buffer": 0, "byteOffset": 8, "byteLength": 24}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 2,
+                       "type": "SCALAR", "min": [0], "max": [1]},
+                      {"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC3"}],
+        "animations": [
+            {"name": "Open", "samplers": [{"input": 0, "output": 1}],
+             "channels": [{"sampler": 0, "target": {"node": node, "path": "translation"}}]}
+            for node in (0, 1)
+        ],
+    }
+    clips_file = root / "clips.glb"
+    clips_file.write_bytes(glb(clip_doc, clip_data))
+    clips_asset = command("asset", "import", clips_file)["assets"][0]
+    clips_path = project / clips_asset["projectRelativePath"]
+    clips_record = project / "records/assets" / (clips_asset["assetId"] + ".yaml")
+    clip_revision = clips_asset["sourceRevision"]
+    authored = [{"bindingKey": "open-left", "kind": "clip",
+                 "clip": {"name": "Open", "occurrence": 0}, "sourceRevision": clip_revision}]
+    with clips_record.open("a", encoding="utf-8") as stream:
+        stream.write("  modelBindings: " + json.dumps(authored) + "\n")
+    admitted = command("asset", "inspect", clips_asset["assetId"])
+    assert admitted["model"]["bindings"][0]["resolvedIndex"] == 0
+    clip_doc["animations"].reverse()
+    clips_path.write_bytes(glb(clip_doc, clip_data))
+    stale = command("asset", "inspect", clips_asset["assetId"], success=False)
+    assert any(item["code"] == "model.binding_stale" for item in stale["diagnostics"]), stale
+    assert stale["model"]["sourceRevision"] != clip_revision, stale
+    assert "resolvedIndex" not in stale["model"]["bindings"][0], stale
+    invalid = command("validate", success=False)
+    assert any(item["code"] == "model.binding_stale" for item in invalid["diagnostics"]), invalid
     print("Model Asset import, dependency revision, inspection and extraction passed.")

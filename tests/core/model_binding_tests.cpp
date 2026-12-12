@@ -40,3 +40,28 @@ TEST_CASE("Unique model node paths survive source reordering and reject ambiguit
     source.nodes[1].children = {2};
     REQUIRE(resolve_model_binding(source, binding).error() == ModelBindingError::Missing);
 }
+
+TEST_CASE("Model name lookup is scene scoped and binding keys never fall through", "[model]")
+{
+    ModelBindingSource source;
+    source.source_revision = "one";
+    source.scenes = {{"First", {0}, {0}, {0}}, {"Second", {1}, {1}, {1}}};
+    source.nodes = {{"Root", {}}, {"Root", {}}};
+    source.clips = {"Open", "Open"};
+    source.materials = {"Wood", "Wood", "NoTexture"};
+    source.material_has_texture = {true, true, false};
+    REQUIRE(resolve_model_name(source, {}, ModelBindingKind::Clip, 1, "Open").value().index == 1);
+    REQUIRE(resolve_model_name(source, {}, ModelBindingKind::Texture, 0, "Wood").value().index ==
+            0);
+    REQUIRE(resolve_model_name(source, {}, ModelBindingKind::Texture, 0, "NoTexture").error() ==
+            ModelBindingError::Missing);
+    const ModelBinding first{"Open", ModelClipSelector{{"Open", 0}}, "one"};
+    REQUIRE(resolve_model_name(source, std::span(&first, 1), ModelBindingKind::Clip, 1, "Open")
+                .error() == ModelBindingError::WrongScene);
+    REQUIRE(resolve_model_name(source, std::span(&first, 1), ModelBindingKind::Node, 0, "Open")
+                .error() == ModelBindingError::WrongKind);
+    const ModelBinding missing{"surface", ModelTextureSelector{{"NoTexture", {}}}, {}};
+    REQUIRE(resolve_model_binding(source, missing).error() == ModelBindingError::Missing);
+    REQUIRE(resolve_model_name(source, {}, ModelBindingKind::Clip, 2, "Open").error() ==
+            ModelBindingError::WrongScene);
+}

@@ -5,6 +5,9 @@
 #include <noveltea/core/utf8_validation.hpp>
 
 #include <cgltf.h>
+#include <bimg/decode.h>
+#include <bx/allocator.h>
+#include <png.h>
 
 #include <algorithm>
 #include <cctype>
@@ -544,42 +547,50 @@ void set_sampler(PreparedModelTextureSlot& slot, const cgltf_sampler& sampler)
     }
 }
 
-std::pair<std::string, bool> image_format(std::span<const std::byte> bytes)
+std::pair<std::string, bool> image_format(std::span<const std::byte> bytes,
+                                          std::size_t& raster_budget)
 {
-    const auto byte = [&](std::size_t index) { return std::to_integer<unsigned>(bytes[index]); };
-    const auto tag = [&](std::size_t offset, std::string_view value) {
-        return offset <= bytes.size() && value.size() <= bytes.size() - offset &&
-               std::equal(value.begin(), value.end(), bytes.begin() + offset,
-                          [](char a, std::byte b) {
-                              return static_cast<unsigned char>(a) == std::to_integer<unsigned>(b);
-                          });
-    };
-    if (bytes.size() >= 33 && byte(0) == 137 && tag(1, "PNG\r\n\x1a\n") && tag(12, "IHDR")) {
-        bool alpha = byte(25) == 4 || byte(25) == 6;
-        std::size_t offset = 8;
-        bool ended = false;
-        while (bytes.size() - offset >= 12) {
-            const auto length = (byte(offset) << 24) | (byte(offset + 1) << 16) |
-                                (byte(offset + 2) << 8) | byte(offset + 3);
-            require(length <= bytes.size() - offset - 12, "Truncated PNG model image.");
-            alpha = alpha || tag(offset + 4, "tRNS");
-            ended = tag(offset + 4, "IEND");
-            offset += 12 + length;
-            if (ended)
-                break;
-        }
-        require(ended && offset == bytes.size(), "Invalid PNG model image.");
-        return {"image/png", alpha};
+    const std::string mime =
+        !bytes.empty() && bytes.front() == std::byte{137} ? "image/png" : "image/jpeg";
+    const auto info = inspect_model_image_header(bytes, mime);
+    require(info.has_value(), "Invalid PNG or JPEG Model image structure or dimensions.");
+    const auto pixels = std::uint64_t{info->width} * info->height;
+    budget(pixels <= raster_budget / 4, "Decoded Model image budget exceeds 256 MiB.");
+    raster_budget -= static_cast<std::size_t>(pixels) * 4;
+    if (mime == "image/png") {
+        // libpng decodes into an explicitly sized output buffer. Do not hand
+        // compressed PNG data to a decoder that grows its inflater output
+        // without reference to the admitted raster dimensions.
+        png_image image{};
+        image.version = PNG_IMAGE_VERSION;
+        struct Release {
+            png_image& image;
+            ~Release() { png_image_free(&image); }
+        } release{image};
+        require(png_image_begin_read_from_memory(&image, bytes.data(), bytes.size()) != 0 &&
+                    image.width == info->width && image.height == info->height,
+                "Model PNG header cannot be decoded.");
+        image.format = PNG_FORMAT_RGBA;
+        std::vector<std::byte> rgba(static_cast<std::size_t>(pixels) * 4);
+        require(png_image_finish_read(&image, nullptr, rgba.data(), 0, nullptr) != 0,
+                "Model PNG cannot be decoded as a single RGBA8 raster.");
+        return {mime, info->has_alpha};
     }
-    require(bytes.size() >= 4 && byte(0) == 255 && byte(1) == 216 &&
-                byte(bytes.size() - 2) == 255 && byte(bytes.size() - 1) == 217,
-            "Model image must be PNG or JPEG.");
-    return {"image/jpeg", false};
+    bx::DefaultAllocator allocator;
+    std::unique_ptr<bimg::ImageContainer, decltype(&bimg::imageFree)> decoded(
+        bimg::imageParse(&allocator, bytes.data(), static_cast<std::uint32_t>(bytes.size()),
+                         bimg::TextureFormat::RGBA8),
+        bimg::imageFree);
+    require(decoded && decoded->m_width == info->width && decoded->m_height == info->height &&
+                decoded->m_numLayers == 1 && bimg::imageGetNumSlices(*decoded) == 1,
+            "Model image cannot be decoded as a single RGBA8 raster.");
+    return {mime, info->has_alpha};
 }
 
 void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparation& output)
 {
     std::size_t image_budget = model_limits::source_bytes;
+    std::size_t raster_budget = model_decoded_image_bytes;
     for (std::uint32_t i = 0; i < data.images_count; ++i) {
         const auto& image = data.images[i];
         ModelImageMetadata metadata;
@@ -589,6 +600,9 @@ void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparati
         if (image.uri) {
             const std::string_view uri(image.uri);
             if (uri.starts_with("data:")) {
+                require(uri.starts_with("data:image/png;base64,") ||
+                            uri.starts_with("data:image/jpeg;base64,"),
+                        "Model image data URI must identify PNG or JPEG.");
                 bytes = data_uri(uri, image_budget);
             } else {
                 auto& dependency = reader.dependency(uri);
@@ -604,7 +618,10 @@ void prepare_images(const cgltf_data& data, SourceReader& reader, ModelPreparati
             bytes.assign(view.begin(), view.end());
         }
         image_budget -= bytes.size();
-        auto [mime, alpha] = image_format(bytes);
+        auto [mime, alpha] = image_format(bytes, raster_budget);
+        require(!image.uri || !std::string_view(image.uri).starts_with("data:") ||
+                    std::string_view(image.uri).starts_with("data:" + mime + ";base64,"),
+                "Model image data URI MIME type mismatch.");
         require(!image.mime_type || mime == image.mime_type, "Model image MIME type mismatch.");
         metadata.has_alpha = alpha;
         output.images.push_back(std::move(metadata));
@@ -647,6 +664,8 @@ void prepare_materials(const cgltf_data& data, ModelPreparation& output)
             prepared.base_color_texture = slot;
         }
         output.binding_source.materials.push_back(prepared.name);
+        output.binding_source.material_has_texture.push_back(
+            prepared.base_color_texture.has_value());
         output.model.materials.push_back(std::move(prepared));
     }
 }
@@ -742,6 +761,9 @@ void prepare_hierarchy(const cgltf_data& data, ModelPreparation& output)
 void prepare_clips(const cgltf_data& data, ModelPreparation& output)
 {
     budget(data.animations_count <= model_limits::clips, "Model clip budget exceeded.");
+    // Shared/sparse accessors can amplify a small input many times. Bound the
+    // expanded host keyframe storage independently of the encoded source size.
+    std::size_t remaining_key_bytes = model_limits::source_bytes * 4;
     for (std::size_t i = 0; i < data.animations_count; ++i) {
         const auto& animation = data.animations[i];
         ModelClipMetadata clip;
@@ -796,8 +818,22 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
                         sampler.output->component_type == cgltf_component_type_r_32f &&
                         sampler.output->count == sampler.input->count * multiplier,
                     "Invalid model clip sampler accessors.");
+            const auto bytes = sampler.input->count * (1 + multiplier * components) * sizeof(float);
+            budget(bytes <= remaining_key_bytes, "Expanded Model clip data exceeds 256 MiB.");
+            remaining_key_bytes -= bytes;
             prepared.times = floats(*sampler.input, 1);
             prepared.values = floats(*sampler.output, components);
+            if (prepared.path == ModelChannelPath::Rotation) {
+                for (std::size_t key = 0; key < prepared.times.size(); ++key) {
+                    const auto start = (key * multiplier + (multiplier == 3 ? 1 : 0)) * 4;
+                    double norm = 0;
+                    for (std::size_t component = 0; component < 4; ++component)
+                        norm += static_cast<double>(prepared.values[start + component]) *
+                                prepared.values[start + component];
+                    require(std::abs(norm - 1) <= 1e-3,
+                            "Model clip rotation keys must be finite unit quaternions.");
+                }
+            }
             require(!prepared.times.empty() && prepared.times.front() >= 0 &&
                         std::adjacent_find(prepared.times.begin(), prepared.times.end(),
                                            std::greater_equal<float>{}) == prepared.times.end(),
@@ -817,6 +853,9 @@ void prepare_clips(const cgltf_data& data, ModelPreparation& output)
             clip.channels.push_back(std::move(prepared));
         }
         require(!clip.channels.empty(), "Model clip has no channels.");
+        for (std::size_t scene = 0; scene < clip.scene_roots.size(); ++scene)
+            if (!clip.scene_roots[scene].empty())
+                output.binding_source.scenes[scene].clips.push_back(static_cast<std::uint32_t>(i));
         output.binding_source.clips.push_back(clip.name);
         output.clips.push_back(std::move(clip));
     }
@@ -928,6 +967,22 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
     prepare_cameras(*data, output);
     prepare_images(*data, reader, output);
     prepare_materials(*data, output);
+    for (auto& scene : output.binding_source.scenes) {
+        std::set<std::uint32_t> slots;
+        auto pending = scene.roots;
+        while (!pending.empty()) {
+            const auto index = pending.back();
+            pending.pop_back();
+            const auto& node = output.model.nodes[index];
+            if (node.mesh)
+                for (const auto& primitive : output.model.meshes[*node.mesh].primitives)
+                    if (primitive.material &&
+                        output.binding_source.material_has_texture[*primitive.material])
+                        slots.insert(*primitive.material);
+            pending.insert(pending.end(), node.children.begin(), node.children.end());
+        }
+        scene.texture_materials.assign(slots.begin(), slots.end());
+    }
     require(cgltf_validate(data.get()) == cgltf_result_success, "Invalid glTF structure.");
     // The same structural contract is checked at preparation and at the eventual player boundary.
     if (const auto checked = encode_prepared_model(output.model); !checked)

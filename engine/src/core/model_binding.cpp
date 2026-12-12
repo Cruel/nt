@@ -94,9 +94,12 @@ ModelBindingResult resolve_model_binding(const ModelBindingSource& source,
             select_all(clip->clip, source.clips.size(), [&](auto i) { return source.clips[i]; }),
             ModelBindingKind::Clip);
     const auto& texture = std::get<ModelTextureSelector>(binding.selector);
-    return finish(select_all(texture.material, source.materials.size(),
-                             [&](auto i) { return source.materials[i]; }),
-                  ModelBindingKind::Texture);
+    const auto index = select_all(texture.material, source.materials.size(),
+                                  [&](auto i) { return source.materials[i]; });
+    if (index && (index.value() >= source.material_has_texture.size() ||
+                  !source.material_has_texture[index.value()]))
+        return ModelBindingResult::failure(ModelBindingError::Missing);
+    return finish(index, ModelBindingKind::Texture);
 }
 
 Result<void, ModelBindingError> validate_model_bindings(const ModelBindingSource& source,
@@ -127,23 +130,34 @@ ModelBindingResult resolve_model_name(const ModelBindingSource& source,
     }
     if (matched) {
         auto result = resolve_model_binding(source, *matched);
+        if (!result)
+            return result;
         if (result && result.value().kind != kind)
             return ModelBindingResult::failure(ModelBindingError::WrongKind);
-        if (result && result.value().scene && *result.value().scene != scene)
+        if (scene >= source.scenes.size() ||
+            (result.value().scene && *result.value().scene != scene))
             return ModelBindingResult::failure(ModelBindingError::WrongScene);
+        if (kind != ModelBindingKind::Node) {
+            const auto& indices = kind == ModelBindingKind::Clip
+                                      ? source.scenes[scene].clips
+                                      : source.scenes[scene].texture_materials;
+            if (std::find(indices.begin(), indices.end(), result.value().index) == indices.end())
+                return ModelBindingResult::failure(ModelBindingError::WrongScene);
+        }
         return result;
     }
-    const ModelNameSelector selector{std::string(key_or_name), {}};
-    if (kind == ModelBindingKind::Clip)
-        return finish(
-            select_all(selector, source.clips.size(), [&](auto i) { return source.clips[i]; }),
-            kind);
-    if (kind == ModelBindingKind::Texture)
-        return finish(select_all(selector, source.materials.size(),
-                                 [&](auto i) { return source.materials[i]; }),
-                      kind);
     if (scene >= source.scenes.size())
         return ModelBindingResult::failure(ModelBindingError::WrongScene);
+    const ModelNameSelector selector{std::string(key_or_name), {}};
+    if (kind != ModelBindingKind::Node) {
+        const auto& indices = kind == ModelBindingKind::Clip
+                                  ? source.scenes[scene].clips
+                                  : source.scenes[scene].texture_materials;
+        const auto& names = kind == ModelBindingKind::Clip ? source.clips : source.materials;
+        if (std::any_of(indices.begin(), indices.end(), [&](auto i) { return i >= names.size(); }))
+            return ModelBindingResult::failure(ModelBindingError::Missing);
+        return finish(select(selector, indices, [&](auto i) { return names[i]; }), kind);
+    }
     std::vector<std::uint32_t> nodes;
     std::set<std::uint32_t> visited;
     auto pending = source.scenes[scene].roots;

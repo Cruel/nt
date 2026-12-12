@@ -112,3 +112,62 @@ TEST_CASE("Host model preparation rejects over-budget and unsupported geometry",
     source["meshes"][0]["primitives"][0]["mode"] = 1;
     CHECK_FALSE(fixture.prepare(source));
 }
+
+TEST_CASE("Sparse position accessors and triangle fans normalize to indexed triangles", "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    source["nodes"][0]["mesh"] = 0;
+    source["buffers"] = Json::parse(R"([{"uri":"sparse.bin","byteLength":52}])");
+    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":4},
+        {"buffer":0,"byteOffset":4,"byteLength":48}])");
+    source["accessors"] = Json::parse(R"([{"componentType":5126,"count":4,"type":"VEC3",
+        "min":[0,0,0],"max":[1,1,0],"sparse":{"count":4,
+        "indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}}])");
+    source["meshes"] = Json::parse(R"([{"primitives":[{"attributes":{"POSITION":0},"mode":6}]}])");
+    fixture.write("sparse.bin",
+                  std::string("\0\1\2\3", 4) + float_bytes({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
+    const auto prepared = fixture.prepare(source);
+    REQUIRE(prepared);
+    const auto& primitive = prepared.value().model.meshes[0].primitives[0];
+    CHECK(primitive.indices == std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
+    CHECK(primitive.vertices[2].position == std::array<float, 3>{1, 1, 0});
+    fixture.write("sparse.bin",
+                  std::string("\0\1\1\3", 4) + float_bytes({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
+    CHECK_FALSE(fixture.prepare(source));
+}
+
+TEST_CASE("Swapped duplicate Open clips invalidate ordinal bindings from actual model bytes",
+          "[model]")
+{
+    Fixture fixture;
+    auto source = basic();
+    fixture.write("clips.bin", float_bytes({0, 1, 0, 0, 0, 1, 0, 0, 0, 2, 0}));
+    source["buffers"] = Json::parse(R"([{"uri":"clips.bin","byteLength":44}])");
+    source["bufferViews"] = Json::parse(R"([{"buffer":0,"byteLength":8},
+        {"buffer":0,"byteOffset":8,"byteLength":24}])");
+    source["accessors"] = Json::parse(R"([{"bufferView":0,"componentType":5126,"count":2,
+        "type":"SCALAR","min":[0],"max":[1]},
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}])");
+    source["animations"] = Json::parse(R"([{"name":"Open","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]},
+        {"name":"Open","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}])");
+    const auto first = fixture.prepare(source);
+    REQUIRE(first);
+    const auto& old = first.value().binding_source;
+    const ModelBinding binding{"door-open", ModelClipSelector{{"Open", 0}}, old.source_revision};
+    CHECK(resolve_model_binding(old, binding).value().index == 0);
+    CHECK(resolve_model_name(old, {}, ModelBindingKind::Clip, 1, "Open").value().index == 1);
+    CHECK(first.value().clips[0].scene_roots[0] == std::vector<std::uint32_t>{0});
+    CHECK(first.value().clips[0].scene_roots[1].empty());
+    std::swap(source["animations"][0], source["animations"][1]);
+    const auto swapped = fixture.prepare(source);
+    REQUIRE(swapped);
+    CHECK(swapped.value().binding_source.source_revision != old.source_revision);
+    CHECK(resolve_model_binding(swapped.value().binding_source, binding).error() ==
+          ModelBindingError::StaleRevision);
+    CHECK(resolve_model_name(swapped.value().binding_source, {}, ModelBindingKind::Clip, 1, "Open")
+              .value()
+              .index == 0);
+}

@@ -250,6 +250,10 @@ are registered as ordinary Image Assets in the same transaction. The optional
 export and source observation; it is derived at import and validated against the model.
 The physical source hash remains the ordinary Asset `contentHash`; model inspection
 reports a composite `sourceRevision` covering every consumed dependency.
+Host preparation bounds expanded animation keyframe data and total decoded
+RGBA8 texture data independently at 256 MiB each, including sources that
+reuse sparse accessors or highly compressed images. PNG and JPEG payloads
+must pass structural checks and decode successfully before import.
 
 Optional `modelBindings` entries carry a unique `bindingKey`, a `kind` of
 `node`, `clip`, or `texture`, and an explicit source selector. Node selectors use

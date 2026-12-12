@@ -1,6 +1,13 @@
 #include "noveltea/core/prepared_model_codec.hpp"
 #include "noveltea/core/utf8_validation.hpp"
 
+#define MINIZ_NO_ZLIB_APIS
+#if __has_include(<miniz/miniz.h>)
+#include <miniz/miniz.h>
+#else
+#include <miniz.h>
+#endif
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -14,6 +21,116 @@ constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t max_artifact_bytes = 256 * 1024 * 1024;
 
 Diagnostic malformed(std::string message) { return {"model.prepared_invalid", std::move(message)}; }
+
+std::optional<ModelImageInfo> png_header(std::span<const std::byte> bytes)
+{
+    const auto byte = [&](std::size_t i) { return std::to_integer<std::uint32_t>(bytes[i]); };
+    const auto word = [&](std::size_t i) {
+        return (byte(i) << 24) | (byte(i + 1) << 16) | (byte(i + 2) << 8) | byte(i + 3);
+    };
+    constexpr std::array<unsigned, 8> signature{137, 80, 78, 71, 13, 10, 26, 10};
+    if (bytes.size() < 33 || word(8) != 13 || word(12) != 0x49484452)
+        return {};
+    for (std::size_t i = 0; i < signature.size(); ++i)
+        if (byte(i) != signature[i])
+            return {};
+    ModelImageInfo info{word(16), word(20), byte(25) == 4 || byte(25) == 6};
+    const auto depth = byte(24);
+    const auto color = byte(25);
+    const bool valid_depth =
+        color == 0   ? (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)
+        : color == 3 ? (depth == 1 || depth == 2 || depth == 4 || depth == 8)
+                     : (color == 2 || color == 4 || color == 6) && (depth == 8 || depth == 16);
+    if (!valid_depth || byte(26) != 0 || byte(27) != 0 || byte(28) > 1)
+        return {};
+    bool idat = false;
+    bool palette = false;
+    bool after_idat = false;
+    bool transparency = false;
+    for (std::size_t i = 8; bytes.size() - i >= 12;) {
+        const auto length = word(i);
+        const auto type = word(i + 4);
+        if (length > bytes.size() - i - 12)
+            return {};
+        const auto crc = mz_crc32(
+            MZ_CRC32_INIT, reinterpret_cast<const mz_uint8*>(bytes.data() + i + 4), length + 4);
+        if (crc != word(i + 8 + length))
+            return {};
+        if (type == 0x49484452 && i != 8) // IHDR
+            return {};
+        if (type == 0x504c5445) { // PLTE
+            if (palette || idat || length == 0 || length > 768 || length % 3 || color == 0 ||
+                color == 4)
+                return {};
+            palette = true;
+        }
+        if (type == 0x74524e53) { // tRNS
+            if (idat || transparency || color == 4 || color == 6 ||
+                (color == 3 && (!palette || length == 0 || length > 256)) ||
+                (color == 0 && length != 2) || (color == 2 && length != 6))
+                return {};
+            transparency = true;
+            info.has_alpha = true;
+        }
+        if (type == 0x49444154) { // IDAT
+            if (after_idat || (color == 3 && !palette))
+                return {};
+            idat = true;
+        } else if (idat) {
+            after_idat = true;
+        }
+        if (type == 0x49454e44) // IEND
+            return idat && length == 0 && i + 12 == bytes.size() ? std::optional(info)
+                                                                 : std::nullopt;
+        i += 12 + length;
+    }
+    return {};
+}
+
+std::optional<ModelImageInfo> jpeg_header(std::span<const std::byte> bytes)
+{
+    const auto byte = [&](std::size_t i) { return std::to_integer<std::uint32_t>(bytes[i]); };
+    const auto word = [&](std::size_t i) { return (byte(i) << 8) | byte(i + 1); };
+    if (bytes.size() < 4 || word(0) != 0xffd8)
+        return {};
+    std::optional<ModelImageInfo> info;
+    bool scan = false, in_scan = false;
+    for (std::size_t i = 2; i < bytes.size();) {
+        if (byte(i++) != 0xff) {
+            if (in_scan)
+                continue;
+            return {};
+        }
+        while (i < bytes.size() && byte(i) == 0xff)
+            ++i;
+        if (i == bytes.size())
+            return {};
+        const auto marker = byte(i++);
+        if (in_scan && (marker == 0 || (marker >= 0xd0 && marker <= 0xd7)))
+            continue;
+        in_scan = false;
+        if (marker == 0xd9)
+            return scan && i == bytes.size() ? info : std::nullopt;
+        if (marker == 0 || marker == 0xd8 || (marker >= 0xd0 && marker <= 0xd7) ||
+            bytes.size() - i < 2)
+            return {};
+        const auto length = word(i);
+        if (length < 2 || length > bytes.size() - i)
+            return {};
+        if (marker == 0xc0 || marker == 0xc1 || marker == 0xc2) {
+            if (info || length < 8 || byte(i + 2) != 8 || length != 8 + 3 * byte(i + 7))
+                return {};
+            info = ModelImageInfo{word(i + 5), word(i + 3), false};
+        }
+        if (marker == 0xda) {
+            if (!info || length < 6 || length != 6 + 2 * byte(i + 2))
+                return {};
+            scan = in_scan = true;
+        }
+        i += length;
+    }
+    return {};
+}
 
 template<class Range> bool finite(const Range& range)
 {
@@ -117,6 +234,7 @@ bool valid_model(const PreparedModel& model)
         model.images.size() >= absent)
         return false;
     std::size_t vertices = 0, indices = 0, slots = 0, image_bytes = 0;
+    std::size_t raster_bytes = model_decoded_image_bytes;
     for (const auto& mesh : model.meshes) {
         if (mesh.primitives.empty())
             return false;
@@ -151,6 +269,10 @@ bool valid_model(const PreparedModel& model)
             (image.mime_type != "image/png" && image.mime_type != "image/jpeg"))
             return false;
         image_bytes += image.bytes.size();
+        const auto info = inspect_model_image_header(image.bytes, image.mime_type);
+        if (!info || std::uint64_t{info->width} * info->height > raster_bytes / 4)
+            return false;
+        raster_bytes -= std::size_t{info->width} * info->height * 4;
     }
     return valid_hierarchy(model);
 }
@@ -283,6 +405,19 @@ private:
     std::span<const std::byte> m_bytes;
 };
 } // namespace
+
+std::optional<ModelImageInfo> inspect_model_image_header(std::span<const std::byte> bytes,
+                                                         std::string_view mime_type)
+{
+    const auto info = mime_type == "image/png"    ? png_header(bytes)
+                      : mime_type == "image/jpeg" ? jpeg_header(bytes)
+                                                  : std::nullopt;
+    if (!info || info->width == 0 || info->height == 0 || info->width > 65535 ||
+        info->height > 65535 ||
+        std::uint64_t{info->width} * info->height > model_decoded_image_bytes / 4)
+        return {};
+    return info;
+}
 
 DiagnosticResult<std::vector<std::byte>> encode_prepared_model(const PreparedModel& model)
 {

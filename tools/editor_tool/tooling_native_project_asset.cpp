@@ -992,6 +992,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         Json outputs = Json::array();
         std::set<fs::path> seen_sources;
         std::set<std::string> planned_destinations;
+        std::map<std::string, std::size_t> planned_records_by_path;
         const auto real_root = fs::canonical(root);
         const auto assets_root = real_root / "assets";
         const bool has_assets = fs::is_directory(assets_root) && contained(real_root, assets_root);
@@ -1034,6 +1035,12 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
             const bool internal = !generated && has_assets && contained(assets_root, source);
             auto asset_path =
                 internal ? source.lexically_relative(real_root).generic_string() : std::string{};
+            if (internal && planned_records_by_path.contains(asset_path)) {
+                const auto& item = planned[planned_records_by_path.at(asset_path)];
+                if (read_reliable(source) != item.original_bytes)
+                    return fail("Asset source changed within the import batch: " + filename);
+                continue;
+            }
             const Json* existing_model = nullptr;
             if (internal && existing_by_path.contains(asset_path)) {
                 const auto& record = existing_by_path.at(asset_path);
@@ -1193,6 +1200,17 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 const auto add_image = [&](std::string path, const fs::path& input,
                                            std::string data, bool external,
                                            const std::vector<std::uint32_t>& indices) {
+                    if (const auto found = planned_records_by_path.find(path);
+                        found != planned_records_by_path.end()) {
+                        const auto& prior = planned[found->second];
+                        if (external || prior.classification != "image" ||
+                            prior.original_bytes != data)
+                            throw std::runtime_error(
+                                "Model dependency conflicts with a planned Asset: " + path);
+                        for (auto index : indices)
+                            image_ids[index] = prior.asset_id;
+                        return;
+                    }
                     const auto metadata = noveltea::tooling::inspect_model_image(path, data);
                     if (!metadata.value("ok", false))
                         throw std::runtime_error("Model image decoding failed: " + path);
@@ -1249,7 +1267,7 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 for (const auto& dependency : model->dependencies) {
                     const auto path = folder + "/" + dependency.relative_path;
                     if (!safe_import_relative(path) || path == asset_path ||
-                        !planned_destinations.insert(path).second)
+                        (!planned_destinations.insert(path).second && !internal))
                         return fail("Model dependency conflicts with an import destination: " +
                                     path);
                     const auto input = source.parent_path() / from_utf8(dependency.relative_path);
@@ -1375,11 +1393,15 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                     entry[key] = image->at(key);
             }
             outputs.push_back(std::move(entry));
+            planned_records_by_path.emplace(asset_path, planned.size());
             planned.push_back({source, std::move(*bytes), id, asset_path, record_path,
                                std::move(yaml), classification, image, !internal, true,
                                std::move(baseline_source), std::move(binding_edits)});
-            for (auto& dependency : dependencies)
+            for (auto& dependency : dependencies) {
+                if (dependency.create_record)
+                    planned_records_by_path.emplace(dependency.asset_path, planned.size());
                 planned.push_back(std::move(dependency));
+            }
         }
         Json success{{"ok", true},
                      {"diagnostics", Json::array()},
@@ -1539,8 +1561,14 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
         bool recovery_uncertain = false;
         try {
             const auto fault = std::getenv("NOVELTEA_TEST_MIXED_PUBLICATION_EXIT_AT");
+            const auto model_fault = std::getenv("NOVELTEA_TEST_MODEL_IMPORT_EXIT_AT");
             const auto enabled = std::getenv("NOVELTEA_TEST_ONLY");
             const auto fault_at = [&](std::string_view step) {
+                if (enabled && std::string_view(enabled) == "1" && model_fault &&
+                    std::any_of(planned.begin(), planned.end(),
+                                [](const auto& item) { return item.classification == "model"; }) &&
+                    std::string_view(model_fault) == step)
+                    std::_Exit(93);
                 if (!filesystem_outputs.empty() && enabled && std::string_view(enabled) == "1" &&
                     fault) {
                     if (std::string_view(fault) == step)
@@ -1564,11 +1592,11 @@ Json native_project_asset_import(const Json& request, ProjectSession& session, c
                 installed.push_back(destination);
             }
             for (std::size_t i = 0; i < planned.size(); ++i) {
-                if (!planned[i].external)
-                    continue;
                 const auto destination = real_root / planned[i].asset_path;
-                if (exact_source_revision(bytes_at(destination)) !=
-                    exact_source_revision(planned[i].original_bytes))
+                if (!contained(real_root, destination) ||
+                    fs::is_symlink(fs::symlink_status(destination)) ||
+                    exact_source_revision(bytes_at(destination)) !=
+                        exact_source_revision(planned[i].original_bytes))
                     throw std::runtime_error("Asset output changed before YAML publication.");
             }
             for (const auto& item : filesystem_outputs) {

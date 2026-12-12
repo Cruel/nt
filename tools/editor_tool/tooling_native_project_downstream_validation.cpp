@@ -1672,8 +1672,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     }
     if (external_stages || state.complete_project) {
         const auto mask_sources = compiled_semantic_source_revisions(&revisions);
-        if (!state.spatial_mask_inputs || !state.model_inputs ||
-            state.spatial_mask_sources != mask_sources) {
+        if (!state.spatial_mask_inputs || state.spatial_mask_sources != mask_sources) {
             if (!state.complete_project ||
                 state.complete_project_compiler_sources != mask_sources) {
                 state.complete_project = source.prepare_complete_project(result);
@@ -1681,9 +1680,25 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 state.complete_project_compiler_sources = mask_sources;
             }
             state.spatial_mask_inputs = drop_mask_inputs(*state.complete_project);
+            state.spatial_mask_sources = mask_sources;
+        }
+        // Spatial compilation can advance its independent projection witness
+        // before this stage. A changed Model binding or Image Asset must not
+        // inherit the prior model input projection from that witness.
+        SourceRevisions model_sources;
+        for (const auto& [path, revision] : mask_sources)
+            if (path.starts_with("records/assets/"))
+                model_sources.emplace(path, revision);
+        if (!state.model_inputs || state.model_input_sources != model_sources) {
+            if (!state.complete_project ||
+                state.complete_project_compiler_sources != mask_sources) {
+                state.complete_project = source.prepare_complete_project(result);
+                state.complete_project_sources = complete_project_source_revisions(&revisions);
+                state.complete_project_compiler_sources = mask_sources;
+            }
             state.model_inputs =
                 Json{{"assets", state.complete_project->value("assets", Json::object())}};
-            state.spatial_mask_sources = mask_sources;
+            state.model_input_sources = std::move(model_sources);
         }
         std::size_t inspections = 0;
         result["dropMaskDiagnostics"] = native_project_drop_mask_diagnostics(
