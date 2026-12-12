@@ -415,11 +415,12 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
                                  core::StageOccurrenceId binding_node,
                                  core::MotionTrackRefKind track_kind,
                                  const core::MotionTrackSampleView& sample,
-                                 core::StageDesiredState& effective_desired)
+                                 core::StageDesiredState& effective_desired,
+                                 core::ModelPoseInputMap& model_inputs)
 {
     for (const auto& [channel_ptr, ch_sample] : sample.channels) {
         const auto& channel = *channel_ptr;
-        if (channel.model_node || ch_sample.space != core::MotionSpace::Local)
+        if (ch_sample.space != core::MotionSpace::Local)
             continue;
         if (channel.property != core::MotionProperty::Position &&
             channel.property != core::MotionProperty::Rotation &&
@@ -433,6 +434,63 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         const auto* current_node = node(current_stage, *occ);
         if (!current_node)
             continue;
+        if (channel.model_node) {
+            const auto current = model_inputs.find(*occ);
+            if (current == model_inputs.end())
+                continue;
+            auto pose = std::make_shared<core::ModelPoseInputs>(*current->second);
+            const auto* model = [&]() -> const core::Model* {
+                for (const auto& attachment : current_node->attachments)
+                    if (const auto* found = std::get_if<core::Model>(&attachment))
+                        return found;
+                return nullptr;
+            }();
+            const auto index =
+                model ? model->resolve_writable_node(*channel.model_node) : std::nullopt;
+            if (!index)
+                continue;
+            // The target revision already contains the durable terminal write.
+            // Restore only this animated channel's predecessor policy before
+            // sampling the finite effect, so additive writes are not doubled.
+            const auto restore_channel = [&](core::ModelNodeOverride& dst,
+                                             const core::ModelNodeOverride& src) {
+                auto normalize = [](core::ModelNodeOverride value) {
+                    if (value.additive) {
+                        value.additive_delta = value.transform;
+                        value.transform = {};
+                        value.additive = false;
+                    }
+                    return value;
+                };
+                dst = normalize(dst);
+                const auto source = normalize(src);
+                if (channel.property == core::MotionProperty::Position) {
+                    dst.transform.position = source.transform.position;
+                    dst.additive_delta.position = source.additive_delta.position;
+                } else if (channel.property == core::MotionProperty::Rotation) {
+                    dst.transform.rotation = source.transform.rotation;
+                    dst.additive_delta.rotation = source.additive_delta.rotation;
+                } else if (channel.property == core::MotionProperty::Scale) {
+                    dst.transform.scale = source.transform.scale;
+                    dst.additive_delta.scale = source.additive_delta.scale;
+                }
+            };
+            core::ModelNodeOverride previous;
+            if (source_frame) {
+                const auto found = source_frame->snapshot->model_playback.find(current_node->key);
+                if (found != source_frame->snapshot->model_playback.end())
+                    if (const auto entry = found->second.overrides().find(*index);
+                        entry != found->second.overrides().end())
+                        previous = entry->second;
+            }
+            auto& desired = pose->desired[*index];
+            restore_channel(desired, previous);
+            if (desired.transform == core::TransformOverride{} &&
+                desired.additive_delta == core::TransformOverride{})
+                pose->desired.erase(*index);
+            current->second = std::move(pose);
+            continue;
+        }
         if (source_frame) {
             if (const auto it = source_frame->snapshot->desired.find(current_node->key);
                 it != source_frame->snapshot->desired.end()) {
@@ -1603,16 +1661,25 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 const double time_ms = (static_cast<double>(stage_motion->track.duration_ms) /
                                         stage_motion->track.playback_rate) *
                                        static_cast<double>(progress(active));
+                if (stage_motion->persistence == core::compiled::StageMotionPersistence::Commit) {
+                    // Restore even channels whose first segment has not begun.
+                    // The target revision already contains their terminal values.
+                    const auto end_ms = static_cast<double>(stage_motion->track.duration_ms) /
+                                        stage_motion->track.playback_rate;
+                    auto terminal = stage_motion->prepared.sample_at(end_ms);
+                    if (!terminal)
+                        return core::Result<bool, core::Diagnostics>::failure(
+                            std::move(terminal).error());
+                    const auto* source_frame = m_stages.frame(active.common.revisions.source);
+                    apply_commit_source_desired(*current_stage, source_frame,
+                                                target_node->occurrence, stage_motion->track_kind,
+                                                terminal.value(), effective_desired,
+                                                merged_samples.eval.model_pose_inputs);
+                }
                 auto evaluated = stage_motion->prepared.sample_at(time_ms);
                 if (!evaluated)
                     return core::Result<bool, core::Diagnostics>::failure(
                         std::move(evaluated).error());
-                if (stage_motion->persistence == core::compiled::StageMotionPersistence::Commit) {
-                    const auto* source_frame = m_stages.frame(active.common.revisions.source);
-                    apply_commit_source_desired(*current_stage, source_frame,
-                                                target_node->occurrence, stage_motion->track_kind,
-                                                evaluated.value(), effective_desired);
-                }
                 stage_detail::accumulate_motion_track_sample(
                     *current_stage, target_node->occurrence, stage_motion->track_kind,
                     evaluated.value(), true, merged_samples);

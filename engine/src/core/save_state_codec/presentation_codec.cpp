@@ -2232,10 +2232,13 @@ nlohmann::json encode_model_playback(const SavedModelPlayback& playback)
                            {"channels", std::move(channels)}});
     }
     auto overrides = nlohmann::json::array();
-    for (const auto& [node, value] : playback.overrides)
+    for (const auto& [node, value] : playback.overrides) {
         overrides.push_back({{"node", node},
                              {"additive", value.additive},
                              {"transform", encode_stage_transform(value.transform)}});
+        if (value.additive_delta != TransformOverride{})
+            overrides.back()["additiveDelta"] = encode_stage_transform(value.additive_delta);
+    }
     return {{"lastId", playback.last_id},
             {"entries", std::move(entries)},
             {"overrides", std::move(overrides)}};
@@ -2321,7 +2324,7 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
     for (std::size_t i = 0; i < overrides_v->size(); ++i) {
         const auto& item = (*overrides_v)[i];
         const auto path = child(child(pointer, "overrides"), std::to_string(i));
-        if (!d.object(item, path, {"node", "additive", "transform"}))
+        if (!d.object(item, path, {"node", "additive", "transform", "additiveDelta"}))
             return std::nullopt;
         const auto* node_v = d.member(item, "node", path);
         const auto* additive_v = d.member(item, "additive", path);
@@ -2333,7 +2336,15 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const nlohma
         auto transform = decode_stage_transform(d, *transform_v, child(path, "transform"));
         if (!node || !additive || !transform)
             return std::nullopt;
-        if (!result.overrides.emplace(*node, ModelNodeOverride{*transform, *additive}).second) {
+        TransformOverride delta;
+        if (const auto value = item.find("additiveDelta"); value != item.end()) {
+            const auto decoded = decode_stage_transform(d, *value, child(path, "additiveDelta"));
+            if (!decoded)
+                return std::nullopt;
+            delta = *decoded;
+        }
+        if (!result.overrides.emplace(*node, ModelNodeOverride{*transform, *additive, delta})
+                 .second) {
             d.error(k_value, "Duplicate saved Model Node override.", path);
             return std::nullopt;
         }

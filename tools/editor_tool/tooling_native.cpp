@@ -3,6 +3,9 @@
 #include <noveltea/core/compiled_package_codec.hpp>
 #include <noveltea/core/package_export.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/prepared_model_codec.hpp>
+#include <noveltea/core/prepared_model_paths.hpp>
+#include <noveltea/core/model_ozz_evaluator.hpp>
 #include <noveltea/core/player_profile_repository.hpp>
 #include <noveltea/core/editor_playback_expectations.hpp>
 #include <noveltea/core/editor_runtime_protocol.hpp>
@@ -110,6 +113,43 @@ public:
     }
 
     void rebind_project(const CompiledProject& project) noexcept { m_project = &project; }
+
+    [[nodiscard]] ModelPoseInputMap model_pose_inputs(const StageSnapshot& snapshot) const override
+    {
+        ModelPoseInputMap result;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments) {
+                    const auto* model = std::get_if<Model>(&attachment);
+                    if (!model || !m_sources)
+                        continue;
+                    auto [found, inserted] = m_models.try_emplace(model->asset);
+                    if (inserted) {
+                        auto bytes = m_sources->read_script_source(
+                            "project:/" + prepared_model_path(model->asset.text()));
+                        if (bytes) {
+                            auto decoded = decode_prepared_model(std::as_bytes(
+                                std::span(bytes.value().data(), bytes.value().size())));
+                            if (decoded) {
+                                found->second.model = std::make_shared<const PreparedModel>(
+                                    std::move(decoded).value());
+                                found->second.bounds = std::make_shared<
+                                    const std::vector<std::optional<PreparedModelBounds>>>(
+                                    prepared_model_geometry_bounds(*found->second.model));
+                            }
+                        }
+                    }
+                    ModelClipEvaluator evaluator;
+#if NOVELTEA_ENABLE_OZZ_ANIMATION
+                    evaluator = default_model_clip_evaluator();
+#endif
+                    auto sampled = sample_model_pose_inputs(snapshot, node, found->second.model,
+                                                            found->second.bounds, evaluator);
+                    if (sampled)
+                        result.emplace(node.occurrence, std::move(sampled).value());
+                }
+        return result;
+    }
 
     void set_voice_locale(std::optional<std::string> locale) { m_voice_locale = std::move(locale); }
 
@@ -223,6 +263,11 @@ public:
     }
 
 private:
+    struct ModelGeometry {
+        std::shared_ptr<const PreparedModel> model;
+        std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds;
+    };
+    mutable std::map<AssetId, ModelGeometry> m_models;
     void refresh_image_paths()
     {
         m_image_paths.clear();
@@ -527,6 +572,10 @@ public:
         if (found != m_sources.end())
             return Result<std::string, noveltea::runtime::ScriptSourceError>::success(
                 found->second);
+
+        if (logical_path.starts_with("project:/assets/.prepared-models/"))
+            return Result<std::string, noveltea::runtime::ScriptSourceError>::failure(
+                {"Pinned Prepared Model source is unavailable: " + std::string(logical_path)});
 
         constexpr std::string_view project_prefix = "project:/";
         if (m_project_root && logical_path.starts_with(project_prefix)) {
@@ -855,6 +904,7 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         }
     }
     bool has_project_root = false;
+    std::filesystem::path project_root;
     if (const auto root = request.find("projectRoot"); root != request.end() && !root->is_null()) {
         if (!root->is_string())
             return fail("Runtime Test projectRoot must be a string or null.");
@@ -862,7 +912,49 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
             filesystem_path_from_utf8(json_access::get_or<std::string>(*root, {}));
         if (!sources.mount_project_root(candidate))
             return fail("Runtime Test project root is unavailable.");
+        std::error_code error;
+        project_root = std::filesystem::canonical(candidate, error);
+        if (error)
+            return fail("Runtime Test project root is unavailable.");
         has_project_root = true;
+    }
+    if (const auto entries = request.find("preparedModelEntries"); entries != request.end()) {
+        if (!has_project_root || !entries->is_array())
+            return fail("Prepared Model entries require a pinned Project root.");
+        std::set<std::string> paths;
+        const auto cache = project_root / ".noveltea/build/prepared-models";
+        for (const auto& directory :
+             {project_root / ".noveltea", project_root / ".noveltea/build", cache})
+            if (std::filesystem::is_symlink(std::filesystem::symlink_status(directory)))
+                return fail("Prepared Model cache traverses a symlink.");
+        for (const auto& entry : *entries) {
+            const auto path = json_access::value_or(entry, "packagePath", std::string{});
+            const auto hash = json_access::value_or(entry, "expectedSha256", std::string{});
+            const auto source =
+                filesystem_path_from_utf8(json_access::value_or(entry, "source", std::string{}));
+            constexpr std::string_view prefix = "assets/.prepared-models/";
+            constexpr std::string_view suffix = "/model.ntpm";
+            if (!path.starts_with(prefix) || !path.ends_with(suffix) ||
+                path.size() <= prefix.size() + suffix.size())
+                return fail("Invalid pinned Prepared Model entry.");
+            const auto asset = AssetId::create(
+                path.substr(prefix.size(), path.size() - prefix.size() - suffix.size()));
+            if (!asset || path != prepared_model_path(asset.value().text()) ||
+                !paths.insert(path).second || hash.size() != 71 || !hash.starts_with("sha256:") ||
+                source.parent_path() != cache || source.filename() != hash.substr(7) ||
+                std::filesystem::is_symlink(std::filesystem::symlink_status(source)))
+                return fail("Invalid pinned Prepared Model entry.");
+            std::error_code error;
+            const auto size = std::filesystem::file_size(source, error);
+            if (error || size > prepared_model_max_artifact_bytes)
+                return fail("Prepared Model artifact unavailable or oversized.");
+            const auto bytes = read_file(source);
+            if (!bytes ||
+                "sha256:" + sha256_hex(std::as_bytes(std::span(bytes->data(), bytes->size()))) !=
+                    hash)
+                return fail("Prepared Model artifact changed after admission.");
+            sources.add("project:/" + path, *bytes);
+        }
     }
 
     noveltea::script::ScriptRuntime scripts;
@@ -1742,6 +1834,8 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
             preflight_request["shaderMaterialMetadata"] = *shader_metadata;
         if (auto media = request.find("preparedMediaManifest"); media != request.end())
             preflight_request["preparedMediaManifest"] = *media;
+        if (auto models = request.find("preparedModelEntries"); models != request.end())
+            preflight_request["preparedModelEntries"] = *models;
         if (auto variants = request.find("shaderVariants"); variants != request.end())
             preflight_request["shaderVariants"] = *variants;
         const auto preflight = run_compiled_playback(preflight_request);
@@ -1793,6 +1887,8 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
             single_request["shaderMaterialMetadata"] = *shader_metadata;
         if (auto media = request.find("preparedMediaManifest"); media != request.end())
             single_request["preparedMediaManifest"] = *media;
+        if (auto models = request.find("preparedModelEntries"); models != request.end())
+            single_request["preparedModelEntries"] = *models;
         if (auto variants = request.find("shaderVariants"); variants != request.end())
             single_request["shaderVariants"] = *variants;
         const auto response = runner == "runtime-ui" ? run_external_ui_playback(single_request)

@@ -668,11 +668,12 @@ RuntimeSession::spatial_clickability(const core::compiled::ResolvedHotspotTarget
     if (!logical_stage_sample_settled())
         return {};
     const auto& reference = m_project.settings().display.reference_resolution;
-    const auto samples =
+    auto samples =
         m_logical_stage_motion.sample(*m_current_publication->stages, m_committed_stage_clock);
     if (!samples)
         return {};
     const auto& snapshot = *m_current_publication->stages;
+    samples.value_if()->model_pose_inputs = m_presentation.model_pose_inputs(snapshot);
     // Composition Input Regions route through Room-owned Signal bindings
     // rather than direct InputRegion targets. Resolve that same neutral
     // semantic route without dispatching a Signal or mutating publication.
@@ -721,6 +722,8 @@ RuntimeSession::interactable_visibility(const core::InteractableInstanceId& inte
     if (!samples)
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
             std::move(samples.error()));
+    samples.value_if()->model_pose_inputs =
+        m_presentation.model_pose_inputs(*m_current_publication->stages);
     auto visible = core::canonical_interactable_visible(
         *m_current_publication->stages, interactable,
         {static_cast<float>(reference.width), static_cast<float>(reference.height)},

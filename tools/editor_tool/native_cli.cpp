@@ -969,6 +969,11 @@ int tests_from_native_runtime(const Arguments& incoming)
                  {"shaderVariants", options.value("shaderVariants", Json::array())}};
     if (flags)
         request["verifySpatial"] = true;
+    for (const auto& item : options.value("fileEntries", Json::array())) {
+        const auto path = item.value("packagePath", std::string{});
+        if (path.starts_with("assets/.prepared-models/") && path.ends_with("/model.ntpm"))
+            request["preparedModelEntries"].push_back(item);
+    }
     for (const auto& item : options.value("textEntries", Json::array())) {
         if (item.value("packagePath", "") == "assets/.prepared-media/manifest.json") {
             request["preparedMediaManifest"] = item.at("text");

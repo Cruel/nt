@@ -708,6 +708,12 @@ template<class T> core::StrongId<T> make_id(std::string value)
 
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
+    std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> model_pose_source;
+    [[nodiscard]] core::ModelPoseInputMap
+    model_pose_inputs(const core::StageSnapshot& snapshot) const override
+    {
+        return model_pose_source ? model_pose_source(snapshot) : core::ModelPoseInputMap{};
+    }
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
                                  core::PresentationOperationId operation) override
@@ -7481,7 +7487,104 @@ const core::ModelPlayback& playback_at(const TypedRuntimeSession& session, std::
     REQUIRE(found != playback.end());
     return found->second;
 }
+
+void bind_test_model_pose_source(FakePresentationRuntime& presentation)
+{
+    auto model = std::make_shared<core::PreparedModel>();
+    model->nodes.resize(1);
+    model->scenes = {{"world", {0}}};
+    model->clips.resize(2);
+    const auto bounds = std::make_shared<std::vector<std::optional<core::PreparedModelBounds>>>();
+    presentation.model_pose_source = [model, bounds](const core::StageSnapshot& snapshot) {
+        core::ModelPoseInputMap result;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                        return std::holds_alternative<core::Model>(attachment);
+                    })) {
+                    auto pose = core::sample_model_pose_inputs(
+                        snapshot, node, model, bounds, [](auto, auto, float seconds) {
+                            return core::ModelClipPose{{.position = Vec3{seconds, 0, 0}}};
+                        });
+                    REQUIRE(pose);
+                    result.emplace(node.occurrence, std::move(pose).value());
+                }
+        return result;
+    };
+}
 } // namespace
+
+TEST_CASE("Runtime tracked Model clickability reconstructs after Load and semantic Replay",
+          "[model-motion]")
+{
+    const auto amend = [](nlohmann::json& document) {
+        add_model_playback_stage(document);
+        auto& prop = document["stages"].back()["nodes"][0];
+        prop["transform"] = {{"position", {0, 0, -6}}};
+        prop["model"]["playbackCatalog"]["nodeParents"] = {nullptr};
+        prop["model"]["clips"][0]["loopMode"] = "once";
+        prop["inputRegions"] = nlohmann::json::parse(R"([
+            {"id":"handle","modelNode":"door","shape":"rect",
+             "rect":{"x":-0.25,"y":-0.25,"width":0.5,"height":0.5}}
+        ])");
+        auto& mounts = document["roomStageMounts"]["start"];
+        auto& bindings = mounts[0]["regionBindings"];
+        bindings.erase(
+            std::remove_if(bindings.begin(), bindings.end(),
+                           [](const auto& entry) { return entry["regionId"] == "north-door"; }),
+            bindings.end());
+        mounts.push_back(nlohmann::json::parse(R"(
+            {"slotId":"main","stage":{"kind":"stage","id":"model-world"},
+             "regionBindings":[{"node":{"compositionInstances":[],"terminal":["prop"]},
+             "regionId":"handle","target":{"kind":"exit","exitId":"north-exit"}}]}
+        )"));
+    };
+    const core::compiled::ResolvedHotspotTarget target = core::compiled::RoomExitRef{
+        make_id<core::RoomIdTag>("start"), make_id<core::RoomExitIdTag>("north-exit")};
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto witness = [&](TypedRuntimeSession& session) {
+        const auto clickable = session.spatial_clickability(target);
+        REQUIRE(clickable.verdict == core::SpatialClickabilityVerdict::Verified);
+        REQUIRE(clickable.witness);
+        return *clickable.witness;
+    };
+    Fixture fixture("interaction-program.json", {}, amend);
+    bind_test_model_pose_source(fixture.presentation);
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    const auto initial = witness(*fixture.session);
+    check(dispatch_settled(*fixture.session,
+                           core::AdvanceTimeInput{std::chrono::milliseconds{1000}}));
+    const auto live = witness(*fixture.session);
+    CHECK(live.x > initial.x);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    commit_load_candidate(fixture, slot);
+    CHECK(witness(*fixture.session) == live);
+    check(dispatch_settled(
+        *fixture.session,
+        core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(target).exit_id}));
+    REQUIRE(fixture.session->presentation_state().room_visit());
+    CHECK(fixture.session->presentation_state().room_visit()->room.text() == "hall");
+
+    Fixture replay("interaction-program.json", {}, amend);
+    bind_test_model_pose_source(replay.presentation);
+    check(dispatch_settled(*replay.session, core::StartRuntimeInput{}));
+    check(replay.session->dispatch(core::BeginPlaybackInput{}));
+    for (unsigned i = 0; i < 4; ++i)
+        check(dispatch_settled(*replay.session,
+                               core::AdvanceTimeInput{std::chrono::milliseconds{250}}));
+    CHECK(witness(*replay.session) == live);
+    check(dispatch_settled(
+        *replay.session,
+        core::NavigateRoomInput{std::get<core::compiled::RoomExitRef>(target).exit_id}));
+    REQUIRE(replay.session->presentation_state().room_visit());
+    CHECK(replay.session->presentation_state().room_visit()->room.text() == "hall");
+    check(replay.session->dispatch(core::EndPlaybackInput{}));
+}
 
 TEST_CASE("runtime Lua Model playback commands share ordered durable arbitration", "[model-ozz]")
 {

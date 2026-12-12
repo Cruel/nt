@@ -279,6 +279,11 @@ public:
     {
         return {};
     }
+    [[nodiscard]] virtual core::ModelPoseInputMap
+    model_pose_inputs(const core::StageSnapshot&) const
+    {
+        return {};
+    }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) = 0;

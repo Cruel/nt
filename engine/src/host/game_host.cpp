@@ -153,6 +153,11 @@ public:
     {
         return m_delegate ? m_delegate->drop_masks(snapshot) : core::DropMaskLookup{};
     }
+    [[nodiscard]] core::ModelPoseInputMap
+    model_pose_inputs(const core::StageSnapshot& snapshot) const override
+    {
+        return m_delegate ? m_delegate->model_pose_inputs(snapshot) : core::ModelPoseInputMap{};
+    }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override

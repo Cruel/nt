@@ -71,6 +71,16 @@ public:
     {
         return m_drop_mask_source ? m_drop_mask_source(snapshot) : core::DropMaskLookup{};
     }
+    void bind_model_pose_source(
+        std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> source)
+    {
+        m_model_pose_source = std::move(source);
+    }
+    [[nodiscard]] core::ModelPoseInputMap
+    model_pose_inputs(const core::StageSnapshot& snapshot) const override
+    {
+        return m_model_pose_source ? m_model_pose_source(snapshot) : core::ModelPoseInputMap{};
+    }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override;
@@ -180,6 +190,7 @@ private:
 
     RuntimeAudioAdapter& m_audio;
     std::function<core::DropMaskLookup(const core::StageSnapshot&)> m_drop_mask_source;
+    std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> m_model_pose_source;
     core::PresentationCoordinator m_coordinator;
     bool m_audio_replay = false;
     std::vector<core::BackendOperationAcknowledgement> m_held_audio_replay_facts;

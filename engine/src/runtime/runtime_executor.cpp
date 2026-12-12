@@ -1,6 +1,7 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 #include "model_playback_target.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
@@ -3236,21 +3237,114 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
 
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
+                    const auto channels = core::motion_track_channels(*resolved_track);
+                    if (!channels)
+                        return fault(channels.error());
+                    const bool model_targeted =
+                        std::ranges::any_of(channels.value(), [](const auto& channel) {
+                            return channel.model_node.has_value();
+                        });
+                    if (model_targeted) {
+                        const auto physical = resolve_model_playback_mount(
+                            m_project, m_state, owner, value.target.slot);
+                        if (!spatial || !physical)
+                            return fault(
+                                execution_error("motion.model_target_invalid",
+                                                "Model Motion Track Stage is unavailable."));
+                        if (enclosing_isolated_scene(m_project, m_state) &&
+                            std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                                physical->key.owner))
+                            return fault(
+                                execution_error("execution.scene_continuous_stage_isolated",
+                                                "An isolated Scene cannot mutate the Current "
+                                                "Room's continuous Stage"));
+                        core::StageOccurrences mounted;
+                        auto recomposed =
+                            mounted.recompose(*spatial, {{physical->key, physical->stage}});
+                        if (!recomposed)
+                            return fault(recomposed.error());
+                        const auto* binding =
+                            mounted.resolve({physical->key, value.target.address});
+                        if (!binding)
+                            return fault(
+                                execution_error("motion.model_target_invalid",
+                                                "Model Motion Track binding is unavailable."));
+                        const auto& stage = mounted.snapshot().stages.front();
+                        auto prepared = core::prepare_mounted_motion_track(
+                            stage, binding->occurrence, value.track->kind, *resolved_track);
+                        if (!prepared)
+                            return fault(prepared.error());
+                        if (value.persistence == core::compiled::StageMotionPersistence::Commit) {
+                            const double end = static_cast<double>(resolved_track->duration_ms) /
+                                               resolved_track->playback_rate;
+                            auto terminal = prepared.value().sample_at(end);
+                            if (!terminal)
+                                return fault(terminal.error());
+                            core::StageMotionNodeSamples samples;
+                            core::accumulate_motion_track_sample(stage, binding->occurrence,
+                                                                 value.track->kind,
+                                                                 terminal.value(), true, samples);
+                            const bool additive =
+                                terminal.value().blend == core::MotionBlend::Additive;
+                            const auto& updates = additive ? samples.eval.model_motion_additive
+                                                           : samples.eval.model_motion_finite;
+                            for (const auto& [occurrence, writes] : updates) {
+                                const auto* node = mounted.resolve(occurrence);
+                                const core::Model* model = nullptr;
+                                if (node)
+                                    for (const auto& attachment : node->attachments)
+                                        if (const auto* candidate =
+                                                std::get_if<core::Model>(&attachment))
+                                            model = candidate;
+                                if (!model || !model->playback_catalog) {
+                                    m_state = source_state;
+                                    return fault(execution_error(
+                                        "motion.model_target_invalid",
+                                        "Model Motion Track target is unavailable."));
+                                }
+                                const auto catalog = model->effective_playback_catalog();
+                                core::ModelPlayback playback;
+                                if (const auto existing =
+                                        m_state.model_playback_state().find(node->key);
+                                    existing != m_state.model_playback_state().end())
+                                    playback = existing->second;
+                                else
+                                    for (const auto& initial : model->initial_clips) {
+                                        const auto started = playback.play(catalog, initial);
+                                        if (!started) {
+                                            m_state = source_state;
+                                            return fault({started.error()});
+                                        }
+                                    }
+                                for (const auto& [index, sample] : writes)
+                                    if (!playback.commit_node_motion(catalog, index, sample,
+                                                                     additive)) {
+                                        m_state = source_state;
+                                        return fault(
+                                            execution_error("motion.model_commit_invalid",
+                                                            "Invalid terminal Model Node motion."));
+                                    }
+                                auto committed = m_state.set_model_playback(m_project, node->key,
+                                                                            std::move(playback));
+                                if (!committed) {
+                                    m_state = source_state;
+                                    return fault(committed.error());
+                                }
+                            }
+                        }
+                    }
                     if (value.persistence == core::compiled::StageMotionPersistence::Commit) {
                         const double end_time = static_cast<double>(resolved_track->duration_ms) /
                                                 resolved_track->playback_rate;
                         auto terminal = core::evaluate_motion_track_at(*resolved_track, end_time);
-                        if (!terminal)
+                        if (!terminal) {
+                            m_state = source_state;
                             return fault(terminal.error());
-                        if (std::ranges::any_of(terminal.value().channels, [](const auto& entry) {
-                                return entry.first.model_node.has_value();
-                            }))
-                            return fault(execution_error(
-                                "motion.model_commit_unavailable",
-                                "Committed Model Node Motion Tracks require durable Model Node "
-                                "override composition"));
+                        }
                         std::map<core::StageNodeAddress, core::TransformOverride> updates;
                         for (const auto& [channel, sample] : terminal.value().channels) {
+                            if (channel.model_node)
+                                continue;
                             core::StageNodeAddress channel_address = value.target.address;
                             if (!channel.target.empty()) {
                                 if (value.track->kind == core::MotionTrackRefKind::Inline) {

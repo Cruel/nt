@@ -852,11 +852,20 @@ struct ModelPoseInputs {
     ModelClipPose clips;
     std::map<std::uint32_t, ModelNodeOverride> desired;
 };
+using ModelPoseInputMap = std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>>;
+
+// Sample durable state from the exact logical snapshot, never from a
+// disposable renderer or controller clock.
+[[nodiscard]] DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_inputs(
+    const StageSnapshot& snapshot, const MountedStageNode& node,
+    std::shared_ptr<const PreparedModel> model,
+    std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
+    const ModelClipEvaluator& evaluator);
 
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, std::shared_ptr<const std::vector<WorldModelPrimitive>>> models =
         {};
-    std::map<StageOccurrenceId, std::shared_ptr<const ModelPoseInputs>> model_pose_inputs = {};
+    ModelPoseInputMap model_pose_inputs = {};
     using ModelMotionSamples =
         std::map<StageOccurrenceId, std::map<std::uint32_t, TransformOverride>>;
     ModelMotionSamples model_motion_replace = {};

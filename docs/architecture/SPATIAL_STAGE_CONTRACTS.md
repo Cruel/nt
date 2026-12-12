@@ -477,6 +477,10 @@ expansion; dormant owners retain their desired values.
 An optional `modelPlayback` field is present only for a durable clip/override record retaining the entry identity sequence,
 clip policy, phase (including the ping-pong return leg), resolved channel definitions and desired
 Model Node overrides. It must be omitted when no such record exists, preserving model-free saves.
+Committed finite Model Node Motion Tracks update only their targeted desired channels.
+An override with mixed replacement and additive policies stores its disjoint additive
+channels in the optional `additiveDelta` transform. Ordinary overrides retain the
+original `transform` and `additive` representation; overlapping channels are invalid.
 Inherited Scene and Dialogue invocation aliases resolve to the same physical Stage mount and
 therefore share its durable Model writer set. Semantic Skip retains its policy across an untimed
 Model admission cut; accepted finite `once` clips hold their terminal channels while loops keep

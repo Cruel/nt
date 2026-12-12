@@ -2432,7 +2432,20 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
                           {"elapsed", 0.75},
                           {"duration", 1.0},
                           {"channels", nlohmann::json::array({{{"node", 0}, {"property", 0}}})}}})},
-        {"overrides", nlohmann::json::array()}};
+        {"overrides", nlohmann::json::array({{{"node", 0},
+                                              {"additive", false},
+                                              {"transform",
+                                               {{"position", {1, 2, 3}},
+                                                {"rotation", nullptr},
+                                                {"scale", nullptr},
+                                                {"pivot", nullptr},
+                                                {"billboard", nullptr}}},
+                                              {"additiveDelta",
+                                               {{"position", nullptr},
+                                                {"rotation", nullptr},
+                                                {"scale", {2, 1, 1}},
+                                                {"pivot", nullptr},
+                                                {"billboard", nullptr}}}}})}};
     auto model_decoded = decode_save_state_wire(model_wire, "model-playback.json");
     REQUIRE(model_decoded);
     REQUIRE(model_decoded.value().model_playback.size() == 1);
@@ -2441,6 +2454,13 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     REQUIRE(saved_playback.entries.size() == 1);
     CHECK(saved_playback.entries.front().elapsed == 0.75);
     CHECK(saved_playback.entries.front().request.paused);
+    REQUIRE(saved_playback.overrides.size() == 1);
+    CHECK(saved_playback.overrides.at(0).transform.position == Vec3{1, 2, 3});
+    CHECK(saved_playback.overrides.at(0).additive_delta.scale == Vec3{2, 1, 1});
+    auto conflicting = model_wire;
+    conflicting["presentation"]["stageNodes"][0]["modelPlayback"]["overrides"][0]["additiveDelta"]
+               ["position"] = {0, 0, 0};
+    CHECK_FALSE(decode_save_state_wire(conflicting, "overlapping-model-override.json"));
     CHECK_FALSE(decode_save_state(project, model_wire, "non-model-target.json"));
     model_row["modelPlayback"]["entries"][0]["elapsed"] = 2.0;
     CHECK_FALSE(decode_save_state_wire(model_wire, "invalid-model-phase.json"));

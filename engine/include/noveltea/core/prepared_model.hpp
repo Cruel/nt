@@ -141,6 +141,9 @@ prepared_model_mesh_bounds(const PreparedModelMesh& mesh);
 struct ModelNodeOverride {
     TransformOverride transform;
     bool additive = false;
+    // Mixed sparse channel policies created by a committed Motion Track.
+    // Applied after transform; empty for ordinary authored/desired overrides.
+    TransformOverride additive_delta = {};
     bool operator==(const ModelNodeOverride&) const = default;
 };
 

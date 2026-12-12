@@ -7,6 +7,7 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/model_ozz_evaluator.hpp"
 #include "noveltea/core/runtime_locale.hpp"
 #include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
@@ -1386,6 +1387,32 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         // Install the package's gate first so that realization is deferred
         // until both exact revisions have their mandatory leases.
         m_game_host.runtime_presentation().bind_mandatory_asset_gate(&m_mandatory_assets);
+        m_game_host.runtime_presentation().bind_model_pose_source(
+            [this](const core::StageSnapshot& snapshot) {
+                core::ModelPoseInputMap result;
+                const auto* frame = m_stage_presentation.frame();
+                if (!frame || !frame->snapshot)
+                    return result;
+                for (const auto& stage : snapshot.stages)
+                    for (const auto& node : stage.nodes) {
+                        // Controller transient projection can copy the snapshot.
+                        // Require the same durable identity and Model definition.
+                        const auto* realized = core::mounted_stage_node(*frame->snapshot, node.key);
+                        if (!realized || realized->occurrence != node.occurrence ||
+                            realized->attachments != node.attachments)
+                            continue;
+                        const auto input =
+                            frame->ambient_samples.eval.model_pose_inputs.find(node.occurrence);
+                        if (input == frame->ambient_samples.eval.model_pose_inputs.end())
+                            continue;
+                        auto sampled = core::sample_model_pose_inputs(
+                            snapshot, node, input->second->model, input->second->mesh_bounds,
+                            core::default_model_clip_evaluator());
+                        if (sampled)
+                            result.emplace(node.occurrence, std::move(sampled).value());
+                    }
+                return result;
+            });
         m_game_host.runtime_presentation().bind_drop_mask_source(
             [this](const core::StageSnapshot& snapshot) -> core::DropMaskLookup {
                 const auto* frame = m_stage_presentation.frame();
@@ -1578,6 +1605,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
     const auto detach_resources = [this]() {
         (void)m_game_host.runtime_presentation().bind_snapshot_backend({});
         m_game_host.runtime_presentation().bind_drop_mask_source({});
+        m_game_host.runtime_presentation().bind_model_pose_source({});
         m_game_host.runtime_presentation().bind_presentation_id_allocator({});
         m_game_host.runtime_presentation().bind_audio_id_allocator({});
         m_mandatory_assets.clear_package_on_owner();

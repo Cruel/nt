@@ -2920,6 +2920,27 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return Result::success(std::move(frame));
 }
 
+DiagnosticResult<std::shared_ptr<const ModelPoseInputs>> sample_model_pose_inputs(
+    const StageSnapshot& snapshot, const MountedStageNode& node,
+    std::shared_ptr<const PreparedModel> model,
+    std::shared_ptr<const std::vector<std::optional<PreparedModelBounds>>> bounds,
+    const ModelClipEvaluator& evaluator)
+{
+    using R = DiagnosticResult<std::shared_ptr<const ModelPoseInputs>>;
+    if (!model || !bounds)
+        return R::failure({"model.tracked_pose_missing", "Missing prepared Model pose source."});
+    ModelPoseInputs inputs{std::move(model), std::move(bounds), {}, {}};
+    if (const auto playback = snapshot.model_playback.find(node.key);
+        playback != snapshot.model_playback.end()) {
+        auto clips = playback->second.sample_clips(*inputs.model, evaluator);
+        if (!clips)
+            return R::failure({"model.pose_invalid", "Durable Model Clip sample is unavailable."});
+        inputs.clips = std::move(*clips);
+        inputs.desired = playback->second.overrides();
+    }
+    return R::success(std::make_shared<const ModelPoseInputs>(std::move(inputs)));
+}
+
 StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
 {
     return std::visit(

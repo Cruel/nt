@@ -97,6 +97,10 @@ public:
     bool skip();
     [[nodiscard]] bool override_node(const ModelPlaybackCatalog& catalog, std::uint32_t node,
                                      TransformOverride value, bool additive = false);
+    // A terminal Motion Track writes only its own channels, retaining unrelated
+    // desired channels and their replace/additive semantics.
+    [[nodiscard]] bool commit_node_motion(const ModelPlaybackCatalog& catalog, std::uint32_t node,
+                                          const TransformOverride& sample, bool additive);
     [[nodiscard]] std::optional<ModelClipPose>
     sample_clips(const PreparedModel& model, const ModelClipEvaluator& evaluate) const;
     [[nodiscard]] std::optional<double> time(ModelEntryId id) const;

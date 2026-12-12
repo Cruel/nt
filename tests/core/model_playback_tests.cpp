@@ -232,13 +232,10 @@ TEST_CASE("Tracked hit volumes reconstruct from durable Model phase across time 
         const auto& snapshot = occurrences.snapshot();
         const auto* mounted = occurrences.resolve({key, {{}, {prop_id}}});
         REQUIRE(mounted);
-        const auto& state = snapshot.model_playback.at(mounted->key);
-        const auto clips = state.sample_clips(*prepared, evaluator);
-        REQUIRE(clips);
+        const auto pose = sample_model_pose_inputs(snapshot, *mounted, prepared, bounds, evaluator);
+        REQUIRE(pose);
         StageEvaluationSamples samples;
-        samples.model_pose_inputs.emplace(
-            mounted->occurrence, std::make_shared<ModelPoseInputs>(
-                                     ModelPoseInputs{prepared, bounds, *clips, state.overrides()}));
+        samples.model_pose_inputs.emplace(mounted->occurrence, pose.value());
         const auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
                                                  {0, 0, 100, 100}, snapshot.desired, samples);
         REQUIRE(frame);
@@ -280,5 +277,40 @@ TEST_CASE("Tracked hit volumes reconstruct from durable Model phase across time 
     auto rollback = ModelPlayback::restore(saved);
     REQUIRE(rollback);
     same_hit_geometry(frame_for(rollback.value()));
+}
+
+TEST_CASE("Model Motion commits preserve sparse replacement and additive channels",
+          "[model-motion]")
+{
+    using namespace noveltea;
+    ModelPlaybackCatalog catalog{{}, {}, {true}};
+    PreparedModel model;
+    model.scenes = {{"world", {0}}};
+    model.nodes.resize(1);
+    model.nodes[0].rest_trs = Transform{.position = {4, 0, 0}, .scale = {2, 3, 4}};
+    model.nodes[0].local = *local_matrix(*model.nodes[0].rest_trs);
+    PreparedModelStaticOccurrence occurrence{.scene = 0};
+    ModelPlayback playback;
+    REQUIRE(playback.override_node(catalog, 0, {.scale = Vec3{2, 1, 1}}, true));
+    const TransformOverride replacement{.position = Vec3{1, 2, 3}};
+    const TransformOverride delta{.position = Vec3{2, 0, 0}, .scale = Vec3{3, 1, 1}};
+    REQUIRE(playback.commit_node_motion(catalog, 0, replacement, false));
+    REQUIRE(playback.commit_node_motion(catalog, 0, delta, true));
+    const auto& desired = playback.overrides().at(0);
+    CHECK_FALSE(desired.additive);
+    CHECK(desired.transform.position == Vec3{3, 2, 3});
+    CHECK(desired.additive_delta.scale == Vec3{6, 1, 1});
+    const auto restored = ModelPlayback::restore(playback.save_snapshot());
+    REQUIRE(restored);
+    const auto pose = evaluate_model_pose(model, {}, occurrence, identity_matrix, {},
+                                          restored.value().overrides());
+    REQUIRE(pose);
+    CHECK(pose.value().nodes.front().world ==
+          *local_matrix(Transform{.position = {3, 2, 3}, .scale = {12, 3, 4}}));
+    const auto before = playback.save_snapshot();
+    CHECK_FALSE(playback.commit_node_motion(catalog, 1, delta, true));
+    CHECK(playback.save_snapshot() == before);
+    REQUIRE(playback.commit_node_motion(catalog, 0, {.scale = Vec3{1, 1, 1}}, false));
+    CHECK(playback.overrides().at(0).additive_delta == TransformOverride{});
 }
 } // namespace

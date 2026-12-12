@@ -173,6 +173,76 @@ SavedModelPlayback ModelPlayback::save_snapshot() const
     return saved;
 }
 
+bool ModelPlayback::commit_node_motion(const ModelPlaybackCatalog& catalog, std::uint32_t node,
+                                       const TransformOverride& sample, bool additive)
+{
+    if (node >= catalog.writable.size() || !catalog.writable[node] || sample.pivot ||
+        sample.billboard || !valid_stage_transform_override(sample))
+        return false;
+    if (sample == TransformOverride{})
+        return true;
+    ModelNodeOverride result;
+    if (const auto found = m_overrides.find(node); found != m_overrides.end())
+        result = found->second;
+    if (result.additive) {
+        result.additive_delta = result.transform;
+        result.transform = {};
+        result.additive = false;
+    }
+    auto& replacement = result.transform;
+    auto& delta = result.additive_delta;
+    if (additive) {
+        // Compose additive samples onto the existing policy per channel.
+        // Quaternion multiplication and signed scale use the same evaluator
+        // as a live Model Node, avoiding a distinct commit math convention.
+        const auto composed_replace = evaluate_transform({}, replacement, {}, {}, sample, {});
+        const auto composed_delta = evaluate_transform({}, delta, {}, {}, sample, {});
+        if (!composed_replace || !composed_delta)
+            return false;
+        if (sample.position) {
+            if (replacement.position) {
+                replacement.position = composed_replace->local.position;
+                delta.position.reset();
+            } else
+                delta.position = composed_delta->local.position;
+        }
+        if (sample.rotation) {
+            if (replacement.rotation) {
+                replacement.rotation = composed_replace->local.rotation;
+                delta.rotation.reset();
+            } else
+                delta.rotation = composed_delta->local.rotation;
+        }
+        if (sample.scale) {
+            if (replacement.scale) {
+                replacement.scale = composed_replace->local.scale;
+                delta.scale.reset();
+            } else
+                delta.scale = composed_delta->local.scale;
+        }
+    } else {
+        if (sample.position) {
+            replacement.position = sample.position;
+            delta.position.reset();
+        }
+        if (sample.rotation) {
+            replacement.rotation = sample.rotation;
+            delta.rotation.reset();
+        }
+        if (sample.scale) {
+            replacement.scale = sample.scale;
+            delta.scale.reset();
+        }
+    }
+    if (replacement == TransformOverride{}) {
+        result.transform = delta;
+        result.additive = true;
+        result.additive_delta = {};
+    }
+    m_overrides.insert_or_assign(node, std::move(result));
+    return true;
+}
+
 DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback& saved)
 {
     using Result = DiagnosticResult<ModelPlayback>;
@@ -209,9 +279,15 @@ DiagnosticResult<ModelPlayback> ModelPlayback::restore(const SavedModelPlayback&
         restored.m_entries.emplace(item.id, std::move(entry));
     }
     for (const auto& [node, override_entry] : saved.overrides) {
+        const auto& delta = override_entry.additive_delta;
         if (node >= model_limits::scene_nodes || override_entry.transform == TransformOverride{} ||
             override_entry.transform.pivot || override_entry.transform.billboard ||
-            !valid_stage_transform_override(override_entry.transform))
+            !valid_stage_transform_override(override_entry.transform) || delta.pivot ||
+            delta.billboard || !valid_stage_transform_override(delta) ||
+            (override_entry.additive && delta != TransformOverride{}) ||
+            (override_entry.transform.position && delta.position) ||
+            (override_entry.transform.rotation && delta.rotation) ||
+            (override_entry.transform.scale && delta.scale))
             return invalid("Saved Model Node override is invalid.");
         restored.m_overrides.emplace(node, override_entry);
     }

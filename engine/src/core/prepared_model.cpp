@@ -220,12 +220,16 @@ evaluate_model_pose(const PreparedModel& model,
                 return fail("model.pose_invalid", "Invalid Model Clip pose sample.");
             auto evaluated = evaluate_transform(*rest, clips, {}, {});
             const auto apply = [&](const ModelNodeOverride& entry) {
-                if (!evaluated || !valid_channels(entry.transform))
+                if (!evaluated || !valid_channels(entry.transform) ||
+                    !valid_channels(entry.additive_delta))
                     return false;
                 evaluated =
                     entry.additive
                         ? evaluate_transform(evaluated->local, {}, {}, {}, entry.transform, {})
                         : evaluate_transform(evaluated->local, entry.transform, {}, {});
+                if (evaluated && entry.additive_delta != TransformOverride{})
+                    evaluated =
+                        evaluate_transform(evaluated->local, {}, {}, {}, entry.additive_delta, {});
                 return evaluated.has_value();
             };
             if (authored != overrides.end() && !apply(authored->second))
