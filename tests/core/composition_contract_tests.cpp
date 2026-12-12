@@ -90,6 +90,52 @@ TEST_CASE("Composition Text Style domains are closed and retain all transitive a
     CHECK_FALSE(FeatureContractGraph::compile(definitions, catalog));
 }
 
+TEST_CASE("Composition icon projection excludes only Message-owned dependencies",
+          "[composition][stage-text]")
+{
+    const auto component = id<CompositionId>("caption");
+    const auto source = id<AssetId>("source-icon");
+    const auto translated = id<AssetId>("translated-icon");
+    const auto independent = id<AssetId>("independent-image");
+    StageNode label{.id = id<StageNodeId>("label")};
+    label.attachments.emplace_back(
+        StageText{.content = {MessageRef{1}, TextMarkup::ActiveText}, .bounds = {0, 0, 20, 20}});
+    SpatialDefinitions definitions;
+    definitions.compositions.emplace(component, Composition{component, {label}});
+    compiled::Localization localization;
+    localization.catalogs = {{"en", {{1, "[icon=source-icon]"}}},
+                             {"fr", {{1, "[icon=translated-icon]"}}}};
+    const FeatureResources resources{{source, {}}, {translated, {}}, {independent, {}}};
+    const std::array<FeatureDependency, 1> extra_roots{independent};
+    const auto compile = [&]() {
+        return FeatureContractGraph::compile(definitions, resources, {}, {}, nullptr, {},
+                                             extra_roots, {}, {}, {}, &localization);
+    };
+    const auto graph = compile();
+    REQUIRE(graph);
+    CHECK(graph.value().package_inclusion().resources ==
+          std::set<FeatureResource>{source, translated, independent});
+    const auto projected = graph.value().package_inclusion_without_message_icons();
+    REQUIRE(projected);
+    CHECK(projected.value().resources == std::set<FeatureResource>{independent});
+
+    // The same Asset may have an independent literal occurrence. Projection
+    // must remove only Message edges, not subtract the Asset ID globally.
+    StageNode literal{.id = id<StageNodeId>("literal")};
+    literal.attachments.emplace_back(
+        StageText{.content = {InlineText{"[icon=source-icon]"}, TextMarkup::ActiveText},
+                  .bounds = {0, 0, 20, 20}});
+    definitions.compositions.at(component).nodes.push_back(std::move(literal));
+    const auto shared = compile();
+    REQUIRE(shared);
+    const auto retained = shared.value().package_inclusion_without_message_icons();
+    REQUIRE(retained);
+    CHECK(retained.value().resources == std::set<FeatureResource>{source, independent});
+    const auto typography_projection = shared.value().projected_package_inclusion({}, false);
+    REQUIRE(typography_projection);
+    CHECK(typography_projection.value().resources == std::set<FeatureResource>{source});
+}
+
 TEST_CASE("Composition mount binds each occurrence independently", "[composition]")
 {
     SpatialDefinitions definitions;

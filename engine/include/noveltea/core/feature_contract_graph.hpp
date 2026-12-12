@@ -75,11 +75,16 @@ public:
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
+    // The exporter adds message icon roots from its flattened selected catalogs,
+    // rather than the complete authored localization catalog.
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    package_inclusion_without_message_icons() const;
     // Export may omit unreferenced catalog declarations. Structural Stage,
     // Composition and Motion Track roots (including closed input domains)
     // remain mandatory; the caller supplies the retained global roots.
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
-    projected_package_inclusion(std::span<const FeatureDependency> retained_roots) const;
+    projected_package_inclusion(std::span<const FeatureDependency> retained_roots,
+                                bool include_message_icons = true) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     mandatory_readiness(std::span<const StageMount> mounted) const;
     // Exact published/candidate occurrence roots, including resolved Composition overrides.
@@ -106,6 +111,7 @@ public:
 private:
     struct Node {
         std::set<FeatureDependency> edges;
+        std::set<AssetId> message_icon_edges;
         bool requires_spatial_3d = false;
         bool requires_model_3d = false;
         bool requires_model_ozz = false;
@@ -117,6 +123,7 @@ private:
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;
     std::vector<FeatureDependency> m_package_roots;
+    std::vector<FeatureDependency> m_declared_roots;
     std::map<StageId, FeatureClosure> m_effective_stages;
     std::map<CompositionId, std::set<FeatureDependency>> m_composition_signal_roots;
     std::map<CompositionId, CompositionContract> m_composition_contracts;
@@ -125,7 +132,7 @@ private:
     std::map<MessageId, std::set<AssetId>> m_text_icon_assets;
 
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
-    closure(std::span<const FeatureDependency> roots) const;
+    closure(std::span<const FeatureDependency> roots, bool include_message_icons = true) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     effective_closure(std::span<const FeatureDependency> roots) const;
 };

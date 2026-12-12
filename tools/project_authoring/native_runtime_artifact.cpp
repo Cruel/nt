@@ -1,6 +1,7 @@
 #include "native_runtime_artifact.hpp"
 
 #include "native_authoring_messages.hpp"
+#include "native_flow_prediction.hpp"
 #include "native_runtime_materials.hpp"
 #include "tooling_native_project_localization.hpp"
 #include "localization_semantics.hpp"
@@ -174,7 +175,7 @@ TypographyExportProjection project_typography_for_export(const core::CompiledPro
         if (project.contains(key))
             collect_typography_roots(project.at(key), typography, materials, roots);
     const std::vector<core::FeatureDependency> selected(roots.begin(), roots.end());
-    const auto closure = graph->projected_package_inclusion(selected);
+    const auto closure = graph->projected_package_inclusion(selected, false);
     if (!closure)
         throw std::runtime_error(closure.error().front().message);
     const auto& retained = closure.value().resources;
@@ -604,10 +605,21 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         for (const auto& asset : referenced_asset_ids)
             if (asset.is_string())
                 referenced.insert(asset.get<std::string>());
-        if (const auto* graph = decoded.value_if()->feature_contract()) {
-            for (const auto& resource : graph->package_inclusion().resources) {
-                if (const auto* asset = std::get_if<noveltea::core::AssetId>(&resource))
-                    referenced.insert(asset->text());
+        const auto& compiled = *decoded.value_if();
+        const auto authored_icons = compiled.active_text_icon_assets();
+        if (const auto* graph = compiled.feature_contract()) {
+            const auto append_resources = [&](const core::FeatureClosure& closure) {
+                for (const auto& resource : closure.resources)
+                    if (const auto* asset = std::get_if<core::AssetId>(&resource))
+                        referenced.insert(asset->text());
+            };
+            if (authored_icons.empty()) {
+                append_resources(graph->package_inclusion());
+            } else {
+                const auto closure = graph->package_inclusion_without_message_icons();
+                if (!closure)
+                    throw std::runtime_error(closure.error().front().message);
+                append_resources(closure.value());
             }
         }
         TypographyExportProjection typography_projection;
@@ -620,10 +632,30 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             referenced.insert(typography_projection.retained_assets.begin(),
                               typography_projection.retained_assets.end());
         }
-        // Flow prediction and spatial closures can reference any authored locale.
-        // Retain their base icon assets before projecting localized variants.
-        for (const auto& id : decoded.value_if()->active_text_icon_assets())
+        // The selected catalogs have already been flattened, including source
+        // fallback. Retain only their active-text Message icon roots, plus
+        // literal occurrences and ordinary resource dependencies.
+        auto selected_icons = compiled.literal_text_icon_assets();
+        for (const auto& catalog : catalogs)
+            for (const auto& entry : catalog.at("entries")) {
+                if (!compiled.is_active_text_message(entry.at("messageId").get<core::MessageId>()))
+                    continue;
+                core::append_rich_text_icon_assets(selected_icons, string(entry, "value"));
+                for (const auto& node : array(object(entry, "pattern"), "nodes"))
+                    if (string(node, "kind") == "text")
+                        core::append_rich_text_icon_assets(selected_icons, string(node, "text"));
+            }
+        for (const auto& id : selected_icons)
             referenced.insert(id.text());
+        // Prediction groups contain concrete base IDs. Reproject from the same
+        // flattened catalogs before splitting them into lazy package entries.
+        // Do not touch the prediction wire of pre-icon projects.
+        if (!authored_icons.empty()) {
+            wire["localization"]["catalogs"] = catalogs;
+            if (const auto flow =
+                    compile_native_flow_prediction(wire, object(project, "prefetchHints")))
+                wire["flowPrediction"] = *flow;
+        }
         std::set<std::string> selected_variants;
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;

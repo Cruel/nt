@@ -209,7 +209,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                                        std::get_if<MessageRef>(&feature.content.source)) {
                             if (const auto found = text_icon_assets.find(message->id);
                                 found != text_icon_assets.end())
-                                entry.edges.insert(found->second.begin(), found->second.end());
+                                entry.message_icon_edges.insert(found->second.begin(),
+                                                                found->second.end());
                         }
                     }
                 } else if constexpr (std::is_same_v<T, DropSurface>) {
@@ -933,6 +934,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             }
     graph.m_package_roots = declared;
     declared.insert(declared.end(), extra_resource_roots.begin(), extra_resource_roots.end());
+    graph.m_declared_roots = declared;
     auto closure = graph.closure(declared);
     if (!closure)
         return Result<FeatureContractGraph, Diagnostics>::failure(closure.error());
@@ -967,7 +969,9 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             assets);
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
-        const std::vector<FeatureDependency> roots(effective.edges.begin(), effective.edges.end());
+        std::vector<FeatureDependency> roots(effective.edges.begin(), effective.edges.end());
+        roots.insert(roots.end(), effective.message_icon_edges.begin(),
+                     effective.message_icon_edges.end());
         auto candidate = graph.closure(roots);
         if (!candidate)
             return Result<FeatureContractGraph, Diagnostics>::failure(candidate.error());
@@ -988,7 +992,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
 }
 
 Result<FeatureClosure, Diagnostics>
-FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
+FeatureContractGraph::closure(std::span<const FeatureDependency> roots,
+                              bool include_message_icons) const
 {
     FeatureClosure result;
     std::vector<FeatureDependency> pending(roots.begin(), roots.end());
@@ -1015,16 +1020,26 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
         result.region_highlight_masks.insert(found->second.region_highlight_masks.begin(),
                                              found->second.region_highlight_masks.end());
         pending.insert(pending.end(), found->second.edges.begin(), found->second.edges.end());
+        if (include_message_icons)
+            pending.insert(pending.end(), found->second.message_icon_edges.begin(),
+                           found->second.message_icon_edges.end());
     }
     return Result<FeatureClosure, Diagnostics>::success(std::move(result));
 }
 
-Result<FeatureClosure, Diagnostics> FeatureContractGraph::projected_package_inclusion(
-    std::span<const FeatureDependency> retained_roots) const
+Result<FeatureClosure, Diagnostics>
+FeatureContractGraph::projected_package_inclusion(std::span<const FeatureDependency> retained_roots,
+                                                  bool include_message_icons) const
 {
     auto roots = m_package_roots;
     roots.insert(roots.end(), retained_roots.begin(), retained_roots.end());
-    return closure(roots);
+    return closure(roots, include_message_icons);
+}
+
+Result<FeatureClosure, Diagnostics>
+FeatureContractGraph::package_inclusion_without_message_icons() const
+{
+    return closure(m_declared_roots, false);
 }
 
 Result<FeatureClosure, Diagnostics>
@@ -1172,7 +1187,9 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
             return graph_error<FeatureClosure>("spatial.unadmitted_dependency",
                                                "Unknown mounted contract: " +
                                                    dependency_text(identity));
-    const std::vector<FeatureDependency> roots(effective.edges.begin(), effective.edges.end());
+    std::vector<FeatureDependency> roots(effective.edges.begin(), effective.edges.end());
+    roots.insert(roots.end(), effective.message_icon_edges.begin(),
+                 effective.message_icon_edges.end());
     auto result = effective_closure(roots);
     if (!result)
         return result;

@@ -135,6 +135,105 @@ def check_input_region_export():
     assert verified["verified"], verified.get("diagnostics", [])[:8]
 
 
+def check_inline_icon_export():
+    """Prove authored Message and Lua-only icon assets survive exact locale projection."""
+    with tempfile.TemporaryDirectory(prefix="nt-icon-export-") as directory:
+        fixture = Path(directory) / "project"
+        shutil.copytree(source / "tests/projects/spatial-reference-a", fixture)
+        assets = fixture / "records/assets"
+        images = fixture / "assets/images"
+        for asset_id in ("icon-source", "icon-french", "icon-lua", "icon-unused"):
+            (assets / f"{asset_id}.yaml").write_text(
+                (assets / "white.yaml").read_text().replace("white", asset_id))
+            shutil.copyfile(images / "white.png", images / f"{asset_id}.png")
+        message_id = "79100000-0000-4000-8000-000000000001"
+        (fixture / "i18n/messages.yaml").write_text(
+            f"""messages:
+  {message_id}:
+    kind: named
+    key: test.icon
+    source: "[icon=icon-source]"
+structuredMessageIds: {{}}
+""")
+        with (fixture / "i18n/project.yaml").open("a") as stream:
+            stream.write("  fr:\n    supported: true\n    parentLocale: en\n    fontStack: null\n")
+        locales = fixture / "i18n/locales"
+        locales.mkdir(exist_ok=True)
+        (locales / "fr.yaml").write_text(
+            f"""{message_id}:
+  origin: human
+  review: reviewed
+  sourceFingerprint: fnv1a:00000000000000000000000000000000
+  text: "[icon=icon-french]"
+""")
+        with (fixture / "records/stages/layered.yaml").open("a") as stream:
+            stream.write("""    - id: icon-only-label
+      text:
+        bounds: {x: 0, "y": 0, width: 100, height: 40}
+        content: {markup: active-text, source: {kind: localized, key: test.icon}}
+""")
+        scenes = fixture / "records/scenes"
+        scenes.mkdir(exist_ok=True)
+        (scenes / "icon-proof.yaml").write_text("""id: icon-proof
+label: Icon proof
+data:
+  displayName: Icon proof
+  stage: {kind: inherited}
+  events:
+    - id: localized
+      label: Localized
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: show-text
+      text: {markup: active-text, source: {kind: localized, key: test.icon}}
+      speaker: null
+      wait: input
+    - id: dynamic
+      label: Dynamic
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: show-text
+      text:
+        markup: active-text
+        source:
+          kind: lua-expression
+          source: "return '[icon=' .. 'icon-lua' .. ']'"
+          additionalDependencies:
+            targets:
+              - {kind: record, collection: assets, id: icon-lua}
+      speaker: null
+      wait: input
+  terminal: {kind: return, outcome: null}
+""")
+        native = invoke([str(binary), str(fixture), "--emit-native-prepared"])
+        assert native["status"] == "prepared", (native.get("error"), native.get("diagnostics", [])[:8])
+        assert "icon-lua" in native["referencedAssetIds"], "Lua dependency was not admitted"
+        compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(native["project"]))
+        assert "definitions" in compiled, compiled.get("diagnostics", [])
+        for selected in ("en", "fr"):
+            prepared = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
+                "project": native["project"], "compiledProject": compiled,
+                "referencedAssetIds": native["referencedAssetIds"],
+                "materialEffectiveInputs": native["materialEffectiveInputs"],
+                "profile": {**native["artifact"]["profile"], "excludeUnusedAssets": True,
+                            "localization": {"locales": [selected], "defaultLocale": selected,
+                                             "quality": "development"}},
+            }))
+            assert prepared["status"] == "prepared", prepared.get("diagnostics", [])[:8]
+            artifact = prepared["artifact"]
+            wire = artifact["compiledProject"]
+            expected = "icon-source" if selected == "en" else "icon-french"
+            excluded = "icon-french" if selected == "en" else "icon-source"
+            retained = {asset["id"] for asset in wire["resources"]["assets"]}
+            payload = {entry["assetId"] for entry in artifact["fileEntries"]}
+            predicted = {dep["asset"]["id"] for group in wire["flowPrediction"]["dependencyGroups"]
+                         for dep in group if dep["kind"] == "asset"}
+            for ids in (retained, payload):
+                assert {expected, "icon-lua"} <= ids, (selected, ids)
+                assert not {excluded, "icon-unused"} & ids, (selected, ids)
+            assert expected in predicted and excluded not in predicted, (selected, predicted)
+            verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
+            assert verified["verified"], verified.get("diagnostics", [])[:8]
+
+
 def check_voice_locale_export(native):
     """Voice-only variants survive filtering without inventing Source mappings."""
     project = deepcopy(native["project"])
@@ -244,6 +343,10 @@ def check_voice_locale_source_admission():
 
 
 def main():
+    if "--inline-icons-only" in sys.argv[3:]:
+        check_inline_icon_export()
+        print("Inline icon locale projection and dynamic dependency admission passed")
+        return
     if "--voice-locales-only" in sys.argv[3:]:
         native = invoke([str(binary), str(source / "tests/projects/feature-lab"),
                          "--emit-native-prepared"])
@@ -256,6 +359,7 @@ def main():
     if "--input-region-only" in sys.argv[3:]:
         print("Input Region package mask inclusion and unused-asset pruning passed")
         return
+    check_inline_icon_export()
     for name, fixture in (("feature-lab", source / "tests/projects/feature-lab"),):
         native = invoke([str(binary), str(fixture), "--emit-native-prepared"])
         assert native["status"] == "prepared", (name, native.get("diagnostics", [])[:5])
